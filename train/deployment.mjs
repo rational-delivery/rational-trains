@@ -13,7 +13,7 @@ import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { managerOf, profileRefused } from '../ci/runner-tag.mjs';
 import { installsAt } from '../lib/seams/product-adapter.mjs';
 import { loginsOut } from '../lib/claude-login.mjs';
-import { defaultLogins, nameVerdict } from '../lib/config.mjs';
+import { conductorClaude, defaultLogins, nameVerdict } from '../lib/config.mjs';
 import { agentFile, agentState, labelOf, readAgent } from '../lib/launchd.mjs';
 import { isWsl, jobEnv, PlatformError, platformOf, standIn } from '../lib/platform.mjs';
 import { API_KEY, carReviewerList, claudeAccess, claudeAccountList, closeoutReviewerList, cloudJobOf, ConfigError, checkoutRoot, ENV_FILE, googleCloudOff, isMainModule, loadSettings, MACHINE_DIR, MACHINE_NAMES, machinePath, NONE, OLD_MACHINE_NAMES, parseRemote, primaryCheckout, PRODUCT_FILE, REPO_ROOT } from '../lib/settings.mjs';
@@ -49,6 +49,7 @@ import { onPath } from '../ci/static/on-path.mjs';
 import { CLAUDE_SETTINGS, pluginVerdict, VERSIONS_ITEM } from './setup/plugin-settings.mjs';
 import { changeWords, wizardChangesOff } from './wizard-changes.mjs';
 import { listPlugins, readVersions, versionsVerdict } from '../lib/plugin-version.mjs';
+import { sourceReleaseItems } from './source-release.mjs';
 
 export { changeWords, notesFileOf, wizardChangesOff } from './wizard-changes.mjs';
 
@@ -67,8 +68,6 @@ export const labelsFor = (product = SIDE_LABELS.product) => [
   { name: 'quality-history', description: 'The pinned Quality history issue' },
   { name: 'ops', description: 'Operations' },
 ];
-
-const FIRST_MILESTONE = 'Phase 1';
 
 export const GEMINI_JOB = 'gemini-reviewer';
 const GEMINI_KEYS = Object.freeze(['gemini', 'gemini_toolless']);
@@ -314,6 +313,7 @@ function itemsOf(c, io) {
     },
     { group: 'The checkout', label: `the plugin in ${CLAUDE_SETTINGS}`, check: () => pluginVerdict(io.root, RT) },
     { group: 'The checkout', label: VERSIONS_ITEM, check: () => pluginVersionsVerdict(io.root, { env: io.env, list: io.listPlugins, trial: io.root != null && onUpdateTrial(io, io.root) }) },
+    ...sourceReleaseItems(io, `${SYSTEM_ISSUES}#2344`, () => accountsIn(settings, io).map((a) => a.dir)),
 
     {
       group: "The product's file",
@@ -497,8 +497,8 @@ function itemsOf(c, io) {
     },
 
     { group: 'This machine', label: 'the platform', check: () => platformVerdict(c.platform, io) },
-    { group: 'This machine', label: `the commands the scheduled jobs find (${JOB_COMMANDS.join(', ')})`, check: () => commandsVerdict(ticks, c.platform.platform ?? 'linux', timed().get('claudeCommand'), deployment) },
-    { group: 'This machine', label: 'the Claude login', check: () => (claudeAccess(timed()) === API_KEY ? keyVerdict(timed()) : loginVerdict(ticks, mac, accountsIn(timed(), ticks), timed().get('claudeCommand'))) },
+    { group: 'This machine', label: `the commands the scheduled jobs find (${JOB_COMMANDS.join(', ')})`, check: () => commandsVerdict(ticks, c.platform.platform ?? 'linux', timed().get('claudeCommand') || conductorClaude({ home: ticks.home, env: ticks.env, platform: c.platform.platform }), deployment) },
+    { group: 'This machine', label: 'the Claude login', check: () => (claudeAccess(timed()) === API_KEY ? keyVerdict(timed()) : loginVerdict(ticks, mac, accountsIn(timed(), ticks), timed().get('claudeCommand') || conductorClaude({ home: ticks.home, env: ticks.env, platform: c.platform.platform }))) },
     ...(mac ? macItems : [crontabItem]),
     {
       group: 'This machine',
@@ -986,7 +986,7 @@ export function labelCommands(io = defaultIo()) {
     return { lines: [`the labels and milestones could not be read (${firstLine(error)}): gh auth status, then again`], status: 1 };
   }
   const lines = labelsFor(c.productLabel).filter((l) => missing.has(l.name)).map((l) => `gh label create ${JSON.stringify(l.name)} --repo ${c.repo} --description ${JSON.stringify(l.description)}`);
-  if (milestones === 0) lines.push(`gh api repos/${c.repo}/milestones -f title=${JSON.stringify(FIRST_MILESTONE)} --silent`);
+  if (milestones === 0) lines.push(`gh api repos/${c.repo}/milestones -f title=${JSON.stringify('Phase 1')} --silent`);
   return { lines: lines.length ? ['# Run by a person; nothing here has run.', ...lines] : ['Every label and an open milestone are there: nothing to make.'], status: 0 };
 }
 

@@ -83,7 +83,7 @@ const handMade = (home, exec = '/usr/bin/node /home/someone/factory-center/train
   fs.writeFileSync(p.legacy, `[Unit]\nDescription=the hub, by hand\n[Service]\nExecStart=${exec}\nRestart=on-failure\n`);
   return p;
 };
-const LIVE = (/** @type {object} */ o = {}) => ({ port: 8799, pid: deadPid(), products: ['/work/a', '/work/b'], supervised: false, script: '/home/someone/factory-center/train/ops/hub.mjs', ...o });
+const LIVE = (/** @type {object} */ o = {}) => ({ port: 8799, pid: deadPid(), products: ['/work/a', '/work/b'], supervised: false, script: '/home/someone/factory-center/train/ops/hub.mjs', version: '0.7.0', ...o });
 
 // protects: [2011-2a370b] the unit not from the dispatcher worktree or not restarting, a non-default port or a --product the schedule does not name lost, a hand-made unit left running beside it
 test('[2011-2a370b] machine.mjs --hub lays the unit from the dispatcher worktree with Restart=always, on the running hub\'s port and checkouts, and retires the hand-made unit to .bak', () => {
@@ -119,7 +119,7 @@ test('[2011-2a370b] machine.mjs --hub lays the unit from the dispatcher worktree
 // protects: [2011-2a370b] an existing machine updated to 0.8.0 keeping its hand-made hub, or retiring it before the activation's record
 test('[2011-2a370b] the 0.8.0 machine step installs the hub after every other part, stops the hand-made unit and keeps its file for the record; another deployment\'s hub stays', () => {
   assert.deepEqual(MIGRATIONS.filter((e) => e.machine.includes('factory-hub')).map((e) => e.version), ['0.8.0']);
-  assert.deepEqual(LAST, ['factory-hub']);
+  assert.deepEqual(LAST, ['factory-hub', 'factory-hub-repair']);
   const home = tmp('home');
   const w = worktree(path.join(tmp('base'), 'rt-dispatcher'));
   const p = handMade(home);

@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { PROVIDER_ENV } from '../../lib/config.mjs';
+import { claudeBin, PROVIDER_ENV } from '../../lib/config.mjs';
 import { checkoutRoot, ConfigError, isMainModule, loadSettings, REPO_ROOT } from '../../lib/settings.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 
@@ -85,7 +85,7 @@ async function statusOf(url, headers) {
  * @returns {Promise<Verdict>}
  */
 export async function probe(model, { env = process.env, root = null, origin = null, run = runClaude } = {}) {
-  if (model === 'claude') return subscriptionVerdict(run('claude', CLAUDE_ARGS, subscriptionEnv(env)));
+  if (model === 'claude') return subscriptionVerdict(run(claudeBin(env), CLAUDE_ARGS, subscriptionEnv(env)));
   const call = CALLS[model];
   const key = await keyOf(call, { env, root });
   if (!key) return { code: 4, said: `no key: ${call.variable && !call.loader ? `${call.variable} is not in the environment` : `${model}'s reader found none`}` };

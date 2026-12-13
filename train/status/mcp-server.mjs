@@ -142,8 +142,8 @@ const noCopy = (root, primary) => (primary ? `neither ${root} nor its primary ch
 /** @param {string} from @param {string} root */
 const servedLine = (from, root) => `${from} (this worktree, ${root}, holds no copy)`;
 
-/** Every answer names the checkout it was served from, once (#2103). @param {Row} answer @param {string | null} line */
-const naming = (answer, line) => (line && answer && typeof answer === 'object' && !Array.isArray(answer) && answer.resultType !== 'input_required' ? { ...answer, served_from: line } : answer);
+/** Every answer names the checkout it was served from, once (#2103); `behind` its code behind its copy (#2212). @param {Row} answer @param {string | null} line */
+const naming = (answer, line, key = 'served_from') => (line && answer && typeof answer === 'object' && !Array.isArray(answer) && answer.resultType !== 'input_required' ? { ...answer, [key]: line } : answer);
 
 /** The handing server's word, else this launch's own. @param {{ root: string, from: string }} launch @param {string | null | undefined} given */
 const servedOf = (launch, given) => given ?? (launch.from === launch.root ? null : servedLine(launch.from, launch.root));
@@ -763,10 +763,23 @@ export function handlerOf(tools, hello = () => {}) {
   };
 }
 
-/** @param {(message: any, peer?: Peer | null) => Promise<Row | null>} handle @param {{ input?: NodeJS.ReadableStream, output?: NodeJS.WritableStream }} [o] */
-export function serveStdio(handle, { input = process.stdin, output = process.stdout } = {}) {
+/**
+ * `leave`, asked once no call is open and none came for QUIET_MS, ends the serving as the input's end does (#2212).
+ * @param {(message: any, peer?: Peer | null) => Promise<Row | null>} handle @param {{ input?: NodeJS.ReadableStream, output?: NodeJS.WritableStream, leave?: () => boolean }} [o]
+ */
+export function serveStdio(handle, { input = process.stdin, output = process.stdout, leave = () => false } = {}) {
   /** @type {Set<Promise<void>>} */
   const pending = new Set();
+  /** @type {NodeJS.Timeout | undefined} */
+  let quiet;
+  const between = () => {
+    clearTimeout(quiet);
+    if (pending.size || !leave()) return;
+    quiet = setTimeout(() => {
+      const stream = /** @type {any} */ (input);
+      if (!pending.size && leave()) stream.destroy ? stream.destroy() : stream.emit('end');
+    }, QUIET_MS);
+  };
   const send = (/** @type {Row | null} */ reply) => {
     if (reply) output.write(`${JSON.stringify(reply)}\n`);
   };
@@ -801,9 +814,13 @@ export function serveStdio(handle, { input = process.stdin, output = process.std
     }
     const m = /** @type {any} */ (msg);
     if (m && typeof m === 'object' && m.method === undefined && asked.has(m.id)) return asked.get(m.id)?.(m);
+    clearTimeout(quiet);
     const p = handle(msg, peer).then(send, (error) => send(failure(m?.id, -32603, String(error?.message ?? error))));
     pending.add(p);
-    p.finally(() => pending.delete(p));
+    p.finally(() => {
+      pending.delete(p);
+      between();
+    });
   };
   // #1941: a message is one line by \n alone; readline also ends one at U+2028 and U+2029, inside a JSON string.
   input.setEncoding('utf8');
@@ -818,6 +835,7 @@ export function serveStdio(handle, { input = process.stdin, output = process.std
     const close = () => {
       if (closed) return;
       closed = true;
+      clearTimeout(quiet);
       onLine(rest);
       for (const answer of [...asked.values()]) answer({ error: { message: 'the client closed the connection' } });
       Promise.allSettled([...pending]).then(() => resolve(undefined));
@@ -830,78 +848,74 @@ export function serveStdio(handle, { input = process.stdin, output = process.std
 /** @param {{ root: string, deployment: string | null, call: string[] | null }} launch */
 const handOver = ({ root, deployment, call }) => ['--product', root, ...(deployment ? ['--deployment', deployment] : []), ...(call ? ['--call', call.join(',')] : [])];
 
-const UNREAD = "this product's status cannot be read: ";
+/** What a server older than #2212 answers once its settings moved; the Factory Center's client still restarts on it. */
 export const SETTINGS_MOVED = 'the settings changed after this session read them: open a new session here';
-/** These read the snapshot or load settings afresh; every other tool reads the journal through settings Node caches for the process (#1951). */
-const UNCACHED = new Set(['status', 'train', 'car', 'waiting', 'manual_tail', 'depot', 'telemetry', 'todo']);
+/** mcp-sessions.mjs's FACTORY_CLIENT: the plugin's cache may hold this file alone, so nothing beside it is imported at the top. */
+const FACTORY_CLIENT = 'rt-factory-center';
+/** #2212: no request for this long after the answer that said so, and a server the Factory Center's client starts exits. */
+const QUIET_MS = 1_000;
 
-/** #2093: the copy's settingsHash, its bytes and never its time, so a rewrite of the same bytes is no change: rational-trains.env and the product file, made, changed or removed (#2158). @param {string} root @param {string} copy */
-async function settingsStamp(root, copy) {
-  const { settingsHash } = await import(new URL('../../lib/settings.mjs', pathToFileURL(copy)).href);
-  if (typeof settingsHash !== 'function') throw new Refusal(`${copy} is older than this status server: update the product's copy`);
-  return /** @type {string | null} */ (settingsHash(root));
+/** The generation module beside the copy, never beside this file: the plugin's cache may hold this file alone. @param {string} copy @returns {Promise<typeof import('./mcp-generation.mjs')>} */
+async function generationsOf(copy) {
+  const own = await import(new URL('./mcp-generation.mjs', pathToFileURL(copy)).href).catch(() => null);
+  if (typeof own?.generationOf !== 'function') throw new Refusal(`${copy} is older than this status server: update the product's copy`);
+  return own;
 }
-
-/** The stamp the first journal call read under; a journal call under another one refuses (#1951). */
-function journalWatch() {
-  /** @type {string | null | undefined} */
-  let read;
-  return (/** @type {string} */ name, /** @type {string | null} */ stamp) => {
-    if (UNCACHED.has(name)) return;
-    if (read === undefined) read = stamp;
-    else if (stamp !== read) throw new Refusal(SETTINGS_MOVED);
-  };
-}
-
-/** @param {string} copy @returns {Promise<unknown>} */
-const copyTools = async (copy) => (await import(pathToFileURL(copy).href)).statusTools;
 
 /**
  * #1853: a product with no copy at launch is looked at again on each call, and the copy rt-setup lays mid-session serves from then on.
- * Either copy's tools are built again once a settings file moves (#1951), the product file too (#2158).
- * @param {string} root @param {(copy: string) => Promise<unknown>} [loader] @param {NodeJS.ProcessEnv} [env] @returns {Tools}
+ * Once a settings file moves (#1951), the product file too (#2158), the next call answers from a new generation (#2212).
+ * @param {string} root @param {NodeJS.ProcessEnv} env @param {() => boolean} leaves @returns {Tools & { close: () => void, behind: () => boolean }}
  */
-function lateTools(root, loader = copyTools, env = process.env) {
-  /** @type {Tools | null} */
-  let found = null;
-  /** @type {string | null | undefined} */
-  let builtOn;
-  const watch = journalWatch();
-  /** @param {string} copy */
-  const find = async (copy) => {
-    const load = await loader(copy);
-    if (typeof load !== 'function') throw new Refusal(`${copy} is older than this status server: update the product's copy`);
-    found = await load().catch((/** @type {Error} */ error) => {
-      throw new Refusal(`${UNREAD}${error.message}`);
-    });
-    return /** @type {Tools} */ (found);
-  };
+function lateTools(root, env, leaves) {
+  /** @type {import('./mcp-generation.mjs').Generation | null} */
+  let gen = null;
+  /** @type {readonly Tool[] | null} */
+  let list = null;
+  let late = false;
   return {
     get list() {
-      return found?.list ?? TOOLS;
+      return list ?? TOOLS;
     },
+    behind: () => late,
+    close: () => gen?.retire(),
     call: async (name, args, asking) => {
       const { copy, from, primary } = await copyIn(root);
       if (!copy) throw new Refusal(noCopy(root, primary));
       // #2103: a primary checkout's copy laid after the launch serves with the primary as its product, as at the launch.
       env.RT_PRODUCT_ROOT = from;
-      const now = await settingsStamp(from, copy);
-      // The wizard names the deployment after bootstrap: the tools built before it read the unnamed deployment's state folder.
-      if (now !== builtOn) found = null;
-      const tools = found ?? (await find(copy));
-      builtOn = now;
-      if (!tools.list.some((t) => t.name === name)) throw new Refusal(`the product's copy has no tool named ${JSON.stringify(name)}: update the product's copy`);
-      watch(name, now);
-      return naming(await tools.call(name, args, asking), from === root ? null : servedLine(from, root));
+      const own = await generationsOf(copy);
+      const key = `${copy}\n${await own.settingsStamp(from)}`;
+      if (gen?.key !== key || gen.ended()) {
+        gen?.retire();
+        gen = own.generationOf(copy, env, key);
+      }
+      const g = gen;
+      const release = g.hold();
+      const line = own.behindLine(copy, SERVER.version, leaves());
+      late = line !== null;
+      const said = (/** @type {Error} */ error) => (line ? new Refusal(`${error.message}\n${line}`) : error);
+      try {
+        const tools = await g.ready.catch((/** @type {Error} */ error) => {
+          if (gen === g) gen = null;
+          throw error;
+        });
+        list = tools;
+        if (!tools.some((t) => t.name === name)) throw new Refusal(`the product's copy has no tool named ${JSON.stringify(name)}: update the product's copy`);
+        return naming(naming(await g.call(name, args, asking), from === root ? null : servedLine(from, root)), line, 'behind');
+      } catch (error) {
+        throw said(/** @type {Error} */ (error));
+      } finally {
+        release();
+      }
     },
   };
 }
 
-/** @param {{ root: string, copy: string | null }} launch @param {NodeJS.ProcessEnv} env @returns {Tools} */
-function toolsOf({ root, copy }, env) {
-  if (!copy) return lateTools(root, copyTools, env);
-  if (real(copy) !== real(SELF)) return unavailable(`${copy} is older than this status server: update the product's copy`);
-  return lateTools(root, async () => statusTools, env);
+/** @param {{ root: string, copy: string | null }} launch @param {NodeJS.ProcessEnv} env @param {() => boolean} leaves */
+function toolsOf({ root, copy }, env, leaves) {
+  if (copy && real(copy) !== real(SELF)) return { ...unavailable(`${copy} is older than this status server: update the product's copy`), close: () => {}, behind: () => false };
+  return lateTools(root, env, leaves);
 }
 
 /** The fallback without a registered server (#1346): each tool's answer, or its refusal as `error`, under its name. @param {Tools} tools @param {string[]} names @param {NodeJS.WritableStream} output */
@@ -944,38 +958,23 @@ export async function main({ argv = process.argv.slice(2), env = process.env, cw
   }
   env.RT_PRODUCT_ROOT = product.root;
   if (launch.deployment) env.RT_DEPLOYMENT = launch.deployment;
-  const tools = named(toolsOf(product, env), served);
-  if (launch.call) return callOnce(tools, launch.call, output);
-  const session = launch.copy ? await sessionOf() : null;
-  await serveStdio(handlerOf(tools, session?.hello), { input, output });
-  session?.end();
-  return 0;
-}
-
-/** #1865: a server the product's copy runs says its version while it serves, outside the state folder it only reads; a write that fails says nothing. */
-async function sessionOf() {
+  /** @type {string | null} */
+  let client = null;
+  const leaves = () => client === FACTORY_CLIENT;
+  const late = toolsOf(product, env, leaves);
+  const tools = named(late, served);
   try {
-    const [{ stateDir }, own] = await Promise.all([import('../../lib/files.mjs'), import('./mcp-sessions.mjs')]);
-    const state = stateDir();
-    const dir = own.sessionsFolder(os.homedir());
-    const quiet = (/** @type {() => void} */ act) => {
-      try {
-        act();
-      } catch {
-        // the Components line reads this session as not open
-      }
+    if (launch.call) return await callOnce(tools, launch.call, output);
+    const session = launch.copy ? await import('./mcp-sessions.mjs').then((m) => m.sessionRecorder(SERVER.version === 'unknown' ? null : SERVER.version), () => null) : null;
+    const hello = (/** @type {any} */ msg) => {
+      if (msg.method === 'initialize') client = String(msg.params?.clientInfo?.name ?? '') || null;
+      session?.hello(msg);
     };
-    let told = false;
-    return {
-      hello: (/** @type {any} */ msg) => {
-        if (told) return;
-        told = true;
-        quiet(() => own.recordSession(dir, { pid: process.pid, version: SERVER.version === 'unknown' ? null : SERVER.version, client: String(msg.params?.clientInfo?.name ?? '') || null, state }));
-      },
-      end: () => quiet(() => own.forgetSession(dir, process.pid)),
-    };
-  } catch {
-    return null;
+    await serveStdio(handlerOf(tools, hello), { input, output, leave: () => leaves() && late.behind() });
+    session?.end();
+    return 0;
+  } finally {
+    late.close();
   }
 }
 

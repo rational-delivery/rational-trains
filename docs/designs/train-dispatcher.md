@@ -877,7 +877,27 @@ The paths a car's plan predicts are the same classifier's
 (`train/tripwire-scope.mjs`), read on its planned touches: a touch that is
 such a path, or a folder or glob holding one (`infra/**` holds a file the car
 has yet to write), and a skip in a test touch where the car's issue says its
-tests will skip.
+tests will skip. A car whose issue says it changes `RT_GATES`, `RT_OWNERS`,
+`RT_AUTOPILOT` or `RT_TRIPWIRE_PATHS` (#2373) is predicted to change the
+product file even where its touches name neither settings file: the lint
+proposes its `**Tripwire:** expected` line and says to add the file to its
+touches, and under `full` it names the car as a security change that waits
+for the owner unless the go expected it.
+
+**The mode, `full` by default** (#2193, #2373). `RT_AUTOPILOT=full`, the
+system's default since #2373, journals a trip with no security change as
+done and holds only a security change: a gate dropped from `RT_GATES`,
+`RT_OWNERS`, `RT_AUTOPILOT` or `RT_TRIPWIRE_PATHS` changed, a workflow that
+widens its permissions or loses a job, a step or a check. `soft` is for a
+team that wants every trip held unless the go expected it:
+`RT_AUTOPILOT=soft` in `rational-trains.product.conf` keeps it, and no update
+writes or removes that line. The queue reads the mode at the car's base, the
+product file's line over the system's defaults (this copy's where the base
+has none), so no car changes its own; a base, a file or this copy's defaults
+it cannot read, and a settings file it cannot parse, read `soft`, never this
+copy's `full`. The lane brief names the same value, read at the train branch
+(`origin/train/<version>`), and where that branch cannot be read it says the
+value is this checkout's.
 
 **The hold is a manual step** in the [journal](../glossary.md#journal)'s
 `manual_steps` (`<train>:m<k>`, kind `decision`, source `tripwire`), one of
@@ -1920,7 +1940,8 @@ runs.
 
 0. **The inbox, first** (#1851): unpaused, a `--tick` (a kicked one too, never
    a `--dry-run`) takes the result files of the inbox into the journal before
-   anything else, and its one line goes at the end of the tick's log line.
+   anything else; paused, it takes the finding actions alone (#2207: a Close
+   starts no train, and the pause may be the finding closed), and its one line goes at the end of the tick's log line.
    Nothing it meets fails the tick: a failure is the line, and the steps below
    run as ever. What it takes and how:
    Rational Trains anywhere (the first product's page `rational-trains-anywhere.md`).

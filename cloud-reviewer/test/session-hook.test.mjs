@@ -12,8 +12,9 @@ import { MARK as CHECK } from '../../train/deployment.mjs';
 import { HOOK_QUESTIONS, hookLines, machineInstallStep } from '../../train/setup/steps/60-machine-install.mjs';
 import { step as telemetryStep } from '../../train/setup/steps/70-telemetry.mjs';
 import { main } from '../../train/setup/wizard.mjs';
+import { settingsStep } from '../../train/update-trial.mjs';
 import { AFTER_LOG, afterMove, gitRunner, RECORD, REFRESH_LOG, sessionStart, startRefresh } from '../../lib/session-hook.mjs';
-import { applyHook, COPIED, copyDir, entryCommand, HELD, heldEntries, holdKeys, hookPlan, hookStep, hookVerdict, MARK, withEntry } from '../../lib/session-hook-install.mjs';
+import { applyHook, COPIED, copyDir, entryCommand, HELD, heldEntries, holdKeys, hookPlan, hookStep, hookVerdict, MARK, promptCommand, withEntry } from '../../lib/session-hook-install.mjs';
 import { moveState, stateDir, stateRoot } from '../../lib/files.mjs';
 import { loadSettings, OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
@@ -353,7 +354,7 @@ test('#428 the installer keeps every other key and hook of the operator\'s, refu
   const dry = applyHook(hookPlan({ env, home: w.home, schedule }), { dryRun: true });
   assert.deepEqual(settingsOf(w.home), own);
   assert.equal(fs.existsSync(copyDir(w.home)), false);
-  assert.ok(dry.lines.includes(`would write the SessionStart entry in ${path.join(w.home, '.claude', 'settings.json')}`), dry.lines.join('\n'));
+  assert.ok(dry.lines.includes(`would write the SessionStart and UserPromptSubmit entries in ${path.join(w.home, '.claude', 'settings.json')}`), dry.lines.join('\n'));
   assert.match(dry.lines.at(-1) ?? '', /^session hook \(a dry run, nothing written\): on/);
 
   const r = applyHook(hookPlan({ env, home: w.home, schedule }));
@@ -361,8 +362,10 @@ test('#428 the installer keeps every other key and hook of the operator\'s, refu
   assert.ok(r.lines.includes(`skipped: ${path.join(w.home, '.claude-gone')} is not there`), r.lines.join('\n'));
   assert.equal(fs.readFileSync(path.join(family, 'settings.json'), 'utf8'), '{ not json');
   const now = settingsOf(w.home);
-  assert.deepEqual({ ...now, hooks: { ...now.hooks, SessionStart: now.hooks.SessionStart.slice(0, 1) } }, own);
+  const { UserPromptSubmit: prompt, ...theirs } = now.hooks;
+  assert.deepEqual({ ...now, hooks: { ...theirs, SessionStart: now.hooks.SessionStart.slice(0, 1) } }, own);
   assert.equal(oursIn(now).length, 1);
+  assert.deepEqual(prompt, [{ hooks: [{ type: 'command', command: promptCommand(copyDir(w.home)), timeout: 10 }] }]);
 
   fs.writeFileSync(path.join(a, 'rational-trains.env'), 'RT_PRIMARY_FOLLOWS_MAIN=no\n');
   applyHook(hookPlan({ env, home: w.home, schedule }));
@@ -422,6 +425,31 @@ test('#428 the check: ➖ where the repository says no, ❌ with the wizard\'s c
   const ok = hookVerdict({ env: w.env, home: w.home, checkout: a, git: git2 });
   assert.equal(ok.ok, true);
   assert.match(ok.note ?? '', /^installed \(\d+\.\d+\.\d+\); the primary is at [0-9a-f]{7,} on main, 1 commit\(s\) behind origin\/main as last fetched$/);
+});
+
+// protects: #2410 an update from the previous release stopped at its trial, the older hook's own gaps read as newly red by this release's trial
+test("#2410 an older copy lacking a newer file and the prompt's entry is the skew alone, to the released rule and this trial; one that cannot run, or is not entered, still blocks", () => {
+  const w = world();
+  const a = w.make('a');
+  applyHook(hookPlan({ env: w.env, home: w.home, schedule: scheduleOf([a]) }));
+  const dir = copyDir(w.home);
+  const file = path.join(w.home, '.claude', 'settings.json');
+  fs.writeFileSync(path.join(dir, 'VERSION'), '0.0.1\n');
+  fs.rmSync(path.join(dir, 'train', 'status', 'mcp-sessions.mjs'));
+  write(file, JSON.stringify(withEntry({}, entryCommand(dir))));
+  const note = () => hookVerdict({ env: w.env, home: w.home, checkout: a, git: () => null }).note ?? '';
+  const trial = (/** @type {string} */ n) => settingsStep(new Map(), new Map([['the session hook (the primary checkout follows main, #428)', n]]));
+  const older = note();
+  assert.match(older, /^not installed as it should be \(its copy is 0\.0\.1, older than \d+\.\d+\.\d+\):/, "0.8.4's and 0.7.47's HOOK_SKEW, as released");
+  assert.match(older, /--only machine-install, which also lays what the older copy lacks \(no train\/status\/mcp-sessions\.mjs in .*; no UserPromptSubmit entry in .*settings\.json\)$/);
+  assert.deepEqual([trial(older).ok, trial(older).skew.length], [true, 1], trial(older).lines.join('\n'));
+  write(file, '{}');
+  assert.match(note(), /; its copy is 0\.0\.1, older than [\d.]+; no entry in /);
+  assert.equal(trial(note()).ok, false, 'no SessionStart entry');
+  write(file, JSON.stringify(withEntry({}, entryCommand(dir))));
+  fs.rmSync(path.join(dir, 'lib', 'session-hook.mjs'));
+  assert.match(note(), /\(no copy in .*; its copy is 0\.0\.1, older than /);
+  assert.equal(trial(note()).ok, false, 'a copy that cannot run');
 });
 
 // protects: the wizard writing the keys in a dry run, re-asking a settled answer, or an old copy's checkout given a command it lacks

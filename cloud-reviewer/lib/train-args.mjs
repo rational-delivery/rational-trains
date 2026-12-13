@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
+import { claudeToRun } from '../../lib/config.mjs';
 import { checkTrainArgs, git, NET, resolveTrain, trainIssueOf } from './train-run.mjs';
 
 /**
@@ -35,10 +36,16 @@ export function trainArgs({ parallel, model, timeout }, args) {
  * @param {string} [why]
  */
 export async function trainStart(a, named, why = '') {
+  let claude;
   try {
-    execFileSync('claude', ['--version'], { stdio: 'ignore', timeout: 30_000 });
+    claude = claudeToRun(process.env);
+  } catch (error) {
+    throw new Error(`${error.message}${why}`);
+  }
+  try {
+    execFileSync(claude, ['--version'], { stdio: 'ignore', timeout: 30_000 });
   } catch {
-    throw new Error(`claude (Claude Code) is not installed or not on PATH${why}`);
+    throw new Error(`claude (Claude Code) at ${claude} does not run${why}`);
   }
   const repo = git(process.cwd(), 'rev-parse', '--show-toplevel');
   execFileSync('git', ['fetch', '--quiet', 'origin'], { cwd: repo, ...NET });

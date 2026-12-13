@@ -836,9 +836,73 @@ tests' fixtures and the pages that name the first product, which the scrub
    after the push (exit 1, saying so) is published by the same command run
    again; with both there it says `nothing to do` and changes nothing.
 
-The first publish is the owner's, by hand, once the scrub has made the dry
-run green: no tool run creates the public repository, and no train runs the
-publish.
+The first publish was the owner's, by hand, once the scrub had made the dry
+run green: no tool run creates the public repository.
+
+### The release runs the publish (#2344)
+
+On 2026-12-10 the public source held only `v0.8.1` while the factory had
+released 0.8.2 and 0.8.3: the publish was a step nobody ran, and an update that
+crossed 0.8.0 pinned two copies and their plugin to a `v0.8.3` the public source
+did not hold. So the publish is now a step of every factory release, and no
+copy is pinned to a release its source lacks.
+
+1. **Where it runs**: the release queue's post-merge path into `main`
+   (`publishReleases` in `train/queue-artifacts.mjs`), after the factory's tag
+   and its artifact are published and verified, only where the repository is
+   the factory (`FACTORY_REPO`). In order: `move/publish.mjs --dry-run --tag
+   v<x.y.z>`, `move/publish.mjs --tag v<x.y.z> --author <address>`, then
+   `train/release-artifact.mjs --verify --tag v<x.y.z> --repo <PUBLIC_SOURCE>`.
+   A factory release the public source lacks between its newest and this
+   one (read from the factory's remote, `git ls-remote`, its tag fetched
+   before its dry run) goes first, oldest first, with the same three steps: the publish
+   keeps one commit per release in their order (point 6 above), so a later
+   release published over a missing one would leave that one unpublishable.
+2. **The author**: the noreply address of the account the release runs as,
+   read from the forge at the step (`gh api user`:
+   `<id>+<login>@users.noreply.github.com`, `releaseAccount` in
+   `lib/code-host/github/releases.mjs`), and its login checked against
+   `RT_OWNERS`. Never guessed, never a setting, never a secret: an account
+   outside `RT_OWNERS`, or `RT_OWNERS` unset, publishes nothing.
+3. **A step that stops never stops the release**: a red dry run, a refused
+   account, a publish or a verify that fails leaves the factory's tag, artifact
+   and merge as they stand. The queue says why in one `!!` line with the
+   commands for each release still to publish, in their order, and, on a
+   train's release, adds them to the train's manual tail (`manual-step.mjs
+   --add`). The same commands run again are the retry: a tag already
+   published is left as it is and only its release is checked (point 7
+   above).
+4. **The manual fallback** is those three commands, run by an owner from the
+   factory's checkout, the dry run first.
+5. **Which releases go public** is #2134's question, the owner's; until it is
+   decided, every release is published.
+
+**No copy is pinned to a release its source lacks.** The source an update
+reads is the one the copy will name after it (#1969's moves: an update across
+0.8.0 and 0.8.3 ends on the public source). One rule, `eligibleTarget` in
+`train/copy-offer.mjs`, gives the notice, the upgrade screen's hop
+(`update-changes.mjs --hop`) and `update.mjs` the same target: a release
+whose tag and whole artifact that source holds.
+
+- `update.mjs --to` a release it lacks is refused before any trial or pull
+  request (exit 2), naming the source, the newest release it holds and the
+  publish's commands; without `--to`, the update takes the newest release it
+  holds and names each newer one not published yet.
+- `lib/plugin-refresh.mjs` reads the pinned tag in the marketplace's
+  repository (`git ls-remote`, as `marketplace add` fetches it) before it
+  removes the marketplace, and leaves it as it is where the tag is missing,
+  saying so; a read that does not answer goes on, and the add's own failure
+  puts the marketplace back.
+- The deployment check (`train/deployment.mjs`, items from
+  `train/source-release.mjs`) says whether the copy's record names a release
+  its source holds with its artifact, and whether each account the check's
+  own settings name (`RT_CLAUDE_ACCOUNTS` at its `--root`) registers the
+  marketplace at a tag its repository holds. The update's trial and the
+  activation run that check, so a copy laid at a release its source lacks is
+  newly red there and stops them. The marketplace's item only warns (⚠): an
+  account's registration is no product file the trial could put right, and
+  the plugin refresh after the merge moves it. A read the forge does not
+  answer is ➖, never ❌.
 
 ### The read before the first publish (#1989)
 

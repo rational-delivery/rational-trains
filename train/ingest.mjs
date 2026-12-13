@@ -12,6 +12,7 @@ import { parseArgs } from 'node:util';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { config } from '../lib/config.mjs';
 import { readJson, stateDir } from '../lib/files.mjs';
+import { FINDING_ACTION } from '../lib/result-file.mjs';
 import { loadSettings, readIfThere } from '../lib/settings.mjs';
 import { ghText } from '../quality/gh.mjs';
 import { ingestLine as inboxLine } from '../quality/ingest-inbox.mjs';
@@ -741,8 +742,12 @@ export function ledgerLine({ file = path.join(stateDir(), LEDGER_FILE), read = (
   }
 }
 
-/** Never throws. @param {{ inbox?: () => Promise<string | null>, inputs?: () => Promise<string | null>, telemetry?: () => Promise<string | null>, env?: NodeJS.ProcessEnv }} [o] */
-export async function ingestLine({ inbox = () => inboxLine(), inputs = async () => [await inputsLine(), ledgerLine()].filter(Boolean).join('; ') || null, telemetry = () => telemetryLine(), env = process.env } = {}) {
+/**
+ * Never throws. A paused tick takes only the inbox's finding actions (#2207): a Close or Reopen starts no train, and the pause
+ * may be the very finding the owner closes. @param {{ paused?: boolean, inbox?: (o?: { kinds?: string[] }) => Promise<string | null>, inputs?: () => Promise<string | null>, telemetry?: () => Promise<string | null>, env?: NodeJS.ProcessEnv }} [o]
+ */
+export async function ingestLine({ paused = false, inbox = (o) => inboxLine(o), inputs = async () => [await inputsLine(), ledgerLine()].filter(Boolean).join('; ') || null, telemetry = () => telemetryLine(), env = process.env } = {}) {
+  if (paused) return inbox({ kinds: [FINDING_ACTION] });
   return [await inbox(), qualityOff(env) ? null : await inputs(), await telemetry()].filter(Boolean).join('; ') || null;
 }
 

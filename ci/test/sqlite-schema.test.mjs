@@ -19,10 +19,10 @@ const SETUP_LINES = [...fs.readFileSync(path.join(systemRoot(), 'quality', 'setu
 const node = (script, args = []) => spawnSync(process.execPath, ['--input-type=module', '-e', script, ...args], { cwd: systemRoot(), encoding: 'utf8' });
 const imports = `import { openDatabase } from './lib/sqlite.mjs'; import { ensureTables } from './quality/sqlite-schema.mjs';`;
 
-test('ensureTables makes the 36 tables, every schema column in order with its mapped type, none NOT NULL, and the second run changes nothing', () => {
+test('ensureTables makes the 37 tables, every schema column in order with its mapped type, none NOT NULL, and the second run changes nothing', () => {
   const db = openDatabase(':memory:');
   const tables = journalTables();
-  assert.equal(tables.length, 36);
+  assert.equal(tables.length, 37);
   assert.deepEqual({ ...TYPES }, MAPPED);
   assert.deepEqual(ensureTables(db), { created: [...tables, ...Object.keys(OWN_TABLES)], added: [] });
   assert.deepEqual(tablesIn(db), [...tables, ...Object.keys(OWN_TABLES)].sort());

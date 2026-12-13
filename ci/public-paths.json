@@ -134,6 +134,7 @@
     "train/brief-check.mjs": ["command"],
     "train/car-identity.mjs": ["command"],
     "train/car-result.mjs": ["command"],
+    "train/catch-up.mjs": ["command"],
     "train/close-out-close.mjs": ["command"],
     "train/copy-offer.mjs": ["command"],
     "train/deployment.mjs": ["command"],

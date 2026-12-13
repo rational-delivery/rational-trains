@@ -51,6 +51,12 @@ if [ -n "$deployment" ]; then
     if [[ $held =~ $answer ]]; then why="holds rows with no repo (in ${BASH_REMATCH[1]})"; else why="could not be counted for rows with no repo (bash rational-trains/quality/setup.sh --tables makes every table first)"; fi
     version=$(node "$here/../lib/version.mjs" 2>/dev/null || echo "this checkout's")
     echo "FAIL  this deployment names itself (RT_DEPLOYMENT=$deployment), and $P:$D $why: the views file the first deployment's rows, which carry no repo, under this checkout's repository, so only the first deployment makes them there: the checkout with RT_DEPLOYMENT unset, once its copy of rational-trains is at $version or later (bash rational-trains/quality/setup.sh --tables is anyone's): nothing created"
+    # #2210: the way out of rows with no repo, which was found only by reading the code (#941).
+    if [[ $held =~ $answer ]]; then
+      echo "      the way out: give those rows their repo with the legacy repo backfill, run from the first deployment, whose rows they are (its checkout, RT_DEPLOYMENT unset):"
+      echo "      node rational-trains/quality/journal-install.mjs --tables"
+      echo "      then run bash rational-trains/quality/setup.sh --views here again"
+    fi
     exit 2
   fi
 fi
@@ -104,6 +110,7 @@ table settings_snapshots recorded_at digest,key "The settings a process ran with
 table journal_identity recorded_at key "Facts about the journal itself, one row per write of a key; legacy_repo's oldest row is its value: whose rows carry no repo (#941); collected:main_commits' newest per repository, the last completed collection (#1071). No delivery view reads it."
 table deployment_health recorded_at deployment,verdict "The health check after each activation, one row per check: passed, unknown or failed (#948). Append-only. No delivery view reads it."
 table owner_messages recorded_at train_issue,message_id "An owner's message to a train's conductor through the inbox, one row when the station rang its doorbell and one at its read receipt (#1939). Append-only, one writer (the station); read owner_messages_latest, one row per message, read or not."
+table finding_actions recorded_at finding_id,action "The owner's close and reopen of a health finding from the Factory Center, and the station's retirement of a close once the finding recovered, one row per action (#2207). Append-only, one writer (the station); closed-findings.json in the state folder is their projection, rebuilt from these rows. No delivery view reads it."
 table notifications recorded_at train_issue,kind "Every notice the system gives the owner, written before its push (#1272): the notice's own row, and its push's outcome as a second row where a channel is set. Append-only; the newest row per notification_id is its state. No delivery view reads it."
 table policy_moments recorded_at moment "A deployment's rulings that the scorecard and the reliability readings are judged by, one row per write of a moment (#1986). Append-only; read policy_moments_latest, the newest per repository and moment."
 table read_refusals recorded_at source,part "A part of a report not read on a SQLite journal, once a day per deployment, source and part: refused by this host's SQLite (#2111) or past its budget (#2112). Append-only. No delivery view reads it."

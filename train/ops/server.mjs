@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// node train/ops/server.mjs [--product DIR] [--port 8787] [--hub PID]   the Factory Center on http://127.0.0.1:<port>/, read-only (#1260) but for POST /say (#1940)
+// node train/ops/server.mjs [--product DIR] [--port 8787] [--hub PID]   the Factory Center on http://127.0.0.1:<port>/, read-only (#1260) but for POST /say (#1940), POST /finding (#2207) and POST /upgrade (#2209, its catch-up #2211)
 // Only node: builtins at the top: the product is settled before any setting module loads, as the status server does.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -66,8 +66,8 @@ process.env.RT_PRODUCT_ROOT = PRODUCT;
 /** #1862: read before the imports, so a copy updated while they load reads as behind, never as current. */
 const { codeOf } = await import('./code.mjs');
 const LOADED = codeOf(path.resolve(HERE, '..', '..'));
-const [{ stateDir }, { loadSettings, settingsHash }, { allViews }, { failPending, mergeHeavy, readTrainQuality, refreshHeavy, refreshQuick }, { mcpClient }, { todoKept, todoRead }, { ours }, { starSource }, { directionPlaces, readDirection }, { writeNow }, { systemPrefix }, { say, messagesOf }, { ACTIONS }] = await Promise.all([
-  import('../../lib/files.mjs'), import('../../lib/settings.mjs'), import('./core/model.mjs'), import('./core/refresh.mjs'), import('./node/mcp-client.mjs'), import('./core/todo.mjs'), import('./hub.mjs'), import('./node/star-source.mjs'), import('../../lib/instructions.mjs'), import('../status/snapshot-now.mjs'), import('../../lib/system-root.mjs'), import('../say.mjs'), import('./core/messages.mjs'),
+const [{ stateDir }, { loadSettings, settingsHash }, { allViews }, { failPending, mergeHeavy, readTrainQuality, refreshHeavy, refreshQuick }, { mcpClient }, { todoKept, todoRead }, { ours }, { starSource }, { directionPlaces, readDirection }, { writeNow }, { systemPrefix }, { say, messagesOf }, { ACTIONS }, { findingAnswer, firstLine, upgradeRuns }] = await Promise.all([
+  import('../../lib/files.mjs'), import('../../lib/settings.mjs'), import('./core/model.mjs'), import('./core/refresh.mjs'), import('./node/mcp-client.mjs'), import('./core/todo.mjs'), import('./hub.mjs'), import('./node/star-source.mjs'), import('../../lib/instructions.mjs'), import('../status/snapshot-now.mjs'), import('../../lib/system-root.mjs'), import('../say.mjs'), import('./core/messages.mjs'), import('./node/posts.mjs'),
 ]);
 
 let STATE = stateDir();
@@ -380,8 +380,6 @@ function trainQuality(url, res) {
   return json(res, 202, { train: n });
 }
 
-const firstLine = (error) => String(error?.message ?? error).split('\n')[0];
-
 /** A JSON body of at most BODY_MAX bytes, or null. */
 const bodyOf = (req) =>
   new Promise((resolve) => {
@@ -428,12 +426,41 @@ async function sayAsked(req, res) {
   }
 }
 
+/** #2207: a finding's Close or Reopen, of the finding as the last health read gave it, from this page's own Origin. */
+async function findingAsked(req, res) {
+  if (!fromPage(req)) {
+    req.resume();
+    return json(res, 403, { refused: "a finding is closed from this page's own address only" });
+  }
+  const { status, body } = await findingAnswer(await bodyOf(req), S.raw?.calls?.health, { dir: STATE, log });
+  return json(res, status, body);
+}
+
+const upgrade = upgradeRuns({ product: PRODUCT, stateDir: () => STATE, hub: opts.hub, log });
+
+async function upgradeAsked(url, res) {
+  json(res, 200, await upgrade.view(url.searchParams.has('fresh')));
+}
+
+/** #2209: a hop step's button, from this page's own Origin; the request names the step's id alone. */
+async function stepAsked(req, res) {
+  if (!fromPage(req)) {
+    req.resume();
+    return json(res, 403, { refused: "a step is run from this page's own address only" });
+  }
+  const body = await bodyOf(req);
+  if (typeof body?.id !== 'string') return json(res, 400, { refused: 'the body is JSON with the step: {"id": "…"}' });
+  const { status, body: answer, after } = await upgrade.start(body.id);
+  json(res, status, answer);
+  await after();
+}
+
 /** #2091: an action's probe through a proxy, on the path and checks the action takes; it changes nothing. */
 function canPost(req, url, res) {
   req.resume();
   const action = url.searchParams.get('action') ?? '';
   if (!Object.hasOwn(ACTIONS, action)) return json(res, 400, { error: `action is one of ${Object.keys(ACTIONS).join(', ')}` });
-  if (action === 'say' && !fromPage(req)) return json(res, 403, { refused: "a message is sent from this page's own address only" });
+  if (['say', 'finding', 'upgrade'].includes(action) && !fromPage(req)) return json(res, 403, { refused: "this action is taken from this page's own address only" });
   res.writeHead(204, { 'cache-control': 'no-store' });
   return res.end();
 }
@@ -485,11 +512,14 @@ const ROUTES = new Map(Object.entries({
   'GET /refresh': (req, res) => json(res, 200, { job: S.job, last: S.last, journal: S.hjob ? { ...journalState(), log: S.hjob.log } : journalState() }),
   'POST /train-quality': (req, res, url) => trainQuality(url, res),
   'POST /say': (req, res) => void tracked(sayAsked(req, res)),
+  'POST /finding': (req, res) => void tracked(findingAsked(req, res)),
   'POST /can-post': (req, res, url) => canPost(req, url, res),
   'GET /refused-posts': (req, res, url) => refusedPosts(url, res),
   'GET /messages.json': (req, res, url) => void tracked(messagesAsked(url, res)),
+  'GET /upgrade.json': (req, res, url) => void tracked(upgradeAsked(url, res)),
+  'POST /upgrade': (req, res) => void tracked(stepAsked(req, res)),
   'GET /view.json': (req, res) => (S.payload ? json(res, 200, S.payload) : json(res, 503, { error: 'no data yet' })),
-  'GET /code.json': (req, res) => json(res, 200, { ...LOADED, busy: Boolean(S.job || S.rebuilding || S.hjob || S.pending), broken: imports.broken, copy: codeOf(path.resolve(HERE, '..', '..')) }),
+  'GET /code.json': (req, res) => json(res, 200, { ...LOADED, busy: Boolean(S.job || S.rebuilding || S.hjob || S.pending || upgrade.up.running), broken: imports.broken, copy: codeOf(path.resolve(HERE, '..', '..')) }),
 }));
 
 const server = http.createServer((req, res) => {

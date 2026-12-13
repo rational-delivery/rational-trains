@@ -5,7 +5,7 @@
 One local page for the trains, the plan and the quality of a deployment, read from the **status MCP** alone, with two
 temporary sources beside it, each named below (#1260, #1253, [Discussion #1203](https://github.com/omicron-soft/rational-trains/discussions/1203)).
 It was built by hand on 2026-11-15 to 17 outside every repository and moved into the factory whole, its look and its
-tests with it. It writes nothing to the factory but the owner's message (**Send to the conductor**, below, through `train/say.mjs`): a drag or a ✓ on the page lives in that browser only.
+tests with it. It writes nothing to the factory but the owner's message (**Send to the conductor**, below, through `train/say.mjs`), a finding's close (#2207) and an upgrade step its button runs ([the upgrade screen](#the-upgrade-screen-2209)): a drag or a ✓ on the page lives in that browser only.
 
 ## Open it
 
@@ -77,7 +77,7 @@ the start shows its new release (#1457).
 - **A server behind its copy restarts by itself** (#1862). A server keeps the code it imported at its start, so a copy
   updated under it serves the old code until it restarts. Each server reports what it loaded on `GET /code.json`: its
   copy's `VERSION` and a hash of every file under its `train/ops/`, both read at its start, before its imports, and
-  `busy` while a refresh, the snapshot's writer, a journal read, a train's quality read or a to-do read runs, the ones a request starts and answers before they end included. Once a minute the hub reads the same two from
+  `busy` while a refresh, the snapshot's writer, a journal read, a train's quality read, a to-do read or an upgrade step runs (#2399), the ones a request starts and answers before they end included. Once a minute the hub reads the same two from
   each running server's checkout; where either differs, and no request of that page is in flight (the hub counts the
   ones it forwards, the event stream excepted) and the server is not busy, the hub ends that server, with one log line
   naming the project and both versions (`<id>: restarting its Factory Center: it runs 0.7.45 (…), its copy is 0.7.46
@@ -103,7 +103,10 @@ the start shows its new release (#1457).
   fingerprint of the `rational-trains.env` a server started under (`settingsHash`: its path and a SHA-256 of its bytes,
   the status MCP's guard's own), read before the spawn; under the same rules, once a minute, a new fingerprint restarts
   it, "its settings changed (`<file>`)", at most once every 10 minutes. The same bytes rewritten, or a file that cannot
-  be read, restart nothing. A server on its own, with no hub, checks the same fingerprint every 3 seconds and on a change
+  be read, restart nothing, but for a server whose copy is older than 0.8.1, whose guard takes the file's time for a
+  change: the hub also restarts it when its `rational-trains.env`'s time moves, "its copy `<version>` takes a settings
+  file's time for a change: update the copy to 0.8.1 or newer" (#2285). An activation writes a live settings file only
+  when its bytes change, so an equal file keeps its time. A server on its own, with no hub, checks the same fingerprint every 3 seconds and on a change
   restarts its status MCP and reads its to-do place and direction again. Either way, a `SETTINGS_MOVED` answer that
   arrives first is mended by the server's MCP client: one restart of the MCP, after the old child has exited, however
   many calls it refused, each of them asked again once; a second refusal reads "the settings changed while this server
@@ -122,7 +125,19 @@ the start shows its new release (#1457).
   - **Its unit.** `train/systemd/rt-factory-center.service` runs the hub with `Restart=always` and
     `RT_HUB_SUPERVISED=1`; on macOS a LaunchAgent, `software.omicron.rational-trains.hub`, run at load and kept alive.
     `node rational-trains/train/machine.mjs --hub [--dry-run]` lays it, the wizard's machine step offers it (the command, for you to run), and the
-    0.8.0 update's machine step lays it on a machine that had none.
+    0.8.0 update's machine step lays it on a machine that had none. Where `systemctl --user` cannot run (a tick from
+    cron, with no user bus), that step is left with its line and command, recorded beside the ledger
+    (`update-migrations.left.json`, which an older controller's ledger write leaves alone), never applied, and every later machine step to 0.8.0 or past takes it again until one lays the unit (#2217).
+    A machine whose 0.8.0 step was recorded applied before that, with no unit laid, gets it from the 0.8.5 step
+    `factory-hub-repair` (#2374): it runs the same install, last as the 0.8.0 step does, only where the 0.8.0 step is
+    recorded applied and neither the hub's record nor its unit is here (another deployment's record keeps its hub), and
+    every later machine step takes it again until it is applied, left file or none.
+  - **Never an older copy** (#2374). The install, from the update, the catch-up or `--hub` by hand, reads the running
+    hub's version first: one newer than the dispatcher's worktree's copy is kept, nothing changed, its line naming both
+    versions, and the step stays left for a later run. It reads the hub through the running copy's own
+    `hub-address.mjs --running`, never the dispatcher worktree's, which may be too old to report a version, and takes
+    the version from the hub's `/hub.json`, else its checkout's `VERSION`; a hub whose version stays unknown is kept the
+    same way (#2399).
   - **Its checkout.** The hub runs from the dispatcher's worktree of the deployment that laid it, which every update
     moves; `<state root>/factory-hub-service.json` names that deployment, the port and the `--product` checkouts. The
     install keeps the address and checkouts of the hub running then (read as the handover reads them; 8787 and none
@@ -139,6 +154,17 @@ the start shows its new release (#1457).
   - **A hand-made `factory-center` unit.** One that runs a `hub.mjs` is stopped and disabled, its file kept. Its file
     becomes `factory-center.service.bak` only after the activation's record, when no rollback can bring the old hub
     back. A machine updated by a 0.7.x controller retires it at its next activation; `--hub` by hand retires it at once.
+    A hand-made unit under another name is the one the running hub's cgroup names (#2217): its file and its enabled and
+    running state go into the install's and the activation's snapshot, and it is stopped, put back and retired as
+    `factory-center` is. A hub started inside another service's cgroup (an editor's terminal under its own unit),
+    one whose unit here runs no `hub.mjs`, is a detached one; a LaunchAgent made by hand that runs a hub is refused
+    before anything changes.
+  - **Who runs it, on `/hub.json`** (#2217). `service` names the systemd user unit whose cgroup holds the hub
+    (`/proc/self/cgroup`, under `user@<uid>.service`), or on macOS its LaunchAgent's label (`XPC_SERVICE_NAME`), and
+    is null for a hub started detached, from a terminal or from cron. `supervised` keeps its meaning: true only under
+    `RT_HUB_SUPERVISED=1`, the managed unit's, so a hub under a hand-made unit reads `supervised: false` with its
+    `service`. A hub older than the field is read by its pid's cgroup; where that is not read (macOS), its launch is
+    unknown, never taken for a detached one.
   - **Its self-restart.** Every 20 seconds a supervised hub compares the code it started with (its `VERSION` and
     `train/ops/`, as `/hub.json` reports it) against its checkout's. Where they differ and nothing of a page loads, it
     ends its servers and exits 75. Loading means a request in flight through the hub or to its project list, a server
@@ -193,16 +219,17 @@ proxy (Caddy, nginx), the proxy does the sign-in and passes, in every one of the
 
 The proxy is the access control: whoever it lets through reads every project and may use every POST it passes.
 
-**The probe, one per action.** The page POSTs four actions under `/d/<id>/`: `refresh` (Refresh and Refresh all),
-`say` (Send to the conductor), `restart` (the Restart strip, the hub's own) and `train-quality` (a train's figures).
+**The probe, one per action.** The page POSTs five actions under `/d/<id>/`: `refresh` (Refresh and Refresh all),
+`say` (Send to the conductor), `restart` (the Restart strip, the hub's own), `train-quality` (a train's figures) and
+`finding` (a health finding's Close and Reopen, #2207).
 When the page loads it asks, for each one it shows (`restart` only under the hub), the probe beside it:
 
 ```
-POST /d/<id>/can-post?action=<refresh|say|restart|train-quality>
+POST /d/<id>/can-post?action=<refresh|say|restart|train-quality|finding>
 ```
 
-The server answers 204 for those four words and 400 for any other, through the same Host and Origin checks as the
-action itself (Say's Origin included), and changes nothing. So a proxy passes the probe of each action it passes, and
+The server answers 204 for those five words and 400 for any other, through the same Host and Origin checks as the
+action itself (Say's and Close's Origin included), and changes nothing. So a proxy passes the probe of each action it passes, and
 only those. An action whose probe gets anything but 204 (a 405, a redirect to a sign-in page, no answer), a 5xx
 excepted (the hub's server restarting), is switched off: its buttons are disabled, and one line in the header names what is off and why, `Behind this proxy: Say, Restart
 and a train's figures are off (HTTP 405); Refresh works. The view updates by itself; the rest work on the machine, or
@@ -342,7 +369,7 @@ meaning (#1573).
 | a train's ride, rung by rung | `ride_check` |
 | a train's cost by part (reviews, cloud tests, sessions) | `cost_per_car` |
 | the usage windows (5-hour, weekly) and their reserves | the snapshot's `status.machine` (#1265): the gate's own cache as the snapshot's writer read it |
-| the Dispatcher's health strip | `health` (#1270, #1271): its red findings alone (#1478), each with its since and link; when none, "no errors", what was checked, and how many warnings and infos wait in the Inbox |
+| the Dispatcher's health strip | `health` (#1270, #1271): its red findings alone (#1478), each with its since and link; when none, "no errors", what was checked, and how many infos wait in the Inbox; the amber findings and the closed ones behind a link each (#2207) |
 | the Inbox tab | `notifications` (#1273), newest first |
 | the To-do tab | `todo` (#1298): the list where the deployment's `RT_TODO_LIST` names it, in git or a Discussion, read by the same reader as `train/todo-list.mjs --show` |
 | the ⭐ pill beside Refresh | the server's own read through `gh` (#1540, `node/star-source.mjs`), not the MCP's: the system's repository, private or not, starred or not, through the one cache it shares with the train pane, `~/.rational-trains/star.json`, at most once a day (#1654) |
@@ -386,7 +413,7 @@ links where the list lives. rt#531 makes the to-do list a rule of the whole syst
 |---|---|---|---|
 | core | `core/base.mjs`, `core/model.mjs`, `core/cars.mjs`, `core/todo.mjs`, `core/star.mjs`, `core/triage.mjs`, `core/quality.mjs`, `core/refresh.mjs`, `core/diff.mjs`, `core/browser-state.mjs`, `core/messages.mjs` | anywhere: no DOM, no Node API, no HTML | MCP answers → view models, Markdown text, each under 100,000 characters; when to call which tool; what is new and gone |
 | sources | `node/mcp-client.mjs` | Node | one stdio connection to the status MCP (`train/status/mcp-server.mjs --product <root>` beside this copy, as `.mcp.json` starts it), restarted if it exits; `node/todo-source.mjs`, a Discussion's read through `gh`, is the MCP's `todo` reader's, not the server's; `node/star-source.mjs`, the ⭐ read through `gh`, is the server's (#1540) |
-| server | `server.mjs` | Node | watches the snapshot, refreshes through the core, pushes the views (SSE); keeps its record, `ops-center.json`, in the deployment's state folder, never beside the code; its one write is `POST /say`, the owner's message through `train/say.mjs`'s `say()` (#1940) |
+| server | `server.mjs` | Node | watches the snapshot, refreshes through the core, pushes the views (SSE); keeps its record, `ops-center.json`, in the deployment's state folder, never beside the code; its one write is `POST /say`, the owner's message through `train/say.mjs`'s `say()` (#1940); `node/posts.mjs` holds the work of `POST /finding` (#2207) and of the upgrade screen's `GET /upgrade.json` and `POST /upgrade` (#2209), which the server answers over HTTP (#2402) |
 | page | `index.html` | a browser | draws the view models only; keeps a person's own state in `localStorage`, one key per project (#1424) |
 
 The core is reused by the plugin's train pane (`hooks/train-pane.mjs`, #1647, read by its own ticks, #1277, its Telemetry tab #1649's;
@@ -445,7 +472,8 @@ so while they run a quick read waits behind them too.
 ## The tabs
 
 - **Dispatcher**: at its top, health's strip: each red finding (#1478: amber and info go to the Inbox alone), with its since and its link, or one quiet
-  line that names what was checked and what could not be read. Below it, every arrived train above the running one and the next three below it; the
+  line that names what was checked and what could not be read; under it, "Show N warnings" and "Show N closed" (#2207,
+  [closing a finding](#closing-a-health-finding-2207)). Below it, every arrived train above the running one and the next three below it; the
   closed trains, which owe nothing, sit behind "Show 3 earlier", newest first, each a quiet card with a `closed` chip
   drawn from its board row (#1517), a train never listed twice, the status's newest closed one too (#1555); three more a
   click, nothing kept: on entering the tab it is none and three again, the running train open with its head right under
@@ -581,6 +609,124 @@ The header keeps its size: a person's own refresh is answered by a toast, automa
 check's verdict and marks are shown as the factory gives them: a telemetry rung off by choice comes as ⚪ (#1419), drawn
 faint, and is no triage card.
 
+### Closing a health finding (#2207)
+
+A red or amber finding the owner has read can be closed, so a stale alarm stops teaching the operator to skip the
+strip; it comes back on its own when it changes.
+
+- **Close.** Each red finding on the strip, and each amber one behind "Show N warnings", has **Close**. It opens one
+  line for a reason (optional, at most 200 characters, nothing hidden, no secret's shape), then **Close it**. The page
+  posts `{ action: "close", id, reason }` to its server's `POST /finding`, which answers only its own `Origin`, takes the
+  finding as the last health read gave it (an open red or amber one, else 409 with why), and puts one `finding-action`
+  result file in the inbox through `train/say.mjs`'s `actOnFinding()`: a new action id, the finding's signal,
+  severity and words, its occurrence (when the station first told it, `health-memory.json`), the receiving
+  installation (the journal's stamp, `owner/name` or `owner/name@<install>`), the operator's profile id, the time. It
+  kicks a tick, and the row reads "Close sent" until health is read again. A paused dispatcher's tick takes the
+  inbox's finding actions alone, nothing else of it (`ingest.mjs`'s `ingestLine({ paused })`): a close starts no train,
+  and the pause may be the very finding closed.
+- **The station applies it.** The station (`quality/ingest-inbox.mjs`) leaves an action for another installation to
+  that installation's station, as it leaves another repository's message, appends this one's row to `finding_actions`, then folds it into `closed-findings.json` in the deployment's state
+  folder (`train/finding-closes.mjs`), then writes its ledger row and claims the file: a run stopped before the ledger takes the file again, its
+  row the same one (its insert id) and its fold a no-op. The journal is the record; the file is its projection: per
+  finding the newest action by its time, then its id, wins, so a replayed older close never undoes a later reopen, and
+  a missing or broken file is rebuilt from the installation's rows first.
+- **Health reads it.** The health tool reads the projection beside the health memory (`machineReads`): a closed
+  finding leaves `findings`, so the strip and the red count (the hub's included), and stays in its signal's `checked`,
+  which keeps `ok: false` and says `closed: <when>, <reason>` with the closed findings listed. A projection that cannot
+  be read closes nothing. The quiet line says "No open errors" and names the signals closed and still failing (⊘ on
+  hover), never among those that passed.
+- **It comes back when it changes.** A close holds its finding's id, severity and occurrence. The finding shows again
+  at once when its id changes, its severity rises (amber to red), the station saw it recover after the close (two
+  passing reads, the health memory's `cleared`) or tells a new occurrence of the same id, or the close is 7 days old.
+  The station still observes a closed finding, so the close itself and a signal not read are never a recovery; once a
+  recovery is confirmed, or its severity rose, `tellHealth` puts a `retire` action, one per close, naming the close it
+  ends (`ends`): it ends that close whenever it is folded, and never a newer close of the same finding, so a retirement
+  told again on the next read cannot undo the owner's later close.
+- **Show closed.** "Show N closed" under the strip lists each closed finding with its severity, when it was closed, its
+  reason, and **Reopen**, which posts `{ action: "reopen", id }` the same way: the finding shows and counts again.
+- **Behind a proxy that refuses POST** (#2091), Close and Reopen are disabled and say why, as Send does.
+
+### The upgrade screen (#2209)
+
+The hop an operator makes, `<installed> → <target>`, on one screen: what to do, what the system does itself, what is new
+(#2204, part 1). It opens at `#upgrade`, the address the update notice of a failed activation links to (#2210), from
+the header's hop link and from the `⚠ N behind` mark.
+
+- **Its data is the hop, never a second reading of the changelog.** The page's server serves `GET /upgrade.json`:
+  `{ hop, unread, read_at, runs, running }`, where `hop` is `update-changes.mjs --hop --json --root <its product>`
+  (#2208), and `unread` why it could not be read (no copy record, GitHub not answering). While this deployment's
+  activation (`activation.json`'s `version`) has not reached the copy's release, the hop starts there (`--from`), as
+  the #2210 notice's does; once the primary checkout holds the target, the copy's update is merged and no step. It asks GitHub,
+  so the server reads it again at most every 10 minutes, after a step's run, or on **↻ Read again** (`?fresh=1`); the
+  page reads it at its load and every 5 minutes. `core/upgrade.mjs`'s `upgradeOf` builds the screen from it, the
+  snapshot's failed activation (`status.deployment.activation`, #2210) and the parts behind.
+- **Three sections, in this order.**
+  - **What you need to do**: first each ❌ line of a failed activation, `refused` with that line (a hop step whose command
+    the line names takes its place, keeping its button); then the hop's own steps; then the parts behind that a person
+    moves. A step the hub can run (the hop's `button`: the copy's update, the journal's tables and views) has **Run**;
+    any other shows its command with Copy, or its words alone. Each says its state: `waiting`, `running…`, `done`, or
+    `refused` with why.
+  - **What the system does itself**: the hop's system steps (the activation, the update's settings and machine steps)
+    and the parts the system moves (this page's server, the watchdog, the dispatcher where the hop does not say it).
+  - **What's new**: the hop's few lines, then "And N smaller changes" with the full changelog as a link. A `#N` there is
+    the system's issue, linked on its source.
+- **Run.** The button posts `{ id }` alone to `POST /upgrade`, from the page's own address only (as `POST /say`). The
+  server reads the hop, takes that id's step only where it has a button and its command is `node` or `bash` with plain
+  words, and runs that command, never one from the request, in the primary checkout of its product
+  (`primaryCheckout`), as its product (`RT_PRODUCT_ROOT` set to it, not to the dispatcher's worktree the hub serves),
+  one step at a time, for 30 minutes at most, its stdin closed: the update opens its pull request and leaves it for you
+  to merge, so its step reads `waiting` with update.mjs's whole "What is left for you" block, the pull request's link
+  in it. A journal step is refused, with why, while that checkout's system folder holds
+  another release than the hop's target, whose schemas it would lay. The step's state is its run's, for that target:
+  else `done`, or `refused`, with its command's last line. The runs live in the server while it runs: its restart reads them
+  as `waiting` again, and the activation's own word stays the truth.
+- **Shown only while something waits.** The header says `⬆ <installed> → <target>` beside the version mark (at 1280 px
+  and narrower, where that line is hidden, beside the logo) while a newer
+  release of the source is out, an activation waits or a part runs behind, and nothing when everything is current;
+  then the screen says there is nothing to upgrade, or why the newest release could not be read.
+- **The parts behind.** The `⚠ N behind` mark ([the Components line](#every-project-at-one-address-the-hub-1416)) links
+  to the screen; its hover names each part it counts with what moves it (`core/components.mjs`'s `MOVES`): the primary
+  checkout, `git pull --ff-only`; the dispatcher, its next tick with no train on its way; this page's server, the hub's
+  restart or Restart on the strip; the hub, its service's own restart, or a restart by hand; the watchdog, the next
+  activation; a session's status MCP, a reconnect (`/mcp`, then `plugin:rational-trains:trains`, Reconnect), its
+  sessions listed by the catch-up below; the plugin, its update in Claude Code. A part not read says why instead. The
+  strip of a status MCP behind names the catch-up and links to this screen (#2211).
+- **One way to bring this machine up to date** (#2211). `node <system>/train/catch-up.mjs [--dry-run] [--repo DIR]`
+  does in order what the tick does not, each step saying what it did or why not: the primary checkout, fast-forward
+  only, with the session hook's own checks (`lib/session-hook.mjs`'s `moveCheckout`: on main, not diverged, nothing
+  tracked changed, not in use by `RT_PRIMARY_BUSY_COMMAND`, a target carrying the controller activated by this
+  deployment), whether or not the hook's `RT_PRIMARY_FOLLOWS_MAIN` is on; then this project's Factory Center, ended by
+  the hub (`POST /d/<id>/restart`) so its next page load starts the moved copy; then the open sessions whose status MCP
+  runs other code than the copy on `origin/main`, each with what it needs by the checkout its server runs in (read
+  from the process's folder): a reconnect, which loads that checkout's copy; where that checkout holds another
+  release, that a reconnect loads that one until the checkout merges main; a new session where its server never said
+  its version. A refused move stops it before the restart, exit 1; `--dry-run` fetches, moves, restarts and removes
+  nothing and says what it would do; `--to <release>` says last, with exit 3, that `origin/main` does not hold that
+  release yet (its update not merged). After this project's Factory Center, the hub itself, by who launched it
+  (#2217): a supervised hub is restarted through its service (`systemctl --user restart`, `launchctl kickstart -k`), or
+  by its own restart on new code where `/hub.json` names none, and counts only once it serves on its port, lists its
+  checkouts and reports its checkout's version and code (`servedHub`, 60 s); one a hand-made unit runs is moved by the
+  hub's install (`machine.mjs --hub`'s `hubStep`, under the activation lock) to the managed unit from the dispatcher's
+  worktree, with that exact unit passed in, never where that worktree holds an older release than the hub, and said
+  where it is still behind this copy; a detached one is handed over to this copy and checked to report its code;
+  one whose launch is not read is left running, said. A hub newer than this copy is never replaced, and a supervised
+  hub whose own checkout still holds an older release says so. Under the page, a step that would end the page's server
+  says to run the catch-up from a terminal. The screen offers it under
+  what you need to do as one button, **Bring this machine to `<target>`**, with its command and Copy beside it, after
+  the hop's steps while a release is out or while the checkout, this page's server or a session's MCP is behind, where
+  it stands for the checkout's own row. `GET /upgrade.json` carries it as `catch_up`; its button runs this server's
+  own copy of `catch-up.mjs` in the primary checkout, never the primary's, with `--to <target>`, and `--in-page` under
+  a hub, which then restarts this server once the step ends rather than under it. That copy runs as its own product
+  (`RT_PRODUCT_ROOT` the server's checkout, a dispatcher's linked worktree under a hub), so it loads wherever the
+  primary checkout is (#2399). Its row shows the catch-up's whole
+  account, every session line, and reads `waiting` on its exit 3. Each step's result is kept in the deployment's state
+  folder (`upgrade-runs.json`), so the restart a step causes keeps its row; one a restart cut short reads `refused`
+  with that reason, never `running` (#2399). A hop step a button runs while the primary checkout
+  holds another release says to bring it there first by this button.
+- **Behind a proxy** (#2091, #2211): `POST /upgrade` is one of the actions the page probes (`can-post?action=upgrade`,
+  from the page's own address only, as Say and Close); refused, its buttons are disabled and the header's line names
+  it.
+
 ## Tests
 
 `ci/test/ops-core.test.mjs`, on a small made-up record in the MCP's shapes (`ci/test/fixtures/ops/raw.json`): every
@@ -600,6 +746,14 @@ and the handover from a stand-in old hub started with a relative and an absolute
 judged by its system folders, a component not applicable apart from one whose read fails (the plugin through its
 adapter, with no Claude Code and with a manifest missing), the same mark in the snapshot's line, `tw` and the pane, the
 strip once per pair of versions, and the restart of one project's server through a hub serving two (#1865).
+`ci/test/upgrade-screen.test.mjs` starts the server in a product whose copy is behind a stand-in source and checks
+`GET /upgrade.json` against `update-changes.mjs --hop --json`, a step's Run through `POST /upgrade`, the screen's
+sections, buttons and Copy, and when it shows (#2209); the catch-up's button runs the server's own copy and says its
+refusal (#2211). `ci/test/catch-up.test.mjs` runs `catch-up.mjs` on stand-in repositories: a clean checkout moved, a
+dirty, off-main, diverged, busy or unactivated one refused before any restart, the hub's restart and its refusals,
+the sessions behind, and `--dry-run` changing nothing (#2211). `ci/test/catch-up-closeout-2399.test.mjs` runs the
+button from a server serving a linked worktree, a step's result across the server's restart and its `busy` while it
+runs, and the hub guard against a real running hub with an older copy's helper (#2399).
 
 ### The layout check (`ci/ops-layout.mjs`, #1261)
 

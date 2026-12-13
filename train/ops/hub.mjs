@@ -8,14 +8,15 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
+import { kernelOf } from '../../lib/platform.mjs';
 import { dispatcherSystems } from '../../lib/skill-pointers.mjs';
-import { DEPLOYMENTS_DIR, isDeployment, isMainModule, REGISTRY, settingsHash, stateFolder, stateRoot } from '../../lib/settings.mjs';
+import { DEPLOYMENTS_DIR, ENV_FILE, isDeployment, isMainModule, primaryCheckout, REGISTRY, settingsHash, stateFolder, stateRoot } from '../../lib/settings.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
 import { runner } from '../command-result.mjs';
 import { linesOf, readSchedule, TAG } from '../dispatch-cron.mjs';
 import { codeLabel, codeOf } from './code.mjs';
 import { redOf } from './core/model.mjs';
-import { addressFile, claimAddress, FIRST, removeAddress, SUPERVISED } from './hub-address.mjs';
+import { addressFile, claimAddress, FIRST, ownerOf, removeAddress, SUPERVISED } from './hub-address.mjs';
 
 const ADDRESS = /Factory Center on http:\/\/127\.0\.0\.1:(\d+)\//;
 const ABSOLUTE_URL = /(['"`])\/(?:core\/|events|refresh|train-quality|view\.json|can-post|refused-posts)/;
@@ -249,7 +250,28 @@ export function taken(record, port) {
   return Date.now() - Date.parse(had.at) <= RECORD_FRESH_MS ? had : null;
 }
 
-/** `open` counts the page's requests in flight, event streams excluded; `started`, `folder` and `settings` are the copy, its folder and its settingsHash as read at the spawn; `at` its port once it listens. @typedef {{ proc: import('node:child_process').ChildProcess, port: Promise<number>, open: number, started: import('./code.mjs').Code, folder: string | null, settings: string | null, at?: number }} Kid */
+/** `open` counts the page's requests in flight, event streams excluded; `started`, `folder`, `settings` and `timed` are the copy, its folder, its settingsHash and its settings file's time as read at the spawn; `at` its port once it listens. @typedef {{ proc: import('node:child_process').ChildProcess, port: Promise<number>, open: number, started: import('./code.mjs').Code, folder: string | null, settings: string | null, timed: string | null, at?: number }} Kid */
+
+/** #2285: the rational-trains.env the loader reads for a checkout, with its time and size, what a guard older than #2093 took for its settings; null where none is read. @param {string | null} checkout @returns {string | null} */
+const timedOf = (checkout) => {
+  for (const dir of checkout ? [checkout, primaryCheckout(checkout)] : []) {
+    const file = dir && path.join(dir, ENV_FILE);
+    let st;
+    try {
+      st = file ? fs.statSync(file, { throwIfNoEntry: false }) : undefined;
+    } catch {
+      return null;
+    }
+    if (st) return st.isFile() ? `${file}:${st.mtimeMs}:${st.size}` : null;
+  }
+  return null;
+};
+
+/** #2093 shipped in 0.8.1: a copy before it takes a settings file's new time for a change. @param {string | null} version */
+const timesSettings = (version) => {
+  const v = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? '')?.slice(1).map(Number);
+  return v ? v[0] === 0 && (v[1] < 8 || (v[1] === 8 && v[2] < 1)) : false;
+};
 /** @typedef {{ at: string, why: string }} Restarted */
 /**
  * @typedef {{ home: string, env: NodeJS.ProcessEnv, run: typeof runner, asked: Listed[], startMs: number, record: string,
@@ -257,12 +279,19 @@ export function taken(record, port) {
  *   restarted: Map<string, Restarted>, causes: Map<string, { at: number, n: number }>,
  *   names: Map<string, { at: number, names: Promise<{ name: string | null, repo: string | null }> }>,
  *   legacy: { owner: string | null, repo: string, at: string } | null,
- *   supervised: boolean, root: string, code: import('./code.mjs').Code, open: number, leaving: boolean }} Hub  open: the hub's own requests in flight; root and code: its checkout and the code it started with
+ *   supervised: boolean, service: string | null, root: string, code: import('./code.mjs').Code, open: number, leaving: boolean }} Hub  open: the hub's own requests in flight; root and code: its checkout and the code it started with
  */
 
-/** @param {{ home: string, env: NodeJS.ProcessEnv, run?: typeof runner, asked?: Listed[], startMs?: number, supervised?: boolean, root?: string, code?: import('./code.mjs').Code }} o @returns {Hub} */
-export function hubOf({ home, env, run = runner, asked = [], startMs = 60_000, supervised = false, root = systemRoot(), code = HUB_CODE }) {
-  return { home, env, run, asked, startMs, record: path.join(stateRoot(home), HUB_RECORD), kids: new Map(), restarted: new Map(), causes: new Map(), known: new Map(), found: new Map(), foundAt: 0, told: new Set(), asking: null, names: new Map(), legacy: null, supervised, root, code, open: 0, leaving: false };
+/** @param {{ home: string, env: NodeJS.ProcessEnv, run?: typeof runner, asked?: Listed[], startMs?: number, supervised?: boolean, service?: string | null, root?: string, code?: import('./code.mjs').Code }} o @returns {Hub} */
+export function hubOf({ home, env, run = runner, asked = [], startMs = 60_000, supervised = false, service = null, root = systemRoot(), code = HUB_CODE }) {
+  return { home, env, run, asked, startMs, record: path.join(stateRoot(home), HUB_RECORD), kids: new Map(), restarted: new Map(), causes: new Map(), known: new Map(), found: new Map(), foundAt: 0, told: new Set(), asking: null, names: new Map(), legacy: null, supervised, service, root, code, open: 0, leaving: false };
+}
+
+/** #2217: the systemd unit or LaunchAgent that runs this hub, null where none does: a terminal's own XPC name is none. @param {NodeJS.ProcessEnv} [env] @param {NodeJS.Platform} [platform] */
+export function ownService(env = process.env, platform = kernelOf()) {
+  if (platform !== 'darwin') return ownerOf(process.pid, platform) ?? null;
+  const label = env.XPC_SERVICE_NAME ?? '';
+  return label && label !== '0' && !label.startsWith('application.') ? label : null;
 }
 
 /** A copy that did not answer keeps the name it had (#1457), never its folder's. @param {string} checkout @param {Listed | null} [had] @returns {Promise<Listed>} */
@@ -376,10 +405,11 @@ function childOf(hub, p) {
   const had = hub.kids.get(p.id);
   if (had) return had.port;
   const settings = settingsHash(p.checkout);
+  const timed = timedOf(p.checkout);
   const proc = spawn(process.execPath, [/** @type {string} */ (p.server), '--product', /** @type {string} */ (p.checkout), '--port', '0', '--hub', String(process.pid)], { cwd: p.checkout ?? undefined, env: childEnv(process.env), stdio: ['ignore', 'pipe', 'pipe'] });
   log(`${p.id}: starting its Factory Center (${p.server})`);
   /** @type {Kid} */
-  const kid = { proc, port: addressOf(proc, p.id, hub.startMs, () => void (hub.kids.get(p.id) === kid && hub.kids.delete(p.id))), open: 0, started: codeOf(systemOf(p)), folder: identityOf(systemOf(p)), settings };
+  const kid = { proc, port: addressOf(proc, p.id, hub.startMs, () => void (hub.kids.get(p.id) === kid && hub.kids.delete(p.id))), open: 0, started: codeOf(systemOf(p)), folder: identityOf(systemOf(p)), settings, timed };
   kid.port.then((at) => (kid.at = at), () => {});
   hub.kids.set(p.id, kid);
   return kid.port;
@@ -478,7 +508,7 @@ function handle(hub, req, res) {
     res.writeHead(302, { location: `/d/${only}/`, 'cache-control': 'no-store' });
     return res.end();
   }
-  if (req.method === 'GET' && url.pathname === '/hub.json') return reply(res, 200, 'application/json; charset=utf-8', JSON.stringify({ pid: process.pid, ...hub.code, supervised: hub.supervised, servers: Object.fromEntries([...hub.kids].map(([id, kid]) => [id, kid.started])), restarted: Object.fromEntries(hub.restarted) }));
+  if (req.method === 'GET' && url.pathname === '/hub.json') return reply(res, 200, 'application/json; charset=utf-8', JSON.stringify({ pid: process.pid, ...hub.code, supervised: hub.supervised, service: hub.service, servers: Object.fromEntries([...hub.kids].map(([id, kid]) => [id, kid.started])), restarted: Object.fromEntries(hub.restarted) }));
   if (req.method === 'GET' && url.pathname === '/deployments.json') {
     hub.open += 1;
     res.on('close', () => (hub.open -= 1));
@@ -555,16 +585,19 @@ const held = (hub, id, key) => Date.now() - (hub.causes.get(`${id} ${key}`)?.at 
 
 /**
  * Why a server is restarted, if it is: its copy moved (#1862), its folder was made again, its MCP fails to import (#2092), or its settings changed (#2093).
- * @param {Hub} hub @param {string} id @param {Kid} kid @param {{ ran: Awaited<ReturnType<typeof codeAt>>, system: string, folder: string, copy: import('./code.mjs').Code, settings: string | null }} now
+ * @param {Hub} hub @param {string} id @param {Kid} kid @param {{ ran: Awaited<ReturnType<typeof codeAt>>, system: string, folder: string, copy: import('./code.mjs').Code, settings: string | null, timed: string | null }} now
  * @returns {{ key: string, why: string } | null}
  */
-function causeOf(hub, id, kid, { ran, system, folder, copy, settings }) {
+function causeOf(hub, id, kid, { ran, system, folder, copy, settings, timed }) {
   const loaded = ran ?? kid.started;
   if (loaded.version !== copy.version || loaded.code !== copy.code) return { key: 'code', why: `it runs ${codeLabel(loaded)}, its copy is ${codeLabel(copy)}` };
   const causes = [
     kid.folder !== null && folder !== kid.folder ? { key: 'folder', why: `its code folder was removed and made again (${system})` } : null,
     typeof ran?.broken === 'string' && ran.broken ? { key: 'broken', why: `its status MCP fails to import its tools (${ran.broken})` } : null,
     settings !== null && settings !== kid.settings ? { key: 'settings', why: `its settings changed (${settings.slice(0, settings.lastIndexOf(':'))})` } : null,
+    timesSettings(copy.version) && settings !== null && timed !== null && kid.timed !== null && timed !== kid.timed
+      ? { key: 'settings', why: `its settings file's time moved (${timed.split(':').slice(0, -2).join(':')}); its copy ${copy.version} takes a settings file's time for a change: update the copy to 0.8.1 or newer` }
+      : null,
   ];
   return causes.find((c) => c && !held(hub, id, c.key)) ?? null;
 }
@@ -600,7 +633,7 @@ export async function restartStale(hub) {
     const folder = identityOf(system);
     const copy = codeOf(system);
     if (ran?.busy || kid.open > 0 || hub.kids.get(id) !== kid || folder === null || copy.code === null) continue;
-    const cause = causeOf(hub, id, kid, { ran, system, folder, copy, settings: settingsHash(p.checkout) });
+    const cause = causeOf(hub, id, kid, { ran, system, folder, copy, settings: settingsHash(p.checkout), timed: timedOf(p.checkout) });
     if (cause) said.push(restart(hub, id, kid, cause));
   }
   return said;
@@ -644,7 +677,7 @@ export function endChildren(hub) {
 
 async function main() {
   const { products, port } = argsOf(process.argv.slice(2));
-  const hub = hubOf({ home: os.homedir(), env: process.env, asked: await Promise.all(products.map((p) => productOf(p))), supervised: process.env[SUPERVISED] === '1' });
+  const hub = hubOf({ home: os.homedir(), env: process.env, asked: await Promise.all(products.map((p) => productOf(p))), supervised: process.env[SUPERVISED] === '1', service: ownService() });
   const served = await serveOwn(hub, port);
   if ('code' in served) {
     (served.code ? console.error : console.log)(`hub: ${served.line}`);

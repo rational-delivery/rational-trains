@@ -440,6 +440,19 @@ test('#933 an unchanged commit is current: the baseline adopted from the install
   assert.deepEqual([go(n).state, readActivation(n.home, null)], ['current', null]);
 });
 
+// protects: #2210 a failed activation left standing once a tick finds the head current, so every view says "activation failed" for nothing
+test('#2210 a current tick ends a failure the head already runs past, its rollback hold kept, and a record with none is left as it was', () => {
+  const m = deployed(PRODUCT, { at: PRODUCT.c0 });
+  const good = { version: V0, sha: m.c0, at: '2026-11-10T10:00:00.000Z', caller: 'tick' };
+  fs.mkdirSync(path.dirname(activationFile(m.home, null)), { recursive: true });
+  fs.writeFileSync(activationFile(m.home, null), `${JSON.stringify({ ...good, rolledBack: V1, failed: { version: null, sha: null, step: 'fetch', why: 'git fetch failed (no route)', at: good.at } })}\n`);
+  const r = go(m);
+  assert.deepEqual([r.code, r.state, readActivation(m.home, null)], [0, 'current', { ...good, rolledBack: V1 }], r.text);
+  const before = fs.readFileSync(activationFile(m.home, null), 'utf8');
+  go(m);
+  assert.equal(fs.readFileSync(activationFile(m.home, null), 'utf8'), before, 'a good record is not rewritten');
+});
+
 // protects: the factory validated as a blank product with a nested copy, or its tools looked for under rational-trains/
 test("#933 the factory's own root: activated with its smoke run in place, and a red check keeps it", () => {
   const m = deployed(FACTORY, { name: 'sys' });

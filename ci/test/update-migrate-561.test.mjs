@@ -517,7 +517,7 @@ test("#931 #932 the machine step applies the journal's tables, then its views: a
   assert.match(journal[0], /not applied to cars \(cars: not patched: 403 Access Denied: /);
   assert.ok(r.stdout.indexOf(`PLAN  cars.${late.name}: added, ${late.type} ${late.mode}`) < r.stdout.indexOf('FAIL  table cars: cars: not patched: 403'), r.stdout);
   assert.ok(r.stdout.indexOf('FAIL  table cars') < r.stdout.indexOf('PLAN  view sweep_runs_latest: created'), 'the views after the tables');
-  assert.deepEqual(r.said.did.slice(0, 3), [`the migrations ${TIP} → ${TIP}: none due`, "the journal's tables in `example_dataset`: nothing applied", "the journal's views in `example_dataset`: 66 made, 0 unchanged; the cost views say the cost is not read: RT_BILLING_EXPORT is unset"]);
+  assert.deepEqual(r.said.did.slice(0, 3), [`the migrations ${TIP} → ${TIP}: applied 0.8.5 machine factory-hub-repair`, "the journal's tables in `example_dataset`: nothing applied", "the journal's views in `example_dataset`: 66 made, 0 unchanged; the cost views say the cost is not read: RT_BILLING_EXPORT is unset"]);
 
   fs.writeFileSync(state, JSON.stringify({ ...JSON.parse(fs.readFileSync(state, 'utf8')), unstamped: ['cars'] }));
   fs.rmSync(log);

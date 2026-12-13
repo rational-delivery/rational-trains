@@ -12,6 +12,7 @@ import { systemRepo } from '../../lib/product.mjs';
 import { ENV_FILE, loadSettings, PRODUCT_FILE } from '../../lib/settings.mjs';
 import { COPY_FILE, FACTORY_REPO, OLD_PUBLIC_SOURCES, PUBLIC_SOURCE, SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
 import { ledgerFile, MIGRATIONS, moveSources, readLedger, sourceMoves } from '../../lib/update-migrations.mjs';
+import { assetNames, MANIFEST, SUMS } from '../../train/release-artifact.mjs';
 import { DEFAULT_SOURCE } from '../../train/setup/bootstrap.mjs';
 import { catalog, CLAUDE_SETTINGS } from '../../train/setup/plugin-settings.mjs';
 import { whereItStands } from '../../train/update-changes.mjs';
@@ -49,6 +50,7 @@ const SIDES = {
   'train/ops/node/star-source.mjs': 'public',
   'move/publish.mjs': 'public',
   'lib/update-migrations.mjs': 'both',
+  'train/queue-artifacts.mjs': 'both',
   'lib/plugin-refresh.mjs': 'both',
   'ci/system-smoke.mjs': 'both',
 };
@@ -227,6 +229,8 @@ function github(p) {
       return '';
     }
     if (args[0] === 'pr' && args[1] === 'view') return g.merged ? 'MERGED\n' : 'OPEN\n';
+    const viewed = args[0] === 'release' && args[1] === 'view' ? args[args.indexOf('--repo') + 1] : null;
+    if (viewed && tags[viewed]?.includes(args[2])) return JSON.stringify({ isDraft: false, assets: [...assetNames(args[2].slice(1)), MANIFEST, SUMS].map((name) => ({ name })) });
     throw new Error(`gh: unexpected ${args.join(' ')}`);
   };
   return g;

@@ -234,6 +234,26 @@ What is left for you:
 
 Read "Needs your action first": those are the steps a release asks of you by hand.
 
+### The hop as one list (#2208)
+
+```bash
+node rational-trains/train/update-changes.mjs --hop [--from v<installed>] [--to v<target>] [--json]
+```
+
+The same hop, installed → target, as three lists, whatever releases it skips: **what you need to do** (each
+step with its command, and a button where the hub runs it by a known handler id), **what the system does
+itself** (the activation, the update's settings and machine steps from `lib/update-migrations.mjs`, a copy's
+source move) and **what's new**, 15 lines at most, the rest one line with the full changelog's link.
+
+- **One list for the whole hop**: a step met in several releases is one step; a change a later release in the
+  hop removes leaves with its removal, one it replaces gives way, and a step a later release makes automatic
+  moves to the system's list. The reviewed notes that say so are `HOP_NOTES` in `train/update-changes.mjs`, each
+  naming its release and a part of its changelog line; a test holds each to exactly one line of `CHANGELOG.md`.
+- **A breaking line no note classifies** stays in "what you need to do", whole, with no command and no button.
+  A release that adds a breaking line adds its note, so the list stays short.
+- **Only releases the source published**: the target is one of the source's tags, and a `--to` it never
+  published is refused; a release it skipped is never named, while its changes count inside the hop.
+
 ## Update
 
 ```bash
@@ -256,7 +276,10 @@ This goes to the latest release; `--to v<version>` picks a release. In order, it
 3. **Checks the settings** before and after. Only an item that turns ❌ with the new release stops it; an item
    already red before is listed and does not stop it, nor, from 0.7.22's updater on, the plugin's version left
    behind the copy just laid, the update's own skew (#909), nor, from 0.7.24's on, the session hook's copy older
-   than it when that is its one lack, which the machine step lays (#936; the activation reads the same rule). From 0.7.19's updater on, an item is the same item when its
+   than it when that is its one lack, which the machine step lays (#936; the activation reads the same rule). From
+   0.8.5's check on, an older copy that runs and is entered at session start has that one lack, whatever else of the
+   newer hook it misses (a file the newer copy carries, the prompt's entry): those follow the check's command, which
+   lays them, so every updater from 0.7.24's on reads it as the update's own skew (#2410). From 0.7.19's updater on, an item is the same item when its
    label changed only in its issue citation (`(#428)` qualified as `(omicron-soft/rational-trains#428)`, or
    dropped, #734); 0.7.18's updater compares the labels whole. Between the two, from 0.7.17's updater on, the new copy
    **migrates the settings** a release between renames or removes: in the trial's own files and in copies of this

@@ -17,6 +17,9 @@ export const SKIP = /\.(?:skip|skipIf|skipif|todo|fixme)\b(?:\s*\(|\.\w)|\bx(?:i
 const WORKFLOWS = '.github/workflows/';
 /** #2167: an issue that says its tests will skip, in a marker or in words. */
 const SAYS_SKIP = /\bskip(?:s|ped|ping)?\b|\btodo\s*:/i;
+/** #2193: the settings keys whose change holds a car in either mode: a gate dropped from RT_GATES, the others changed. */
+export const SECURITY_KEYS = Object.freeze(['RT_GATES', 'RT_OWNERS', 'RT_AUTOPILOT', 'RT_TRIPWIRE_PATHS']);
+const CHANGE_WORD = /(?<!\b(?:is|are|was|were|be|been|being|stays?|remains?|left)\s+)\b(?:chang(?:e|es|ed|ing)|(?:un)?sets?|drop(?:s|ped|ping)?|add(?:s|ed|ing)?|remov(?:e|es|ed|ing)|delet(?:e|es|ed|ing)|replac(?:e|es|ed|ing)|switch(?:es|ed|ing)?|turn(?:s|ed|ing)?|writ(?:e|es|ing|ten)|wrote|edit(?:s|ed|ing)?|flip(?:s|ped|ping)?|rais(?:e|es|ed|ing)|lower(?:s|ed|ing)?|widen(?:s|ed|ing)?)\b/i;
 
 /** RT_TRIPWIRE_PATHS's globs; none where it is unset or `none`. @param {string | null} [value] */
 export const productPaths = (value = loadSettings().get('tripwirePaths')) => (value == null || value === NONE ? [] : (testGlobList(value) ?? []));
@@ -70,6 +73,20 @@ export function predictTrips({ touches, body = '', ...where }) {
     return [...kinds].filter((k) => k != null).map((kind) => /** @type {Trip} */ ({ kind, path: touch }));
   });
 }
+
+/**
+ * #2373: the security keys a car's issue says it changes: a sentence naming the key beside a verb of change, in any
+ * form (`Set`, `drops`, `changed`); a value written beside the key (`RT_AUTOPILOT=soft`) or a state (`is unset`) is no change.
+ * @param {string | null | undefined} body @returns {string[]}
+ */
+export function keysChanged(body) {
+  const sentences = String(body ?? '').split(/(?<=[.;!?])\s+|\n+/);
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp -- each key is a literal of SECURITY_KEYS
+  return SECURITY_KEYS.filter((key) => sentences.some((s) => new RegExp(`\\b${key}\\b`).test(s) && CHANGE_WORD.test(s)));
+}
+
+/** #2373: whether a car's planned touches hold the product file or the system's defaults. @param {string[]} touches @param {Where} [where] */
+export const holdsSettings = (touches, { prefix = systemPrefix() } = {}) => touches.some((t) => [PRODUCT_FILE, `${prefix}${DEFAULTS}`].some((f) => touchHolds(t, f)));
 
 /** #2360: a scope that predicts no trip, a value the go's plan keeps, where `none` is a row cleared. */
 const NO_TRIPS = 'nothing';

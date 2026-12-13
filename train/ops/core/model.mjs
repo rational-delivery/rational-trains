@@ -97,7 +97,7 @@ function readAt(raw, ix, kept) {
   return { snapshot: ix.snap?.at ?? null, mcp: raw?.fetched_at ?? null, journal: raw?.heavy_at ?? kept ?? null, todo: raw?.todo?.read_at ?? null, todo_edited: raw?.todo?.data?.updatedAt ?? null, usage: ix.S?.machine?.windows?.read_at ?? null, health: raw?.health_at ?? null };
 }
 
-const identityOf = (raw, ix) => ({ model: MODEL_VERSION, repo: ix.snap?.repo ?? null, version: raw?.server?.version ?? null, versions: ix.S?.deployment?.versions ?? null, system_name: systemNameOf(ix) });
+const identityOf = (raw, ix) => ({ model: MODEL_VERSION, repo: ix.snap?.repo ?? null, version: raw?.server?.version ?? null, versions: ix.S?.deployment?.versions ?? null, activation: ix.S?.deployment?.activation ?? null, system_name: systemNameOf(ix) });
 const copyOf = (v) => ({ store: v?.store ?? null, synced_at: v?.synced_at ?? null, stale: v?.stale === true });
 const sourceOf = ([name, v]) => ({ name, label: name === 'local' ? 'session' : name, ok: !!v?.ok, age_s: v?.age_s ?? null, read_at: v?.read_at ?? null, error: v?.error ?? null, ...(name === 'journal' ? copyOf(v) : {}) });
 
@@ -223,17 +223,22 @@ export function redOf(raw, now = Date.now()) {
   return { red: h.data.findings.filter((f) => f?.severity === 'red').length, why: null, at, old };
 }
 
-/** The strip keeps the red findings in the tool's order (#1275); amber and info are counted, the Inbox's (#1478). */
+const findingOf = (f) => ({ id: f.id, signal: f.signal, severity: f.severity, what: f.what, since: f.since ?? null, link: f.link ?? null });
+const closeOf = (f) => ({ ...findingOf(f), closed_at: f.closed_at, reason: f.reason ?? null, by: f.by ?? null, occurrence: f.occurrence ?? null });
+
+/**
+ * The strip keeps the red findings in the tool's order (#1275); amber and info are counted, the Inbox's (#1478). #2207: the
+ * amber ones and the closed ones listed too, each closable or reopenable; a check with closed findings keeps them.
+ */
 function healthView(raw) {
   const h = raw?.calls?.health;
   if (!h) return null;
   if (h.pending) return { ok: false, pending: true, error: null, read_at: null };
   if (!h.ok) return { ok: false, error: h.error ?? null, read_at: raw.health_at ?? null };
   const all = h.data?.findings ?? [];
-  const findings = all.filter((f) => f.severity === 'red').map((f) => ({ id: f.id, signal: f.signal, severity: f.severity, what: f.what, since: f.since ?? null, link: f.link ?? null }));
-  const checked = (h.data?.checked ?? []).map((c) => ({ signal: c.signal, ok: c.ok ?? null, why: c.why ?? '', applies: c.applies !== false }));
-  const count = (severity) => all.filter((f) => f.severity === severity).length;
-  return { ok: true, findings, elsewhere: { amber: count('amber'), info: count('info') }, checked, read_at: raw.health_at ?? null };
+  const of = (severity) => all.filter((f) => f.severity === severity);
+  const checked = (h.data?.checked ?? []).map((c) => ({ signal: c.signal, ok: c.ok ?? null, why: c.why ?? '', applies: c.applies !== false, ...(c.closed?.length ? { closed: c.closed.map(closeOf) } : {}) }));
+  return { ok: true, findings: of('red').map(findingOf), amber: of('amber').map(findingOf), closed: checked.flatMap((c) => c.closed ?? []), elsewhere: { amber: of('amber').length, info: of('info').length }, checked, read_at: raw.health_at ?? null };
 }
 
 const noticeOf = (n) => ({ id: n.notification_id, at: n.recorded_at, severity: n.severity, kind: n.kind, source: n.source, train: n.train_issue ?? null, car: n.car_issue ?? null, md: n.text, link: n.link ?? null, pushed: n.pushed ?? null });

@@ -8,11 +8,16 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
+import { stateDir } from '../../lib/files.mjs';
+import { openDatabase } from '../../lib/sqlite.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
-import { SETTINGS_MOVED } from '../../train/status/mcp-server.mjs';
+import { insertRows, readyJournal } from '../../quality/sqlite-journal.mjs';
 
 const ROOT = systemRoot();
 const SERVER = path.join('rational-trains', 'train', 'status', 'mcp-server.mjs');
+const NAMED = 'named-2212';
+/** The settings these tests write in the files, never inherited from the run's own environment. */
+const OURS = ['RT_GCP_PROJECT', 'RT_DATASET', 'RT_REPO_OWNER', 'RT_REPO_NAME', 'RT_DEPLOYMENT'];
 const tmp = (/** @type {string} */ name) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `status-1951-${name}-`)));
 const call = (/** @type {number} */ id, /** @type {string} */ name) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: {} } });
 const textOf = (/** @type {any} */ reply) => String(reply.result?.content?.[0]?.text ?? reply.error?.message);
@@ -27,6 +32,19 @@ function snapshot(deployment = [], trains = []) {
   const state = path.join(/** @type {string} */ (process.env.HOME), '.rational-trains', ...deployment);
   fs.mkdirSync(state, { recursive: true });
   fs.writeFileSync(path.join(state, 'snapshot.json'), JSON.stringify({ schema: 2, at: '2026-12-02T10:00:00.000Z', by: 'reader', status: { trains: trains.map((train) => ({ train })), waiting: [], sources: null } }));
+}
+
+/** Each deployment's journal holds one notice per repository, its text naming both, so an answer says which settings it read. */
+let seeded = false;
+function journals() {
+  if (seeded) return;
+  seeded = true;
+  let n = 0;
+  for (const deployment of [null, NAMED]) {
+    const db = readyJournal(openDatabase(path.join(stateDir(os.homedir(), deployment), 'journal.db')));
+    const rows = ['one', 'two', 'mine'].map((name) => ({ notification_id: `${deployment ?? 'unnamed'}:${name}`, recorded_at: '2026-12-12T10:00:00.000Z', source: 'dispatch', kind: 'report', severity: 'info', train_issue: 2212, text: `${deployment ?? 'unnamed'} ${name}`, pushed: null, push_error: null, repo: `acme/${name}` }));
+    insertRows('notifications', rows, { idOf: () => String((n += 1)), db });
+  }
 }
 
 /** The plugin's server alone in its cache, as in the 1853 test. */
@@ -51,9 +69,10 @@ function checkout(primary) {
   return dir;
 }
 
-/** @param {import('node:test').TestContext} t @param {string} server @param {string} product */
-function serve(t, server, product) {
-  const child = spawn(process.execPath, [server, '--product', product], { env: { ...process.env, RT_GCP_PROJECT: 'none' }, cwd: path.dirname(server), stdio: ['pipe', 'pipe', 'ignore'] });
+/** @param {import('node:test').TestContext} t @param {string} server @param {string} product @param {NodeJS.ProcessEnv} [env] */
+function serve(t, server, product, env = {}) {
+  const outer = Object.fromEntries(Object.entries(process.env).filter(([k]) => !OURS.includes(k)));
+  const child = spawn(process.execPath, [server, '--product', product], { env: { ...outer, ...env }, cwd: path.dirname(server), stdio: ['pipe', 'pipe', 'ignore'] });
   /** @type {Map<number, (reply: any) => void>} */
   const waiting = new Map();
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
@@ -62,74 +81,59 @@ function serve(t, server, product) {
   });
   let id = 0;
   const ask = (/** @type {string} */ name) =>
-    new Promise((resolve) => {
-      id += 1;
-      waiting.set(id, resolve);
-      child.stdin.write(`${JSON.stringify(call(id, name))}\n`);
-    });
+    /** @type {Promise<any>} */ (
+      new Promise((resolve) => {
+        id += 1;
+        waiting.set(id, resolve);
+        child.stdin.write(`${JSON.stringify(call(id, name))}\n`);
+      })
+    );
   t.after(() => (child.exitCode === null ? new Promise((done) => { child.once('close', done); child.stdin.end(); }) : undefined));
   return ask;
 }
 
-/** @param {(name: string) => Promise<any>} ask @param {() => void} change */
-async function afterChange(ask, change) {
-  assert.notEqual(textOf(await ask('size_effect')), SETTINGS_MOVED, 'the first journal call reads the settings as they are');
-  change();
-  const journal = textOf(await ask('size_effect'));
-  const status = await ask('status');
-  return { journal, status: status.result.isError ? textOf(status) : 'answered' };
+/** The notices a journal call answers with, by their text, or its refusal. @param {(name: string) => Promise<any>} ask */
+async function notices(ask) {
+  const reply = await ask('notifications');
+  return reply.result?.isError ? textOf(reply) : reply.result.structuredContent.notifications.map((/** @type {any} */ r) => r.text);
 }
 
-const comment = (/** @type {string} */ dir, /** @type {string} */ text) => fs.writeFileSync(path.join(dir, 'rational-trains.env'), `# ${text}\n`);
+/** @param {string} dir @param {string} file @param {string | null} text */
+const write = (dir, file, text) => (text === null ? fs.rmSync(path.join(dir, file), { force: true }) : fs.writeFileSync(path.join(dir, file), text));
+const team = (/** @type {string} */ dir, /** @type {string | null} */ text) => write(dir, 'rational-trains.product.conf', text);
+const own = (/** @type {string} */ dir, /** @type {string | null} */ text) => write(dir, 'rational-trains.env', text);
+const REPO = (/** @type {string} */ name) => `RT_REPO_OWNER=acme\nRT_REPO_NAME=${name}\n`;
 
-// protects: [1951-b347eb] journal tools answering from the product the session started on after setup wrote rational-trains.env
-test('[1951-b347eb] on each launch path, a journal call after rational-trains.env changed says to open a new session, and the snapshot tools still answer', { timeout: 120_000 }, async (t) => {
+// protects: [1951-b347eb] [2158-c9d0fc] [2212-7817f5] journal tools answering from the settings the session started with, or refusing for good, after rational-trains.env or the product file was made, changed or removed
+test('[2212-7817f5] [1951-b347eb] [2158-c9d0fc] on each launch path, a journal call after the settings files were made, changed or removed answers under the settings as they are now: repository, deployment and store', { timeout: 300_000 }, async (t) => {
   snapshot();
+  snapshot(['deployments', NAMED]);
+  journals();
   const paths = {
-    'the copy launched as the server': () => {
-      const product = checkout();
-      layCopy(product);
-      comment(product, 'before');
-      return { product, ask: serve(t, path.join(product, SERVER), product) };
-    },
-    "the plugin's server handing over to a copy already there": () => {
-      const product = checkout();
-      layCopy(product);
-      comment(product, 'before');
-      return { product, ask: serve(t, pluginServer(), product) };
-    },
-    "the plugin's server loading a copy laid after its launch": () => {
-      const product = checkout();
-      const ask = serve(t, pluginServer(), product);
-      layCopy(product);
-      return { product, ask };
-    },
+    'the copy launched as the server': (/** @type {string} */ product) => (layCopy(product), serve(t, path.join(product, SERVER), product)),
+    "the plugin's server handing over to a copy already there": (/** @type {string} */ product) => (layCopy(product), serve(t, pluginServer(), product)),
+    "the plugin's server loading a copy laid after its launch": (/** @type {string} */ product) => ((ask) => (layCopy(product), ask))(serve(t, pluginServer(), product)),
   };
   for (const [launch, start] of Object.entries(paths)) {
-    const { product, ask } = start();
-    const got = await afterChange(ask, () => comment(product, 'written by setup, a while after'));
-    assert.deepEqual(got, { journal: SETTINGS_MOVED, status: 'answered' }, launch);
-  }
-});
-
-const team = (/** @type {string} */ dir, /** @type {string | null} */ dataset) => (dataset ? fs.writeFileSync(path.join(dir, 'rational-trains.product.conf'), `RT_DATASET=${dataset}\n`) : fs.rmSync(path.join(dir, 'rational-trains.product.conf')));
-
-// protects: [2158-c9d0fc] journal tools answering from cached settings after the product file, which may now set the repository, the project, the dataset and the cloud mode, was made, changed or removed
-test('[2158-c9d0fc] on each launch path, a journal call after rational-trains.product.conf was made, changed or removed says to open a new session, and the snapshot tools still answer', { timeout: 300_000 }, async (t) => {
-  snapshot();
-  const cases = { made: [null, 'team_one'], changed: ['team_one', 'team_two'], removed: ['team_one', null] };
-  for (const [what, [before, after]] of Object.entries(cases)) {
-    const paths = {
-      'the copy launched as the server': (/** @type {string} */ product) => (layCopy(product), serve(t, path.join(product, SERVER), product)),
-      "the plugin's server handing over to a copy already there": (/** @type {string} */ product) => (layCopy(product), serve(t, pluginServer(), product)),
-      "the plugin's server loading a copy laid after its launch": (/** @type {string} */ product) => ((ask) => (layCopy(product), ask))(serve(t, pluginServer(), product)),
-    };
-    for (const [launch, start] of Object.entries(paths)) {
-      const product = checkout();
-      if (before) team(product, before);
-      const got = await afterChange(start(product), () => team(product, after));
-      assert.deepEqual(got, { journal: SETTINGS_MOVED, status: 'answered' }, `${what}, ${launch}`);
+    const product = checkout();
+    own(product, 'RT_GCP_PROJECT=none\n');
+    const ask = start(product);
+    /** @type {[string, () => void, string[] | RegExp][]} */
+    const steps = [
+      ['no repository named yet', () => {}, /RT_REPO_OWNER|repository/],
+      ['the product file made', () => team(product, REPO('one')), ['unnamed one']],
+      ["the product file's team key changed", () => team(product, REPO('two')), ['unnamed two']],
+      ['the product file removed', () => team(product, null), /RT_REPO_OWNER|repository/],
+      ['rational-trains.env names a deployment', () => (team(product, REPO('one')), own(product, `RT_GCP_PROJECT=none\nRT_DEPLOYMENT=${NAMED}\n`)), [`${NAMED} one`]],
+      ['the store moved to BigQuery', () => (team(product, `${REPO('one')}RT_GCP_PROJECT=example-project\nRT_DATASET=team_one\n`), own(product, `RT_DEPLOYMENT=${NAMED}\n`)), /gcloud gave no access token/],
+    ];
+    for (const [what, change, expected] of steps) {
+      change();
+      const got = await notices(ask);
+      if (expected instanceof RegExp) assert.match(String(got), expected, `${launch}, ${what}`);
+      else assert.deepEqual(got, expected, `${launch}, ${what}`);
     }
+    assert.equal((await ask('status')).result.isError, undefined, `${launch}: the snapshot tools still answer`);
   }
 });
 
@@ -140,36 +144,39 @@ test("[1951-b347eb] a server launched with the copy there reads the named deploy
   for (const server of [(/** @type {string} */ product) => path.join(product, SERVER), pluginServer]) {
     const product = checkout();
     layCopy(product);
-    const ask = serve(t, server(product), product);
-    const trains = async () => /** @type {any} */ (await ask('status')).result.structuredContent?.status.trains;
+    const ask = serve(t, server(product), product, { RT_GCP_PROJECT: 'none' });
+    const trains = async () => (await ask('status')).result.structuredContent?.status.trains;
     assert.deepEqual(await trains(), []);
     fs.writeFileSync(path.join(product, 'rational-trains.env'), 'RT_DEPLOYMENT=named-1951\n');
     assert.deepEqual(await trains(), [{ train: 7 }], server.name);
   }
 });
 
-// protects: [1951-6ea830] the change detector missing a worktree's settings read from its primary checkout, or a worktree override made or removed
-test("[1951-6ea830] a linked worktree's journal tools refuse when the primary checkout's settings it reads change, or its own override is made or removed; never for a primary file it does not read", { timeout: 120_000 }, async (t) => {
+// protects: [1951-6ea830] [2212-7817f5] a worktree's journal tools reading a settings file it no longer reads, or missing its primary checkout's change or its own override made or removed
+test("[1951-6ea830] [2212-7817f5] a linked worktree's journal tools answer under the file they read now: the primary checkout's changed, its own override made or removed; a primary file it does not read changes nothing", { timeout: 120_000 }, async (t) => {
   snapshot();
+  journals();
+  const env = (/** @type {string} */ name) => `${REPO(name)}# ${name}\n`;
   const cases = {
-    "the primary's file changed, no override": { before: { primary: 'one' }, change: { primary: 'two, changed' }, refused: true },
-    'an override made': { before: { primary: 'one' }, change: { own: 'mine' }, refused: true },
-    'the override removed': { before: { primary: 'one', own: 'mine' }, change: { own: null }, refused: true },
-    "the primary's file changed under an override": { before: { primary: 'one', own: 'mine' }, change: { primary: 'two, never read' }, refused: false },
+    "the primary's file changed, no override": { before: { primary: 'one' }, change: { primary: 'two' }, reads: 'two' },
+    'an override made': { before: { primary: 'one' }, change: { own: 'mine' }, reads: 'mine' },
+    'the override removed': { before: { primary: 'one', own: 'mine' }, change: { own: null }, reads: 'one' },
+    "the primary's file changed under an override": { before: { primary: 'one', own: 'mine' }, change: { primary: 'two' }, reads: 'mine' },
   };
-  for (const [what, { before, change, refused }] of Object.entries(cases)) {
+  for (const [what, { before, change, reads }] of Object.entries(cases)) {
     const primary = checkout();
     const worktree = checkout(primary);
     layCopy(worktree);
     /** @param {{ primary?: string, own?: string | null }} files */
-    const write = (files) => {
-      if (files.primary) comment(primary, files.primary);
-      if (files.own) comment(worktree, files.own);
-      if (files.own === null) fs.rmSync(path.join(worktree, 'rational-trains.env'));
+    const put = (files) => {
+      if (files.primary) own(primary, env(files.primary));
+      if (files.own !== undefined) own(worktree, files.own && env(files.own));
     };
-    write(before);
-    const got = await afterChange(serve(t, path.join(worktree, SERVER), worktree), () => write(change));
-    assert.equal(got.status, 'answered', what);
-    assert.equal(got.journal === SETTINGS_MOVED, refused, `${what}: ${got.journal}`);
+    put(before);
+    const ask = serve(t, path.join(worktree, SERVER), worktree, { RT_GCP_PROJECT: 'none' });
+    assert.deepEqual(await notices(ask), [`unnamed ${before.own ?? before.primary}`], `${what}: before`);
+    put(change);
+    assert.deepEqual(await notices(ask), [`unnamed ${reads}`], what);
+    assert.equal((await ask('status')).result.isError, undefined, what);
   }
 });

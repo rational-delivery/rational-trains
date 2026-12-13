@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { notOwner, ownersOf } from '../lib/code-host/github/owners.mjs';
 import { deploymentOf, dispatcherWorktree, stateDir } from '../lib/files.mjs';
 import { lockCommand } from '../lib/lock.mjs';
-import { loadSettings, primaryCheckout, PRODUCT_FILE, REPO_ROOT, TEST_REAL_HOME } from '../lib/settings.mjs';
+import { loadSettings, primaryCheckout, PRODUCT_FILE, REPO_ROOT, SYSTEM_FILE, TEST_REAL_HOME } from '../lib/settings.mjs';
 import { productRoot, systemPrefix } from '../lib/system-root.mjs';
 import { querySync } from '../quality/journal-sync.mjs';
 import { qualityOff } from '../quality/record.mjs';
@@ -103,16 +103,16 @@ export function refusedAuthor(by, owners) {
 }
 
 /**
- * #2193: RT_AUTOPILOT; soft, the stricter mode, where it is unset or its read is refused. Under a test (RT_TEST_REAL_HOME) this
- * checkout's own product file gives it no value: its tests were written in soft, and no environment pins a team's key.
+ * #2193: RT_AUTOPILOT; soft, the stricter mode, where it is unset or its read is refused. Under a test (RT_TEST_REAL_HOME) a
+ * mode this checkout's own product file or defaults give is soft (#2373): its tests were written in soft, and no
+ * environment pins a team's key.
  * @param {() => import('../lib/settings.mjs').Settings} [settings] @returns {'soft' | 'full'}
  */
 export function autopilotNow(settings = loadSettings) {
   try {
-    const s = settings();
-    const found = s.resolve('autopilot');
-    const tested = process.env[TEST_REAL_HOME] && found?.file === path.join(REPO_ROOT, PRODUCT_FILE);
-    return (tested ? s.atLevel('autopilot', 'system') : found?.value) === 'full' ? 'full' : 'soft';
+    const found = settings().resolve('autopilot');
+    const tested = process.env[TEST_REAL_HOME] && [path.join(REPO_ROOT, PRODUCT_FILE), SYSTEM_FILE].includes(String(found?.file));
+    return !tested && found?.value === 'full' ? 'full' : 'soft';
   } catch {
     return 'soft';
   }

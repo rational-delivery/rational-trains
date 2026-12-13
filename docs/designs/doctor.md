@@ -97,10 +97,19 @@ file of the doctor's own (`train/doctor.mjs`, `train/doctor/`) names `gh`
 - **git, tmux, curl and Claude Code installed**, and on Linux **crontab and
   flock**, each with its version where it says one, else a `FAIL` with its
   `brew` or `apt` line from the `INSTALL` table, which the wizard's machine
-  step imports from here;
+  step imports from here; Claude Code is the `PATH`'s `claude`, else the
+  newest one Claude Desktop bundles (`~/.config/Claude/claude-code/<version>/`
+  on Linux, `~/Library/Application Support/Claude/claude-code/<version>/` on
+  macOS: `claudeCli` in `lib/config.mjs`, #2305), and its `FAIL` names both
+  places; the gate's plugin check (`lib/plugin-version.mjs`), the car
+  reviewer (`claude-pr.mjs`) and the close-out reviewers run the same one, or
+  `~/.local/bin/claude` before Desktop's, by its absolute path
+  (`claudeToRun`, #2400), so a conductor's bare `PATH` never hides it;
 - **Claude Code signed in**: the subscription, through `defaultLogins(…).claude`
   and `signedIn` for each account the trains use (`RT_CLAUDE_ACCOUNTS`, else
-  `~/.claude`), or `RT_CLAUDE_ACCESS=api-key` with a key set;
+  `~/.claude`), or `RT_CLAUDE_ACCESS=api-key` with a key set; every
+  `claude auth status` runs the `claude` the row above found, as the wizard's
+  machine and keys steps do;
 - **Claude Code's permission mode**, read from the files, never by running
   `claude`: each account's `settings.json`, then the managed settings of this
   platform (`/etc/claude-code/` on Linux and WSL, `/Library/Application
@@ -146,7 +155,7 @@ Microsoft, a `linux` row on Linux and WSL alike.
 | WSL | `node`, `git` or `claude` on the `PATH` resolves under `/mnt/` (Windows' own) | FAIL | install the Linux one, or `appendWindowsPath=false` under `[interop]` in `/etc/wsl.conf`, then `wsl --shutdown` |
 | WSL | systemd off (`[boot] systemd=true` missing from `/etc/wsl.conf`) | FAIL | put it there, then `wsl --shutdown` |
 | Linux | your systemd instance does not linger | warn | `loginctl enable-linger $USER` |
-| macOS | a job command found only on the shell's `PATH` (Homebrew), not on the scheduled jobs' (`jobEnv`); or a `claude` other than the one the dispatcher starts (`DISPATCH_CLAUDE`, else `~/.local/bin/claude`) | FAIL | `brew install <name>`; `DISPATCH_CLAUDE=<its path>` in the dispatcher's env file |
+| macOS | a job command found only on the shell's `PATH` (Homebrew), not on the scheduled jobs' (`jobEnv`); or a `claude` other than the one the dispatcher starts (`DISPATCH_CLAUDE`, else `~/.local/bin/claude`, else Claude Desktop's newest, read at each start: `conductorClaude`, #2305) | FAIL | `brew install <name>`; `DISPATCH_CLAUDE=<its path>` in the dispatcher's env file |
 
 A path is printed from `~`, and a Windows user's folder under `/mnt/<drive>/Users/` as `<user>`: no user name reaches the output.
 

@@ -69,11 +69,11 @@ test('[2101-4a4d30] the default state is the journal\'s move reconciled with the
     const read = (/** @type {string} */ sql) => {
       asked.push(sql);
       return [
-        { kind: 'move', train_issue: '7', value: 'running', at: '2026-12-05T10:00:00Z' },
-        { kind: 'move', train_issue: 9, value: 'running', at: '1.7964648E9' },
-        { kind: 'line', train_issue: 7, value: 'running', at: '2026-12-05T09:00:00Z' },
-        { kind: 'line', train_issue: 7, value: 'arrived', at: '2026-12-05T11:00:00Z' },
-        { kind: 'line', train_issue: 9, value: 'arrived', at: '2026-12-05T09:30:00Z' },
+        { kind: 'move', train_issue: '7', value: 'running', moved_at: '2026-12-05T10:00:00Z' },
+        { kind: 'move', train_issue: 9, value: 'running', moved_at: '1.7964648E9' },
+        { kind: 'line', train_issue: 7, value: 'running', moved_at: '2026-12-05T09:00:00Z' },
+        { kind: 'line', train_issue: 7, value: 'arrived', moved_at: '2026-12-05T11:00:00Z' },
+        { kind: 'line', train_issue: 9, value: 'arrived', moved_at: '2026-12-05T09:30:00Z' },
       ];
     };
     const stateOf = journalStateOf(w.c, { read });

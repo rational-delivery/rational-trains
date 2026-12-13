@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // @ts-check
-//   node rational-trains/train/update-changes.mjs [--to v<version>] [--source <owner/repo>] [--all] [--root DIR]
+//   node rational-trains/train/update-changes.mjs [--to v<version>] [--from v<version>] [--source <owner/repo>] [--all | --hop [--json]] [--root DIR]
 // Prints where a product's copy of the system stands (at the system's own root, this machine's deployment of it): installed,
-// latest, target and every change between, breaking first.
+// latest, target and every change between, breaking first; --hop, the same as one hop: what you do, what the system does, what's new.
 // 0 read, 1 not read (gh or the network), 2 usage or refused. It writes nothing.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,18 +13,19 @@ import { parseArgs } from 'node:util';
 
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { changesBetween, compareVersions, FIRST_ARTIFACT, FLOOR, Refused, SOURCE, TAG } from '../ci/copy-refresh.mjs';
-import { COPY_FILE } from '../ci/copy-integrity.mjs';
+import { COPY_FILE, SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { systemFolderOf } from '../ci/system-smoke.mjs';
 import { deploymentOf, dispatcherWorktree } from '../lib/files.mjs';
-import { ownVersion, parseRemote, primaryCheckout, PRODUCT_FILE } from '../lib/settings.mjs';
+import { googleCloudOff, loadSettings, ownVersion, parseRemote, primaryCheckout, PRODUCT_FILE } from '../lib/settings.mjs';
 import { productRoot } from '../lib/system-root.mjs';
-import { ledgerFile, movedSource, readLedger, sourceMoves } from '../lib/update-migrations.mjs';
+import { due, ledgerFile, movedSource, readLedger, sourceMoves } from '../lib/update-migrations.mjs';
 import { ghText } from '../quality/gh.mjs';
-import { changelogAt, copyOf, releasesOf, releaseSource } from './copy-offer.mjs';
+import { changelogAt, copyOf, eligibleTarget, offerStep, publishLine, releasesOf, releaseSource } from './copy-offer.mjs';
+import { isHealthHold } from './dispatch-pause.mjs';
 
 export { releaseSource };
 
-const USAGE = 'node rational-trains/train/update-changes.mjs [--to v<version>] [--source <owner/repo>] [--all] [--root DIR]';
+const USAGE = 'node rational-trains/train/update-changes.mjs [--to v<version>] [--from v<version>] [--source <owner/repo>] [--all | --hop [--json]] [--root DIR]';
 export const MARKDOWN_CAP = 60_000;
 /** #953: the bridge, the oldest release a rollback goes back to, whose controller prepares a candidate and reads the newer settings. */
 export const ROLLBACK_FLOOR = '0.7.24';
@@ -33,7 +35,7 @@ export const ROLLBACK_FLOOR = '0.7.24';
 /** @typedef {{ version: string, line: string }} Change */
 /** @typedef {{ releases: string[], breaking: Change[], rest: Change[] }} Changes */
 /** @typedef {{ state: 'own', version: string | null, read: string }} Own the system's own checkout: the release this machine runs of it, and where that was read */
-/** @typedef {{ copy: Copy | Own, source: string, from: string, to: string, latest: string | null, current: boolean, down: boolean, changes: Changes, releases: string[] }} Stand  down: a rollback (#953); releases: the source's, oldest first */
+/** @typedef {{ copy: Copy | Own, source: string, from: string, to: string, latest: string | null, current: boolean, down: boolean, changes: Changes, releases: string[], waiting?: import('./copy-offer.mjs').Waiting[] }} Stand  down: a rollback (#953); releases: the source's, oldest first; waiting: #2344 */
 
 /** The system at the root, in no product's folder: the factory's own checkout, or a fixture of it (#949). @param {string} root */
 export const ownRepository = (root) => systemFolderOf(root) === '' && ![COPY_FILE, PRODUCT_FILE].some((f) => fs.existsSync(path.join(path.dirname(path.resolve(root)), f)));
@@ -86,11 +88,11 @@ function backAcross(source, { copy, to, back, given }) {
 /**
  * At the system's own root (#949) the releases are its origin's tags, and what is installed is this machine's deployment.
  * `back`: a `to` below what is installed is a rollback (#953), else it reads as nothing to update; one below a source move goes
- * through the source the move left, unless `source` names one (#1969).
- * @param {{ root: string, gh: Gh, to?: string, back?: boolean, source?: string, systemRepo?: () => string | null, home?: string, deployment?: string | null, env?: NodeJS.ProcessEnv }} o
+ * through the source the move left, unless `source` names one (#1969). `from` stands in for what is installed (#2208).
+ * @param {{ root: string, gh: Gh, to?: string, from?: string, back?: boolean, source?: string, systemRepo?: () => string | null, home?: string, deployment?: string | null, env?: NodeJS.ProcessEnv }} o
  * @returns {Stand}
  */
-export function whereItStands({ root, gh, to, back = true, source, systemRepo, home, deployment, env = process.env }) {
+export function whereItStands({ root, gh, to, from: given, back = true, source, systemRepo, home, deployment, env = process.env }) {
   const found = installedCopy(root);
   if (found.state === 'absent') throw new Refused(`no ${COPY_FILE} under ${root}: nothing is installed to update (a first copy is copy-refresh.mjs --to v<version> --source <owner/repo>)`);
   const copy = found.state === 'own' ? ownInstalled({ root, home: home ?? (env.HOME || os.homedir()), deployment: deployment === undefined ? deploymentOf(env) : deployment, env }) : found;
@@ -98,12 +100,42 @@ export function whereItStands({ root, gh, to, back = true, source, systemRepo, h
   if (!src) throw new Refused(`${root}'s origin names no GitHub repository, whose release tags it moves to: give --source <owner/repo>`);
   const releases = releasesOf(gh, src);
   const latest = releases.at(-1) ?? null;
-  const target = to ?? latest;
-  if (!target) throw new Error(`${src} has no v<x.y.z> release tag`);
-  const from = copy.state === 'before-releases' ? FLOOR : (copy.version ?? FLOOR);
+  const asked = to ?? latest;
+  if (!asked) throw new Error(`${src} has no v<x.y.z> release tag`);
+  const from = given ?? installedVersion(copy);
   const down = rollback(from, back ? to : undefined, releases);
+  published(asked, from, releases, src);
+  const pick = forward(copy, down, asked, from) ? targetOf({ gh, source: src, from, releases, to, asked }) : { to: asked, waiting: [] };
+  const target = pick.to;
   const behind = compareVersions(target, from) > 0;
-  return { copy, source: src, from, to: target, latest, current: !down && !behind, down, changes: cumulativeChanges(behind ? changelogAt(gh, src, target) : '', from, target), releases };
+  return { copy, source: src, from, to: target, latest, current: !down && !behind, down, changes: cumulativeChanges(behind ? changelogAt(gh, src, target) : '', from, target), releases, waiting: pick.waiting };
+}
+
+/** A copy's update to a release ahead, the one whose target #2344 checks. @param {Copy | Own} copy @param {boolean} down @param {string} asked @param {string} from */
+const forward = (copy, down, asked, from) => copy.state !== 'own' && !down && compareVersions(asked, from) > 0;
+
+/** The copy stays where it is when no release ahead is published where it would read it. @param {Parameters<typeof eligibleTarget>[0] & { asked: string }} o */
+function targetOf({ asked, ...o }) {
+  const pick = eligibleTarget(o);
+  if (o.to !== undefined && pick.to !== asked) throw new Refused(unpublished(asked, o.from, pick));
+  return { to: pick.to ?? o.from, waiting: pick.waiting };
+}
+
+/** #2344: a `--to` the source the copy names after the update lacks. @param {string} to @param {string} from @param {ReturnType<typeof eligibleTarget>} pick */
+function unpublished(to, from, pick) {
+  const [missing] = pick.waiting;
+  const instead = pick.to ? `the newest release it holds for this copy is v${pick.to} (node ${SYSTEM_DIR}/train/update.mjs --to v${pick.to})` : `it holds no release after ${from} for this copy yet`;
+  return `v${to} is not published in ${missing.source}, the source the copy names after this update (${missing.why}): nothing was changed; ${instead}. To publish v${to} there: ${publishLine(to)}`;
+}
+
+/** @param {Copy | Own} copy */
+const installedVersion = (copy) => (copy.state === 'before-releases' ? FLOOR : (copy.version ?? FLOOR));
+
+/** #2208: a target ahead that the source never published is refused, never named to install. @param {string} target @param {string} from @param {string[]} releases @param {string} src */
+function published(target, from, releases, src) {
+  if (compareVersions(target, from) <= 0 || releases.includes(target)) return;
+  const after = releases.filter((v) => compareVersions(v, from) > 0).map((v) => `v${v}`);
+  throw new Refused(`v${target} is no release ${src} published, so nothing installs it: its releases after ${from} are ${after.join(', ') || 'none'}`);
 }
 
 /**
@@ -132,7 +164,8 @@ const rollbackLine = (s) => `A rollback to ${s.to}, the release before ${s.from}
 /** @param {Stand} stand @param {{ all?: boolean }} [o] @returns {string[]} */
 export function standLines(stand, { all = false } = {}) {
   const { breaking, rest, releases } = stand.changes;
-  if (stand.current) return [headOf(stand), `Nothing to update: ${stand.copy.state === 'own' ? 'this deployment is' : 'the copy is'} on ${stand.to} or later`];
+  const waiting = (stand.waiting ?? []).map((w) => `Not published yet where the copy would read it: v${w.version} (${w.why}); ${publishLine(w.version)}`);
+  if (stand.current) return [headOf(stand), `Nothing to update: ${stand.copy.state === 'own' ? 'this deployment is' : 'the copy is'} on ${stand.to} or later${waiting.length ? ' of the releases it can take' : ''}`, ...waiting];
   if (stand.down) return [headOf(stand), rollbackLine(stand)];
   const restLines = all
     ? rest.map((c) => `  ${c.version} ${c.line}`)
@@ -142,6 +175,7 @@ export function standLines(stand, { all = false } = {}) {
       });
   return [
     headOf(stand),
+    ...waiting,
     'Needs your action first: breaking, oldest first',
     ...(breaking.length ? breaking.map((c) => `  ${c.version} ${c.line}`) : ['  none']),
     `The rest, oldest first (${releases.length} release${releases.length === 1 ? '' : 's'})`,
@@ -186,21 +220,250 @@ export function changesMarkdown(stand, cap = MARKDOWN_CAP) {
   return out;
 }
 
+/** @typedef {'you' | 'system' | 'new'} HopKind */
+/** @typedef {'cloud' | 'local' | 'own' | 'copy'} Applies */
+/**
+ * @typedef {{ version: string, match: string, id: string, kind: HopKind, text?: string, handler?: string, applies?: readonly Applies[], replaces?: string[], removes?: string[] }} HopNote
+ *   one reviewed changelog line: `match` a part of it in `version`'s entry; a later note of the same id takes its place
+ * @typedef {{ system: string, cloud: boolean | null, source?: string }} HopContext  system: the system's folder, '' or 'rational-trains/'; cloud null: unread; source: the one --source gave
+ * @typedef {{ id: string, version: string, kind: HopKind, text: string, breaking: boolean, handler?: string, applies?: readonly Applies[], replaces?: string[], removes?: string[] }} Fact
+ * @typedef {{ id: string, text: string, command: string | null, button: boolean }} Step
+ * @typedef {{ source: string, from: string, to: string, latest: string | null, current: boolean, releases: string[], unpublished: number, you: Step[], system: { id: string, text: string }[], new: { id: string, text: string, breaking: boolean }[], more: number, changelog: string }} Hop
+ */
+
+export const NEW_CAP = 15;
+
+/** The steps the hub may run as a button, by id: never a changelog line's own words. @type {Readonly<Record<string, (c: HopContext & { to: string }) => string>>} */
+export const HOP_HANDLERS = Object.freeze({
+  update: (c) => `node ${c.system}train/update.mjs --to v${c.to}${c.source ? ` --source ${c.source}` : ''}`,
+  'journal-tables': (c) => `bash ${c.system}quality/setup.sh --tables`,
+  'journal-views': (c) => `bash ${c.system}quality/setup.sh --views`,
+});
+
+const TABLES = /** @type {const} */ ({ id: 'journal-tables', kind: 'you', handler: 'journal-tables', applies: ['cloud'], text: "Add the journal's new tables and columns (BigQuery), before its views" });
+const VIEWS = /** @type {const} */ ({ id: 'journal-views', kind: 'you', handler: 'journal-views', applies: ['cloud'], text: "Lay the journal's new and changed views (BigQuery), after its tables" });
+
+/** #2208: every breaking line from 0.8.0 on, and the later lines a hop folds into one of their steps. @type {readonly HopNote[]} */
+export const HOP_NOTES = Object.freeze([
+  { version: '0.8.0', match: 'Five new project settings, registered', id: 'settings-registered-2001', kind: 'new' },
+  { version: '0.8.0', match: 'The 0.8.0 update writes them into the product file', id: 'settings', kind: 'system' },
+  { version: '0.8.0', match: 'Two repositories, two names', id: 'two-repositories-1969', kind: 'new' },
+  { version: '0.8.0', match: 'An installed copy moves by its update', id: 'source', kind: 'system', applies: ['copy'] },
+  { version: '0.8.0', match: '`RT_SYSTEM_REPO` unset is the public source', id: 'system-repo-public-1969', kind: 'new' },
+  { version: '0.8.0', match: "The new installation's first copy and its plugin", id: 'first-copy-public-1969', kind: 'new' },
+  { version: '0.8.0', match: "The car's own issue beside `pr`", ...TABLES },
+  { version: '0.8.0', match: 'The billing export is a setting', id: 'billing-export-1986', kind: 'new' },
+  { version: '0.8.0', match: 'The installer always makes both views', id: 'both-views-1986', kind: 'new' },
+  { version: '0.8.0', match: "The first product's policy dates are the deployment's rows", ...TABLES },
+  { version: '0.8.0', match: "The views' self-check takes the deployment's time zone", id: 'views-zone-1986', kind: 'new' },
+  { version: '0.8.0', match: "The owner's manual steps at the release", ...TABLES },
+  { version: '0.8.0', match: "The owner's manual steps at the release", ...VIEWS },
+  { version: '0.8.0', match: "The car's identity in the journal's views", ...VIEWS },
+  { version: '0.8.1', match: "An owner's ruling on a locked test", id: 'locked-test-ruling-2090', kind: 'new' },
+  { version: '0.8.1', match: 'A wait on something outside the train', id: 'wait-block-2106', kind: 'new' },
+  { version: '0.8.1', match: 'the new journal table `read_refusals`', ...TABLES },
+  { version: '0.8.1', match: 'the view goes out with `bash rational-trains/quality/setup.sh --views', ...VIEWS },
+  { version: '0.8.3', match: 'Who ticks the go boxes', id: 'go-boxes-2141', kind: 'new' },
+  { version: '0.8.3', match: 'A changed plan is grilled again', id: 'grill-again-2141', kind: 'new' },
+  { version: '0.8.3', match: 'Over the cap is `large`', id: 'split-cap-2141', kind: 'new' },
+  { version: '0.8.3', match: 'The Authority answers it', id: 'authority-fix-cars-2203', kind: 'new' },
+  { version: '0.8.4', match: 'The update adds a pointer line to `AGENTS.md`', id: 'agents-pointer-2139', kind: 'system' },
+  { version: '0.8.4', match: "The update adds the factory's allow rules", id: 'allow-rules-2156', kind: 'system' },
+]);
+
+/** @type {Readonly<Record<string, string>>} */
+const MACHINE_WORDS = Object.freeze({
+  'machine-names': "the machine's folders take their rt-* names",
+  'tw-refresh': "tw takes the release's copy",
+  'journal-pull': 'the journal is pulled every 5 minutes',
+  'history-redact': "the update ledger's old records are redacted",
+  'push-guard': "the push guard is laid in the primary checkout's hooks",
+  'factory-hub': "the Factory Center hub runs as the machine's service",
+  'dispatcher-lock': "the dispatcher's worktree is locked against removal",
+});
+
+/** A changelog line in a few words: its bold title and first issue. @param {string} line */
+export function shortOf(line) {
+  const body = line.replace(/^- /, '');
+  const m = /^\*\*(.+?)\*\*\s*(?:\((#\d+)[^)]*\))?/.exec(body);
+  if (m) return m[2] ? `${m[1]} (${m[2]})` : m[1];
+  const first = body.split(/(?<=[.:;])\s/)[0];
+  return first.length > 140 ? `${first.slice(0, 139)}…` : first;
+}
+
+/** @param {string[]} names */
+const named = (names) => (names.length > 6 ? `${names.length} settings` : names.join(', '));
+
+/** The update's own steps over the hop, from its migrations' catalogue. @param {Stand} stand @returns {Fact[]} */
+function migrationFacts(stand) {
+  const list = due(stand.from, stand.to);
+  const s = (/** @type {keyof import('../lib/update-migrations.mjs').SettingsChange} */ k) => [...new Set(list.flatMap((m) => /** @type {unknown[]} */ (m.settings[k] ?? [])))];
+  const parts = [
+    [s('renamed').map((p) => /** @type {string[]} */ (p).join(' → ')), 'renamed'],
+    [[...s('kept'), ...s('wanted')].map((p) => /** @type {string[]} */ (p)[0]), 'written where unset'],
+    [s('values').map((p) => /** @type {string[]} */ (p)[0]), 'rewritten'],
+    [s('moved'), 'moved into the product file'],
+    [s('dropped').map((p) => /** @type {string[]} */ (p)[0]), 'a repeated machine line taken out'],
+    [s('removed'), 'removed'],
+    [s('opened'), 'the product file may set'],
+  ].flatMap(([names, what]) => (names.length ? [`${what}: ${named(/** @type {string[]} */ ([...new Set(names)]))}`] : []));
+  /** @param {string} id @param {string} text @returns {Fact} */
+  const fact = (id, text) => ({ id, version: stand.to, kind: 'system', text, breaking: false });
+  const was = stand.copy.state === 'own' ? null : stand.copy.source;
+  const now = was && movedSource(was, sourceMoves(stand.from, stand.to));
+  return [
+    ...(parts.length ? [fact('settings', `The update's settings step: ${parts.join('; ')}`)] : []),
+    ...(was && now !== was ? [{ ...fact('source', `The copy's record and its plugin's marketplace move from ${was} to ${now}`), applies: /** @type {Applies[]} */ (['copy']) }] : []),
+    ...[...new Set(list.flatMap((m) => m.machine))].map((step) => fact(`machine:${step}`, `The machine step: ${MACHINE_WORDS[step] ?? step}`)),
+  ];
+}
+
+/** Each line of the hop, oldest release first and its breaking lines first, as its reviewed notes say, else as it reads. @param {Changes} changes @param {readonly HopNote[]} notes @returns {Fact[]} */
+function changelogFacts(changes, notes) {
+  const lines = [...changes.breaking.map((c) => ({ ...c, breaking: true })), ...changes.rest.map((c) => ({ ...c, breaking: false }))];
+  return changes.releases.flatMap((version) =>
+    lines
+      .filter((c) => c.version === version)
+      .flatMap(({ line, breaking }) => {
+        const matched = notes.filter((n) => n.version === version && line.includes(n.match));
+        if (matched.length) return matched.map((n) => ({ ...n, text: n.text ?? shortOf(line), breaking }));
+        const id = `changelog:${createHash('sha1').update(line).digest('hex').slice(0, 10)}`;
+        return [{ id, version, kind: /** @type {HopKind} */ (breaking ? 'you' : 'new'), text: breaking ? line.replace(/^- /, '') : shortOf(line), breaking }];
+      }),
+  );
+}
+
+/** One fact per id, the latest's words in the first's place; a replaced one goes, a removed one takes its removal with it. @param {Fact[]} facts */
+function merged(facts) {
+  /** @type {Map<string, Fact>} */
+  const by = new Map();
+  for (const f of facts) {
+    for (const id of f.replaces ?? []) by.delete(id);
+    const gone = (f.removes ?? []).filter((id) => by.delete(id));
+    if (!gone.length) by.set(f.id, f);
+  }
+  return [...by.values()];
+}
+
+/** The first `cap` news: breaking first, then each release's first line, then its second, and so on, shown in their order. @param {Fact[]} news @param {number} cap */
+function firstNews(news, cap) {
+  /** @type {Map<string, number>} */
+  const nth = new Map();
+  const rank = news.map((f, i) => {
+    const k = f.breaking ? -1 : (nth.get(f.version) ?? 0);
+    if (!f.breaking) nth.set(f.version, k + 1);
+    return { f, i, k };
+  });
+  return rank
+    .sort((a, b) => a.k - b.k || a.i - b.i)
+    .slice(0, cap)
+    .sort((a, b) => a.i - b.i)
+    .map(({ f }) => f);
+}
+
+/**
+ * #2208: installed → target as one hop: every release between merged into one list, a change a later release in the hop
+ * replaces or removes left out, the steps first, and the new kept to `cap` lines with the rest counted.
+ * @param {Stand} stand @param {HopContext} ctx @param {{ notes?: readonly HopNote[], cap?: number }} [o] @returns {Hop}
+ */
+export function hopOf(stand, ctx, { notes = HOP_NOTES, cap = NEW_CAP } = {}) {
+  const { from, to, source, latest, current } = stand;
+  const own = stand.copy.state === 'own';
+  const head = { source, from, to, latest, current, releases: stand.releases.filter((v) => compareVersions(v, from) > 0 && compareVersions(v, to) <= 0), unpublished: stand.changes.releases.filter((v) => !stand.releases.includes(v)).length, changelog: `https://github.com/${source}/blob/v${to}/CHANGELOG.md` };
+  if (current || stand.down) return { ...head, you: [], system: [], new: [], more: 0 };
+  if (own && to !== latest) throw new Refused(`this deployment's dispatcher activates origin/main, v${latest}, never another release: its hop ends there, not at v${to}`);
+  const activation = own ? `The dispatcher's next tick with no train on its way activates origin/main, v${to}, then runs the steps below` : `Once the update's pull request is merged, the dispatcher's next tick with no train on its way activates v${to} and runs the steps below`;
+  /** @type {Fact[]} */
+  const facts = [
+    ...(own ? [] : [/** @type {Fact} */ ({ id: 'update', version: to, kind: 'you', text: `Update the copy to v${to}: one pull request, released through your queue`, breaking: true, handler: 'update' })]),
+    { id: 'activation', version: to, kind: 'system', text: activation, breaking: false },
+  ];
+  const holds = { cloud: ctx.cloud !== false, local: ctx.cloud !== true, own, copy: !own };
+  const kept = merged([...facts, ...changelogFacts(stand.changes, notes), ...migrationFacts(stand)]).filter((f) => (f.applies ?? []).every((a) => holds[a]));
+  const steps = kept.filter((f) => f.kind === 'you').map((f) => {
+    const run = f.handler ? HOP_HANDLERS[f.handler] : undefined;
+    return { id: f.id, text: f.text, command: run ? run({ ...ctx, to }) : null, button: Boolean(run) };
+  });
+  const news = kept.filter((f) => f.kind === 'new').sort((a, b) => Number(b.breaking) - Number(a.breaking));
+  const shown = firstNews(news, cap);
+  return {
+    ...head,
+    you: [...steps.filter((s) => s.command), ...steps.filter((s) => !s.command)],
+    system: kept.filter((f) => f.kind === 'system').map(({ id, text }) => ({ id, text })),
+    new: shown.map((f) => ({ id: f.id, text: f.text, breaking: f.breaking })),
+    more: news.length - shown.length,
+  };
+}
+
+/** Whether the journal of the deployment at `root` is BigQuery, read from its own files; null where they do not read. @param {string} root @param {NodeJS.ProcessEnv} [env] */
+export function cloudOf(root, env = process.env) {
+  try {
+    return !googleCloudOff(loadSettings({ env, root, repoRoot: root }));
+  } catch {
+    return null;
+  }
+}
+
+/** The hop's context at `root`: its system's folder and its journal's kind. @param {string} root @param {string} [source] @returns {HopContext} */
+function contextOf(root, source) {
+  const folder = systemFolderOf(root);
+  return { system: folder && `${folder}/`, cloud: cloudOf(root), ...(source ? { source } : {}) };
+}
+
+/**
+ * #2210: the tick's update notice, copy-offer.mjs's offerStep, a failed activation told with the hop under it, from the
+ * release still installed to the one that failed; that release is main's, so a copy's update is merged already.
+ * @param {Parameters<typeof offerStep>[0]} o
+ */
+export function noticeStep(o) {
+  /** @param {{ from: string | null, to: string | null }} ask */
+  const hop = ({ from, to }) => {
+    const h = hopOf(whereItStands({ root: o.root, gh: o.gh, from: from ?? undefined, to: to ?? undefined, back: false }), contextOf(o.root));
+    return { ...h, you: h.you.filter((s) => s.id !== 'update') };
+  };
+  return offerStep({ ...o, hop });
+}
+
+/** #2210: a paused tick's notice: the failure alone under the health check's own hold, whose activation runs; none under an owner's pause. @param {unknown} paused @param {Parameters<typeof offerStep>[0]} o */
+export const heldNotice = (paused, o) => (isHealthHold(paused) && !o.dry ? noticeStep({ ...o, offer: false }) : null);
+
+/** @param {Hop} hop @returns {string[]} */
+export function hopLines(hop) {
+  const head = `${hop.from} → ${hop.to} (${hop.source})`;
+  if (hop.current) return [head, 'Nothing to update'];
+  return [
+    head,
+    'What you need to do',
+    ...(hop.you.length ? hop.you.flatMap((s) => [`  - ${s.text}`, ...(s.command ? [`    ${s.command}`] : [])]) : ['  nothing']),
+    'What the system does itself',
+    ...hop.system.map((s) => `  - ${s.text}`),
+    "What's new",
+    ...hop.new.map((n) => `  - ${n.text}`),
+    ...(hop.more ? [`  and ${hop.more} smaller change${hop.more === 1 ? '' : 's'}: ${hop.changelog}`] : []),
+  ];
+}
+
 if (isMain(import.meta.url)) {
-  /** @type {{ to?: string, source?: string, all?: boolean, root?: string } | null} */
+  /** @type {{ to?: string, from?: string, source?: string, all?: boolean, hop?: boolean, json?: boolean, root?: string } | null} */
   let a;
   try {
-    ({ values: a } = parseArgs({ options: { to: { type: 'string' }, source: { type: 'string' }, all: { type: 'boolean' }, root: { type: 'string' } } }));
+    ({ values: a } = parseArgs({ options: { to: { type: 'string' }, from: { type: 'string' }, source: { type: 'string' }, all: { type: 'boolean' }, hop: { type: 'boolean' }, json: { type: 'boolean' }, root: { type: 'string' } } }));
   } catch {
     a = null;
   }
-  if (!a || (a.to !== undefined && !TAG.test(a.to)) || (a.source !== undefined && !SOURCE.test(a.source)) || (a.root !== undefined && !fs.existsSync(a.root))) {
+  if (!a || [a.to, a.from].some((v) => v !== undefined && !TAG.test(v)) || (a.json && !a.hop) || (a.source !== undefined && !SOURCE.test(a.source)) || (a.root !== undefined && !fs.existsSync(a.root))) {
     console.error(USAGE);
     process.exit(2);
   }
   try {
-    const stand = whereItStands({ root: a.root ? path.resolve(a.root) : productRoot(), gh: (args) => ghText(args), to: a.to ? TAG.exec(a.to)?.[1] : undefined, source: a.source });
-    console.log(standLines(stand, { all: a.all }).join('\n'));
+    const root = a.root ? path.resolve(a.root) : productRoot();
+    const tag = (/** @type {string | undefined} */ v) => (v ? TAG.exec(v)?.[1] : undefined);
+    const stand = whereItStands({ root, gh: (args) => ghText(args), to: tag(a.to), from: tag(a.from), back: !a.hop, source: a.source });
+    if (!a.hop) console.log(standLines(stand, { all: a.all }).join('\n'));
+    else {
+      const hop = hopOf(stand, contextOf(root, a.source));
+      console.log(a.json ? JSON.stringify(hop, null, 2) : hopLines(hop).join('\n'));
+    }
   } catch (error) {
     console.error(`update-changes: ${String(/** @type {Error} */ (error)?.message ?? error).split('\n')[0]}`);
     process.exit(error instanceof Refused ? 2 : 1);

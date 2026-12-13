@@ -126,7 +126,7 @@ test('#196 macOS: brew install lines, launchctl print, and flock absent is not �
 
   const { text } = await detect({ platform: 'darwin', missing: ['tmux', 'claude', 'gh'] });
   assert.match(text, /^❌ tmux: missing: brew install tmux, then run this step again$/m);
-  assert.match(text, /^❌ claude: missing: brew install --cask claude-code, then run this step again$/m);
+  assert.match(text, /^❌ claude: missing from the PATH and from Claude Desktop's folder \/\S+\/Library\/Application Support\/Claude\/claude-code: brew install --cask claude-code, then run this step again$/m);
   assert.match(text, /^❌ gh: missing: brew install gh, then run this step again$/m);
 });
 
@@ -149,7 +149,7 @@ test('#337 claude: signed in when any RT_CLAUDE_ACCOUNTS account is, whatever ~/
   assert.equal(family.out.status, 0);
   assert.match(family.text, /^✅ claude: signed in \(the subscription; the accounts the trains use, signed in: family\)$/m);
   assert.equal(family.facts.claude.signedIn, true);
-  assert.ok(family.asked.some((k) => /^env -u ANTHROPIC_API_KEY CLAUDE_CONFIG_DIR=\/.*\/\.claude-family claude auth status --json$/.test(k)), "family's own subscription, without the provider key");
+  assert.ok(family.asked.some((k) => /^env -u ANTHROPIC_API_KEY CLAUDE_CONFIG_DIR=\/.*\/\.claude-family \/usr\/bin\/claude auth status --json$/.test(k)), "family's own subscription, without the provider key");
 
   const answers = { claudeStatus: ok(JSON.stringify({ loggedIn: true, authMethod: 'api-key' })) };
   const apiKey = await detect({ stored: ['.claude-family'], found: { claude: false }, env: { RT_CLAUDE_ACCOUNTS: env.RT_CLAUDE_ACCOUNTS }, answers });

@@ -1,12 +1,33 @@
 // @ts-check
 /** #1865: what each component of an installation runs against the copy on main, judged once for the page's header, tw and the pane. No DOM, no node. */
+import { hash } from './base.mjs';
 
 /**
  * @typedef {{ name: string, label: string, version: string | null, applies: boolean, why?: string | null, differs?: boolean }} Reading
  *   applies false: this installation has no such component; differs: no version read, yet not the copy's
  * @typedef {Reading & { state: 'ok' | 'behind' | 'unreadable' | 'n/a' }} Component
  * @typedef {{ version: string | null, code: string | null }} Code
+ * @typedef {{ key: string, version: string | null, sha: string | null, step: string | null, at: string | null, why: string, lines: string[], commands: string[] }} Stop
  */
+
+/**
+ * A runner, its script (a path or a file), and its flags, each with at most one value: a version, a placeholder or a path, or
+ * any word after a flag that takes one (--only machine-install), as prose after another flag is no value.
+ */
+const COMMAND = /\b(?:bash|sh|node|npx) [^\s,;()`'"]*[./][^\s,;()`'"]*(?: (?:--(?:only|set-state|take-job|fact|deployment|reviewer|tag|step) [\w.-]+|--?[\w-]+(?: (?:v?\d[\w.-]*|<[^>\s]+>|[\w.-]*\/[\w./-]*))?))*/g;
+
+/**
+ * #2210: activation.json's failed activation, its reason word for word, each ❌ item a line and each command it names once;
+ * null where none failed since the last that succeeded. `key` is the incident: the same failure tick after tick is one.
+ * @param {any} record @returns {Stop | null}
+ */
+export function activationStop(record) {
+  const f = record?.failed;
+  if (typeof f?.why !== 'string' || !f.why.trim()) return null;
+  const text = (/** @type {unknown} */ v) => (typeof v === 'string' ? v : null);
+  const lines = f.why.split(/\n|; (?=❌)/).map((/** @type {string} */ l) => l.trim()).filter(Boolean);
+  return { key: `${text(f.sha) ?? '?'}:${text(f.step) ?? '?'}:${hash(f.why)}`, version: text(f.version), sha: text(f.sha), step: text(f.step), at: text(f.at), why: f.why, lines, commands: [...new Set(f.why.match(COMMAND) ?? [])] };
+}
 
 /** This page's server waits this long behind its copy for the hub's own restart, a minute apart (#1862), before the strip. */
 export const STAYS_MS = 90_000;
@@ -59,6 +80,34 @@ export function components(readings) {
   return { reference, list, behind, mark, lines: list.map(lineOf) };
 }
 
+/**
+ * #2209: what moves each part to the copy on main, and who: the system on its own, or the person, by a command where one does it.
+ * @type {Readonly<Record<string, { by: 'you' | 'system', text: string, command: string | null }>>}
+ */
+export const MOVES = Object.freeze({
+  checkout: { by: 'you', text: 'fast-forward it to main, in the primary checkout', command: 'git pull --ff-only' },
+  dispatcher: { by: 'system', text: "its next tick with no train on its way activates main's release", command: null },
+  server: { by: 'system', text: 'the hub restarts it on its new copy within a minute; Restart on the strip does it now', command: null },
+  hub: { by: 'you', text: "as the machine's service it restarts itself on its new copy; one started by hand, stop it and start it again", command: null },
+  watchdog: { by: 'system', text: "the dispatcher's next activation lays main's copy of it", command: null },
+  mcp: { by: 'you', text: 'reconnect it (/mcp, then plugin:rational-trains:trains, Reconnect), which keeps the conversation; Bring this machine, on the upgrade screen, lists each session behind', command: null },
+  plugin: { by: 'you', text: 'update the plugin in Claude Code, then open a new session', command: null },
+});
+
+/** @typedef {{ name: string, label: string, version: string | null, by: 'you' | 'system', text: string, command: string | null }} Part */
+
+/** #2209: each part the mark counts behind, with what moves it; one not read says why instead. @param {Component[]} list @returns {Part[]} */
+export const partsBehind = (list) =>
+  list
+    .filter((c) => c.state === 'behind' || c.state === 'unreadable')
+    .map((c) => {
+      const move = c.state === 'behind' ? (MOVES[c.name] ?? { by: 'you', text: 'its own update', command: null }) : { by: /** @type {const} */ ('you'), text: `not read${c.why ? ` (${c.why})` : ''}`, command: null };
+      return { name: c.name, label: c.label, version: c.version, ...move };
+    });
+
+/** @param {Part} p */
+export const partLine = (p) => `⚠ ${p.label}${p.version ? ` on ${p.version}` : ''}: ${p.text}${p.command ? `: ${p.command}` : ''}`;
+
 /** @param {Code} c */
 const shortOf = (c) => `${c.version ?? 'no version'}${c.code ? ` (${c.code.slice(0, 8)})` : ''}`;
 
@@ -72,19 +121,21 @@ export function serverGap(served) {
 }
 
 /**
- * The one strip due, never one this browser has shown before (`seen`): this page's server still behind its copy past STAYS_MS,
- * with the restart where a hub serves the page; else a session's status MCP behind, with what helps and no button.
- * @param {{ gap: ReturnType<typeof serverGap>, since: number | null, now: number, hub: boolean, list: Component[], reference: string | null, seen: (key: string) => boolean }} o
- * @returns {{ key: string, text: string, button: string | null } | null}
+ * The one strip due: a failed activation first, whole, while it stands (#2210); else never one this browser has shown before
+ * (`seen`): this page's server still behind its copy past STAYS_MS, with the restart where a hub serves the page; else a
+ * session's status MCP behind, with the catch-up that lists each such session and what it needs (#2211), and no button.
+ * @param {{ gap: ReturnType<typeof serverGap>, since: number | null, now: number, hub: boolean, list: Component[], reference: string | null, seen: (key: string) => boolean, activation?: Stop | null }} o
+ * @returns {{ key: string, text: string, button: string | null, lines?: string[], commands?: string[], stays?: true, upgrade?: true } | null}
  */
-export function stripOf({ gap, since, now, hub, list, reference, seen }) {
+export function stripOf({ gap, since, now, hub, list, reference, seen, activation = null }) {
+  if (activation) return { key: `activation:${activation.key}`, text: `The activation of ${activation.version ?? 'the new release'} failed at its step ${activation.step ?? 'unknown'}; the release before it stays installed. Do what each line says, then the next tick tries again:`, button: null, lines: activation.lines, commands: activation.commands, stays: true };
   if (gap && since != null && now - since >= STAYS_MS) {
     const key = `server:${gap.running}>${gap.copy}`;
     if (!seen(key)) return { key, text: `This page's server runs ${gap.running}, its copy is ${gap.copy}${hub ? '.' : ': restart it where it runs.'}`, button: hub ? `Restart on ${gap.version}` : null };
   }
   for (const c of list.filter((x) => x.name === 'mcp' && x.state === 'behind')) {
     const key = `mcp:${c.version}>${reference}`;
-    if (!seen(key)) return { key, text: `${c.label[0].toUpperCase()}${c.label.slice(1)} runs ${c.version}, the copy is ${reference}: open a new session here, or Rewind.`, button: null };
+    if (!seen(key)) return { key, text: `${c.label[0].toUpperCase()}${c.label.slice(1)} runs ${c.version}, the copy is ${reference}: Bring this machine to ${reference}, on the upgrade screen, lists each session behind and what it needs, a reconnect that keeps the conversation.`, button: null, upgrade: true };
   }
   return null;
 }

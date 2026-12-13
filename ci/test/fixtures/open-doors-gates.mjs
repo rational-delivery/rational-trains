@@ -20,7 +20,7 @@ async function trip(steps) {
   try {
     /** @type {string[]} */
     const said = [];
-    await checkTripwire({ car: 7, train: 9, pr: 3, base: 'b', head: 'h', files: ['.github/workflows/ci.yml'], sh: () => '', log: (l) => said.push(l), env: {}, owners, steps: async () => steps, inputs: async () => new Map(), write: async (rows) => (written.push(...rows), { ok: true }), now: AT });
+    await checkTripwire({ car: 7, train: 9, pr: 3, base: 'b', head: 'h', files: ['.github/workflows/ci.yml'], sh: () => '', log: (l) => said.push(l), env: {}, owners, steps: async () => steps, inputs: async () => new Map(), write: async (rows) => (written.push(...rows), { ok: true }), now: AT, autopilot: 'soft' });
     return `passed: ${said.join(' ')}`;
   } catch (error) {
     return `held: ${/** @type {Error} */ (error).message}`;

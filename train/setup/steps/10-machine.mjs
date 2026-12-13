@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { signedIn } from '../../../lib/claude-login.mjs';
 import { ghLogin, INSTALL as GH_INSTALL } from '../../../lib/code-host/github/doctor.mjs';
-import { defaultLogins } from '../../../lib/config.mjs';
+import { claudeCli, defaultLogins, desktopCliDir } from '../../../lib/config.mjs';
 import { isWsl, PlatformError, platformOf, standIn } from '../../../lib/platform.mjs';
 import { runtimeVerdict } from '../../../lib/runtime.mjs';
 import { ConfigError, hasApiKey } from '../../../lib/settings.mjs';
@@ -41,6 +41,13 @@ export const INSTALL = Object.freeze({
 export function suggestLanes(cores, bytes) {
   const lanes = Math.max(1, Math.min(3, Math.floor(cores / 4), Math.floor(bytes / GIB / 8)));
   return { lanes, workers: Math.max(LANE_FLOOR, Math.floor(cores / lanes)) };
+}
+
+/** #2305: the PATH's claude, else Claude Desktop's own, and its line. @param {Io} io @param {'linux' | 'darwin'} platform @param {string} install @returns {{ installed: boolean, line: Line }} */
+function claudeFound(io, platform, install) {
+  const cli = claudeCli({ env: io.env, home: io.home, platform, onPath: () => io.run('sh', ['-c', 'command -v "$1"', 'sh', 'claude']).stdout.trim() });
+  if (!cli) return { installed: false, line: { mark: MARK.bad, text: `claude: missing from the PATH and from Claude Desktop's folder ${desktopCliDir(io.home, platform, io.env)}: ${install}, ${AGAIN}` } };
+  return { installed: true, line: { mark: MARK.ok, text: `claude: found${cli.desktop ? `, Claude Desktop's own (${cli.path})` : ''}` } };
 }
 
 /**
@@ -109,7 +116,9 @@ export function machineStep({ loginsOf = defaultLogins, wsl = () => isWsl(), nod
         (identity ? ok : bad)(identity ? 'git: a name and email for commits' : `git: ${NO_IDENTITY}, ${AGAIN}`);
       }
 
-      const claude = { installed: tool('claude', true), signedIn: false };
+      const found = claudeFound(io, platform, String(install('claude')));
+      lines.push(found.line);
+      const claude = { installed: found.installed, signedIn: false };
       if (claude.installed) {
         /** @type {{ name: string, dir: string }[]} */
         let accounts = [];

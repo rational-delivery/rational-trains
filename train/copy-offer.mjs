@@ -8,13 +8,20 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
-import { changesBetween, compareVersions, FLOOR, Refused, TAG, versionAt } from '../ci/copy-refresh.mjs';
+import { changesBetween, compareVersions, FIRST_ARTIFACT, FLOOR, Refused, versionAt } from '../ci/copy-refresh.mjs';
 import { COPY_FILE, parseRecord, SYSTEM_DIR } from '../ci/copy-integrity.mjs';
+import { releaseArtifact, releaseTags } from '../lib/code-host/github/releases.mjs';
 import { repoCodes, systemRepo as systemRepoSetting } from '../lib/product.mjs';
+import { movedSource, sourceMoves } from '../lib/update-migrations.mjs';
 import { config as deployment } from '../lib/config.mjs';
 import { productRoot } from '../lib/system-root.mjs';
 import { ghText } from '../quality/gh.mjs';
 import { CHECK_EVERY_MS, readObject as readState } from './watch/release-check.mjs';
+import { activationStop } from './ops/core/components.mjs';
+import { addressFile, FIRST } from './ops/hub-address.mjs';
+import { activationFile, readJson } from '../lib/files.mjs';
+
+/** @typedef {import('./ops/core/components.mjs').Stop} Stop */
 
 export { CHECK_EVERY_MS };
 const UPDATE = 'train/update.mjs';
@@ -49,13 +56,40 @@ export function releaseSource({ copy, given, systemRepo = systemRepoSetting }) {
 export const changelogAt = (gh, source, version) => gh(['api', '-H', 'Accept: application/vnd.github.raw', `repos/${source}/contents/CHANGELOG.md?ref=v${version}`]);
 
 /** The source's release versions, oldest first. @param {Gh} gh @param {string} source @returns {string[]} */
-export function releasesOf(gh, source) {
-  const refs = gh(['api', '--paginate', `repos/${source}/git/matching-refs/tags/v`, '--jq', '.[].ref']);
-  return refs.split('\n').flatMap((ref) => TAG.exec(ref.trim().replace(/^refs\/tags\//, ''))?.[1] ?? []).sort(compareVersions);
-}
+export const releasesOf = (gh, source) => releaseTags(gh, source);
 
 /** @param {Gh} gh @param {string} source @returns {string | null} */
 export const latestRelease = (gh, source) => releasesOf(gh, source).at(-1) ?? null;
+
+/** @typedef {{ version: string, source: string, why: string }} Waiting a release the copy cannot take yet, and the source that lacks it */
+
+/**
+ * #2344: the release an update of a copy on `from` takes, `to` or else the newest of `releases`, its source's (oldest first): one
+ * whose tag and artifact the source the copy names after the update (#1969's moves) holds, as the machine step and the plugin
+ * read it there. Where the source stays, an artifact not read refuses nothing: the trial's fetch checks it there. `waiting`:
+ * each newer release passed over, newest first. Throws where a source the update moves to is not read.
+ * @param {{ gh: Gh, source: string, from: string, releases: string[], to?: string }} o @returns {{ to: string | null, waiting: Waiting[] }}
+ */
+export function eligibleTarget({ gh, source, from, releases, to }) {
+  /** @type {Map<string, string[]>} */
+  const tags = new Map([[source.toLowerCase(), releases]]);
+  /** @type {Waiting[]} */
+  const waiting = [];
+  for (const version of releases.filter((v) => compareVersions(v, from) > 0 && (to === undefined || compareVersions(v, to) <= 0)).reverse()) {
+    const after = movedSource(source, sourceMoves(from, version));
+    const stays = after.toLowerCase() === source.toLowerCase();
+    if (!tags.has(after.toLowerCase())) tags.set(after.toLowerCase(), releasesOf(gh, after));
+    const held = !tags.get(after.toLowerCase())?.includes(version) ? { state: 'missing', why: `${after} holds no v${version}` } : compareVersions(version, FIRST_ARTIFACT) < 0 ? { state: 'complete' } : releaseArtifact(gh, after, version);
+    if (held.state === 'complete' || (held.state === 'unread' && stays)) return { to: version, waiting };
+    if (held.state === 'unread') throw new Error(/** @type {{ why: string }} */ (held).why);
+    waiting.push({ version, source: after, why: /** @type {{ why: string }} */ (held).why });
+  }
+  return { to: null, waiting };
+}
+
+/** #2344: the factory's command that publishes a release on the public source, its author the owner's noreply address. @param {string} version */
+// nosemgrep: javascript.lang.security.html-in-template-string -- plain command text for a terminal or a push, never HTML: <ID+login@…> is a placeholder
+export const publishLine = (version) => `node move/publish.mjs --dry-run --tag v${version}, then node move/publish.mjs --tag v${version} --author <ID+login@users.noreply.github.com>, from the factory's checkout`;
 
 /** @param {{ root: string, gh: Gh, product: () => string, systemRepo?: () => string | null }} o @returns {Offer} */
 export function offerOf({ root, gh, product, systemRepo = systemRepoSetting }) {
@@ -64,7 +98,7 @@ export function offerOf({ root, gh, product, systemRepo = systemRepoSetting }) {
   if (copy.state === 'before-releases' && !systemRepo()) return { state: 'unsourced' };
   const source = releaseSource({ copy, systemRepo });
   const before = copy.state === 'copy' ? copy.version : FLOOR;
-  const latest = latestRelease(gh, source);
+  const latest = eligibleTarget({ gh, source, from: before, releases: releasesOf(gh, source) }).to;
   if (!latest || compareVersions(latest, before) <= 0) return { state: 'current', version: before };
   const update = fs.existsSync(path.join(root, SYSTEM_DIR, UPDATE)) ? { update: /** @type {const} */ (true) } : {};
   return { state: 'behind', product: product(), before, version: latest, ...countsOf(gh, source, before, latest), ...(copy.state === 'copy' ? {} : { source }), ...update };
@@ -99,12 +133,95 @@ function productName() {
   }
 }
 
+/** @typedef {(message: string, about?: { kind?: string, severity?: 'info' | 'warn' | 'action' }) => boolean | null} Notify */
+/** @typedef {{ from: string | null, to: string | null }} HopAsk */
+/** @typedef {Pick<import('./update-changes.mjs').Hop, 'from' | 'to' | 'current' | 'you'>} HopRead */
+
+/** @param {unknown} error */
+const firstOf = (error) => String(/** @type {Error} */ (error)?.message ?? error).split('\n')[0].slice(0, 160);
+
 /**
- * The tick's step: at most one read a day, one push per version, and never a throw.
- * @param {{ root: string, gh: Gh, notify: (message: string) => boolean | null, state: string, now: Date, dry: boolean, product?: () => string }} o
+ * #2210: the notice of a failed activation: its reason whole and each command on a line, then the hop's other steps, then the
+ * upgrade screen. @param {Stop} stop @param {HopRead | string | null} hop a hop, or why it was not read @param {string | null} screen
+ */
+function activationText(stop, hop, screen) {
+  const rest = typeof hop === 'object' && hop ? hop.you.filter((s) => !s.command || !stop.commands.includes(s.command)) : [];
+  const then =
+    typeof hop === 'string'
+      ? [`The rest of the upgrade could not be read: ${hop}`]
+      : hop && rest.length
+        ? [`Then the rest of the upgrade ${hop.from} → ${hop.to}:`, ...rest.map((s) => `- ${s.text}${s.command ? `: ${s.command}` : ''}`)]
+        : hop
+          ? [`Nothing else of the upgrade ${hop.from} → ${hop.to} waits on you.`]
+          : [];
+  return [
+    `Rational Trains ${stop.version ?? 'the new release'}: its activation failed at its step ${stop.step ?? 'unknown'}; the release before it stays installed, and each tick tries again.`,
+    ...stop.lines,
+    ...(stop.commands.length ? ['Run:', ...stop.commands] : []),
+    ...then,
+    screen ? `The upgrade screen: ${screen}` : 'The upgrade screen is in the Factory Center, whose hub does not answer here.',
+  ].join('\n');
+}
+
+/**
+ * #2210: a failed activation is told once per incident (Stop's key), on the system's own deployment as on a copy, whatever the
+ * release offer said; a success forgets it, so the next failure is told. Every tick, never a throw.
+ * @param {{ activation: any, state: string, notify: Notify, now: Date, dry: boolean, hop?: ((ask: HopAsk) => HopRead) | null, screen?: string | null }} o
  * @returns {string | null}
  */
-export function offerStep({ root, gh, notify, state, now, dry, product = productName }) {
+function activationStep({ activation, state, notify, now, dry, hop = null, screen = null }) {
+  const stop = activationStop(activation);
+  const told = readState(state).activationNotice ?? null;
+  if (!stop || told?.key === stop.key) {
+    if (!stop && told && !dry) remember(state, { activationNotice: null });
+    return null;
+  }
+  const v = stop.version ?? 'the new release';
+  if (dry) return `would tell the failed activation of ${v}: one push`;
+  /** @type {HopRead | string | null} */
+  let read = null;
+  try {
+    read = hop ? hop({ from: typeof activation?.version === 'string' ? activation.version : null, to: stop.version }) : null;
+  } catch (error) {
+    read = firstOf(error);
+  }
+  const sent = notify(activationText(stop, read, screen), { kind: 'activation', severity: 'action' });
+  if (sent === false) return `the failed activation of ${v} reached no push channel; the next tick tries again`;
+  remember(state, { activationNotice: { key: stop.key, at: now.toISOString() } });
+  return sent === null ? `the failed activation of ${v} not pushed: push is turned off` : `TOLD the failed activation of ${v}: one push`;
+}
+
+/** @param {string} state @param {Record<string, unknown>} part */
+function remember(state, part) {
+  try {
+    fs.mkdirSync(path.dirname(state), { recursive: true });
+    fs.writeFileSync(state, JSON.stringify({ ...readState(state), ...part }));
+  } catch {
+    // Unremembered: read again at the next tick, noisy and never silent.
+  }
+}
+
+/** #2210: this deployment's upgrade screen on the hub the machine's address file names; null where it names none. @param {string} home @param {string | null} deployment */
+function upgradeScreen(home, deployment) {
+  const url = readJson(addressFile(home), null)?.url;
+  return typeof url === 'string' ? `${url}d/${encodeURIComponent(deployment || FIRST)}/#upgrade` : null;
+}
+
+/**
+ * The tick's step: a failed activation told (#2210), then the release offer, at most one read a day, one push per version;
+ * never a throw. `home` and `deployment` find the activation's record and the hub; `activation` and `screen` stand in for them;
+ * `offer` false: the failure alone, under the health check's hold.
+ * @param {{ root: string, gh: Gh, notify: Notify, state: string, now: Date, dry: boolean, product?: () => string, home?: string, deployment?: string | null, offer?: boolean, activation?: any, hop?: ((ask: HopAsk) => HopRead) | null, screen?: string | null }} o
+ * @returns {string | null}
+ */
+export function offerStep({ root, gh, notify, state, now, dry, product = productName, home, deployment = null, offer = true, activation = home ? readJson(activationFile(home, deployment), null) : null, hop = null, screen = home ? upgradeScreen(home, deployment) : null }) {
+  const told = activationStep({ activation, state, notify, now, dry, hop, screen });
+  const offered = offer ? releaseOffer({ root, gh, notify, state, now, dry, product }) : null;
+  return [told, offered].filter(Boolean).join('; ') || null;
+}
+
+/** @param {{ root: string, gh: Gh, notify: Notify, state: string, now: Date, dry: boolean, product: () => string }} o @returns {string | null} */
+function releaseOffer({ root, gh, notify, state, now, dry, product }) {
   const last = readState(state).copyOffer ?? {};
   if (now.getTime() - Date.parse(last.checkedAt) < CHECK_EVERY_MS) return null;
   let offered = last.offered ?? null;
@@ -125,15 +242,10 @@ export function offerStep({ root, gh, notify, state, now, dry, product = product
       } else line = `copy offer of ${offer.version} reached no push channel; tomorrow's read tries again`;
     }
   } catch (error) {
-    line = `copy offer not read (${String(/** @type {Error} */ (error)?.message ?? error).split('\n')[0].slice(0, 160)})`;
+    line = `copy offer not read (${firstOf(error)})`;
   }
   if (dry) return line;
-  try {
-    fs.mkdirSync(path.dirname(state), { recursive: true });
-    fs.writeFileSync(state, JSON.stringify({ ...readState(state), copyOffer: { checkedAt: now.toISOString(), offered } }));
-  } catch {
-    // Unremembered: read again at the next tick, noisy and never silent.
-  }
+  remember(state, { copyOffer: { checkedAt: now.toISOString(), offered } });
   return line;
 }
 

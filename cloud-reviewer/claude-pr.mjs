@@ -22,7 +22,7 @@ import { envelope } from '../lib/result-file.mjs';
 import { carIssueOf, withCarIssue } from '../lib/car-issue.mjs';
 import { carriedBy, ownProvenance } from '../lib/provenance.mjs';
 import { putResult } from '../lib/inbox.mjs';
-import { repoOf } from '../lib/config.mjs';
+import { claudeToRun, repoOf } from '../lib/config.mjs';
 import { refreshTrainStatus } from '../quality/refresh.mjs';
 import { readClock, sleptDuring, sleptText } from '../train/host-clock.mjs';
 import { EFFORTS, isEffort, isModelName, reviewEffortOf } from '../train/settings.mjs';
@@ -369,7 +369,8 @@ export function runClaude(prompt, { reviewer, cwd, args, env, timeoutMs, graceMs
   return new Promise((resolve) => {
     let run;
     try {
-      run = superviseGroup('claude', args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], limitMs: timeoutMs, graceMs });
+      // #2400: the child's PATH, as a bare spawn searched; the operator's HOME, where Desktop keeps its CLI, never a reviewer's own
+      run = superviseGroup(claudeToRun({ ...process.env, PATH: env?.PATH ?? process.env.PATH }), args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], limitMs: timeoutMs, graceMs });
     } catch (error) {
       resolve({ code: null, signal: null, error: error.code ?? error.message, stdout: '', stderr: '' });
       return;
@@ -593,10 +594,11 @@ async function main() {
   const access = outside ? null : accessOf();
   const model = a.model ?? who.model;
   const served = deepseek ? deepseekModel(model) : model;
+  const claude = claudeToRun(process.env);
   try {
-    execFileSync('claude', ['--version'], { stdio: 'ignore', timeout: 30_000 });
+    execFileSync(claude, ['--version'], { stdio: 'ignore', timeout: 30_000 });
   } catch {
-    throw new Error('claude (Claude Code) is not installed or not on PATH');
+    throw new Error(`claude (Claude Code) at ${claude} does not run`);
   }
   let key = null;
   if (outside) {

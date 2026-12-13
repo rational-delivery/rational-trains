@@ -252,6 +252,28 @@ export interface StoredRows {
     node_version: StringCell | null;
     settings_digest: StringCell | null;
   };
+  finding_actions: {
+    action_id: StringCell;
+    action: StringCell;
+    finding_id: StringCell;
+    signal: StringCell;
+    severity: StringCell | null;
+    occurrence: StringCell | null;
+    what: StringCell | null;
+    reason: StringCell | null;
+    install: StringCell;
+    sender: StringCell;
+    sender_login: StringCell | null;
+    ends: StringCell | null;
+    acted_at: TimestampCell;
+    recorded_at: TimestampCell;
+    source: StringCell;
+    repo: StringCell | null;
+    rt_version: StringCell | null;
+    plugin_version: StringCell | null;
+    node_version: StringCell | null;
+    settings_digest: StringCell | null;
+  };
   finding_status: {
     finding_key: StringCell;
     recorded_at: TimestampCell;
@@ -1099,6 +1121,28 @@ export interface InputRows {
     wall_seconds?: IntegerCell | null;
     cost_usd?: NumericCell | null;
     report_url?: StringCell | null;
+    repo?: StringCell | null;
+    rt_version?: StringCell | null;
+    plugin_version?: StringCell | null;
+    node_version?: StringCell | null;
+    settings_digest?: StringCell | null;
+  };
+  finding_actions: {
+    action_id: StringCell;
+    action: StringCell;
+    finding_id: StringCell;
+    signal: StringCell;
+    severity?: StringCell | null;
+    occurrence?: StringCell | null;
+    what?: StringCell | null;
+    reason?: StringCell | null;
+    install: StringCell;
+    sender: StringCell;
+    sender_login?: StringCell | null;
+    ends?: StringCell | null;
+    acted_at: TimestampCell;
+    recorded_at: TimestampCell;
+    source: StringCell;
     repo?: StringCell | null;
     rt_version?: StringCell | null;
     plugin_version?: StringCell | null;

@@ -58,6 +58,7 @@ export const INDEXES = Object.freeze({
   deployment_health: ['recorded_at', 'deployment', 'verdict'],
   notifications: ['recorded_at', 'train_issue', 'kind'],
   owner_messages: ['recorded_at', 'train_issue', 'message_id'],
+  finding_actions: ['recorded_at', 'finding_id', 'action'],
   policy_moments: ['recorded_at', 'moment'],
   read_refusals: ['recorded_at', 'source', 'part'],
 });

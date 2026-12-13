@@ -35,7 +35,7 @@ import { primeStatuses, readStatus } from '../quality/statuses.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { checksOff } from '../lib/seams/checks.mjs';
 import { carLines } from './settings.mjs';
-import { KINDS, predictTrips, scopeValue, uncovered } from './tripwire-scope.mjs';
+import { holdsSettings, keysChanged, KINDS, predictTrips, scopeValue, uncovered } from './tripwire-scope.mjs';
 import { expectedOf } from './tripwire.mjs';
 import { CARS, GO_EDIT, GRANT, ownersNow, PLAN } from './plan-digest.mjs';
 import { trainInputs } from './lease.mjs';
@@ -305,22 +305,38 @@ function approvalItems(f, c, trips, scope) {
   return [item('warn', `#${c}: ${why}. Ask the owner for an approval of #${c} and its predicted trips (${scope}) alone: a fresh go once its line is written (a box unticked and ticked again, or their word in chat recorded with \`${RT}train/go-record.mjs\`), or their clearing of its tripwire step (\`${RT}train/manual-step.mjs --done <step> --key <key> --by <owner> --said "<their words>"\`); without it the queue holds #${c} for the owner`)];
 }
 
+/**
+ * #2167: a car's predicted trips in one line: covered by its own line; #2373: under full, with none that can be a security
+ * change (a settings file, a workflow, a key its issue changes), passed by the queue; else the line to propose.
+ */
+function firstItem({ c, own, covered, routine, full, scope, kinds, add, security }) {
+  if (covered) return item('ok', `#${c}: its **Tripwire:** expected line covers the trips its plan predicts (${scope}); the go approves those alone${security}`);
+  if (routine) return item('info', `#${c}: its plan predicts trips (${scope}), none of which can be a security change: under RT_AUTOPILOT=full the queue passes them and journals them, so no \`**Tripwire:** expected\` line is needed`);
+  const when = full ? ' if its diff makes a security change' : '';
+  return item('warn', `#${c}: its plan predicts trips (${scope})${add}${security}: ${own ? 'its' : 'propose'} \`**Tripwire:** expected\` on #${c}, its reason "it changes ${kinds}", and put it in the go question; without it the queue holds the car for the owner mid-run${when} (train-groom, step 7)`);
+}
+
 /** #2167: each open car's trips its touches and issue predict, and the **Tripwire:** expected line the go question proposes for them. */
 export function tripwireItems(f, open, where = {}) {
   const items = open.flatMap((c) => {
     const body = f.cars?.[c]?.body ?? '';
     const touches = f.plan.touches[c] ?? [];
-    const lacks = lacksProductFile(f, c, touches, where);
+    const breakIn = lacksProductFile(f, c, touches, where);
+    const keys = keysChanged(body);
+    const said = keys.length > 0 && !holdsSettings(touches, where);
+    const lacks = breakIn || said;
     const trips = predictTrips({ touches: lacks ? [...touches, PRODUCT_FILE] : touches, body, ...where });
     if (!trips.length) return [];
     const scope = scopeValue(trips).split(' ').map((t) => `\`${t}\``).join(', ');
     const kinds = [...new Set(trips.map((t) => KINDS[t.kind]))].join(', ');
-    const add = lacks ? `; it is a break-in car, which always changes \`${PRODUCT_FILE}\` (its checks, \`RT_INSTALL_INPUTS\`, \`RT_STATIC_BASELINES\`): add it to its touches, the scope the go approves` : '';
+    const named = keys.map((k) => `\`${k}\``).join(', ');
+    const add = breakIn
+      ? `; it is a break-in car, which always changes \`${PRODUCT_FILE}\` (its checks, \`RT_INSTALL_INPUTS\`, \`RT_STATIC_BASELINES\`): add it to its touches, the scope the go approves`
+      : said ? `; its issue says it changes ${named}, a setting of \`${PRODUCT_FILE}\` or the system's defaults, which its touches leave out: add the file to its touches, the scope the go approves` : '';
+    const security = keys.length && f.autopilot === 'full' ? `; under RT_AUTOPILOT=full it is a security change (${named}), which the queue holds for the owner unless the go expected it` : '';
     const own = carLines(body, c).set.tripwire === 'expected';
-    const first = own && !lacks
-      ? item('ok', `#${c}: its **Tripwire:** expected line covers the trips its plan predicts (${scope}); the go approves those alone`)
-      : item('warn', `#${c}: its plan predicts trips (${scope})${add}: ${own ? 'its' : 'propose'} \`**Tripwire:** expected\` on #${c}, its reason "it changes ${kinds}", and put it in the go question; without it the queue holds the car for the owner mid-run (train-groom, step 7)`);
-    return [first, ...approvalItems(f, c, trips, scope)];
+    const routine = f.autopilot === 'full' && !lacks && !keys.length && !holdsSettings(touches, where) && !trips.some((t) => t.kind === 'workflow');
+    return [firstItem({ c, own, covered: own && !lacks, routine, full: f.autopilot === 'full', scope, kinds, add, security }), ...approvalItems(f, c, trips, scope)];
   });
   return items.length && f.go?.unread ? [...items, item('info', `the go's grant could not be read (${clip(f.go.unread, 120)}): whether it approves each predicted trip is not checked`)] : items;
 }

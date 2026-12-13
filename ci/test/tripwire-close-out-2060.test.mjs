@@ -32,7 +32,7 @@ function changed(t, file, content) {
 async function held(change, kindOf, reason) {
   const rows = [];
   await assert.rejects(checkTripwire({
-    ...change, kindOf, car: 2060, train: 7, pr: 9, env: { RT_QUALITY_OFF: '' }, owners: null,
+    ...change, kindOf, car: 2060, train: 7, pr: 9, env: { RT_QUALITY_OFF: '' }, owners: null, autopilot: 'soft',
     steps: async () => [], inputs: async () => new Map(),
     write: async (added) => { rows.push(...added); return { ok: true }; }, log: () => {},
   }), (error) => {

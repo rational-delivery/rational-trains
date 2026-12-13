@@ -36,7 +36,7 @@ function journal(go = new Map()) {
 }
 
 /** @param {ReturnType<typeof journal>} j @param {Record<string, any>} [more] */
-const wired = (j, more = {}) => (/** @type {any} */ o) => checkTripwire({ ...o, env: ON, owners: null, kindOf: ROOT, steps: j.steps, inputs: j.inputs, write: j.write, now: NOW, ...more });
+const wired = (j, more = {}) => (/** @type {any} */ o) => checkTripwire({ ...o, env: ON, owners: null, kindOf: ROOT, steps: j.steps, inputs: j.inputs, write: j.write, now: NOW, autopilot: 'soft', ...more });
 
 /** @param {ReturnType<typeof trainCar>} car @param {Record<string, string>} files @param {string} message */
 function commit(car, files, message) {

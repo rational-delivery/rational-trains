@@ -107,7 +107,8 @@ export function readPs(run = spawnSync, cwds = () => processCwds()) {
   return psRows(String(r.stdout)).map((p) => ({ ...p, cwd: folders.get(p.pid) ?? null }));
 }
 
-const CLAUDE = /^(?:\S*\/)?claude(?:\s|$)|@anthropic-ai\/claude-code\b|claude-code\/cli\.m?js\b/;
+// #2305: Claude Desktop's own CLI, whose folder holds a space on macOS (Application Support)
+const CLAUDE = /^(?:\S*\/|\/.*\/Claude\/claude-code\/[\d.]+\/(?:[^/\s]+\/)?)?claude(?:\s|$)|@anthropic-ai\/claude-code\b|claude-code\/cli\.m?js\b/;
 
 /** The nearest Claude Code process above `self`: the conductor's session, its lanes' shells under it. @param {Proc[]} procs @param {number} self */
 export function conductorRoot(procs, self) {

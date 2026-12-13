@@ -291,6 +291,8 @@ export const ID_OF = Object.freeze({
   deployment_health: (r) => cappedId(String(r.check_id)),
   notifications: (r) => cappedId(`${r.notification_id}${at(r)}`),
   // A message is one row however often its file is taken, and its receipt one more (#1939).
+  // One row per action however often its file is taken (#2207).
+  finding_actions: (r) => cappedId(`${r.install}:${r.action_id}`),
   owner_messages: (r) => cappedId(`${r.repo ?? ''}:${r.message_id}:${r.read_at ?? 'sent'}`),
   // A value as long as a car's title would pass BigQuery's 128 characters: hashed past it, the short ids unchanged (#833).
   train_inputs: (r) => cappedId(`${r.event_id}:${r.said_at}`),

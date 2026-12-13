@@ -41,7 +41,7 @@ import { eventRow } from '../quality/reviews.mjs';
 import { codexArgs, executorEnv, issueOf, withoutSecrets } from './lane-exec.mjs';
 import { testOne } from './one-test-run.mjs';
 import { ownersNow } from './plan-digest.mjs';
-import { isTestPath } from './queue-done-ids.mjs';
+import { isRunnableTest, isTestPath } from './queue-done-ids.mjs';
 import { commitProblems, lockedRevisions, lockedTestRefusal, OWNER } from './queue-locked-tests.mjs';
 import { armOf, resolve } from './settings.mjs';
 
@@ -51,6 +51,8 @@ const RUN_MS = 15 * 60_000;
 // Under lane-run.mjs's 45-minute ceiling, so the none row is written before the step is stopped.
 const BUDGET_MS = 40 * 60_000;
 const CLAUDE_TOOLS = ['Read', 'Grep', 'Glob', 'Write', 'Bash'];
+// Every file is locked; only a test a runner takes alone is run, so a fixture beside it is held and never run (rt#2412).
+const NO_RUNNABLE = 'no file of it is a test a runner takes alone (a fixture folder or data is never run): a fixture is locked with a test, never instead of one';
 
 /** @typedef {{ author: string, harness: 'codex' | 'claude-code', model: string | null }} Author */
 /** @typedef {{ input: number | null, cached: number | null, output: number | null }} Tokens */
@@ -174,7 +176,7 @@ async function runAuthor(who, text, c) {
 }
 
 /**
- * The tool's checks on one answer: its diff, then each new file alone at the car's base, which must fail there.
+ * The tool's checks on one answer: its diff, then each new test file alone at the car's base, which must fail there.
  * @param {Ran} ran @param {{ git: (args: string[]) => string, head: string, one: (file: string) => ReturnType<typeof testOne> }} c
  * @returns {{ files: string[] } | { why: string, tail?: string }}
  */
@@ -183,7 +185,9 @@ function judged(ran, { git, head, one }) {
   if (ran.answer.answer !== 'locked') return { why: `${ran.answer.answer}: ${ran.answer.why ?? 'no why given'}` };
   const change = authorChange(git, head);
   if (!change.files) return { why: String(change.refused) };
-  const runs = change.files.map((f) => one(f));
+  const run = change.files.filter(isRunnableTest);
+  if (!run.length) return { why: `the author's files: ${NO_RUNNABLE}` };
+  const runs = run.map((f) => one(f));
   const passed = runs.find((r) => r.verdict === 'passed');
   if (passed) return { why: `${passed.file} passes on the car's base: it shows no bug` };
   const broken = runs.find((r) => r.verdict === 'broken');
@@ -480,9 +484,11 @@ function judgedRevision(ran, { git, top, locked, own, one }) {
     fs.mkdirSync(path.dirname(path.join(top, f)), { recursive: true });
     fs.copyFileSync(path.join(own.dir, f), path.join(top, f));
   }
-  const broken = change.files.map((f) => one(f)).find((r) => r.verdict === 'broken');
+  const run = change.files.filter(isRunnableTest);
+  if (!run.length) return { why: `the revision's files: ${NO_RUNNABLE}` };
+  const broken = run.map((f) => one(f)).find((r) => r.verdict === 'broken');
   if (broken) return { why: `${broken.file} did not run at the car's head: ${broken.why.join('; ')}` };
-  const at = change.files.map((f) => one(f, own.dir));
+  const at = run.map((f) => one(f, own.dir));
   const passed = at.find((r) => r.verdict === 'passed');
   const unrun = at.find((r) => r.verdict === 'broken');
   if (passed) return { why: `${passed.file} passes on the car's base: the revision shows no bug` };
@@ -737,11 +743,13 @@ async function rulable({ d, car, commit, ruling, owner, git, env, settings }) {
 }
 
 /**
- * Each ruled file alone: it must run at the head, and still fail at the car's base, in a tree as a revise's author has.
+ * Each ruled test file alone (its fixtures in the tree, never run): it must run at the head, and still fail at the car's base, in a tree as a revise's author has.
  * @param {{ files: string[], git: (args: string[]) => string, base: string, top: string, one: (file: string, root?: string) => ReturnType<typeof testOne> }} c @returns {string | null}
  */
 function ruledRuns({ files, git, base, top, one }) {
-  const broken = files.map((f) => one(f)).find((r) => r.verdict === 'broken');
+  const run = files.filter(isRunnableTest);
+  if (!run.length) return `the ruled files: ${NO_RUNNABLE}`;
+  const broken = run.map((f) => one(f)).find((r) => r.verdict === 'broken');
   if (broken) return `${broken.file} did not run at the car's head: ${broken.why.join('; ')}`;
   /** @type {OwnTree} */
   let own;
@@ -751,7 +759,7 @@ function ruledRuns({ files, git, base, top, one }) {
     return `the tree at the car's base could not be made: ${firstLine(error)}`;
   }
   try {
-    const at = files.map((f) => one(f, own.dir));
+    const at = run.map((f) => one(f, own.dir));
     const passed = at.find((r) => r.verdict === 'passed');
     const unrun = at.find((r) => r.verdict === 'broken');
     if (passed) return `${passed.file} passes on the car's base: the ruled test shows no bug`;

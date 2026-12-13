@@ -38,7 +38,38 @@
             "deployment": { "type": ["string", "null"], "description": "RT_DEPLOYMENT; null for the first deployment." },
             "product_label": { "type": ["string", "null"], "description": "RT_PRODUCT_LABEL, the product's side label (lib/product.mjs)." },
             "system_name": { "type": ["string", "null"], "description": "The system's display name by the factory's own rule (lib/settings.mjs displayName: RT_SYSTEM_NAME, else the deployment's name, else the repository's), #1262. Absent in a snapshot written before it." },
-            "versions": { "type": ["object", "null"], "$ref": "#/$defs/versions", "description": "The system's, main's, the dispatcher's and the running train's versions, as schema 1's `versions` (train/watch/rt-version.mjs), read locally; null when they could not be read." }
+            "versions": { "type": ["object", "null"], "$ref": "#/$defs/versions", "description": "The system's, main's, the dispatcher's and the running train's versions, as schema 1's `versions` (train/watch/rt-version.mjs), read locally; null when they could not be read." },
+            "activation": {
+              "type": "object",
+              "description": "The deployment's stop (#2210): its last activation failed, activation.json's `failed` (train/ops/core/components.mjs activationStop), read now and never carried. Absent once an activation succeeds or a tick finds nothing to activate, when the dispatcher already runs that commit or is not behind main, and in a snapshot written before it; no train is not a reason to drop it.",
+              "required": ["key", "version", "sha", "step", "at", "why", "lines", "commands", "train"],
+              "additionalProperties": false,
+              "properties": {
+                "key": { "type": "string", "description": "The incident: its commit, its step and its reason's digest, the same failure tick after tick one key." },
+                "version": { "type": ["string", "null"], "description": "The release it tried to activate." },
+                "sha": { "type": ["string", "null"] },
+                "step": { "type": ["string", "null"], "description": "activate.mjs's step it failed at (check, smoke, switch, …)." },
+                "at": { "type": ["string", "null"] },
+                "why": { "type": "string", "description": "The reason word for word, never shortened." },
+                "lines": { "type": "array", "items": { "type": "string" }, "description": "The reason, each ❌ item a line." },
+                "commands": { "type": "array", "items": { "type": "string" }, "description": "Each command the reason names, once, in its order." },
+                "train": { "type": ["integer", "null"], "description": "The train it holds back: the running one, else the next ready one; null with none, never a number made up." }
+              }
+            },
+            "upgrade": {
+              "type": "object",
+              "description": "#2213: what a release waiting on main means for the trains (train/status/health-view.mjs upgradeWindowOf): held while a train runs, which keeps the release it runs on until it ends; failed, the activation's stop above; or next_tick, tried before the next dispatch. A pending train's release is fixed only when it starts. Absent when the dispatcher is not behind main, its versions not read, and in a snapshot written before it.",
+              "required": ["kind", "from", "to", "running", "ready", "text"],
+              "additionalProperties": false,
+              "properties": {
+                "kind": { "enum": ["held", "failed", "next_tick"] },
+                "from": { "type": "string", "description": "The release the dispatcher runs." },
+                "to": { "type": "string", "description": "The release waiting on main." },
+                "running": { "type": ["integer", "null"], "description": "The running train that holds it." },
+                "ready": { "type": ["integer", "null"], "description": "The first ready train, the next dispatch." },
+                "text": { "type": "string", "description": "The advice in words, as the health finding, the go card and the go's push carry it." }
+              }
+            }
           }
         },
         "trains": { "type": "array", "items": { "$ref": "#/$defs/train" }, "description": "The road (open trains and the last finished), then every arrived train, and a closed one whose manual tail is still owed or unread." },
@@ -772,7 +803,8 @@
         "title": { "type": ["string", "null"], "description": "That step's manual_steps_latest title." },
         "blocks": { "type": ["string", "null"], "description": "That step's manual_steps_latest blocks, as declared: it holds nothing (status.dispatch does)." },
         "link": { "type": ["string", "null"], "description": "A release_go wait's stop comment on the train issue; absent on every other wait." },
-        "action": { "type": "string", "description": "What a release_go or merge wait asks of the owner; absent on every other wait." }
+        "action": { "type": "string", "description": "What a release_go or merge wait asks of the owner; absent on every other wait." },
+        "upgrade": { "type": "string", "description": "#2213: a go wait's advice while a release waits on main, deployment.upgrade's words for this train; absent on every other wait, and when no release waits." }
       }
     },
     "test_count": { "type": ["integer", "null"], "minimum": 0, "description": "test_runs_latest tests_total, tests_passed or tests_skipped of that one run: tests, never runs; null when the run recorded none, absent in a snapshot written before it (#1657)." },

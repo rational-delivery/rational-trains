@@ -12,6 +12,7 @@ import { authorCost, authorSql } from '../../quality/project-fields.mjs';
 import { record } from '../../quality/record.mjs';
 import { flagTest, githubRuling, main, ruleTest, writeTest } from '../../train/locked-tests.mjs';
 import { lockedFocus, lockedReport, lockedRevisions, lockedTestRefusal } from '../../train/queue-locked-tests.mjs';
+import { isRunnableTest } from '../../train/queue-done-ids.mjs';
 
 process.env.RT_GCP_PROJECT = 'none';
 delete process.env.RT_QUALITY_OFF;
@@ -25,6 +26,7 @@ const CONDUCTOR = 'claude-code:9f8e7d6c-1111-4222-8333-944455556666';
 const BODY = (car) => `**Developer effort:** high\n**Bug fix:** yes\n\nThe sum is off by one.\n\n## Done when\n\n- [ ] [${car}-5a5a5a] the sum adds`;
 const ONE = 'node-tap node --test --test-reporter=tap --test-reporter-destination={report} {file}';
 const SUM = (car, a, b, want) => `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { sum } from '../../lib/sum.mjs';\ntest('[${car}-5a5a5a] the sum adds', () => assert.equal(sum(${a}, ${b}), ${want}));\n`;
+const READS = (car) => `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport fs from 'node:fs';\nimport { sum } from '../../lib/sum.mjs';\nconst [a, b, want] = JSON.parse(fs.readFileSync(new URL('./fixtures/sum-${car}.json', import.meta.url), 'utf8'));\ntest('[${car}-5a5a5a] the sum adds', () => assert.equal(sum(a, b), want));\n`;
 const STAND_IN = `import fs from 'node:fs';
 import path from 'node:path';
 const [answer, who] = process.argv.slice(2);
@@ -239,5 +241,82 @@ test("[2090-cc3159] v_locked_tests counts a ruled commit's test lines as the dev
     assert.deepEqual([Number(row.test_lines_added), Number(row.test_lines_deleted)], [3, 1]);
   } finally {
     db.close();
+  }
+});
+
+// protects: a fixture a ruling adds beside its test run as a test, refusing the ruling, or left out of the lock
+test("[2412-60e781] a ruling whose commit adds a fixture under test/ locks it with the test and runs the test alone", async () => {
+  const car = 9912;
+  const c = await lockedCar(car);
+  const fixture = `ci/test/fixtures/sum-${car}.json`;
+  try {
+    fs.mkdirSync(path.join(c.worktree, 'ci/test/fixtures'), { recursive: true });
+    fs.writeFileSync(path.join(c.worktree, fixture), '[2, 2, 4]\n');
+    git(c.worktree, 'add', fixture);
+    const ruled = c.edit(READS(car), 'test: the numbers move to a fixture');
+    const { code, result } = await c.rule(ruled);
+    assert.equal(code, 0, JSON.stringify(result));
+    assert.deepEqual([result.state, result.files], ['ruled', [c.file, fixture]]);
+    assert.deepEqual((await lockedRevisions(car)).at(-1).files.map((f) => f.path), [c.file, fixture]);
+    assert.equal(await c.lock(), null);
+    fs.writeFileSync(path.join(c.worktree, fixture), '[0, 0, 0]\n');
+    git(c.worktree, 'commit', '-q', '-am', 'the developer edits the fixture');
+    assert.match(String(await c.lock()), /changed: ci\/test\/fixtures\/sum-9912\.json/, 'the fixture stays locked');
+  } finally {
+    fs.rmSync(c.dir, { recursive: true, force: true });
+  }
+});
+
+// protects: a broken test let through because a fixture rides beside it
+test('[2412-a97a2a] a ruling still refuses a new test file that does not run, with a fixture beside it', async () => {
+  const car = 9914;
+  const c = await lockedCar(car);
+  const broken = `ci/test/broken-${car}.test.mjs`;
+  try {
+    fs.mkdirSync(path.join(c.worktree, 'ci/test/fixtures'), { recursive: true });
+    fs.writeFileSync(path.join(c.worktree, `ci/test/fixtures/sum-${car}.json`), '[2, 2, 4]\n');
+    fs.writeFileSync(path.join(c.worktree, broken), 'import {;\n');
+    git(c.worktree, 'add', 'ci/test');
+    git(c.worktree, 'commit', '-q', '-m', 'test: a broken test and a fixture');
+    const { code, result } = await c.rule(c.head());
+    assert.equal(code, 2, JSON.stringify(result));
+    assert.match(String(result.why), /^ci\/test\/broken-9914\.test\.mjs did not run at the car's head/);
+    assert.equal((await lockedRevisions(car)).length, 1);
+  } finally {
+    fs.rmSync(c.dir, { recursive: true, force: true });
+  }
+});
+
+test('[2412-60e781] a runnable test is a test by name or under a test folder in any language, never a fixture folder or data', () => {
+  const runs = ['ci/test/a.test.mjs', 'tests/test_a.py', 'pkg/a_test.go', 'test/a.mjs', 'apps/web/e2e/flow.ts', 'tests/regression.cpp', 'test/FooSpec.scala'];
+  const never = ['ci/test/fixtures/x.json.br.base64.txt', 'ci/test/fixtures/repo/ci/test/calc.test.mjs', 'pkg/testdata/a_test.go', 'ci/test/data.json', 'ci/test/a.test.md', 'lib/a.mjs', 'tests/test_data.json', 'x.test.json', 'users.spec.yaml'];
+  assert.deepEqual([...runs, ...never].map(isRunnableTest), [...runs.map(() => true), ...never.map(() => false)]);
+});
+
+// protects: a locked test named by its folder alone skipped once a fixture rides beside it
+test('[2412-60e781] a locked test under a test folder without a .test. name still runs beside a fixture, and still refuses a ruling that passes at the base', async () => {
+  const car = 9916;
+  const dirTest = `ci/test/bug-${car}.mjs`;
+  const c = await lockedCar(car, { codex: [{ answer: 'locked', files: { [dirTest]: SUM(car, 1, 1, 2) } }] });
+  const fixture = `ci/test/fixtures/sum-${car}.json`;
+  try {
+    assert.deepEqual(c.written.files, [dirTest]);
+    const commit = (body, message) => {
+      fs.mkdirSync(path.join(c.worktree, 'ci/test/fixtures'), { recursive: true });
+      fs.writeFileSync(path.join(c.worktree, fixture), '[2, 2, 4]\n');
+      fs.writeFileSync(path.join(c.worktree, dirTest), body);
+      git(c.worktree, 'add', fixture, dirTest);
+      git(c.worktree, 'commit', '-q', '-m', message);
+    };
+    commit(SUM(car, 0, 0, 0).replace('assert.equal(sum(0, 0), 0)', "assert.equal(typeof sum, 'function')"), 'test: a loose test and a fixture');
+    const loose = await c.rule(c.head());
+    assert.equal(loose.code, 2, JSON.stringify(loose.result));
+    assert.match(String(loose.result.why), /^ci\/test\/bug-9916\.mjs passes on the car's base/);
+    git(c.worktree, 'reset', '-q', '--hard', 'HEAD~1');
+    commit(READS(car), 'test: the numbers from the fixture');
+    const ruled = await c.rule(c.head());
+    assert.deepEqual([ruled.code, ruled.result.files], [0, [dirTest, fixture]], JSON.stringify(ruled.result));
+  } finally {
+    fs.rmSync(c.dir, { recursive: true, force: true });
   }
 });

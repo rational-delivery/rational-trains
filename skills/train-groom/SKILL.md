@@ -762,10 +762,16 @@ the checklist, ✅/❌ per item and per car (`docs/designs/train-dispatcher.md`,
      trips the lint predicted and no other. A ✅ there says the line is
      written. A break-in car whose touches leave out
      `rational-trains.product.conf` is predicted to change it anyway: add it
-     to its touches (#2304).
+     to its touches (#2304). So is a car whose issue says it changes
+     `RT_GATES`, `RT_OWNERS`, `RT_AUTOPILOT` or `RT_TRIPWIRE_PATHS` with
+     neither settings file in its touches (#2373): add the file there. Under
+     `full` the lint names such a car as a security change, which the queue
+     holds for the owner unless the go expected it: say so in the go question.
    - **a trip the go does not approve** (#2304): once a go is recorded, a car
      added after it (a close-out fix car among them), or one whose line was
-     written since, is not covered by another car's line. Under
+     written since, is not covered by another car's line. `full` is the
+     system's default (#2373); a product that wants every trip held writes
+     `RT_AUTOPILOT=soft` in its product file. Under
      `RT_AUTOPILOT=soft` its ⚠️ asks the owner for an approval of that car
      and its predicted trips alone: a fresh go once its line is written
      (recorded with `go-record.mjs` when given in chat), or their clearing

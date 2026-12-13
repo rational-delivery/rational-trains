@@ -12,12 +12,13 @@ import { repoOf } from '../lib/config.mjs';
 import { readJson, stateRoot } from '../lib/files.mjs';
 import { openInbox } from '../lib/inbox.mjs';
 import { ownProvenance } from '../lib/provenance.mjs';
-import { GITHUB_LOGIN, MESSAGE_ID, messageRefusal, OWNER_MESSAGE, ownerMessageFile } from '../lib/result-file.mjs';
+import { findingActionFile, GITHUB_LOGIN, MESSAGE_ID, messageRefusal, OWNER_MESSAGE, ownerMessageFile, reasonRefusal } from '../lib/result-file.mjs';
 import { isMainModule } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { bqIso, utcMinute } from '../lib/time.mjs';
 import { ghText } from '../quality/gh.mjs';
-import { gcloudToken, ofRepo, query, readToken } from '../quality/journal.mjs';
+import { gcloudToken, ofRepo, query, readToken, repoStamp } from '../quality/journal.mjs';
+import { MEMORY_FILE } from './finding-closes.mjs';
 
 /** @typedef {import('../lib/inbox.mjs').Inbox} Inbox */
 /** @typedef {{ id: string, login: string | null }} Operator */
@@ -140,6 +141,55 @@ export async function say({ train, text: given, env = process.env, home = env.HO
   if ('error' in put) return { ok: false, refused: `the message was not put in the inbox (${put.error})` };
   const kicked = await kick(env);
   return { ok: true, id: String(file.subject.message), train, file: put.where.endsWith('/') ? `${put.where}${put.name}` : path.join(put.where, put.name), where: put.where, kicked };
+}
+
+/** @typedef {import('./status/health-view.mjs').Finding & { occurrence?: string | null }} Shown */
+/** @typedef {{ findings: Shown[], checked: { closed?: Shown[] }[] }} Health */
+/** @typedef {{ ok: true, id: string, finding: string, action: string, kicked: string } | { ok: false, refused: string }} Acted */
+
+/** The finding a Close or Reopen is of, as the last health read gave it, or why there is none. @param {string} action @param {string} id @param {Health | null | undefined} health @returns {Shown | string} */
+function shownOf(action, id, health) {
+  if (!health) return 'health has not been read yet: nothing to close';
+  if (action === 'reopen') return health.checked.flatMap((c) => c.closed ?? []).find((x) => x.id === id) ?? 'that finding is not closed in the last health read: read health again';
+  return health.findings.find((x) => x.id === id && (x.severity === 'red' || x.severity === 'amber')) ?? 'that finding is not an open red or amber one in the last health read: read health again';
+}
+
+/** The finding a request is of, or why it is refused. @param {string} action @param {string} id @param {unknown} reason @param {Health | null | undefined} health @returns {Shown | string} */
+function actionable(action, id, reason, health) {
+  if (action !== 'close' && action !== 'reopen') return 'the action is close or reopen';
+  return reasonRefusal(reason) ?? shownOf(action, id, health);
+}
+
+/**
+ * A finding_actions row of a new action id; a close's occurrence is the health memory's told at, a reopen's its close's.
+ * @param {{ action: string, reason: unknown, shown: Shown, dir: string, from: Operator, install: string, at: string }} o
+ */
+function actionRow({ action, reason, shown, dir, from, install, at }) {
+  const occurrence = action === 'close' ? readJson(path.join(dir, MEMORY_FILE))?.told?.[shown.id]?.at : shown.occurrence;
+  const said = typeof reason === 'string' ? reason.trim() : '';
+  return { action_id: crypto.randomBytes(6).toString('hex'), action, finding_id: shown.id, signal: shown.signal, severity: shown.severity, occurrence: occurrence ?? null, what: String(shown.what).slice(0, 500), reason: said || null, install, sender: from.id, sender_login: from.login, acted_at: at, recorded_at: at, source: 'factory-center' };
+}
+
+/**
+ * The page's Close and Reopen of a health finding (#2207): one finding-action file in the inbox for the station to apply, with
+ * this installation's stamp and the operator's id; a close's occurrence is the health memory's told at. Never throws.
+ * @param {{ action: string, id: string, reason?: unknown, health: Health | null | undefined, dir: string, env?: NodeJS.ProcessEnv, home?: string,
+ *   box?: Inbox, now?: Date, operator?: Operator, install?: string, kick?: (env: NodeJS.ProcessEnv) => Promise<string> }} o
+ * @returns {Promise<Acted>}
+ */
+export async function actOnFinding({ action, id, reason, health, dir, env = process.env, home = env.HOME || os.homedir(), box, now = new Date(), operator, install, kick = env.NODE_TEST_CONTEXT ? noKick : kickNow }) {
+  const shown = actionable(action, id, reason, health);
+  if (typeof shown === 'string') return { ok: false, refused: shown };
+  let file;
+  try {
+    const row = actionRow({ action, reason, shown, dir, from: operator ?? operatorOf({ home, env }), install: install ?? String(repoStamp()), at: now.toISOString() });
+    file = findingActionFile({ repo: repoOf(env), row, producer: 'say.mjs', now, provenance: ownProvenance() });
+  } catch (error) {
+    return { ok: false, refused: `the request could not be made (${messageOf(error)})` };
+  }
+  const put = await (box ?? openInbox({ env, home })).put(file);
+  if ('error' in put) return { ok: false, refused: `the request was not put in the inbox (${put.error})` };
+  return { ok: true, id: String(file.subject.action), finding: id, action, kicked: await kick(env) };
 }
 
 /** A journal's TIMESTAMP, epoch seconds as text, read as ISO, as the inbox's is. @param {Record<string, any>} r @param {'journal' | 'inbox'} from @returns {Message} */

@@ -25,15 +25,15 @@ function folder(t, files = {}) {
 const settingsAt = (repoRoot, { env = {}, localDir = null } = {}) => loadSettings({ env, root: null, localDir, repoRoot });
 const shown = (/** @type {ReturnType<typeof loadSettings>} */ s) => showLines(s).find((l) => l.startsWith('RT_AUTOPILOT '));
 
-// protects: an update changing every deployment's mode, this factory left in soft, or a lane's environment turning the tripwire off
-test('[2193-be8249] RT_AUTOPILOT: the defaults say soft and this factory full, --show names its level, the environment and a local file are refused', (t) => {
-  assert.equal(parseEnvFile(fs.readFileSync(SYSTEM_FILE, 'utf8')).RT_AUTOPILOT, 'soft');
+// protects: [2373-2d3cd8] the shipped default left in soft, this factory left in soft, or a lane's environment turning the tripwire off
+test('[2193-be8249] RT_AUTOPILOT: the defaults say full and so does this factory, --show names its level, the environment and a local file are refused', (t) => {
+  assert.equal(parseEnvFile(fs.readFileSync(SYSTEM_FILE, 'utf8')).RT_AUTOPILOT, 'full');
   const own = parseEnvFile(fs.readFileSync(path.join(REPO_ROOT, PRODUCT_FILE), 'utf8')).RT_AUTOPILOT;
   assert.equal(own, systemPrefix() === '' ? 'full' : own, "this factory's own product file says full");
   const none = settingsAt(folder(t));
   none.check();
-  assert.deepEqual([none.get('autopilot'), none.resolve('autopilot')?.level], ['soft', 'system']);
-  assert.match(String(shown(none)), /^RT_AUTOPILOT\s+soft \(system\)\s+from RT_AUTOPILOT in \S+settings\.defaults\.conf$/);
+  assert.deepEqual([none.get('autopilot'), none.resolve('autopilot')?.level], ['full', 'system']);
+  assert.match(String(shown(none)), /^RT_AUTOPILOT\s+full \(system\)\s+from RT_AUTOPILOT in \S+settings\.defaults\.conf$/);
   const factory = settingsAt(folder(t, { [PRODUCT_FILE]: 'RT_AUTOPILOT=full\n' }));
   assert.match(String(shown(factory)), /^RT_AUTOPILOT\s+full \(project\)\s+from RT_AUTOPILOT in \S+rational-trains\.product\.conf$/);
   assert.equal(autopilotNow(() => factory), 'full');
@@ -44,7 +44,7 @@ test('[2193-be8249] RT_AUTOPILOT: the defaults say soft and this factory full, -
   const local = settingsAt(folder(t), { localDir: folder(t, { 'dispatch.env': 'RT_AUTOPILOT=full\n' }) });
   assert.throws(() => local.check(), /RT_AUTOPILOT is .* a setting of the project or system level/);
   assert.throws(() => settingsAt(folder(t, { [PRODUCT_FILE]: 'RT_AUTOPILOT=yes\n' })).get('autopilot'), /is not soft or full/);
-  assert.deepEqual([loadSettings().get('autopilot') ?? 'soft', autopilotNow()], [own ?? 'soft', 'soft'], "under a test the checkout's own product file gives the mode no value");
+  assert.deepEqual([loadSettings().get('autopilot'), autopilotNow(), autopilotNow(() => none)], [own ?? 'full', 'soft', 'soft'], "under a test the checkout's own product file and defaults give soft");
 });
 
 // protects: a conductor or a lane that does not know which mode its train runs in

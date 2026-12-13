@@ -76,6 +76,7 @@ export function commentBody(result, { trains = [], now = new Date() } = {}) {
   const list = (conditions) => conditions.map((x) => `- ${x.ok ? '✅' : '❌'} **${x.id}.** ${x.text}`);
   const out = [MARK, `### 🚦 Train signal: ${title}`, '', passed ? `**${label(t)}** is an Ambulance, and goes past the red of ${label(passed)} (${result.passedReasons}).` : `**${label(t)}** is the next \`ready\` train${t.kind === 'ambulance' ? ", an Ambulance: it needs only the owner's go, 1 and 6, and its guards" : ''}.`, '', ...list(result.conditions)];
   if (result.saw) out.push('', `Seen: ${result.saw}.`);
+  if (result.upgrade) out.push('', `**The upgrade (#2213):** ${result.upgrade}.`);
   // train-release.mjs takes only the next train version, and refuses at the end, hours later.
   if (passed) out.push('', `It releases before ${label(passed)}, so its **Version:** line must be the next train release when it starts (\`node ${systemPrefix()}train/versions.mjs next --train\`); the trains it passes take theirs after it.`);
   if (result.blockers?.length) out.push('', `Its step 0 decides the open \`blocks-trains\` first: ${result.blockers.map((n) => `#${n}`).join(', ')} (each one fixed in this train, or the owner says why the line may stay red).`);

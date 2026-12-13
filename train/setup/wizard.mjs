@@ -35,7 +35,7 @@ const USAGE = `usage: node ${systemPrefix()}train/setup/wizard.mjs [--plan] [--a
  *   settings: (env?: Record<string, string | undefined>) => import('../../lib/settings.mjs').Settings }} Io  prompt: null once the input ends (Ctrl+D, Ctrl+C)
  * @typedef {{ id: string, text: string, default?: unknown, why?: string, valid?: RegExp | ((value: string) => boolean), consent?: boolean, lateDefault?: boolean, current?: string, essential?: boolean }} Question  current: the value already set, which an unanswered question keeps (#687); essential: a quick start asks it too (#669)
  * @typedef {{ id: string, kind: string, argv: string[], why?: string, timeoutMs?: number, chained?: boolean }} Command  kind: whose consent, never whose identity; every command runs as the operator's gcloud account, never RT_GCP_ACCOUNT (#523); chained: runs only once the command before it ran (#1870)
- * @typedef {{ lines: { mark: string, text: string }[], status: number, commands?: Command[], planned?: Record<string, string>, next?: { what: string, step: string | null, tool?: string[], argv?: string[] }[], detail?: string[], stage?: string }} Applied  planned: what the step would write, read by the steps after it in a dry run (#591); next: items another step repairs, null the system's own code (#688), or the command that makes them (#723); detail: a tool's own lines, kept for --json alone (#685); stage: a round done, said in place of "not finished" (#1105)
+ * @typedef {{ lines: { mark: string, text: string }[], status: number, commands?: Command[], planned?: Record<string, string>, next?: { what: string, step: string | null, tool?: string[], argv?: string[], unless?: string }[], detail?: string[], stage?: string }} Applied  planned: what the step would write, read by the steps after it in a dry run (#591); next: items another step repairs, null the system's own code (#688), or the command that makes them (#723), dropped once the step's command `unless` ran (#2305); detail: a tool's own lines, kept for --json alone (#685); stage: a round done, said in place of "not finished" (#1105)
  * @typedef {{ step: string | null, what: string, whose: keyof typeof WHOSE, command: string }} Next
  * @typedef {{ facts: Record<string, unknown>, steps: string[], done?: Record<string, { status: number, bad: string[] }> }} Ctx
  * @typedef {{ id: string, title: string, detect: (io: Io, ctx: Ctx) => unknown, questions: (facts: any, ctx: Ctx) => Question[],
@@ -637,7 +637,9 @@ const markLine = (l) => `${l.mark ? `${l.mark} ` : ''}${l.text}`;
  */
 function tallyStep(w, id, { out, again, commands, failed }, tally) {
   const { secrets } = w;
-  const last = again ?? out;
+  const ran = new Set(commands.filter((c) => c.result.startsWith('ran')).map((c) => c.name));
+  // #2305: a reading again keeps the step's own next steps, but one whose command has run
+  const last = { ...(again ?? out), next: [...(out.next ?? []), ...(again?.next ?? [])].filter((n) => !n.unless || !ran.has(`${id}.${n.unless}`)) };
   const bad = last.lines.filter((l) => l.mark === BAD).map((l) => hide(l.text, secrets));
   const left = [...(bad.length || !last.status ? bad : [last.stage ?? `the step ${id}`]), ...failed];
   if (last.stage && left.includes(last.stage)) tally.stages.push(last.stage);

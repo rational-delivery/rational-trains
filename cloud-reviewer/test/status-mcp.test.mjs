@@ -652,7 +652,7 @@ const QUIET = {
 };
 const MACHINE = ['deployment_health', 'version', 'conductor', 'activation_lock', 'paused', 'journal'];
 const JOURNAL = ['reviewers', 'test_cost', 'nightly_coverage', 'usage', 'journal_rows', 'probe', 'ride_check'];
-const SCHEDULE = /** @type {[string, boolean]} */ (['dispatcher_schedule', true]), SIGNALS = [...MACHINE, 'journal_pull', ...JOURNAL, SCHEDULE[0]];
+const SCHEDULE = /** @type {[string, boolean]} */ (['dispatcher_schedule', true]), UPGRADE = /** @type {[string, boolean]} */ (['upgrade_window', true]), SIGNALS = [...MACHINE, 'journal_pull', ...JOURNAL, SCHEDULE[0], UPGRADE[0]];
 const marks = (/** @type {any} */ h) => h.checked.map((/** @type {any} */ c) => [c.signal, c.ok]);
 
 // protects: a broken machine signal that stays quiet, a quiet one that cries, or the order red first then oldest (#1270)
@@ -669,7 +669,7 @@ test('#1270 health: each machine signal red on its fixture, quiet on the other, 
     journal: { from: 'the SQLite journal', why: 'there is no SQLite journal here yet' },
   });
   assert.deepEqual(red.findings.map((/** @type {any} */ f) => [f.signal, f.severity, f.since]), [['version', 'red', minAgo(120)], ['paused', 'red', minAgo(55)], ['deployment_health', 'red', minAgo(50)], ['activation_lock', 'red', `${stamp(minAgo(45))}`], ['conductor', 'red', minAgo(40)], ['journal', 'red', minAgo(5)]]);
-  assert.deepEqual(marks(red), [...MACHINE.map((s) => [s, false]), ...['journal_pull', ...JOURNAL].map((s) => [s, true]), SCHEDULE]);
+  assert.deepEqual(marks(red), [...MACHINE.map((s) => [s, false]), ...['journal_pull', ...JOURNAL].map((s) => [s, true]), SCHEDULE, UPGRADE]);
   const by = Object.fromEntries(red.findings.map((/** @type {any} */ f) => [f.signal, f]));
   assert.match(by.conductor.what, /no heartbeat from train #900's conductor for 40 min/);
   assert.equal(by.conductor.link, `https://github.com/${REPO}/issues/900`);
@@ -685,7 +685,7 @@ test('#1270 health: each machine signal red on its fixture, quiet on the other, 
     journal: { from: 'the SQLite journal', why: 'disk I/O error' },
     lastGood: minAgo(1),
   });
-  assert.deepEqual(amber.findings.map((/** @type {any} */ f) => [f.signal, f.severity]), [['journal', 'red'], ['version', 'amber'], ['paused', 'amber'], ['deployment_health', 'amber']]);
+  assert.deepEqual(amber.findings.map((/** @type {any} */ f) => [f.signal, f.severity]), [['journal', 'red'], ['version', 'amber'], ['paused', 'amber'], ['deployment_health', 'amber'], ['upgrade_window', 'info']]);
   assert.match(amber.findings[1].what, /catches up once #900 ends/);
   assert.match(amber.findings[2].what, /paused by its owner: by hand/);
 
@@ -705,7 +705,7 @@ test('#1270 health: an unreadable or missing source is ok null with its reason, 
     log: { from: '/l/dispatcher.log', why: '/l/dispatcher.log is not there: no tick has been logged' },
     paused: { from: '/s/dispatch-paused.json', why: '/s/dispatch-paused.json cannot be read: EISDIR' },
   });
-  assert.deepEqual([blind.findings, marks(blind)], [[], [...MACHINE.slice(0, 5).map((s) => [s, null]), ...['journal', 'journal_pull', ...JOURNAL].map((s) => [s, true]), SCHEDULE]]);
+  assert.deepEqual([blind.findings, marks(blind)], [[], [...MACHINE.slice(0, 5).map((s) => [s, null]), ...['journal', 'journal_pull', ...JOURNAL].map((s) => [s, true]), SCHEDULE, [UPGRADE[0], null]]]);
   const why = Object.fromEntries(blind.checked.map((/** @type {any} */ c) => [c.signal, c.why]));
   assert.match(why.deployment_health, /EACCES/);
   assert.match(why.version, /could not be counted/);
@@ -762,7 +762,7 @@ test('#1270 health over the server: the machine files of this deployment, a trai
 
   const bare = product('nohealth', `RT_DEPLOYMENT=nohealth\nRT_GCP_PROJECT=none\nRT_REPO_OWNER=${OWNER}\nRT_REPO_NAME=nohealth\n`);
   const empty = answerOf((await raw(['--product', bare], [call(1, 'health')], { env: { ...envOf(true), DISPATCH_LOG: path.join(tmp('nolog'), 'none.log') } })).replies[0]);
-  assert.deepEqual([empty.snapshot, empty.findings.map((/** @type {any} */ f) => f.signal), marks(empty).filter(([s]) => s !== SCHEDULE[0])], [null, ['journal'], [['deployment_health', null], ['version', null], ['conductor', true], ['activation_lock', null], ['paused', true], ['journal', false], ['journal_pull', true], ...JOURNAL.map((s) => [s, null])]]);
+  assert.deepEqual([empty.snapshot, empty.findings.map((/** @type {any} */ f) => f.signal), marks(empty).filter(([s]) => s !== SCHEDULE[0])], [null, ['journal'], [['deployment_health', null], ['version', null], ['conductor', true], ['activation_lock', null], ['paused', true], ['journal', false], ['journal_pull', true], ...JOURNAL.map((s) => [s, null]), [UPGRADE[0], null]]]);
   assert.match(empty.checked.find((/** @type {any} */ c) => c.signal === 'reviewers').why, /review_runs_facts cannot be read: there is no SQLite journal here yet/);
 });
 
@@ -788,7 +788,7 @@ test('#1271 health: each journal signal red on its fixture, the W46 reviewers an
     probes: listed('probe_runs_latest', [{ target: 'app', recorded_at: minAgo(5), ok: false, reason: 'HTTP 502, not 200' }, { target: 'site', recorded_at: minAgo(5), ok: true }, { target: 'app', recorded_at: minAgo(10), ok: false, since: minAgo(15) }, { target: 'app', recorded_at: minAgo(15), ok: false }, { target: 'app', recorded_at: minAgo(20), ok: true }]),
     rides: listed('ride_check', [{ train: 890, state_at: minAgo(3000), link: 'https://t/890', from: 'ride_check', rungs: [rung('❌', 'tests', '#891: no run PASSED'), rung('❌', 'tests', '#892: no run'), rung('✅', 'cars', '#891: PR #1891 merged')] }, { train: 880, state_at: minAgo(4000), link: null, from: 'ride_check', rungs: [rung('✅', 'cars', '#881')] }]),
   });
-  assert.deepEqual(marks(red), [...[...MACHINE, 'journal_pull'].map((s) => [s, true]), ...JOURNAL.map((s) => [s, false]), SCHEDULE], JSON.stringify(red.checked));
+  assert.deepEqual(marks(red), [...[...MACHINE, 'journal_pull'].map((s) => [s, true]), ...JOURNAL.map((s) => [s, false]), SCHEDULE, UPGRADE], JSON.stringify(red.checked));
   assert.deepEqual(pick(red, JOURNAL), [
     ['ride_check', 'red', "train #890's ride check: ❌ tests: #891: no run PASSED; ❌ tests: #892: no run", minAgo(3000), 'https://t/890'],
     ['nightly_coverage', 'red', 'the nightly coverage build is red: n3 FAILED, red since n2', minAgo(1560), 'https://r/n3'],

@@ -617,6 +617,7 @@ place, `lib/system-root.mjs`:
 | The 0.8.0 move of an installed copy and its marketplace | `lib/update-migrations.mjs` `SOURCE_0_8_0` | both |
 | A marketplace either repository holds, refreshed as one owner's | `lib/plugin-refresh.mjs` | both |
 | The blank smoke, which reads either name as no leak | `ci/system-smoke.mjs` | both |
+| The factory's release published on the public source, only from the factory (#2344) | `train/queue-artifacts.mjs` `publishPublic` | both |
 
 `ci/test/two-names-1969.test.mjs` lists every module that reads either
 name, with its side, and fails on one it does not list, on the old

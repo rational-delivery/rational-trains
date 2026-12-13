@@ -168,6 +168,7 @@ test('#363 only a secondary RT_CLAUDE_ACCOUNTS account subscribed: Claude is fou
     const w = wizardIo(s.root, env);
     const asked = [];
     w.io.run = (file, args) => {
+      if (file === 'sh') return { status: 1, stdout: '', stderr: '' };
       asked.push(args.find((a) => a.startsWith('CLAUDE_CONFIG_DIR=')));
       const subscribed = file === 'env' && args.includes(`CLAUDE_CONFIG_DIR=${family}`);
       return { status: 0, stdout: JSON.stringify({ loggedIn: subscribed, authMethod: 'claude.ai' }), stderr: '' };

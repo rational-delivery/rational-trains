@@ -5,6 +5,7 @@
     { "path": "quality/backfill/close-out-verdicts-986.json", "why": "the first product's data: a one-time backfill's evidence, compiled from its close-outs (#986); the backfill's script beside it stays, since the views' self-check imports it" },
     { "path": "quality/fixtures/", "why": "the first product's data: its analytics exports, captured for the tests" },
     { "path": "ci/test/fixtures/taboo/patterns.json", "why": "the first product's names, hosts and ids, which the taboo scan looks for: the fence's own list" },
+    { "path": "ci/test/release-publish-2344.test.mjs", "why": "the publish's own test (#2344): it plants a word from the fence's list, which the export leaves out; in the published tree it could not pass (#2401)" },
     { "path": "ci/test/scrub-1972.test.mjs", "why": "the scrub's own test (#1972): it plants the first product's ids and figures to prove the fence's list catches them, and reads that list, which the export leaves out" },
     { "path": "ci/test/public-readme.test.mjs", "why": "the public pages' own test (#1987): it plans the export from the factory's tree, where public/ is an overlay not yet laid, and reads the taboo list, which the export leaves out; in the published tree it could not pass" },
     { "path": "rational-trains.product.conf", "why": "this deployment's own product file (its runner repository, its label, its reviewers): the public repository is a mirror of the release and holds no deployment (#1782)" },

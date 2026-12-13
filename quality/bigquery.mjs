@@ -69,7 +69,7 @@ export const REPO_COLUMN = 'repo';
 export const SYSTEM_VERSION_COLUMN = 'rt_version';
 
 /** Every journal table: each schema file carries rt_version (#937). */
-export const SYSTEM_VERSION_TABLES = Object.freeze(['benchmark_runs', 'car_commits', 'car_costs', 'car_diffs', 'car_events', 'car_proofs', 'cars', 'coverage_dirs', 'deployment_health', 'e2e_runs', 'finding_status', 'findings', 'gate_runs', 'gemini_runs', 'inbox_ledger', 'journal_identity', 'locked_tests', 'main_commits', 'manual_steps', 'notifications', 'owner_messages', 'policy_moments', 'probe_runs', 'read_refusals', 'review_rounds', 'review_runs', 'settings_snapshots', 'static_findings', 'sweep_runs', 'test_files', 'test_runs', 'train_events', 'train_inputs', 'trains', 'turn_usage', 'usage_reads']);
+export const SYSTEM_VERSION_TABLES = Object.freeze(['benchmark_runs', 'car_commits', 'car_costs', 'car_diffs', 'car_events', 'car_proofs', 'cars', 'coverage_dirs', 'deployment_health', 'e2e_runs', 'finding_status', 'finding_actions', 'findings', 'gate_runs', 'gemini_runs', 'inbox_ledger', 'journal_identity', 'locked_tests', 'main_commits', 'manual_steps', 'notifications', 'owner_messages', 'policy_moments', 'probe_runs', 'read_refusals', 'review_rounds', 'review_runs', 'settings_snapshots', 'static_findings', 'sweep_runs', 'test_files', 'test_runs', 'train_events', 'train_inputs', 'trains', 'turn_usage', 'usage_reads']);
 
 /** The producing process's, stamped by the writer as rt_version is (#939); lib/provenance.mjs reads them. */
 export const PROVENANCE_COLUMNS = Object.freeze(['plugin_version', 'node_version', 'settings_digest']);

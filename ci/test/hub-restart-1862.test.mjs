@@ -137,6 +137,7 @@ test('[2093-6140e7] a server whose settings changed is restarted once, an unchan
   const copies = tmp('settings-copies');
   for (const d of [home, copies]) outside(d);
   const dir = copyAt(path.join(copies, 'set'), 'set', true);
+  fs.writeFileSync(path.join(dir, 'VERSION'), '0.8.1\n');
   const env = path.join(dir, 'rational-trains.env');
   fs.writeFileSync(env, 'RT_TODO_LIST=none\n');
   const hub = hubOf({ home, env: {}, run: () => ({ status: 1, stdout: '', stderr: 'no crontab here', error: null }), asked: [await productOf(dir)] });

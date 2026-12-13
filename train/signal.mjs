@@ -29,6 +29,7 @@ import { boardId, ofThisRepo, onBoard } from './board-id.mjs';
 import { addToBoard, ensureSignalField, FIELDS, LIGHTS, readFields, setOption } from './signal-board.mjs';
 import { bodiesOf, boardFailed, boardItems, disagreement, discovery, journalLines, journalState, moveLine, restBlockers, restPages, signalWant, staleNote, timedGh, VALUES } from './signal-journal.mjs';
 import { stateDir } from '../lib/files.mjs';
+import { upgradeReader } from './status/health-view.mjs';
 import { afterMove } from './status/snapshot-now.mjs';
 import { utcMinute } from '../lib/time.mjs';
 import { configuredLine } from './settings.mjs';
@@ -368,7 +369,7 @@ function goWords(conditions, after) {
 const grantReader = (read) => (qualityOff() ? () => null : (/** @type {number} */ n) => goInputsSync(n, { read }));
 
 /** Each reader is a function, so a condition that cannot be read fails that condition (red). */
-export function signal({ trains, blockers = [], cut = null, whole = true, comments = () => [], tails = () => [], issues = () => ({}), ledger = () => ({ ok: true, envs: { dev: { missing: [] }, prod: { missing: [] } } }), gate = () => ({ go: true, text: 'GO' }), account = () => null, arrive = null, grant, owners = null }) {
+export function signal({ trains, blockers = [], cut = null, whole = true, comments = () => [], tails = () => [], issues = () => ({}), ledger = () => ({ ok: true, envs: { dev: { missing: [] }, prod: { missing: [] } } }), gate = () => ({ go: true, text: 'GO' }), account = () => null, arrive = null, grant, owners = null, upgrade }) {
   const all = trains.map((t) => ({ ...t, effective: t.state }));
   const notes = [];
   const arrivals = [];
@@ -536,23 +537,28 @@ export function signal({ trains, blockers = [], cut = null, whole = true, commen
 
   const c = ready[0];
   const saw = (train, passed = null) => sawLine(ready, train, passed);
+  // #2213: the tick tries activation before it dispatches, so the pending train's release is not fixed by its go.
+  const window = (n, starting = false) => {
+    const text = upgrade?.({ running: running[0]?.number ?? null, ready: n, starting });
+    return text ? { upgrade: text } : {};
+  };
   if (c.kind === 'ambulance') {
     const conditions = ambulance(c);
-    if (!failing(conditions).length) return { outcome: 'ambulance', train: c.number, line: `#${c.number} 🚑 ambulance: ${nameOf(c)} may start (${goWords(conditions, ',')} no train running, the gate says GO)${decide(blockers)}`, saw: saw(c), conditions, arrivals, unarrived, notes, blockers: blockers.map((b) => b.number) };
-    return { outcome: 'red', train: c.number, line: `#${c.number} 🔴 red: ${reasons(conditions)}`, saw: saw(c), conditions, arrivals, unarrived, notes };
+    if (!failing(conditions).length) return { outcome: 'ambulance', train: c.number, ...window(c.number, true), line: `#${c.number} 🚑 ambulance: ${nameOf(c)} may start (${goWords(conditions, ',')} no train running, the gate says GO)${decide(blockers)}`, saw: saw(c), conditions, arrivals, unarrived, notes, blockers: blockers.map((b) => b.number) };
+    return { outcome: 'red', train: c.number, ...window(c.number), line: `#${c.number} 🔴 red: ${reasons(conditions)}`, saw: saw(c), conditions, arrivals, unarrived, notes };
   }
   const conditions = standard(c);
-  if (!failing(conditions).length) return { outcome: 'green', train: c.number, line: `#${c.number} 🟢 green: ${nameOf(c)} may start (${goWords(conditions, '')} and all six conditions hold)`, saw: saw(c), conditions, arrivals, unarrived, notes };
+  if (!failing(conditions).length) return { outcome: 'green', train: c.number, ...window(c.number, true), line: `#${c.number} 🟢 green: ${nameOf(c)} may start (${goWords(conditions, '')} and all six conditions hold)`, saw: saw(c), conditions, arrivals, unarrived, notes };
 
   // Red for the line: the first ready Ambulance may still go past it.
   const a = ready.find((t) => t !== c && t.kind === 'ambulance');
   if (a) {
     const passing = ambulance(a);
-    if (!failing(passing).length) return { outcome: 'ambulance', train: a.number, passed: c.number, passedReasons: reasons(conditions), line: `#${a.number} 🚑 ambulance: ${nameOf(a)} may start past ${label(c)}'s red (${goWords(passing, ',')} no train running, the gate says GO)${decide(blockers)}`, saw: saw(a, c), conditions: passing, arrivals, unarrived, notes, blockers: blockers.map((b) => b.number) };
-    return { outcome: 'red', train: c.number, line: `#${c.number} 🔴 red: ${reasons(conditions)}; the Ambulance ${label(a)} is red too: ${reasons(passing)}`, saw: saw(c), conditions, also: { train: a.number, conditions: passing }, arrivals, unarrived, notes };
+    if (!failing(passing).length) return { outcome: 'ambulance', train: a.number, ...window(a.number, true), passed: c.number, passedReasons: reasons(conditions), line: `#${a.number} 🚑 ambulance: ${nameOf(a)} may start past ${label(c)}'s red (${goWords(passing, ',')} no train running, the gate says GO)${decide(blockers)}`, saw: saw(a, c), conditions: passing, arrivals, unarrived, notes, blockers: blockers.map((b) => b.number) };
+    return { outcome: 'red', train: c.number, ...window(c.number), line: `#${c.number} 🔴 red: ${reasons(conditions)}; the Ambulance ${label(a)} is red too: ${reasons(passing)}`, saw: saw(c), conditions, also: { train: a.number, conditions: passing }, arrivals, unarrived, notes };
   }
   const when = running.length && !started.length && !unreadable.length && failing(conditions).every((x) => x.id === '1' || (x.id === '2' && running.includes(previousOf(c)))) ? `; it starts when ${running.map((t) => `#${t.number}`).join(' and ')} ${running.length > 1 ? 'arrive' : 'arrives'}` : ''; // #876
-  return { outcome: 'red', train: c.number, line: `#${c.number} 🔴 red: ${reasons(conditions)}${when}`, saw: saw(c), conditions, arrivals, unarrived, notes };
+  return { outcome: 'red', train: c.number, ...window(c.number), line: `#${c.number} 🔴 red: ${reasons(conditions)}${when}`, saw: saw(c), conditions, arrivals, unarrived, notes };
 }
 
 const shortLabel = (t) => [`#${t.number}`, t.shortName || t.version].filter(Boolean).join(' ');
@@ -776,6 +782,7 @@ export function tick({ post = false, gh = ghText, gate = (o) => runGate(o), acco
     account,
     grant: grantReader(read),
     owners,
+    upgrade: upgradeReader(),
     arrive: post
       ? (t) => {
           try {

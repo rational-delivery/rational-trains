@@ -789,7 +789,7 @@ async function releaseSteps({ pr, target = 'main', train = null, dryRun = false,
   });
   if (versioned) {
     const tagged = tag({ sh, sha: targetSha, log, exact: targetSha === own });
-    if (tagged) publish?.({ tag: tagged, sh, log });
+    if (tagged) publish?.({ tag: tagged, sh, log, train });
     await step('production serves the release', merged(async () => {
       sh('node', [`${systemPrefix()}quality/prod-verify.mjs`, '--version', display(version), '--pr', String(pr), '--sha', targetSha], { inherit: true });
     }));

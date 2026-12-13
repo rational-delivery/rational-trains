@@ -6,7 +6,7 @@
 //   one JSON line {"started":…,"code":…,"why":…}, why the log's last line when the hub exited at once
 // node train/ops/hub-address.mjs --hand-over   once, after the update that brings #1862: the running hub stopped and this copy's
 //   hub started on its address with its --product checkouts; one JSON line {"started":…,"url":…,"products":[…],"why":…}
-// node train/ops/hub-address.mjs --running   the hub the address file names, one JSON line {"port":…,"pid":…,"products":[…],"supervised":…} or null (#2011)
+// node train/ops/hub-address.mjs --running   the hub the address file names, one JSON line {"port":…,"pid":…,"products":[…],"supervised":…,"service":…} or null (#2011)
 // node train/ops/hub-address.mjs --served --port N [--product DIR]...   waits for a supervised hub on N listing each DIR; {"ok":…,"pid":…,"why":…}, exit 0 or 1
 // node train/ops/hub-address.mjs --relaunch HUB [hub's arguments]   a hub stopped for a failed install, started detached again as --start does
 // The plugin's band and pane read it at each draw, so it imports no lib/settings.mjs, whose import asks git: #766
@@ -17,7 +17,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { kernelOf } from '../../lib/platform.mjs';
 import { machineRoot } from '../watch/trains-line.mjs';
+import { codeLabel } from './code.mjs';
 
 export const ADDRESS_FILE = 'factory-hub-address.json';
 /** #2011: set by the hub's unit or LaunchAgent alone; only a hub its service manager starts again exits on new code. */
@@ -236,23 +238,42 @@ export async function handOver({ home = os.homedir(), stopMs = 15_000, ...o } = 
   return { started: got.started, url: old.url, products, why: got.why };
 }
 
+/** #2217: the user unit whose cgroup holds a process, `…/user@1000.service/app.slice/<unit>.service`; null under none. @param {string} cgroup */
+export const serviceOf = (cgroup) => cgroup.split('\n').map((l) => /\/user@\d+\.service\/(?:.+\/)?([^/]+\.service)$/.exec(l.trim())?.[1]).find(Boolean) ?? null;
+
+/** #2217: the unit that runs a pid, null where none does; undefined where it is not read, which is never a detached launch. @param {number} pid @param {NodeJS.Platform} [platform] */
+export function ownerOf(pid, platform = kernelOf()) {
+  if (platform !== 'linux') return undefined;
+  try {
+    return serviceOf(fs.readFileSync(`/proc/${pid}/cgroup`, 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * #2011: the hub its replacement keeps the address and the checkouts of, as the handover reads them.
- * @param {{ home?: string }} [o] @returns {Promise<{ port: number, pid: number, products: string[], supervised: boolean, script: string | null } | null>}
+ * #2011: the hub its replacement keeps the address and the checkouts of, as the handover reads them; #2217: the service that runs
+ * it, its own /hub.json's word or, from a hub older than that word, its pid's, and the code it reports.
+ * @param {{ home?: string }} [o]
+ * @returns {Promise<{ port: number, pid: number, products: string[], supervised: boolean, service: string | null | undefined, version: string | null, code: string | null, script: string | null } | null>}
  */
-async function runningHub({ home = os.homedir() } = {}) {
+export async function runningHub({ home = os.homedir() } = {}) {
   const at = await hubAddress({ home });
   if (!at) return null;
   const seen = processOf(at.pid);
   const script = seen.argv.find((a) => a.endsWith('hub.mjs'));
-  return { port: at.port, pid: at.pid, products: productsOf(seen.argv, seen.cwd), supervised: (await bodyAt(at.port, '/hub.json', 3000))?.supervised === true, script: script ? path.resolve(seen.cwd ?? '/', script) : null };
+  const said = await bodyAt(at.port, '/hub.json', 3000);
+  const service = said && 'service' in said ? said.service : ownerOf(at.pid);
+  return { port: at.port, pid: at.pid, products: productsOf(seen.argv, seen.cwd), supervised: said?.supervised === true, service, version: said?.version ?? null, code: said?.code ?? null, script: script ? path.resolve(seen.cwd ?? '/', script) : null };
 }
 
-/** One look at the port; null where nothing answers. @param {number} port @param {string[]} products @returns {Promise<{ pid: number, why: null } | { pid: null, why: string } | null>} */
-async function servedNow(port, products) {
+/** @typedef {import('./code.mjs').Code} Code */
+/** One look at the port; null where nothing answers. @param {number} port @param {string[]} products @param {Code | null} code @returns {Promise<{ pid: number, why: null } | { pid: null, why: string } | null>} */
+async function servedNow(port, products, code) {
   const hub = await bodyAt(port, '/hub.json', 3000);
   if (!hub) return null;
   if (hub.supervised !== true) return { pid: null, why: `the hub on port ${port} (pid ${hub.pid}) is not the supervised one` };
+  if (code && (hub.version !== code.version || hub.code !== code.code)) return { pid: null, why: `the supervised hub on port ${port} (pid ${hub.pid}) runs ${codeLabel(hub)}, not ${codeLabel(code)}` };
   const rows = (await bodyAt(port, '/deployments.json', 20_000))?.deployments;
   const missing = Array.isArray(rows) ? products.filter((p) => !rows.some((/** @type {any} */ r) => r?.checkout === p)) : products;
   if (Array.isArray(rows) && !missing.length) return { pid: hub.pid, why: null };
@@ -260,13 +281,14 @@ async function servedNow(port, products) {
 }
 
 /**
- * #2011: a supervised hub answers on the port and lists every checkout, within `waitMs`: no other hub holds the address.
- * @param {{ port: number, products: string[], waitMs?: number, pollMs?: number }} o @returns {Promise<{ ok: boolean, pid: number | null, why: string | null }>}
+ * #2011: a supervised hub answers on the port and lists every checkout, within `waitMs`: no other hub holds the address; #2217:
+ * with `code`, one that reports that code and version.
+ * @param {{ port: number, products: string[], code?: Code | null, waitMs?: number, pollMs?: number }} o @returns {Promise<{ ok: boolean, pid: number | null, why: string | null }>}
  */
-export async function servedHub({ port, products, waitMs = 30_000, pollMs = 500 }) {
+export async function servedHub({ port, products, code = null, waitMs = 30_000, pollMs = 500 }) {
   let why = `nothing answers on http://127.0.0.1:${port}/`;
   for (const end = Date.now() + waitMs; Date.now() <= end; await new Promise((r) => setTimeout(r, pollMs))) {
-    const now = await servedNow(port, products);
+    const now = await servedNow(port, products, code);
     if (now?.why === null) return { ok: true, pid: now.pid, why: null };
     why = now?.why ?? why;
   }

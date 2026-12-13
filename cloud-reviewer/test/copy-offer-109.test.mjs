@@ -194,3 +194,100 @@ test('#109 the command the skills run says the proposal in one line', () => {
   assert.equal(spawnSync(process.execPath, [tool, '--bad'], { encoding: 'utf8' }).status, 2);
   for (const skill of ['train-depot', 'train-groom']) assert.match(fs.readFileSync(path.join(systemRoot(), 'skills', skill, 'SKILL.md'), 'utf8'), /node rational-trains\/train\/copy-offer\.mjs/, `${skill} runs it`);
 });
+
+const WHY = "❌ the journal's tables carry repo: not yet on 1 of 36 tables: bash rational-trains/quality/setup.sh --tables (anyone may run it); ❌ the views key by repository: not yet on 2 of 64 views: bash rational-trains/quality/setup.sh --views, before this deployment's first write";
+const failedAt = (why = WHY, version = '0.7.6') => ({ version: '0.7.5', sha: 'a'.repeat(40), failed: { version, sha: 'b'.repeat(40), step: 'check', why, at: NOW.toISOString() } });
+const HOP = { from: '0.7.5', to: '0.7.6', current: false, you: [{ id: 'journal-views', text: "Lay the journal's new and changed views (BigQuery), after its tables", command: 'bash rational-trains/quality/setup.sh --views', button: true }, { id: 'changelog:x', text: 'Rename the setting by hand', command: null, button: false }] };
+const SCREEN = 'http://127.0.0.1:7777/d/first/#upgrade';
+const NOTICE = [
+  'Rational Trains 0.7.6: its activation failed at its step check; the release before it stays installed, and each tick tries again.',
+  "❌ the journal's tables carry repo: not yet on 1 of 36 tables: bash rational-trains/quality/setup.sh --tables (anyone may run it)",
+  "❌ the views key by repository: not yet on 2 of 64 views: bash rational-trains/quality/setup.sh --views, before this deployment's first write",
+  'Run:',
+  'bash rational-trains/quality/setup.sh --tables',
+  'bash rational-trains/quality/setup.sh --views',
+  'Then the rest of the upgrade 0.7.5 → 0.7.6:',
+  '- Rename the setting by hand',
+  `The upgrade screen: ${SCREEN}`,
+].join('\n');
+
+// protects: #2210 a failed activation's notice: the reason whole, its commands, then the hop's other steps and the upgrade screen, once per incident
+test('#2210 a failed activation is told once per incident, its reason and commands before the rest of the hop, on the system itself and on a copy already at the target', () => {
+  const asked = [];
+  const hop = (ask) => (asked.push(ask), HOP);
+  const told = (root, state, over = {}) => {
+    const p = pushes();
+    const sent = [];
+    const line = offerStep({ root, gh: github().gh, notify: (m, about) => (sent.push([m, about]), p.notify(m)), state, now: NOW, dry: false, product: () => 'ACME', activation: failedAt(), hop, screen: SCREEN, ...over });
+    return { line, sent };
+  };
+  const own = path.join(dir, 'state-own', 'dispatch-state.json');
+  const first = told(product(null), own);
+  assert.deepEqual([first.line, first.sent], ['TOLD the failed activation of 0.7.6: one push', [[NOTICE, { kind: 'activation', severity: 'action' }]]], "the system's own deployment, which has no copy to offer");
+  assert.deepEqual(asked, [{ from: '0.7.5', to: '0.7.6' }], 'the hop from the release still installed to the one that failed');
+  assert.deepEqual(told(product(null), own).sent, [], 'the same failure the next tick: told once');
+
+  const changed = told(product(null), own, { activation: failedAt(`${WHY.split('; ')[1]}`) });
+  assert.equal(changed.sent.length, 1, 'another reason is another incident');
+  assert.equal(told(product(null), own, { activation: { version: '0.7.6', sha: 'b'.repeat(40) } }).line, null, 'a success says nothing');
+  assert.equal(JSON.parse(fs.readFileSync(own, 'utf8')).activationNotice, null, 'and forgets the incident');
+  assert.equal(told(product(null), own).sent.length, 1, 'so the same failure after a success is told again');
+
+  const copy = path.join(dir, 'state-copy', 'dispatch-state.json');
+  fs.mkdirSync(path.dirname(copy), { recursive: true });
+  fs.writeFileSync(copy, JSON.stringify({ copyOffer: { checkedAt: NOW.toISOString(), offered: '0.7.6' } }));
+  const atTarget = told(product('0.7.6'), copy);
+  assert.deepEqual([atTarget.line, atTarget.sent.length], ['TOLD the failed activation of 0.7.6: one push', 1], 'a copy already at the target, its release offered before');
+
+  const unread = told(product(null), path.join(dir, 'state-unread', 'dispatch-state.json'), { hop: () => { throw new Error('v0.7.6 is no release example-owner/example-system published\nmore'); }, screen: null });
+  assert.deepEqual(unread.sent[0][0].split('\n').slice(-2), ['The rest of the upgrade could not be read: v0.7.6 is no release example-owner/example-system published', 'The upgrade screen is in the Factory Center, whose hub does not answer here.']);
+  const nothing = told(product(null), path.join(dir, 'state-nothing', 'dispatch-state.json'), { hop: () => ({ ...HOP, you: HOP.you.slice(0, 1) }) });
+  assert.ok(nothing.sent[0][0].includes('\nNothing else of the upgrade 0.7.5 → 0.7.6 waits on you.\n'), 'a hop step the reason already names is not said twice');
+
+  const quiet = told(product(null), path.join(dir, 'state-nochannel', 'dispatch-state.json'), { notify: () => false });
+  assert.equal(quiet.line, 'the failed activation of 0.7.6 reached no push channel; the next tick tries again');
+  assert.equal(offerStep({ root: product(null), gh: github().gh, notify: () => assert.fail('a dry run pushes nothing'), state: path.join(dir, 'state-dry-2210', 'dispatch-state.json'), now: NOW, dry: true, activation: failedAt() }), 'would tell the failed activation of 0.7.6: one push');
+});
+
+// protects: #2210 the tick reads the deployment's activation.json and tells it beside the offer
+test("#2210 the dispatcher's tick reads its state folder's activation.json and tells the failure, the release offer going on beside it", () => {
+  const home = fs.mkdtempSync(path.join(dir, 'home-2210-'));
+  const root = product('0.7.5');
+  const c = config({ HOME: home, DISPATCH_CHECKOUT: '/repo/primary', DISPATCH_SOURCE: root, DISPATCH_SIGNAL: 'SIGNAL', DISPATCH_GH: 'GH', DISPATCH_TMUX: 'TMUX', DISPATCH_CRONTAB: 'CRONTAB' });
+  fs.mkdirSync(c.stateDir, { recursive: true });
+  fs.writeFileSync(path.join(c.stateDir, 'activation.json'), JSON.stringify(failedAt()));
+  const run = (cmd, args) => {
+    const r = (status, stdout = '', stderr = '') => ({ status, stdout, stderr, error: null });
+    if (cmd === 'SIGNAL') return r(5, 'idle: no ready train\n');
+    if (cmd === 'TMUX') return r(1, '', 'no server running\n');
+    if (cmd === 'GH' && args.includes(`repos/${SOURCE}/git/matching-refs/tags/v`)) return r(0, 'refs/tags/v0.7.5\nrefs/tags/v0.7.6\n');
+    if (cmd === 'GH') return r(0, CHANGELOG);
+    throw new Error(`unexpected call: ${cmd} ${args.join(' ')}`);
+  };
+  const p = pushes();
+  const line = tick({ c, run, notify: p.notify, sleep: () => {}, now: NOW, repo: () => null });
+  assert.match(line, /TOLD the failed activation of 0\.7\.6: one push; PROPOSED Rational Trains 0\.7\.6 to [^ ]+ \(on 0\.7\.5\): one push$/);
+  assert.ok(p.sent[0].endsWith('\nRun:\nbash rational-trains/quality/setup.sh --tables\nbash rational-trains/quality/setup.sh --views\nThen the rest of the upgrade 0.7.5 → 0.7.6:\n- **A setting renamed** (#3).\nThe upgrade screen is in the Factory Center, whose hub does not answer here.'), p.sent[0]);
+  assert.doesNotMatch(p.sent[0], /Update the copy|update\.mjs/, 'the release that failed is main\'s: the copy\'s update is merged already');
+});
+
+// protects: #2210 the health check's own hold lets the activation run, so its failure is told under the hold, the offer and the starts still held
+test("#2210 under the health check's hold the tick tells a failed activation and does nothing else; an owner's pause tells nothing", () => {
+  const home = fs.mkdtempSync(path.join(dir, 'home-hold-2210-'));
+  const c = config({ HOME: home, DISPATCH_CHECKOUT: '/repo/primary', DISPATCH_SOURCE: product('0.7.5'), DISPATCH_SIGNAL: 'SIGNAL', DISPATCH_GH: 'GH', DISPATCH_TMUX: 'TMUX', DISPATCH_CRONTAB: 'CRONTAB' });
+  fs.mkdirSync(c.stateDir, { recursive: true });
+  fs.writeFileSync(path.join(c.stateDir, 'activation.json'), JSON.stringify(failedAt()));
+  const run = (cmd, args) => {
+    if (cmd === 'GH' && args.includes(`repos/${SOURCE}/git/matching-refs/tags/v`)) return { status: 0, stdout: 'refs/tags/v0.7.5\nrefs/tags/v0.7.6\n', stderr: '', error: null };
+    if (cmd === 'GH') return { status: 0, stdout: CHANGELOG, stderr: '', error: null };
+    throw new Error(`nothing else runs under a pause: ${cmd} ${args.join(' ')}`);
+  };
+  const pause = (owner) => fs.writeFileSync(filesOf(c).paused, JSON.stringify({ owner, token: 't1', at: NOW.toISOString(), reason: `${owner}: held` }));
+  pause('person');
+  const p = pushes();
+  assert.match(tick({ c, run, notify: p.notify, sleep: () => {}, now: NOW, repo: () => null }), /\| paused since [^|]+\(person: held\): nothing done$/);
+  assert.equal(p.sent.length, 0, "an owner's pause stops the notice too");
+  pause('health');
+  assert.match(tick({ c, run, notify: p.notify, sleep: () => {}, now: NOW, repo: () => null }), /: nothing done; TOLD the failed activation of 0\.7\.6: one push$/);
+  assert.deepEqual([p.sent.length, JSON.parse(fs.readFileSync(filesOf(c).state, 'utf8')).copyOffer], [1, undefined], 'the failure alone: no release offer under the hold');
+});

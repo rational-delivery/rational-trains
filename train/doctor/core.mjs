@@ -2,6 +2,7 @@
 import path from 'node:path';
 
 import { signedIn } from '../../lib/claude-login.mjs';
+import { claudeCli, desktopCliDir } from '../../lib/config.mjs';
 import { runtimeVerdict } from '../../lib/runtime.mjs';
 import { API_KEY, claudeAccess, ENV_FILE, overridesOf, PRODUCT_FILE } from '../../lib/settings.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
@@ -73,7 +74,7 @@ const installOf = (io, name) => String(INSTALL[name][io.platform === 'darwin' ? 
 
 const VERSION = /\d+\.\d+(?:\.\d+)?/;
 /** @type {Partial<Record<keyof typeof INSTALL, string[]>>} */
-const VERSION_ARGS = { git: ['--version'], tmux: ['-V'], curl: ['--version'], claude: ['--version'], flock: ['--version'] };
+const VERSION_ARGS = { git: ['--version'], tmux: ['-V'], curl: ['--version'], flock: ['--version'] };
 
 /** @param {keyof typeof INSTALL} name @param {string[]} [platforms] @returns {Check} */
 const tool = (name, platforms = ['any']) => ({
@@ -91,6 +92,18 @@ const tool = (name, platforms = ['any']) => ({
     return ok(VERSION.exec(r.stdout.split('\n')[0])?.[0] ?? tilde(at, io.home));
   },
 });
+
+/** #2305: the PATH's claude, else Claude Desktop's own; it fails naming both places. @param {Io} io @returns {Result} */
+function claudeCheck(io) {
+  const cli = claudeCli({ env: io.env, home: io.home, platform: io.platform, onPath: () => where(io, 'claude'), list: io.list, isFile: io.exists });
+  if (!cli) return fail(`not on the PATH, nor in Claude Desktop's folder ${tilde(desktopCliDir(io.home, io.platform, io.env), io.home)}`, installOf(io, 'claude'));
+  const at = tilde(cli.path, io.home);
+  const whose = cli.desktop ? `Claude Desktop's own, ${at}` : at;
+  const r = io.run(cli.path, ['--version']);
+  if (r.status !== 0 || r.error) return fail(`${whose} found, but claude --version ${r.error ? `could not run (${r.error.code ?? r.error.message})` : `ended with ${r.status ?? 'a signal'}`}`, installOf(io, 'claude'));
+  const version = VERSION.exec(r.stdout.split('\n')[0])?.[0];
+  return ok(cli.desktop ? `${version ? `${version}, ` : ''}${whose}` : (version ?? at));
+}
 
 /** @param {Io} io @returns {Result} */
 function nodeCheck(io) {
@@ -259,7 +272,7 @@ export const CORE = Object.freeze([
   tool('git'),
   tool('tmux'),
   tool('curl'),
-  tool('claude'),
+  { id: 'tool.claude', label: 'claude installed', required: true, platforms: ['any'], run: claudeCheck },
   tool('crontab', ['linux']),
   tool('flock', ['linux']),
   { id: 'claude.login', label: 'Claude Code signed in', required: true, setup: true, platforms: ['any'], run: loginCheck },

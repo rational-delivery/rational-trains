@@ -1,6 +1,7 @@
 // @ts-check
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { CODEX_MODEL, planLogin } from '../../../cloud-reviewer/codex-train.mjs';
 import { ignoredFiles } from '../../../ci/copy-integrity.mjs';
@@ -13,6 +14,7 @@ import { systemPrefix } from '../../../lib/system-root.mjs';
 import { ConfigError, ENV_FILE, googleCloudOff, isDeployment, localFilesOf, NONE, parseEnvFile, parseEnvLines, parseRemote, PRODUCT_FILE, readIfThere, REGISTRY, RESERVED_DEPLOYMENTS, stateFolder, SYSTEM_NAME } from '../../../lib/settings.mjs';
 import { GEMINI_JOB, MARK } from '../../deployment.mjs';
 import { TODO_ON_BRANCH } from '../../ops/core/todo.mjs';
+import { placeOf, readList } from '../../todo-list.mjs';
 import { ATTEMPT_FILE, BoardError, boardTitle, createBoard, dropAttempt, ghLogin, readAttempt } from '../board.mjs';
 import { applyFile, planFile } from '../settings-file.mjs';
 import { AGAIN, NO_PRODUCT, settingsRefused } from './40-product.mjs';
@@ -62,6 +64,34 @@ const todoSaid = (todo) => {
   if (todo === NONE) return 'the to-do list: none; the sessions say what is left in their final report';
   return `the to-do list: ${todo}${todo.startsWith('git ') ? `; \`node ${systemPrefix()}train/todo-list.mjs --init\` makes it where it is not there yet` : ''}`;
 };
+const TODO_CLI = fileURLToPath(new URL('../../todo-list.mjs', import.meta.url));
+/** #2305: the list at the effective place, read now; only a git place can be missing. @param {string} root @param {string | null | undefined} value */
+function todoState(root, value) {
+  const place = placeOf(value ?? NONE);
+  if (place.kind !== 'git') return { place, state: 'not git' };
+  try {
+    return { place, state: readList(root, place).body == null ? 'missing' : 'there' };
+  } catch (error) {
+    return { place, state: 'unread', why: /** @type {Error} */ (error).message.split('\n')[0] };
+  }
+}
+/** #2305: the list's init, on a yes, where the effective RT_TODO_LIST is a git place that holds no list yet. @param {Io} io @param {string | null | undefined} value @param {(text: string, mark?: string) => void} say @returns {import('../wizard.mjs').Command[]} */
+function todoOffer(io, value, say) {
+  const root = /** @type {string} */ (io.root);
+  const { place, state, why } = todoState(root, value);
+  if (state === 'unread') say(`the to-do list at ${place.value} was not read (${why}), so its init is not offered: \`node ${systemPrefix()}train/todo-list.mjs --init\` once it can be`, MARK.notMine);
+  if (state !== 'missing') return [];
+  return [{ id: 'todo-init', kind: 'yes', argv: [process.execPath, TODO_CLI, '--init', '--repo', root, '--place', String(place.value)], why: `${place.value} holds no list yet: this starts it there`, timeoutMs: 120_000 }];
+}
+/** #2305: an offered init stays a next step until it has run. @param {import('../wizard.mjs').Command[]} offered @returns {NonNullable<import('../wizard.mjs').Applied['next']>} */
+const todoLeft = (offered) =>
+  offered.map((c) => ({ what: `the to-do list: ${c.argv.at(-1)} holds no list yet, and its init waits for your yes`, step: 'deployment', tool: ['train/setup/wizard.mjs', '--only', 'deployment', '--yes', `deployment.${c.id}`], unless: c.id }));
+/** #2305: the step read again once the init ran; green only where the place holds the list. @param {Io} io @returns {import('../wizard.mjs').Applied} */
+function todoAfter(io) {
+  const { place, state } = todoState(/** @type {string} */ (io.root), io.settings().get('todoList'));
+  if (state === 'there') return { lines: [{ mark: MARK.ok, text: `the to-do list: ${place.value} holds it now` }], status: 0 };
+  return { lines: [{ mark: BAD, text: `the to-do list: ${place.value ?? 'none'} holds no list (${state}): \`node ${systemPrefix()}train/todo-list.mjs --init\`, ${AGAIN}` }], status: 1 };
+}
 /** @param {string | null} kept @param {boolean} installed @param {string} keptWhy @returns {import('../wizard.mjs').Question} */
 const todoQuestion = (kept, installed, keptWhy) => ({
   id: 'RT_TODO_LIST',
@@ -509,9 +539,11 @@ export function apply(f, answers, io, check) {
   const say = (/** @type {string} */ text, mark = '') => lines.push({ mark, text });
   /** @type {NonNullable<import('../wizard.mjs').Applied['next']>} */
   let next = [];
+  /** @type {import('../wizard.mjs').Command[]} */
+  let commands = [];
   const done = () => {
     const status = lines.some((l) => l.mark === BAD) ? 1 : 0;
-    return { lines, status, commands: [], ...(next.length && !status ? { next } : {}) };
+    return { lines, status, commands: status ? [] : commands, ...(next.length && !status ? { next } : {}) };
   };
   if (f.refused) return say(f.refused, BAD), done();
   if (!f.origin) return say(`your repository has no GitHub address: git remote add origin https://github.com/<owner>/<name>, ${AGAIN}`, BAD), done();
@@ -603,6 +635,8 @@ export function apply(f, answers, io, check) {
   }
   if (io.dryRun) {
     layDocs(io, docs.places, say);
+    commands = todoOffer(io, todo, say);
+    next = [...next, ...todoLeft(commands)];
     return { ...done(), planned: Object.fromEntries([...local, ...product].map((e) => [e.variable, e.value])) };
   }
   try {
@@ -613,6 +647,8 @@ export function apply(f, answers, io, check) {
     keepCodexChoice(io, name, answers);
     if (name != null && (other != null || installOf(io.home, name) == null)) recordInstall(io.home, name, { repo, ...(clean ? {} : { id: installOf(io.home, name)?.id ?? null }) });
     readBack(io, [...local, ...team, ...product, ...(elsewhere == null ? [] : [{ variable: 'RT_STATE_STORE', value: store }]), ...(cloud && !machineLine.length ? [{ variable: 'RT_TEST_MACHINE', value: machine }] : [])], check, say);
+    commands = todoOffer(io, io.settings().get('todoList'), say);
+    next = [...next, ...todoLeft(commands)];
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
     say(settingsRefused(error), BAD);
@@ -675,6 +711,7 @@ export const deploymentStep = (check = (io) => checkSettings({ env: io.env, root
   questions,
   settled,
   apply: (f, answers, io) => apply(f, answers, io, check),
+  after: (f, io) => todoAfter(io),
 });
 
 export const step = deploymentStep();

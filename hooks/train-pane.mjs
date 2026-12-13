@@ -287,9 +287,22 @@ function stepLine(s, repo) {
 /** #2012: where the band and the pane live, and when the band is gone. */
 export const IDLE_TIP = "The band above the prompt shows only while this product has a train formed, riding, or arrived with manual steps open. The band, this pane and the status line live in the product's sessions, not the conductor's: Remote Control does not carry them.";
 
-/** No train: UNREAD while the status has not read, the other trains' manual steps, else IDLE with the tip. @param {any} E @param {{ title: any, badge: (b: [string, string]) => any, row: (c: any[]) => any, said: any[], steps: any[], unread: boolean }} o */
-function emptyHead(E, { title, badge, row, said, steps, unread }) {
+/** #2210: a failed activation whole, a line per item and each command as code, with or without a train. @param {any} E @param {any} a */
+function stopBox(E, a) {
+  const code = (/** @type {string} */ c) => (E.Code ? E.Code({ source: c, language: 'bash' }) : E.Text({ mono: true, children: c }));
+  const head = `The activation of ${a.version ?? 'the new release'} failed at its step ${a.step ?? 'unknown'}${a.train ? `: #${a.train} runs on the release before` : ''}`;
+  return E.Box({ key: 'activation', flexDirection: 'column', borderStyle: 'round', borderColor: 'error', paddingX: 1, children: [
+    E.Text({ weight: 'semibold', color: 'error', children: head }),
+    ...(a.lines ?? []).map((/** @type {string} */ l) => E.Text({ size: 'footnote', children: l })),
+    ...(a.commands ?? []).map(code),
+    E.Text({ size: 'footnote', dimColor: true, children: 'Do what each line says; the next tick tries again.' }),
+  ] });
+}
+
+/** No train: UNREAD while the status has not read, a failed activation, the other trains' manual steps, else IDLE with the tip. @param {any} E @param {{ title: any, badge: (b: [string, string]) => any, row: (c: any[]) => any, said: any[], steps: any[], unread: boolean, stop: boolean }} o */
+function emptyHead(E, { title, badge, row, said, steps, unread, stop }) {
   if (unread) return [row([title, badge(['UNREAD', 'warning'])]), ...said, ...steps];
+  if (stop) return [row([title, badge(['ACTIVATION FAILED', 'error'])]), ...steps];
   if (steps.length) return [row([title, badge(['MANUAL STEPS', 'warning'])]), ...steps];
   return [row([title, badge(['IDLE', 'inactive'])]), E.Text({ size: 'footnote', dimColor: true, children: 'No train is formed, riding or arrived.' }), E.Text({ size: 'footnote', dimColor: true, children: IDLE_TIP })];
 }
@@ -302,7 +315,7 @@ function headOf(E, views, t, { cols, now, old, unread }) {
   const said = unread ? [E.Text({ size: 'footnote', color: 'warning', children: `The status could not be read: ${unreadWhy(unread)}` })] : [];
   const unreadBadge = /** @type {[string, string]} */ (['UNREAD', 'warning']);
   const steps = headSteps(views, t).map((/** @type {any} */ s) => lineOf(E, stepLine(s, m.repo)));
-  if (!t) return emptyHead(E, { title: E.Text({ size: 'title', weight: 'bold', children: `🚅 ${m.system_name ?? m.repo ?? 'Rational Trains'}` }), badge, row, said, steps, unread: !!unread });
+  if (!t) return emptyHead(E, { title: E.Text({ size: 'title', weight: 'bold', children: `🚅 ${m.system_name ?? m.repo ?? 'Rational Trains'}` }), badge, row, said, steps, unread: !!unread, stop: Boolean(m.activation) });
   const d = views.details[t.n];
   const body = t.state === 'closed' ? [E.Text({ size: 'footnote', dimColor: true, children: `#${t.n} closed · nothing rides` })] : ribbonOf(E, t, d, cols);
   return [
@@ -331,6 +344,7 @@ export function trainPane($, E, { views, cols, now, error, hub, links, bell = nu
   const ways = [factoryOf($, E, hub), ...(t ? [wayOf(E, links.train === t.n ? links.data?.issue : null, `Train #${t.n} ↗`, unreadOf(links)), wayOf(E, links.data?.guard, 'Train Guard ↗', unreadOf(links))] : [])];
   return E.Box({ flexDirection: 'column', gap: 'sm', paddingX: 1, children: [
     ...headOf(E, views, t, { cols, now, old: oldReading(m, now), unread }),
+    ...(m.activation ? [stopBox(E, m.activation)] : []),
     E.Box({ key: 'links', flexDirection: 'row', gap: 'md', flexWrap: 'wrap', children: ways }),
     ...topOf(E, t, links, star),
     ...(waits.length ? [waitsBox(E, waits, t?.n ?? null)] : []),

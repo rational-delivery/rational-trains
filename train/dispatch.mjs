@@ -16,7 +16,7 @@ import { ghText } from '../quality/gh.mjs';
 import { boardId } from './board-id.mjs';
 import { planOrder } from '../quality/train-board.mjs';
 // `config` is this file's own name for the tick's settings.
-import { config as deployment, repoOf } from '../lib/config.mjs';
+import { conductorClaude, config as deployment, repoOf } from '../lib/config.mjs';
 import { carLines, configuredRoles, EFFORTS, overriddenSaid, refusalText, ROLE_ENV, ROLES, settingsOf, systemDefault, trainLines } from './settings.mjs';
 import { accountOf, choiceOf, configDirOf, envWords, executorPrompt, executorSaid, gateFor, keyFlags, onKey, onRelease, shellLine, startAfterLock, startByHand, trainRoles } from './conductor-start.mjs';
 import { checkPlan, ghOrNull, ghVia, gitRepo, isStale, makeUpAtStart, notCheckedComment, planComment, planSummary } from './plan-check.mjs';
@@ -43,7 +43,7 @@ import { autopilotNow, goSentence, kickGo } from './plan-digest.mjs';
 import { startTick, waitedTick } from './kick-tick.mjs';
 import { rolesRow, writeSnapshot } from './snapshot.mjs';
 import { forgetQuestion } from './question-wait.mjs';
-import { offerStep } from './copy-offer.mjs';
+import { heldNotice, noticeStep } from './update-changes.mjs';
 import { reapStep } from './reap-step.mjs';
 import { pointerStep } from '../lib/skill-pointers.mjs';
 import { hookStep } from '../lib/session-hook-install.mjs';
@@ -97,7 +97,7 @@ export function config(env = process.env) {
     tmux: env.DISPATCH_TMUX || 'tmux',
     ps: env.DISPATCH_PS || 'ps',
     get claude() {
-      return s().get('claudeCommand') || path.join(home, '.local', 'bin', 'claude');
+      return s().get('claudeCommand') || conductorClaude({ home, env }) || path.join(home, '.local', 'bin', 'claude');
     },
     get roles() {
       return (roles ??= configuredRoles({ settings: s() }));
@@ -724,7 +724,7 @@ export function tick({ c = config(), run = runner, now = new Date(), dry = false
   // #948: a dry run looks past the health check's own hold, or a hold would pass every check after it; #1046 L5: the health check's past any pause.
   if (paused.exists && !(dry && (health || isHealthHold(paused.value)))) {
     const p = paused.value ?? {};
-    return done(null, null, null, [`paused${p.at ? ` since ${p.at}` : ''}${p.reason ? ` (${p.reason})` : ''}: nothing done${dry ? ' (a tick would do the same)' : ''}`]);
+    return done(null, null, null, [`paused${p.at ? ` since ${p.at}` : ''}${p.reason ? ` (${p.reason})` : ''}: nothing done${dry ? ' (a tick would do the same)' : ''}`, heldNotice(p, { root: c.source, gh: ghVia(c.gh, run), notify, state: f.state, now, dry, home: c.home, deployment: c.deployment })]);
   }
 
   const steps = [];
@@ -780,7 +780,7 @@ export function tick({ c = config(), run = runner, now = new Date(), dry = false
     }
   }
   // After the start, which a slow read must never delay.
-  return done(sig.train, sig.light, sig.reason, [...steps, ...retireStep(c, { dry, now, stateOf }), offerStep({ root: c.source, gh: ghVia(c.gh, run), notify, state: f.state, now, dry }), reapStep(c, run, { dry }), pointerStep(c, run, { dry }), hookStep(c, run, { dry })]);
+  return done(sig.train, sig.light, sig.reason, [...steps, ...retireStep(c, { dry, now, stateOf }), noticeStep({ root: c.source, gh: ghVia(c.gh, run), notify, state: f.state, now, dry, home: c.home, deployment: c.deployment }), reapStep(c, run, { dry }), pointerStep(c, run, { dry }), hookStep(c, run, { dry })]);
 }
 
 export const TICK_FAILED = 70;
@@ -927,7 +927,7 @@ if (isMain(import.meta.url)) {
   const c = config();
   try {
     if (a.tick || a['dry-run']) {
-      const r = runTick({ c, env: process.env, watch: a.tick ? startWatch(c, runner, fileURLToPath(import.meta.url)) : null, dry: a['dry-run'], health: a.health, note: [a.tick && !fs.existsSync(filesOf(c).paused) ? await ingestLine() : null, a.note].filter(Boolean).join('; ') || null, train: a['dry-run'] && positionals.length ? Number(positionals[0]) : null, heard: (t) => (last = t), hold: a.tick });
+      const r = runTick({ c, env: process.env, watch: a.tick ? startWatch(c, runner, fileURLToPath(import.meta.url)) : null, dry: a['dry-run'], health: a.health, note: [a.tick ? await ingestLine({ paused: fs.existsSync(filesOf(c).paused) }) : null, a.note].filter(Boolean).join('; ') || null, train: a['dry-run'] && positionals.length ? Number(positionals[0]) : null, heard: (t) => (last = t), hold: a.tick });
       console.log((a.tick ? await loggedTick(c, r, { log: writeLog }) : r).line);
       // record() never throws, and a failed write only warns.
       if (a.tick && r.rows.length) await record({ train_events: r.rows });

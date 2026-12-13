@@ -41,6 +41,14 @@ header .prodline .logo{width:22px;height:13px;flex:0 0 auto}
 header .prodline .comp.ok{color:var(--green)} header .prodline .comp.warn{color:var(--amber);font-weight:600}
 .cstrip{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 10px;padding:8px 12px;border:1px solid var(--amber);border-radius:8px;background:color-mix(in srgb,var(--amber) 16%,var(--panel))}
 .cstrip[hidden]{display:none} .cstrip .ctext{flex:1 1 240px}
+#upNarrow{display:none} @media (max-width:1280px){#upNarrow:not([hidden]){display:inline-flex;flex:0 0 auto;font-size:12.5px;font-weight:600;color:var(--accent);white-space:nowrap}}
+header .prodline a.upl{color:inherit;text-decoration:none} header .prodline a.upl.up{color:var(--accent);font-weight:600} header .prodline a.upl:hover{text-decoration:underline}
+#upgrade h3{font-size:13.5px;margin:16px 0 6px} #upgrade .ccmd{display:flex;align-items:center;gap:8px;margin-top:4px;overflow-wrap:anywhere}
+.usteps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px} .ulist{margin:0;padding-left:18px} .ulist li{margin:3px 0}
+.ustep{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:8px} .ubody{flex:1 1 auto;min-width:0}
+.ustate{flex:0 0 72px;font-size:11.5px;font-weight:600;color:var(--mute)} .st-done .ustate{color:var(--green)} .st-refused .ustate{color:var(--red)} .st-running .ustate{color:var(--accent)}
+.st-refused{border-color:var(--red)} .uwhy{white-space:pre-line;overflow-wrap:anywhere}
+.cstrip .cstop{flex:1 1 100%;display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere} .cstrip .ccmd{display:flex;align-items:center;gap:8px}
 header h1 .tm{font-size:.5em;font-weight:600;vertical-align:super;margin-left:1px;color:var(--mute)}
 header .meta .tm{font-size:.7em;vertical-align:super;margin-left:1px}
 header .meta{color:var(--mute);font-size:12px;margin-top:2px}
@@ -228,6 +236,8 @@ nav.tabs .dot-new{display:inline-block;width:7px;height:7px;border-radius:50%;ba
 .hs.red{border-color:var(--red);background:color-mix(in srgb,var(--red) 10%,var(--panel))}
 .hs.amber{border-color:var(--amber);background:color-mix(in srgb,var(--amber) 10%,var(--panel))}
 .hs.quiet,.hs.unread{color:var(--mute);font-size:12px}
+.hs.closed{color:var(--mute);border-style:dashed}
+.hs .hreason{flex:1 1 180px;min-width:120px;font:inherit}
 nav.tabs .n.unread{background:var(--accent);color:var(--panel)}
 .ib{display:grid;grid-template-columns:auto auto 1fr auto;gap:4px 12px;align-items:baseline;padding:7px 4px;border-bottom:1px solid var(--line);font-size:13px}
 .ib .when{color:var(--faint);font-size:12px;white-space:nowrap}
@@ -579,6 +589,7 @@ table.t > tbody > tr.qopen > td{background:var(--bg);padding:10px 12px 14px;whit
     <div class="hid"><h1><span><span id="sysName"></span> Factory Center</span><details class="switch" id="projects" hidden title="Every project of this machine, from the hub: its trains running and its red health findings"><summary class="pill" id="prjNow"></summary><div class="list" id="prjList"></div></details></h1><div class="meta" id="meta"></div><template id="logoSvg"><svg class="logo" viewBox="0 0 40 24" aria-hidden="true" focusable="false"><path d="M0 19.5H14L22 12" fill="none" stroke="#f4c025" stroke-width="4.5" stroke-linejoin="miter"/><path d="M0 4.5H14L22 12H40" fill="none" stroke="#51d68f" stroke-width="4.5" stroke-linejoin="miter"/></svg></template></div>
     <div class="hright">
       <span id="hrLogo"><span class="hrn"></span></span>
+      <a id="upNarrow" class="upl up" href="#upgrade" hidden></a>
       <div class="hgrp" id="usageBox"><span class="hl">Usage</span><div class="hmain usage" id="usage"></div></div>
       <div class="hgrp" id="sourcesBox"><span class="hl">Sources</span><div class="hmain srcs" id="sources"></div></div>
       <span id="lamp" role="img" aria-label="the data's state"></span>
@@ -632,6 +643,7 @@ table.t > tbody > tr.qopen > td{background:var(--bg);padding:10px 12px 14px;whit
   </div>
 
   <div class="view" id="v-todo"><div class="card" id="todo"></div></div>
+  <div class="view" id="v-upgrade"><div class="card" id="upgrade"></div></div>
   <div class="view" id="v-inbox"><div class="card" id="inbox"></div></div>
   <div class="view" id="v-quality"><div class="qGrid"><div class="card" id="qTrends"></div><div class="card" id="qModels"></div><div class="card" id="quality"></div><div class="card" id="qTools"></div><div class="card" id="reviewers"></div></div></div>
 </div>
@@ -641,7 +653,9 @@ import { diffItems, movedKeys } from './core/diff.mjs';
 import { STAR_HIDDEN_KEY, starPill } from './core/star.mjs';
 import { adopt, exportState, importState, keyOf as stateKey, LEGACY_KEY, moveLegacy, readState, touches, writeState } from './core/browser-state.mjs';
 import { components, liveReadings, serverGap, stripOf, withLive } from './core/components.mjs';
-import { awaited, canSend, offLine, posted, probes, receipts, refusedReport, sendMessage } from './core/messages.mjs';
+import { partLine, partsBehind } from './core/components.mjs';
+import { STATE_SAID, upgradeOf } from './core/upgrade.mjs';
+import { actOnFinding, awaited, canSend, offLine, posted, probes, receipts, refusedReport, sendMessage } from './core/messages.mjs';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -696,14 +710,16 @@ async function readLive() {
 const restartedSaid = (r) => (r && Date.now() - Date.parse(r.at) < 600_000 ? `The hub restarted this page's server at ${new Date(r.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}: ${r.why}` : '');
 /** One key on the hub's one origin: each project's strips its own. */
 const mine = (k) => `${PID ?? ''}|${k}`;
-function renderStrip(C) {
+/** #2210: a failed activation's reason whole, a line per item, and each command with its own Copy. */
+const stopHtml = (s) => `<div class="cstop">${s.lines.map((l) => `<div>${esc(l)}</div>`).join('')}${s.commands.map((c) => `<div class="ccmd"><code>${esc(c)}</code><button class="copy" data-copy="${esc(c)}" title="Copy the command">⧉ Copy</button></div>`).join('')}</div>`;
+function renderStrip(C, activation) {
   const seen = shown();
-  const s = stripOf({ gap: serverGap(LIVE.served), since: LIVE.since, now: Date.now(), hub: Boolean(LIVE.hub), list: C.list, reference: C.reference, seen: (k) => k !== LIVE.strip?.key && seen.has(mine(k)) });
+  const s = stripOf({ gap: serverGap(LIVE.served), since: LIVE.since, now: Date.now(), hub: Boolean(LIVE.hub), list: C?.list ?? [], reference: C?.reference ?? null, seen: (k) => k !== LIVE.strip?.key && seen.has(mine(k)), activation });
   if (s && s.key !== LIVE.strip?.key) try { LS?.setItem(STRIPS_KEY, JSON.stringify([...seen, mine(s.key)].slice(-50))); } catch { /* the strip shows once in this page only */ }
   LIVE.strip = s;
   const el = $('#compStrip');
   el.hidden = !s;
-  if (s && el.dataset.key !== s.key) el.innerHTML = `<span class="ctext">⚠ ${esc(s.text)}</span>${s.button ? `<button class="btn primary" id="compRestart" type="button">${esc(s.button)}</button>` : ''}<button class="btn" id="compClose" type="button" title="Dismiss: it is not shown again for these versions">✕</button>`;
+  if (s && el.dataset.key !== s.key) el.innerHTML = `<span class="ctext">⚠ ${esc(s.text)}</span>${s.lines ? stopHtml(s) : ''}${s.upgrade ? ' <a class="upl" href="#upgrade">Open the upgrade screen</a>' : ''}${s.button ? `<button class="btn primary" id="compRestart" type="button">${esc(s.button)}</button>` : ''}${s.stays ? '' : '<button class="btn" id="compClose" type="button" title="Dismiss: it is not shown again for these versions">✕</button>'}`;
   el.dataset.key = s?.key ?? '';
   const rb = el.querySelector('#compRestart');
   if (rb && OFF.has('restart')) { rb.disabled = true; rb.title = offSaid(); }
@@ -718,6 +734,41 @@ $('#compStrip').addEventListener('click', async (e) => {
   if (p.ok) setTimeout(() => location.reload(), 2500);
   else if (p.off) { b.textContent = label; turnOff([{ action: 'restart', ...p }]); }
   else { b.disabled = false; b.textContent = 'Restart failed: try again'; }
+});
+
+// ---------- the upgrade screen, installed → target, at #upgrade (#2209) ----------
+const UPGRADE = { read: null, parts: [] };
+const upgradeNow = () => upgradeOf({ hop: UPGRADE.read?.hop ?? null, unread: UPGRADE.read?.unread ?? null, activation: V?.line.meta.activation ?? null, parts: UPGRADE.parts, runs: UPGRADE.read?.runs ?? {}, catchUp: UPGRADE.read?.catch_up ?? null });
+async function readUpgrade(fresh = false) {
+  const r = await fetch(`upgrade.json${fresh ? '?fresh=1' : ''}`, { cache: 'no-store', signal: AbortSignal.timeout(150_000) }).then((x) => (x.ok ? x.json() : { unread: `its server answered HTTP ${x.status}` })).catch((e) => ({ unread: `its server did not answer (${e.message})` }));
+  UPGRADE.read = r.hop || !UPGRADE.read?.hop ? r : { ...UPGRADE.read, ...r, hop: UPGRADE.read.hop };
+  if (V) { renderHeader(); renderUpgrade(); }
+  if (r.running) setTimeout(() => void readUpgrade(), 5000);
+}
+/** The hop's words are the system's: its #N are its source's issues, never this repository's. */
+const upText = (t, source) => esc(t).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/(^|[\s(])#(\d{2,5})\b/g, (m, p, n) => (source ? `${p}<a href="https://github.com/${esc(source)}/issues/${n}" target="_blank" rel="noopener">#${n}</a>` : m));
+const stepHtml = (s, source) => `<li class="ustep st-${esc(s.state)}" data-key="u:${esc(s.id)}"><span class="ustate">${esc(STATE_SAID[s.state])}</span><div class="ubody"><div>${upText(s.text, source)}</div>${s.button
+  ? `<div class="ccmd"><button class="btn primary" data-step="${esc(s.id)}" type="button" title="${esc(`Runs ${s.command} in the primary checkout`)}"${s.state === 'running' || UPGRADE.read?.running ? ' disabled' : ''}>${esc(s.label ?? (s.state === 'done' ? 'Run again' : 'Run'))}</button>${s.label ? `<code>${esc(s.command)}</code><button class="copy" data-copy="${esc(s.command)}" title="Copy the command">⧉ Copy</button>` : ''}</div>`
+  : s.command ? `<div class="ccmd"><code>${esc(s.command)}</code><button class="copy" data-copy="${esc(s.command)}" title="Copy the command">⧉ Copy</button></div>` : ''}${s.why ? `<div class="faint uwhy">${upText(s.why).replace(/https:\/\/[^\s<]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`)}</div>` : ''}</div></li>`;
+function renderUpgrade() {
+  const U = upgradeNow(), r = UPGRADE.read;
+  if (!U) { morph($('#upgrade'), `<h2>Upgrade</h2><div class="sub">${r?.unread ? `The newest release could not be read: ${esc(r.unread)}` : r ? `Nothing to upgrade: this deployment is on ${esc(r.hop?.to ?? 'its source\'s newest release')}, and every part runs it.` : 'Reading the newest release…'}</div>`); return; }
+  const list = (rows) => (rows.length ? `<ul class="ulist">${rows.map((x) => `<li>${upText(x.text, U.source)}</li>`).join('')}</ul>` : '<div class="faint">Nothing.</div>');
+  morph($('#upgrade'), `<h2>${esc(U.title)}</h2><div class="sub">${U.source ? `From ${esc(U.source)}. ` : ''}${U.unread ? `The newest release could not be read: ${esc(U.unread)}. ` : ''}${r?.read_at ? `Read ${ago(r.read_at)}. ` : ''}<button class="btn" id="upRead" type="button">↻ Read again</button></div>
+    <h3>What you need to do</h3>${U.you.length ? `<ol class="usteps">${U.you.map((s) => stepHtml(s, U.source)).join('')}</ol>` : '<div class="faint">Nothing waits on you.</div>'}
+    <h3>What the system does itself</h3>${list(U.system)}
+    <h3>What's new</h3>${list(U.new)}${U.more || U.changelog ? `<div class="sub">${U.more ? `And ${U.more} smaller change${U.more === 1 ? '' : 's'}: ` : ''}${U.changelog ? urlLink(U.changelog, 'the full changelog') : ''}</div>` : ''}`);
+  if (OFF.has('upgrade')) for (const b of $('#upgrade').querySelectorAll('button[data-step]')) { b.disabled = true; b.title = offSaid(); }
+}
+$('#upgrade').addEventListener('click', async (e) => {
+  if (e.target.closest('#upRead')) return void readUpgrade(true);
+  const b = e.target.closest('button[data-step]');
+  if (!b || OFF.has('upgrade')) return;
+  b.disabled = true;
+  const p = await posted((u, i) => fetch(u, i), 'upgrade', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: b.dataset.step }) });
+  if (!p.ok && p.off) turnOff([{ action: 'upgrade', ...p }]);
+  if (!p.ok) toast(`The step was not run: ${esc(p.body?.refused ?? p.why)}`, { bad: true, ms: 10000 });
+  void readUpgrade();
 });
 
 // ---------- morph: patch the DOM in place, so open cards, scroll, focus and typed text survive an update ----------
@@ -876,8 +927,8 @@ function keepInPlace(el, render) {
 
 // ---------- views ----------
 // The tabs' names in the address (Dispatcher, My triage, To-do, Telemetry) over the views' keys in the core; older names still land.
-const ROUTE = { dispatcher: 'line', line: 'line', cockpit: 'line', triage: 'triage', todo: 'todo', inbox: 'inbox', telemetry: 'quality', quality: 'quality', guard: 'quality', rhythm: 'quality' };
-const PUBLIC = { line: 'dispatcher', triage: 'triage', todo: 'todo', inbox: 'inbox', quality: 'telemetry' };
+const ROUTE = { dispatcher: 'line', line: 'line', cockpit: 'line', triage: 'triage', todo: 'todo', inbox: 'inbox', telemetry: 'quality', quality: 'quality', guard: 'quality', rhythm: 'quality', upgrade: 'upgrade' };
+const PUBLIC = { line: 'dispatcher', triage: 'triage', todo: 'todo', inbox: 'inbox', quality: 'telemetry', upgrade: 'upgrade' };
 const viewKey = () => ROUTE[(location.hash || '#dispatcher').slice(1).split('/')[0]] ?? 'line';
 const showView = () => {
   const v = (location.hash || '#dispatcher').slice(1).split('/')[0];
@@ -919,7 +970,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 let V = null; // the latest views
 const askedQ = new Set(); // trains whose journal figures were asked for
 // #2091: the POSTs a proxy in front of this page refuses, each by its probe or its own refused answer
-const SHOWN = PID == null ? ['refresh', 'say', 'train-quality'] : ['refresh', 'say', 'restart', 'train-quality'];
+const SHOWN = PID == null ? ['refresh', 'say', 'train-quality', 'finding', 'upgrade'] : ['refresh', 'say', 'restart', 'train-quality', 'finding', 'upgrade'];
 const OFF = new Map();
 const offSaid = () => offLine(OFF, SHOWN, PID == null ? '/<action>' : `/d/${PID}/<action>`) ?? '';
 const FIGURES_OFF = "A train's figures are asked by a POST, which this proxy refuses.";
@@ -1102,13 +1153,18 @@ function renderHeader() {
   document.title = `${m.system_name ? m.system_name + ' ' : ''}Factory Center`;
   const rt = vv?.rt ?? vv?.main?.version ?? null;
   const C = vv?.components ? components(withLive(vv.components, liveReadings(LIVE.served, LIVE.hub, PID != null))) : null;
-  const said = C ? `<span class="comp ${C.behind || C.reference == null ? 'warn' : 'ok'}">${esc(C.mark)}</span>` : `v${esc(rt ?? m.version ?? '?')}${vv?.dispatcher?.version && vv.dispatcher.version !== rt ? ` · dispatcher v${esc(vv.dispatcher.version)}` : ''}`;
-  const vline = `${$('#logoSvg').innerHTML}<span>Rational Trains<sup class="tm">™</sup> ${said}</span>`;
+  const mark = C && `<span class="comp ${C.behind || C.reference == null ? 'warn' : 'ok'}">${esc(C.mark)}</span>`;
+  UPGRADE.parts = C ? partsBehind(C.list) : [];
+  const U = upgradeNow();
+  const said = C ? (UPGRADE.parts.length ? `<a class="upl" href="#upgrade" title="${esc([...UPGRADE.parts.map(partLine), 'Open the upgrade screen'].join('\n'))}">${mark}</a>` : mark) : `v${esc(rt ?? m.version ?? '?')}${vv?.dispatcher?.version && vv.dispatcher.version !== rt ? ` · dispatcher v${esc(vv.dispatcher.version)}` : ''}`;
+  const vline = `${$('#logoSvg').innerHTML}<span>Rational Trains<sup class="tm">™</sup> ${said}${U ? ` · <a class="upl up" href="#upgrade" title="The upgrade screen: what you do, what the system does, what's new">⬆ ${esc(U.title)}</a>` : ''}</span>`;
   const about = C ? C.lines.join('\n') : vv?.line ?? '';
   $('#meta').innerHTML = `<div class="prodline" title="${esc(about)}${about ? '\n' : ''}${esc(m.repo ?? '')} · read through the status MCP v${esc(m.version ?? '?')}">${vline}</div><div><span class="nw">snapshot of ${hm(m.snapshot_at)}${writerSaid(m.writer)}</span>${m.heavy_from ? ` · <span class="nw">journal read ${hm(m.heavy_from)}</span>` : ''}</div>${restartedSaid(LIVE.hub?.restarted?.[PID]) ? `<div class="restarted">${esc(restartedSaid(LIVE.hub.restarted[PID]))}</div>` : ''}`;
   $('#meta').title = $('#meta > div:nth-child(2)').textContent;
   $('#hrLogo').title = `${$('#meta .prodline').textContent} · ${document.title}\nsnapshot of ${hm(m.snapshot_at)}`;
   $('#hrLogo .hrn').textContent = document.title;
+  $('#upNarrow').hidden = !U;
+  $('#upNarrow').textContent = U ? `⬆ ${U.title}` : '';
   const SAID = {
     local: (s) => `this machine's own files at the snapshot: the conductors' heartbeats, the lanes, the machine's facts; read ${hm(s.read_at)}`,
     journal: (s) => `read ${hm(s.read_at)}${s.store === 'bigquery' && s.synced_at ? ` from BigQuery, the local copy last synced ${hm(s.synced_at)}` : s.synced_at ? ` from the local copy synced ${hm(s.synced_at)}${s.stale ? ': stale, over 15 minutes old' : ''}` : ''}`,
@@ -1126,7 +1182,7 @@ function renderHeader() {
   morph($('#sources'), pills.join(''));
   showAge();
   fitName(); balanceSources();
-  if (C) renderStrip(C);
+  if (C || m.activation || LIVE.strip?.stays) renderStrip(C, m.activation);
 }
 function fitName() {
   const box = $('#hrLogo'), name = box.querySelector('.hrn');
@@ -1250,19 +1306,65 @@ setInterval(() => { const r = V?.line.running[0]; if (r && document.visibilitySt
 
 // ---------- health and the inbox (#1275) ----------
 const placeOf = (l) => (!l ? '' : /^https?:\/\//.test(l) ? `<a href="${esc(l)}" target="_blank" rel="noopener">open</a>` : `<code class="faint" title="${esc(l)}">${esc(l.split('/').pop())}</code>`);
+// #2207: a finding's Close (its reason optional) and Reopen; which list is open and the requests in flight live in this page alone, never in its storage
+const healthShown = { amber: false, closed: false };
+const asking = new Set();
+const acting = new Map();
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+function actCtl(f, action) {
+  if (acting.has(f.id)) return `<span class="faint">${esc(acting.get(f.id).note)}</span>`;
+  const word = action === 'close' ? 'Close' : 'Reopen';
+  if (OFF.has('finding')) return `<button class="btn" disabled title="${esc(offSaid())}">${word}</button>`;
+  if (action === 'reopen') return `<button class="btn" data-reopen="${esc(f.id)}" title="Take the close back: it shows and counts again">Reopen</button>`;
+  if (!asking.has(f.id)) return `<button class="btn" data-ask="${esc(f.id)}" title="Mark it read: it leaves the strip and the red count until it rises in severity, recovers and comes back, or 7 days pass">Close</button>`;
+  return `<input class="hreason" data-reason="${esc(f.id)}" maxlength="200" placeholder="Why, one line (optional)"><button class="btn primary" data-close="${esc(f.id)}">Close it</button><button class="btn" data-cancel="${esc(f.id)}">Cancel</button>`;
+}
+const findingRow = (f, read) => `<div class="hs ${f.severity === 'red' ? 'red' : 'amber'}" data-key="h:${esc(f.id)}" title="${esc(f.signal)}"><b>${f.severity === 'red' ? '🔴' : '🟠'}</b><span>${md(f.what)}</span><span class="faint">since ${f.since ? `${esc(hm(f.since))} (${ago(f.since)})` : 'unknown'} · ${read}</span>${placeOf(f.link)}${actCtl(f, 'close')}</div>`;
+const closedRow = (f) => `<div class="hs closed" data-key="hc:${esc(f.id)}" title="${esc(f.signal)}: closed by ${esc(f.by ?? '?')}, still failing"><b>⊘</b><span>${md(f.what)}</span><span class="faint">${esc(f.severity)}, closed ${esc(hm(f.closed_at))} (${ago(f.closed_at)})${f.reason ? `: ${esc(f.reason)}` : ', no reason given'}</span>${placeOf(f.link)}${actCtl(f, 'reopen')}</div>`;
+const toggle = (key, n, word) => (n ? `<a href="#" data-hshow="${key}">${healthShown[key] ? 'Hide' : 'Show'} ${word}</a>` : '');
+const checkMark = (c) => (c.closed?.length ? '⊘' : c.applies === false ? '➖' : c.ok == null ? '?' : c.ok ? '✓' : '✗');
 function renderHealth() {
   const H = V.health;
   const read = `read ${hm(V.red?.at ?? H?.read_at)}${V.red?.old ? ', older than 30 minutes' : ''}`;
   if (!H) return morph($('#health'), '<div class="hs unread" data-key="h:none">Health not read yet: it is read with the journal while this page is open.</div>');
   if (H.pending) return morph($('#health'), '<div class="hs unread" data-key="h:wait">Health: loading, read with the journal now…</div>');
   if (!H.ok) return morph($('#health'), `<div class="hs unread" data-key="h:err" title="${esc(H.error ?? '')}">Health could not be read: ${esc((H.error ?? '').slice(0, 160))} · ${read}</div>`);
-  if (H.findings.length) return morph($('#health'), H.findings.map((f) => `<div class="hs red" data-key="h:${esc(f.id)}" title="${esc(f.signal)}"><b>🔴</b><span>${md(f.what)}</span><span class="faint">since ${f.since ? `${esc(hm(f.since))} (${ago(f.since)})` : 'unknown'} · ${read}</span>${placeOf(f.link)}</div>`).join(''));
+  const amber = H.amber ?? [], closed = H.closed ?? [];
+  const where = (id) => (closed.some((f) => f.id === id) ? 'closed' : [...H.findings, ...amber].some((f) => f.id === id) ? 'open' : null);
+  for (const [id, a] of acting) if (a.sent && where(id) !== (a.action === 'close' ? 'open' : 'closed')) acting.delete(id);
+  for (const id of asking) if (where(id) !== 'open') asking.delete(id);
+  const more = [toggle('amber', amber.length, plural(amber.length, 'warning')), toggle('closed', closed.length, `${closed.length} closed`)].filter(Boolean).join(' · ');
+  const lists = (healthShown.amber ? amber.map((f) => findingRow(f, read)).join('') : '') + (healthShown.closed ? closed.map(closedRow).join('') : '');
+  if (H.findings.length) return morph($('#health'), H.findings.map((f) => findingRow(f, read)).join('') + (more ? `<div class="hs quiet" data-key="h:more">${more}</div>` : '') + lists);
   const unread = H.checked.filter((c) => c.ok == null && c.applies !== false);
   const elsewhere = H.checked.filter((c) => c.applies === false);
-  const { amber = 0, info = 0 } = H.elsewhere ?? {};
-  const inbox = amber + info ? ` · <a href="#inbox">${amber} warning${amber === 1 ? '' : 's'} and ${info} info${info === 1 ? '' : 's'} in the Inbox</a>` : '';
-  morph($('#health'), `<div class="hs quiet" data-key="h:quiet" title="${esc(H.checked.map((c) => `${c.applies === false ? '➖' : c.ok == null ? '?' : '✓'} ${c.signal}: ${c.why}`).join('\n'))}">✓ No errors${inbox} · checked ${esc(H.checked.filter((c) => c.ok != null).map((c) => c.signal).join(', ') || 'nothing')}${unread.length ? ` · not read: ${esc(unread.map((c) => c.signal).join(', '))}` : ''}${elsewhere.length ? ` · ➖ not this deployment's: ${esc(elsewhere.map((c) => c.signal).join(', '))}` : ''} · ${read}</div>`);
+  const failing = H.checked.filter((c) => c.closed?.length);
+  const { info = 0 } = H.elsewhere ?? {};
+  const inbox = info ? ` · <a href="#inbox">${plural(info, 'info')} in the Inbox</a>` : '';
+  morph($('#health'), `<div class="hs quiet" data-key="h:quiet" title="${esc(H.checked.map((c) => `${checkMark(c)} ${c.signal}: ${c.why}`).join('\n'))}">✓ No ${failing.length ? 'open ' : ''}errors${more ? ` · ${more}` : ''}${inbox} · checked ${esc(H.checked.filter((c) => c.ok != null && !c.closed?.length).map((c) => c.signal).join(', ') || 'nothing')}${failing.length ? ` · ⊘ closed, still failing: ${esc(failing.map((c) => c.signal).join(', '))}` : ''}${unread.length ? ` · not read: ${esc(unread.map((c) => c.signal).join(', '))}` : ''}${elsewhere.length ? ` · ➖ not this deployment's: ${esc(elsewhere.map((c) => c.signal).join(', '))}` : ''} · ${read}</div>${lists}`);
 }
+async function actOn(action, id, reason = '') {
+  acting.set(id, { action, sent: false, note: action === 'close' ? 'Closing…' : 'Reopening…' });
+  asking.delete(id);
+  renderHealth();
+  const sent = await actOnFinding((u, init) => fetch(u, init), action, id, reason);
+  if (sent.ok) acting.set(id, { action, sent: true, note: `${action === 'close' ? 'Close' : 'Reopen'} sent: the station takes it at its next tick, and the strip shows it once health is read again` });
+  else acting.delete(id);
+  if (!sent.ok) toast(`Not ${action === 'close' ? 'closed' : 'reopened'}: ${esc(sent.refused)}`, { bad: true, ms: 8000 });
+  if (!sent.ok && sent.proxy) turnOff([{ action: 'finding', ...sent.proxy }]);
+  renderHealth();
+}
+$('#health').addEventListener('click', (e) => {
+  const t = e.target.closest('[data-hshow],[data-ask],[data-cancel],[data-close],[data-reopen]');
+  if (!t || !V) return;
+  if (t.dataset.hshow) { e.preventDefault(); healthShown[t.dataset.hshow] = !healthShown[t.dataset.hshow]; return renderHealth(); }
+  if (t.dataset.ask) { asking.add(t.dataset.ask); renderHealth(); return void [...$('#health').querySelectorAll('[data-reason]')].find((i) => i.dataset.reason === t.dataset.ask)?.focus(); }
+  if (t.dataset.cancel) { asking.delete(t.dataset.cancel); return renderHealth(); }
+  if (t.dataset.reopen) return void actOn('reopen', t.dataset.reopen);
+  const box = [...$('#health').querySelectorAll('[data-reason]')].find((i) => i.dataset.reason === t.dataset.close);
+  void actOn('close', t.dataset.close, box?.value.trim() ?? '');
+});
+$('#health').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.dataset?.reason) $('#health').querySelector(`[data-close="${CSS.escape(e.target.dataset.reason)}"]`)?.click(); });
 let inboxBefore = store.noticeSeen ?? null; // the newest notice seen before this look at the inbox: newer ones are marked
 const unseen = (i, seen) => !seen || i.at > seen;
 function renderInbox() {
@@ -1937,7 +2039,7 @@ function apply(payload) {
   queueMicrotask(renderTabFresh);
   buildItems();
   document.documentElement.classList.remove('loading');
-  renderHeader(); renderHealth(); renderLine(); renderBoard(); renderTodo(); renderInbox(); renderQuality();
+  renderHeader(); renderHealth(); renderLine(); renderBoard(); renderTodo(); renderInbox(); renderQuality(); renderUpgrade();
   markTabsOverflow();
   if (before) for (const k of movedKeys(before.details, V.details)) document.querySelectorAll(`[data-key="${k}"]`).forEach((el) => { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); });
   const r = payload.refresh;
@@ -2040,6 +2142,7 @@ addEventListener('storage', (e) => {
 void readProjects();
 setInterval(() => void readProjects(), 60_000);
 if (location.protocol.startsWith('http')) setInterval(() => void readLive(), 30_000);
+if (location.protocol.startsWith('http')) { void readUpgrade(); setInterval(() => void readUpgrade(), 300_000); }
 
 // ---------- live connection ----------
 const setBusy = (b) => { busyNow = b; $('#rfAll').disabled = b || OFF.has('refresh'); $('#rfAll').title = offSaid(); renderTabFresh(); if (!V) $('#tabRf').disabled = b || OFF.has('refresh'); };
@@ -2054,7 +2157,7 @@ function turnOff(refusals) {
   $('#offStrip').hidden = !said;
   $('#offStrip').textContent = said ? `⚠ ${said}` : '';
   setBusy(busyNow);
-  if (V) { renderHeader(); renderLine(); renderQuality(); }
+  if (V) { renderHeader(); renderLine(); renderQuality(); renderHealth(); renderUpgrade(); }
   void fetch(refusedReport(OFF), { cache: 'no-store' }).catch(() => {});
 }
 if (location.protocol.startsWith('http')) void probes((u, i) => fetch(u, i), SHOWN).then((all) => turnOff(all.filter((p) => !p.ok && p.off)));

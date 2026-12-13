@@ -663,6 +663,13 @@ Excluded whole: the owner's own words to a train's conductor (#1939), with the o
 Columns: `message_id`, `train_issue`, `car_issue`, `sender`, `sender_login`, `text`, `sent_at`, `recorded_at`, `source`,
 `rung_at`, `read_at`, `read_run`, `repo`, `rt_version`, `plugin_version`, `node_version`, `settings_digest`.
 
+### `finding_actions`
+
+Excluded whole: the owner's closes and reopens of one deployment's health findings and their reasons (#2207), with the
+operator's id and GitHub login, which only that deployment's Factory Center reads. Columns: `action_id`, `action`,
+`finding_id`, `signal`, `severity`, `occurrence`, `what`, `reason`, `install`, `sender`, `sender_login`, `ends`, `acted_at`,
+`recorded_at`, `source`, `repo`, `rt_version`, `plugin_version`, `node_version`, `settings_digest`.
+
 ### `policy_moments`
 
 Excluded whole: one deployment's own rulings and when they took effect (#1986), which only its scorecard reads.

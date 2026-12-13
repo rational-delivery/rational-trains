@@ -112,6 +112,9 @@ const modeOf = (file) => {
   return st ? st.mode & 0o777 : 0o600;
 };
 
+/** #2285: a file already holding these bytes and this mode, which a write would only give a new time. @param {string} file @param {Buffer} bytes @param {number} mode */
+const holds = (file, bytes, mode) => fs.statSync(file, { throwIfNoEntry: false })?.isFile() === true && modeOf(file) === mode && fs.readFileSync(file).equals(bytes);
+
 /** Each regular file as it is, or its absence; a folder there is no file of this snapshot's. @param {string[]} files @returns {Saved[]} */
 const snapshot = (files) =>
   [...new Set(files)].flatMap((file) => {
@@ -149,7 +152,7 @@ function restore(saved) {
     try {
       const now = fs.statSync(file, { throwIfNoEntry: false });
       if (now && !now.isFile()) continue;
-      if (bytes == null ? !now : now && modeOf(file) === mode && fs.readFileSync(file).equals(bytes)) continue;
+      if (bytes == null ? !now : holds(file, bytes, mode)) continue;
       if (bytes == null) fs.rmSync(file);
       else put(file, bytes, mode);
       r.put.push(file);
@@ -374,7 +377,11 @@ function baseline(x, at) {
 
 /** @param {Pass} x */
 function current(x) {
-  const adopted = goodOf(readActivation(x.home, x.deployment))?.sha === x.head ? null : baseline(x, x.now().toISOString());
+  const was = readActivation(x.home, x.deployment);
+  const good = goodOf(was);
+  // #2210: a failure the head already runs past stands no more; the rollback's hold stays.
+  const ended = was?.failed ? { ...good, ...(typeof was.rolledBack === 'string' ? { rolledBack: was.rolledBack } : {}) } : null;
+  const adopted = good?.sha === x.head ? ended : baseline(x, x.now().toISOString());
   if (adopted) put(x.record, `${JSON.stringify(adopted)}\n`, 0o644);
   x.lines.push(`activation: current, ${shown(x.target)}${adopted ? `; recorded in ${x.record}` : ''}`);
   return x.end({ code: 0, state: 'current', version: x.target.version, sha: x.target.sha });
@@ -483,7 +490,10 @@ function install(x, range, there, files) {
   if (checkedOut.status !== 0) throw new Error(`git checkout failed (${firstLine(checkedOut.stderr)})`);
   x.step = 'install';
   x.installing = true;
-  for (const f of files) put(f.live, fs.readFileSync(f.staged), modeOf(f.live));
+  for (const f of files) {
+    const bytes = fs.readFileSync(f.staged);
+    if (!holds(f.live, bytes, modeOf(f.live))) put(f.live, bytes, modeOf(f.live));
+  }
   const m = x.run(process.execPath, [path.join(x.wt, there, MIGRATE), '--machine', '--held', '--from', range.from, '--to', range.to], { cwd: x.wt, env: { ...x.claude, RT_PRODUCT_ROOT: x.wt } });
   const out = lastJson(m);
   x.did.push(...(out?.did ?? []));

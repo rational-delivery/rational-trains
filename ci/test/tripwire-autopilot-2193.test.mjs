@@ -91,13 +91,15 @@ test('[2193-1abacb] the system defaults are policy, and in full a change of thei
   assert.equal((await run(routine)).rows[0].status, 'done');
 });
 
-// protects: soft drifting from the hold the owner relies on; a car turning on full by its own diff
-test('[2193-63086f] soft, the default, holds as before: the same diff opens its step, and a car that writes full into its own product file is still soft', async (t) => {
-  const plain = repo(t, { 'train/release-queue.mjs': 'export const x = 1;\n' }, policyAndSkip);
-  assert.equal(autopilotAt({ base: plain.base, sh: plain.sh }), 'soft', "no product file: this copy's defaults, soft");
+// protects: [2373-2d3cd8] soft drifting from the hold the owner relies on; a car turning on full by its own diff; a base with no line left in soft
+test('[2193-63086f] soft, kept by the product file, holds as before: the same diff opens its step, and a car that writes full into its own product file is still soft', async (t) => {
+  const bare = repo(t, { 'a.txt': '1\n' }, { 'a.txt': '2\n' });
+  assert.equal(autopilotAt({ base: bare.base, sh: bare.sh }), 'full', "no product file: this copy's defaults, full");
+  const plain = repo(t, { [CONF]: 'RT_AUTOPILOT=soft\n', 'train/release-queue.mjs': 'export const x = 1;\n' }, policyAndSkip);
+  assert.equal(autopilotAt({ base: plain.base, sh: plain.sh }), 'soft', "the product file's soft over the defaults' full");
   const reasons = 'the merge and review policy (train/release-queue.mjs); a skip marker added to a test (test/car.test.mjs:1)';
   await assert.rejects(run(plain), (/** @type {any} */ e) => e.message.startsWith(`the tripwire holds PR #9 of #2193 for the owner (RT_OWNERS is unset: whoever clears its step stands for the owner): it changes ${reasons}. Its step ${TRAIN}:m1 is open`));
-  const own = repo(t, {}, { ...policyAndSkip, [CONF]: 'RT_AUTOPILOT=full\n' });
+  const own = repo(t, { [CONF]: 'RT_AUTOPILOT=soft\n' }, { ...policyAndSkip, [CONF]: 'RT_AUTOPILOT=full\n' });
   assert.equal(autopilotAt({ base: own.base, sh: own.sh }), 'soft');
   await assert.rejects(run(own), /Its step 7:m1 is open/);
   assert.equal(autopilotAt({ base: 'HEAD', sh: () => 'RT_AUTOPILOT=maybe\n' }), 'soft', 'a value that is no mode is soft');

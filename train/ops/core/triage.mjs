@@ -30,7 +30,7 @@ function waitingItem(w, x) {
   const kind = stepKind || (w.kind === 'merge' ? 'decision' : w.kind);
   return {
     id: `w:${w.train}:${id ?? w.what}`, src: 'MCP waiting', wait: w.kind ?? null, step_id: id, car: w.car ?? null, kind: ['money', 'decision'].includes(kind) ? kind : 'manual', step_kind: stepKind, kind_outside: outsideOf(x.outside, id),
-    train: w.train ?? null, version: x.versionOf(w.train), md: m ? `**${id}** ${m[2]}` : w.link ? `${w.what} · [the stop](${w.link})` : w.what, action: w.action ?? null, since: w.since ?? null, details: [], context: stepContext(x.ix, w.train, id, m?.[2] ?? w.what),
+    train: w.train ?? null, version: x.versionOf(w.train), md: m ? `**${id}** ${m[2]}` : w.link ? `${w.what} · [the stop](${w.link})` : w.what, action: w.action ?? null, upgrade: w.upgrade ?? null, since: w.since ?? null, details: [], context: stepContext(x.ix, w.train, id, m?.[2] ?? w.what),
   };
 }
 
@@ -57,7 +57,9 @@ function rideItems(raw, ix) {
   return read.flatMap(([n, rc]) => rc.data.rungs.filter(fails).map((r) => ({ id: `rc:${n}:${r.rung}`, src: 'MCP ride_check', kind: 'check', train: Number(n), version: ix.trainOf.get(Number(n))?.version ?? null, md: `ride_check ❌ **${r.rung}**: ${r.text}`, since: null, details: [] })));
 }
 
-const goItems = (ix) => ix.queue.filter((t) => !allBoxes(t.go, t.go_boxes)).map((t) => ({ id: `go:${t.train}`, src: 'MCP status', kind: 'decision', train: t.train, version: t.version, md: `Go not fully ticked (${t.go ?? 'none'})`, since: null, details: [] }));
+/** #2213: the go wait's upgrade advice, the snapshot's words for this train. */
+const upgradeOf = (ix, n) => (ix.S?.waiting ?? []).find((w) => w.kind === 'go' && w.train === n)?.upgrade ?? null;
+const goItems = (ix) => ix.queue.filter((t) => !allBoxes(t.go, t.go_boxes)).map((t) => ({ id: `go:${t.train}`, src: 'MCP status', kind: 'decision', train: t.train, version: t.version, md: `Go not fully ticked (${t.go ?? 'none'})`, upgrade: upgradeOf(ix, t.train), since: null, details: [] }));
 
 const todoItems = (todo) => (todo?.sections ?? []).flatMap((s) => rootsOf(s.items).map((i) => ({
   id: i.id, src: `to-do · ${s.label}`, kind: 'todo', title: i.title, whose: i.whose, whose_said: i.whose_said, section: s.label, train: null, version: null, md: i.md, since: null, details: [], pull_only: s.label !== 'Waits for you',
@@ -93,7 +95,7 @@ function resolutionOf(it, system) {
   if (it.step_id) return say(`the journal's manual step ${it.step_id} of ${train}`, 'do it by hand, then mark it done in the journal: the card leaves on the next read', { run: ['manual-step.mjs', `--train ${it.train} --done ${shq(it.step_id)}`], issue: Number(/^(\d+):/.exec(it.step_id)?.[1]) || null });
   const co = it.context?.train?.closeout ?? null;
   if (it.kind === 'closeout') return say(`close-out #${co} of ${train}`, 'clear the holds above on the close-out; once every box is ticked and no step is open, this closes it', { run: ['close-out-close.mjs', `--train ${it.train}`], issue: co });
-  if (it.wait === 'go' || it.id.startsWith('go:')) return say(`the go boxes of ${train}`, 'tick the go boxes on the train issue', { issue: it.train });
+  if (it.wait === 'go' || it.id.startsWith('go:')) return say(`the go boxes of ${train}`, `tick the go boxes on the train issue${it.upgrade ? `; before you do, the upgrade: ${it.upgrade}` : ''}`, { issue: it.train });
   if (it.wait === 'gate') return say(`the gate of ${train}`, "the gate's WAIT lifts by itself once its reason clears: nothing to run", { issue: it.train });
   if (it.wait === 'refused') return say(`the hand-back of car #${it.car}`, "a lane's command was refused: the conductor rules on it, or it is run by hand", { issue: it.car });
   if (it.wait === 'blocked') return say(`the hand-back of car #${it.car}`, "the car's lane stopped on a block: clear its cause, then the conductor restarts the lane", { issue: it.car });

@@ -192,11 +192,26 @@ function idleOf(finished, recent, mode) {
   return { t: null, head: iconOf('standard'), bar: '', long: `idle${was}${last?.version ? ` v${last.version}` : ''}`, short: `idle${was}` };
 }
 
-/** @typedef {Said & { t: any, head?: string, warns?: boolean }} State */
+/** @typedef {Said & { t: any, head?: string, warns?: boolean, stop?: any }} State */
 
-/** The riding train, else a silent dispatcher (never the band's), the go, a manual tail, a ready train by the signal, the idle line. @param {Record<string, any>} s @param {Date} now @param {string} mode @param {boolean} [band] @returns {State | null} */
+/** @param {Record<string, any>} s @returns {any[]} */
+const trainsIn = (s) => (Array.isArray(s.status?.trains) ? s.status.trains : []).filter((/** @type {any} */ t) => t && typeof t === 'object');
+
+/**
+ * #2210: the deployment's failed activation in the place of all but a riding train or a silent dispatcher, said with the
+ * train it holds back, or with none. @param {Record<string, any>} s @param {Date} now @param {string} mode @param {boolean} [band] @returns {State | null}
+ */
 function stateOf(s, now, mode, band = false) {
-  const trains = (Array.isArray(s.status?.trains) ? s.status.trains : []).filter((/** @type {any} */ t) => t && typeof t === 'object');
+  const st = trainStateOf(s, now, mode, band);
+  const a = s.status?.deployment?.activation;
+  if (!a || typeof a !== 'object' || st?.t?.state === 'running' || st?.warns) return st;
+  const t = trainsIn(s).find((x) => x.train === a.train) ?? null;
+  return { t, head: iconOf('standard'), bar: t ? barOf(cellsOf(t), 'mark') : '', long: '❌ activation failed', short: '❌ activation', holds: true, stop: a };
+}
+
+/** The riding train, else a silent dispatcher (never the band's), the go, a manual tail, a ready train by the signal, the idle line. @param {Record<string, any>} s @param {Date} now @param {string} mode @param {boolean} band @returns {State | null} */
+function trainStateOf(s, now, mode, band) {
+  const trains = trainsIn(s);
   const of = (/** @type {(t: any) => boolean} */ keep) => trains.filter(keep).sort(byVersion);
   const running = of((x) => x.state === 'running')[0];
   if (running) return { t: running, ...riding(s, running, cellsOf(running)) };
@@ -383,15 +398,28 @@ function numbersOf(s, t) {
   return [s.status?.deployment?.repo, `cars ${done}/${all} merged`, `reviews ${found('real')} real / ${found('false')} false`, tested.length && `tests ${tested.filter((c) => c.tests.verdict === 'PASSED').length}/${tested.length} passed`, cost].filter(Boolean).join(' · ');
 }
 
+/** #2210: the band of a failed activation, its reason and each command in its mark, with the train it holds back or none. @param {{ key: string, snap: Record<string, any> }} own @param {string} folder @param {State} st @param {boolean} stale */
+function stopBand(own, folder, st, stale) {
+  const a = st.stop;
+  const t = st.t;
+  const v = a.version ?? 'the new release';
+  const said = [...(a.lines ?? []), ...(a.commands ?? []).map((/** @type {string} */ c) => `run: ${c}`)].join(' · ');
+  const title = t ? `${iconOf(t.kind)} #${t.train}${t.short_name ? ` ${t.short_name}` : ''}` : `${iconOf('standard')} ${namesOf(own.snap)[0] ?? 'Rational Trains'}`;
+  const tip = [own.snap.status?.deployment?.repo, `the activation of ${v} failed`, t ? `it holds #${t.train} on the release before` : 'no train waits on it'].filter(Boolean).join(' · ');
+  return { deployment: own.key, checkout: checkoutsOf(folder).at(-1), train: t?.train ?? null, title, version: t?.version ?? null, where: `${stale ? '⚠ old reading · ' : ''}activation of ${v} failed`, badge: { text: 'ACTIVATION FAILED', color: 'error' }, marks: [{ glyph: '👉', tip: `Waits for you: the activation of ${v} failed at its step ${a.step ?? 'unknown'}: ${said}` }], tip, stale };
+}
+
 /**
- * The band's view (#1646): the folder's product's train from the line's own reading; null outside a product, or with no
- * train formed, riding or arrived with manual steps open. @param {string} folder @param {{ key: string, snap: Record<string, any> }[]} keyed @param {Date} [now]
+ * The band's view (#1646): the folder's product's train from the line's own reading, or its failed activation with no train
+ * (#2210); null outside a product, or with neither. @param {string} folder @param {{ key: string, snap: Record<string, any> }[]} keyed @param {Date} [now]
  */
 export function bandOf(folder, keyed, now = new Date()) {
   const name = productName(folder);
   const own = name ? keyed.find(({ snap }) => namesOf(snap).includes(name)) : null;
   const st = own ? stateOf(own.snap, now, 'auto', true) : null;
-  if (!own || !st?.t) return null;
+  if (!own || !st) return null;
+  if (st.stop) return stopBand(own, folder, st, staleOf(own.snap, now));
+  if (!st.t) return null;
   const t = st.t;
   const stale = staleOf(own.snap, now);
   const [text, color] = badgeOf(t, st);

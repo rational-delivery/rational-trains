@@ -27,10 +27,10 @@ import { OLD_WORKTREE_PREFIX } from '../lib/product.mjs';
 import { ENV_FILE, isDeployment, isValid, localFilesOf, MACHINE_DIR, machinePath, NONE, OLD_MACHINE_NAMES, ownVersion, parseEnvFile, parseRemote, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../lib/settings.mjs';
 import { productRoot, SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
 import { inRange, order, outsideLine, reinstallLine, supportedRange } from '../lib/version.mjs';
-import { due, inversesOf, keepMigrated, keepUpdate, LABEL_BRIDGE, labelOf, LEDGER, ledgerFile, ledgerRefused, machineLines, MIGRATIONS, migrateText, movedValues, moveSources, pinPlugin, projectNames, readLedger, redactHistory, restoreOwned, sameLabel, SHARED_FILE, sourceMoves, UPDATE_ID, updateId, writeLedger } from '../lib/update-migrations.mjs';
+import { due, inversesOf, keepLeft, keepMigrated, keepUpdate, LABEL_BRIDGE, labelOf, LEDGER, ledgerFile, ledgerRefused, machineLines, MIGRATIONS, migrateText, movedValues, moveSources, pinPlugin, projectNames, readLedger, readLeft, redactHistory, reopened, restoreOwned, sameLabel, SHARED_FILE, sourceMoves, UPDATE_ID, updateId, writeLedger } from '../lib/update-migrations.mjs';
 import { quote } from './command-result.mjs';
 import { lockDispatcher, lockOf, placesOf, readSchedule, taggedLines } from './dispatch-cron.mjs';
-import { hubStep, installWatchdog, refreshTw, stateStep } from './machine.mjs';
+import { hubPlaces, hubStep, installWatchdog, refreshTw, stateStep } from './machine.mjs';
 import { GRANT } from './plan-digest.mjs';
 import { ALLOW_SINCE, missingRules, withRules } from './setup/claude-settings.mjs';
 import { catalog, CLAUDE_SETTINGS, readClaudeSettings, writeClaudeSettings } from './setup/plugin-settings.mjs';
@@ -154,13 +154,29 @@ function pushGuard({ env, dry = false }) {
 
 /**
  * #2011: the hub as this machine's service, from this deployment's dispatcher worktree; a failure puts the hub back and fails the
- * step. Under the activation's lock (`held`): the hand-made unit's file waits for the record.
+ * step. Under the activation's lock (`held`): the hand-made unit's file waits for the record. #2217: an install that could not run
+ * here (no user bus, from cron) is left, never applied.
  * @param {{ home: string, deployment: string | null, env: NodeJS.ProcessEnv, run?: Run, held?: boolean }} o
  */
 function factoryHub({ home, deployment, env, run = runCommand, held = false }) {
   const r = hubStep({ home, env, deployment, run, held });
+  if (r.left) return { left: r.lines.join('; ') };
   if (!r.ok && !r.lines.at(-1)?.startsWith('no dispatcher worktree')) throw new Error(r.lines.at(-1));
   return r.lines.join('; ');
+}
+
+const HUB_KEY = '0.8.0 machine factory-hub';
+
+/**
+ * #2374: the hub's service where the 0.8.0 step was recorded applied with none laid (before #2217, with no user bus), only where
+ * neither the hub's record nor its unit is here; a 0.8.0 step not applied lays the hub itself, so it is never run twice.
+ * @param {{ home: string, deployment: string | null, env: NodeJS.ProcessEnv, run?: Run, held?: boolean }} o
+ */
+function factoryHubRepair(o) {
+  if (!readLedger(ledgerFile(o.home, o.deployment)).applied[HUB_KEY]) return `${HUB_KEY} is not recorded applied here, so that step lays the hub: nothing to repair`;
+  const p = hubPlaces(o.home);
+  const there = [p.record, p.unit, p.agent].filter((f) => fs.existsSync(f));
+  return there.length ? `the hub's service is recorded here (${there.join(', ')}): nothing to repair` : factoryHub(o);
 }
 
 /**
@@ -183,10 +199,10 @@ function dispatcherLock({ home, deployment, env, run = runCommand, dry = false }
   return typeof lockOf(run, repo, wt) === 'string' ? `the dispatcher's worktree ${wt} is locked already: left as it is` : `would lock the dispatcher's worktree ${wt} against removal`;
 }
 
-/** Each one repeatable; it returns what it did. @type {Readonly<Record<string, (o: { home: string, deployment: string | null, env: NodeJS.ProcessEnv, run?: Run, held?: boolean }) => string>>} */
-export const MACHINE = Object.freeze({ 'machine-names': machineNames, 'tw-refresh': twRefresh, 'journal-pull': journalPull, 'history-redact': historyRedact, 'push-guard': pushGuard, 'factory-hub': factoryHub, 'dispatcher-lock': dispatcherLock });
+/** Each one repeatable; it returns what it did, or what it left for a later run (#2217). @type {Readonly<Record<string, (o: { home: string, deployment: string | null, env: NodeJS.ProcessEnv, run?: Run, held?: boolean }) => string | { left: string }>>} */
+export const MACHINE = Object.freeze({ 'machine-names': machineNames, 'tw-refresh': twRefresh, 'journal-pull': journalPull, 'history-redact': historyRedact, 'push-guard': pushGuard, 'factory-hub': factoryHub, 'factory-hub-repair': factoryHubRepair, 'dispatcher-lock': dispatcherLock });
 /** #2011: run once every other part of the machine step passed, so no later failure leaves the switched hub behind. */
-export const LAST = Object.freeze(['factory-hub']);
+export const LAST = Object.freeze(['factory-hub', 'factory-hub-repair']);
 /** #947: what a step would do, writing nothing; a step with none runs only at the install. @type {Readonly<Record<string, (o: { home: string, deployment: string | null, env: NodeJS.ProcessEnv }) => string>>} */
 const DRY = Object.freeze({ 'machine-names': (/** @type {{ home: string, deployment: string | null }} */ o) => machineNames({ ...o, dry: true }), 'tw-refresh': (/** @type {{ home: string }} */ o) => twRefresh({ ...o, dry: true }), 'journal-pull': (/** @type {{ env: NodeJS.ProcessEnv }} */ o) => journalPull({ ...o, dry: true }), 'history-redact': (/** @type {{ home: string, deployment: string | null }} */ o) => historyRedact({ ...o, dry: true }), 'push-guard': (/** @type {{ env: NodeJS.ProcessEnv }} */ o) => pushGuard({ ...o, dry: true }), 'dispatcher-lock': (/** @type {{ home: string, deployment: string | null, env: NodeJS.ProcessEnv }} */ o) => dispatcherLock({ ...o, dry: true }) });
 
@@ -805,19 +821,24 @@ export function migrateMachine({ from, to, env, run = runCommand, held = false, 
   const applied = [];
   /** @type {string[]} */
   const already = [];
-  /** @param {string} key @param {() => string[]} apply */
+  /** @type {string[]} */
+  const leftOpen = [];
+  /** @param {string} key @param {() => string[] | null} apply null: left open, not applied */
   const once = (key, apply) => {
     if (done[key]) {
       already.push(key);
       return;
     }
-    lines.push(...apply().map((l) => `${key}: ${l}`));
+    const said = apply();
+    if (!said) return;
+    lines.push(...said.map((l) => `${key}: ${l}`));
     writeLedger(ledger, (l) => {
       l.applied[key] = new Date().toISOString();
     });
+    keepLeft(ledger, key, false);
     applied.push(key);
   };
-  const entries = due(from, to, list);
+  const entries = [...reopened({ from, to }, readLeft(ledger), list, done), ...due(from, to, list)];
   /** @type {(() => void)[]} */
   const last = [];
   try {
@@ -825,7 +846,15 @@ export function migrateMachine({ from, to, env, run = runCommand, held = false, 
       for (const id of e.machine) {
         const step = MACHINE[id];
         if (!step) throw new Error(`${e.version} machine ${id}: no such step in ${systemRoot()}/train/update-migrate.mjs`);
-        nowOrLast(id, () => once(`${e.version} machine ${id}`, () => [step({ home, deployment, env: ticks, run, held })]), last);
+        const key = `${e.version} machine ${id}`;
+        const apply = () => {
+          const said = step({ home, deployment, env: ticks, run, held });
+          if (typeof said === 'string') return [said];
+          leftOpen.push(`${key}: ${said.left}`);
+          keepLeft(ledger, key, true);
+          return null;
+        };
+        nowOrLast(id, () => once(key, apply), last);
       }
       if (!changesSettings(e)) continue;
       once(`${e.version} settings`, () => {
@@ -855,7 +884,7 @@ export function migrateMachine({ from, to, env, run = runCommand, held = false, 
   const before = lines.length;
   const failed = runLast(rest.ok ? last : [], `the migrations ${from} → ${to}`);
   const lastLines = lines.splice(before);
-  return { ...rest, ...failed, lines: [...lines, ...all('lines'), ...lastLines], did: [`the migrations ${from} → ${to}: ${saidOf()}`, ...all('did')], left: all('left') };
+  return { ...rest, ...failed, lines: [...lines, ...all('lines'), ...lastLines], did: [`the migrations ${from} → ${to}: ${saidOf()}`, ...all('did')], left: [...leftOpen, ...all('left')] };
 }
 
 /**

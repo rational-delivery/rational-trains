@@ -2,7 +2,7 @@ import { PANE } from './train-pane.mjs';
 import { esc, factoryOf, hubView, nodeJson, readHub, tag } from './ui-kit.mjs';
 
 /** @typedef {{ glyph: string, tip: string }} Mark */
-/** @typedef {{ deployment: string, checkout: string, train: number, title: string, version: string | null, where: string, badge: { text: string, color: string }, marks: Mark[], tip: string, stale: boolean }} Band */
+/** @typedef {{ deployment: string, checkout: string, train: number | null, title: string, version: string | null, where: string, badge: { text: string, color: string }, marks: Mark[], tip: string, stale: boolean }} Band */
 /** @typedef {{ cwd: string | null, band: Band | null, hub: import('./ui-kit.mjs').Hub }} BandView */
 
 /** @param {import('./ui-kit.mjs').Hub} [hub] shared with the train pane @returns {BandView} */

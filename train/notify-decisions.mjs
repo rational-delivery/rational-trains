@@ -94,6 +94,8 @@ const wordOf = (ws) => (ws.some((w) => w.kind === 'blocked' || w.kind === 'refus
 const ageOf = (/** @type {number} */ ms) => (ms >= 3600_000 ? `${Math.floor(ms / 3600_000)} h` : `${Math.floor(ms / 60_000)} min`);
 const lateOf = (/** @type {Wait & { late_ms: number }} */ w) => `⏳ #${w.train}${w.car ? ` car #${w.car}` : ''} has waited ${ageOf(w.late_ms)} on ${short(String(w.what ?? ''))}`;
 const lineOf = (/** @type {Wait} */ w) => `#${w.train}${w.car ? ` car #${w.car}` : ''} ${w.kind}${w.kind === 'refused' ? ': a refused command stopped it' : `: ${short(String(w.what ?? ''))}`}`;
+/** #2213: a go's upgrade advice is told whole, on its own line, never cut to the short line. @param {Wait & { upgrade?: string }} w */
+const toldOf = (w) => `${lineOf(w)}${w.kind === 'go' && w.upgrade ? `\n  the upgrade: ${w.upgrade}` : ''}`;
 
 /**
  * One push per train and change, the train's number first (notify.sh links the first issue named). #994 (the grill's G4): a
@@ -106,7 +108,7 @@ export function messagesOf(fresh, cleared, waiting) {
   for (const t of trains(fresh)) {
     const mine = fresh.filter((w) => w.train === t && w.late_ms == null);
     const late = /** @type {(Wait & { late_ms: number })[]} */ (fresh.filter((w) => w.train === t && w.late_ms != null));
-    if (mine.length) out.push({ change: /** @type {const} */ ('new'), items: mine, text: [`${wordOf(mine)} #${t} waits for you (${mine.length} new):`, ...mine.map(lineOf)].join('\n') });
+    if (mine.length) out.push({ change: /** @type {const} */ ('new'), items: mine, text: [`${wordOf(mine)} #${t} waits for you (${mine.length} new):`, ...mine.map(toldOf)].join('\n') });
     if (late.length) out.push({ change: /** @type {const} */ ('new'), items: late, text: late.map(lateOf).join('\n') });
   }
   // #994: what cleared was told in its own push; this one says only that, and what is left of this train, in one line.

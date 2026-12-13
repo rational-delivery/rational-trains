@@ -2,13 +2,16 @@
 // A file's name is its event (fileName()), so a name the ledger holds is never appended again.
 import { withCarIssue } from '../lib/car-issue.mjs';
 import { config } from '../lib/config.mjs';
-import { NotJson, openInbox } from '../lib/inbox.mjs';
+import { stateDir } from '../lib/files.mjs';
+import { NotJson, ofKinds, openInbox } from '../lib/inbox.mjs';
 import { provenanceOf } from '../lib/provenance.mjs';
-import { fileName, KINDS, OWNER_MESSAGE, RETIRED, upgrade, validate } from '../lib/result-file.mjs';
+import { FINDING_ACTION, fileName, KINDS, OWNER_MESSAGE, RETIRED, upgrade, validate } from '../lib/result-file.mjs';
 import { SNAPSHOT_TABLE, snapshotRows } from '../lib/settings-digest.mjs';
 import { loadSettings } from '../lib/settings.mjs';
+import { bqIso } from '../lib/time.mjs';
 import { rtVersion } from '../lib/version.mjs';
 import { bellOf, ownerRing, ringDoorbell } from '../train/doorbell.mjs';
+import { applyAction } from '../train/finding-closes.mjs';
 import { append, appendRows, gcloudToken, query, repoStamp, RowsRefused } from './journal.mjs';
 import { LATE_COLUMNS, lateRefused } from './record.mjs';
 
@@ -99,7 +102,8 @@ export function ledgerRow(name, outcome, at, { file, reason, landed } = {}) {
  * At most `max` new files in name order. A file the journal refuses is rejected, ledger row first; rows that landed before stay and are named (a retry would meet the same refusal).
  * A held name is only claimed again, unless rejected and listed again by a moving inbox. Other store faults stop the run at that file; throws only before any file.
  * An owner's message rings its train's doorbell before its row is appended; a ring not written leaves the file, no row, for the next run (#1939),
- * and another repository's message is left for that repository's station.
+ * and another repository's message is left for that repository's station. So is a finding's action for another installation;
+ * this one's is applied into closed-findings.json after its row is appended and before its ledger row (#2207).
  * @param {{ box?: Inbox, max?: number, token?: () => string, fetchImpl?: typeof fetch,
  *   cfg?: Cfg, now?: () => Date, retired?: typeof RETIRED, late?: typeof LATE_COLUMNS, reader?: string | null, ring?: Ring }} [o]  reader: this station's rt_version
  * @returns {Promise<Summary>}
@@ -156,7 +160,7 @@ export async function ingestInbox({ box = openInbox(), max = Number(loadSettings
     }
     if (problems.length) return reject(name, problems.join('; '));
     const envelope = /** @type {Envelope} */ (file);
-    const rang = ringFirst(envelope, ring, now().toISOString(), cfg.repo);
+    const rang = ringFirst(envelope, ring, now().toISOString(), { repo: cfg.repo, own });
     if (LEFT.has(rang)) return void s[/** @type {'unrung' | 'foreign'} */ (rang)].push(name);
     s.rung += Number(rang === 'rung');
     const repo = stampOf(envelope.repo, cfg, own);
@@ -193,6 +197,7 @@ export async function ingestInbox({ box = openInbox(), max = Number(loadSettings
       const kept = Object.entries(landed).map(([t, n]) => `${t} ${n}`).join(', ');
       return reject(name, `the journal refused its rows${kept ? ` after some landed, which stay in it (${kept})` : ''}: ${messageOf(error)}`, landed);
     }
+    await settle(envelope, () => actionsOf(own, opts()));
     const reasons = [
       ...takenWithout({ dropped, ahead, held, version: envelope.rt_version, reader }),
       // A shadow file's settings too: its writer may not have landed their snapshot (#940).
@@ -218,6 +223,23 @@ export async function ingestInbox({ box = openInbox(), max = Number(loadSettings
   return s;
 }
 
+/** A finding's action, the one row of its file; null for another kind. @param {Envelope} envelope */
+const actionOf = (envelope) => (envelope.kind === FINDING_ACTION ? envelope.rows.finding_actions[0] : null);
+
+/** The installation's finding_actions rows, for a projection rebuilt. @param {string} install @param {{ token: string, fetchImpl: typeof fetch }} o */
+async function actionsOf(install, o) {
+  const rows = await query(ACTIONS_SQL, { ...o, params: { install }, from: 'write' });
+  return rows.map((r) => ({ ...r, acted_at: bqIso(r.acted_at) }));
+}
+
+const ACTIONS_SQL = `SELECT action_id, action, finding_id, signal, severity, occurrence, what, reason, sender, sender_login, acted_at, ends FROM \`{{project}}.{{dataset}}.finding_actions\` WHERE install = @install`;
+
+/** A finding's action folded into the state folder's projection; any other file settles nothing. @param {Envelope} envelope @param {() => Promise<Record<string, any>[]>} rebuild */
+async function settle(envelope, rebuild) {
+  const action = actionOf(envelope);
+  if (action) await applyAction(stateDir(), action, { rebuild });
+}
+
 /** @type {Ring} */
 const ringOwner = (row, at) => ringDoorbell(bellOf(), row.train_issue, ownerRing(row, at));
 
@@ -226,11 +248,14 @@ const LEFT = new Set(['unrung', 'foreign']);
 
 /**
  * #1939: an owner's message rung before its row is appended, which then carries rung_at; a receipt, or another kind, rings nothing.
- * Another repository's message is left for its own station: this host's doorbell is this repository's trains' alone.
- * @param {Envelope} envelope @param {Ring | undefined} ring @param {string} at @param {string} repo this station's
+ * Another repository's message is left for its own station: this host's doorbell is this repository's trains' alone; so is
+ * another installation's finding action (#2207). @param {Envelope} envelope @param {Ring | undefined} ring @param {string} at
+ * @param {{ repo: string, own: string | null }} station its repository and its installation's stamp
  * @returns {'rung' | 'unrung' | 'foreign' | null}
  */
-function ringFirst(envelope, ring, at, repo) {
+function ringFirst(envelope, ring, at, { repo, own }) {
+  const action = actionOf(envelope);
+  if (action) return action.install === own ? null : 'foreign';
   const [message] = envelope.kind === OWNER_MESSAGE ? envelope.rows.owner_messages.filter((r) => r.read_at == null) : [];
   if (!message) return null;
   if (envelope.repo !== repo) return 'foreign';
@@ -256,17 +281,17 @@ function summaryLine(s) {
     s.gone && `${s.gone} gone before it was read`,
     s.rung && `${s.rung} owner's message${s.rung === 1 ? '' : 's'} rung`,
     s.unrung.length && `not rung, the doorbell's file not written: ${s.unrung.join(', ')}`,
-    s.foreign.length && `another repository's owner's message, left for its own station: ${s.foreign.join(', ')}`,
+    s.foreign.length && `another repository's or installation's file, left for its own station: ${s.foreign.join(', ')}`,
     s.stopped && `stopped at ${s.stopped.file}: ${s.stopped.error}`,
     s.left && `${s.left} left for the next tick`,
   ].filter(Boolean);
   return parts.length ? `inbox: ${parts.join(', ')}` : null;
 }
 
-/** @param {Parameters<typeof ingestInbox>[0]} [o] @returns {Promise<string | null>} */
-export async function ingestLine(o) {
+/** `kinds`: only these kinds' files are taken. @param {Parameters<typeof ingestInbox>[0] & { kinds?: string[] }} [o] @returns {Promise<string | null>} */
+export async function ingestLine({ kinds, ...o } = {}) {
   try {
-    return summaryLine(await ingestInbox(o));
+    return summaryLine(await ingestInbox(kinds ? { ...o, box: ofKinds(o.box ?? openInbox(), kinds) } : o));
   } catch (error) {
     const why = messageOf(error);
     return `inbox: nothing taken (${new RegExp(`Not found: Table \\S*${LEDGER}\\b`).test(why) ? `${LEDGER} is not there yet: bash rational-trains/quality/setup.sh --tables makes it` : why}); the tick goes on`;

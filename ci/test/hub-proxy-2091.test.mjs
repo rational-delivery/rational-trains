@@ -205,7 +205,7 @@ test('[2091-2269af] behind a GET + refresh proxy, Refresh and Refresh all work, 
   assert.deepEqual(await posted(page, 'train-quality?train=7201'), { ok: false, answered: true, off: true, status: 405, why: 'HTTP 405', body: null }, "a train's figures refused");
   assert.ok(await viewThrough(site), 'the view still arrives');
   assert.equal(await reported(page, off), 'the page is served behind a proxy that refuses POST for say, restart, train-quality (HTTP 405)');
-  assert.match(PAGE, /^const SHOWN = PID == null \? \['refresh', 'say', 'train-quality'\] : \['refresh', 'say', 'restart', 'train-quality'\];$/m, 'Restart probed under the hub alone');
+  assert.match(PAGE, /^const SHOWN = PID == null \? \['refresh', 'say', 'train-quality', 'finding', 'upgrade'\] : \['refresh', 'say', 'restart', 'train-quality', 'finding', 'upgrade'\];$/m, 'Restart probed under the hub alone');
   assert.match(PAGE, /void probes\(\(u, i\) => fetch\(u, i\), SHOWN\)\.then\(\(all\) => turnOff\(all\.filter\(\(p\) => !p\.ok && p\.off\)\)\);/, 'the page probes once at load');
   assert.match(PAGE, /\$\('#offStrip'\)\.textContent = said \? `⚠ \$\{said\}` : '';/, 'one line in the header');
 });

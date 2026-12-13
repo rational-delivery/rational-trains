@@ -16,7 +16,7 @@ import { nextAddedId } from './manual-step.mjs';
 import { GO_EDIT, GRANT, ownersNow, PLAN, refusedAuthor } from './plan-digest.mjs';
 import { isTestPath, TOKEN } from './queue-done-ids.mjs';
 import { readJournal } from './render.mjs';
-import { DEFAULTS, KINDS, pathTrips, SKIP, uncovered } from './tripwire-scope.mjs';
+import { DEFAULTS, KINDS, pathTrips, SECURITY_KEYS, SKIP, uncovered } from './tripwire-scope.mjs';
 
 export { pathTrips, productPaths } from './tripwire-scope.mjs';
 
@@ -29,7 +29,7 @@ const STEP = 'Tripwire ';
 const PASSED = /^(?:RT_AUTOPILOT=full: |passed on #\d+'s \*\*Tripwire:\*\* expected line)/;
 const SHOWN = 3;
 /** #2193: the product file's keys whose change still holds under RT_AUTOPILOT=full, beside a gate dropped from RT_GATES. */
-const GUARDED = Object.freeze(['RT_OWNERS', 'RT_AUTOPILOT', 'RT_TRIPWIRE_PATHS']);
+const GUARDED = SECURITY_KEYS.filter((k) => k !== 'RT_GATES');
 const EVERY_GATE = Object.freeze([...GATE_NAMES.gates, ...GATE_NAMES.tools, ...GATE_NAMES.system]);
 
 const why = (/** @type {unknown} */ error) => String(error instanceof Error ? error.message : error).split('\n')[0].slice(0, 160);
@@ -214,15 +214,28 @@ export function settingsRisks(before, after, file = PRODUCT_FILE) {
   return [...gatesRisk(was, now, file), ...GUARDED.filter((k) => (was.get(k) ?? '') !== (now.get(k) ?? '')).map((k) => `${file} changes ${k}`)];
 }
 
+/** #2373: a file at `rev`, null where its tree holds none; throws where the tree or the file cannot be read. @param {Sh} sh @param {string} rev @param {string} file */
+function presentAt(sh, rev, file) {
+  const listed = sh('git', ['--literal-pathspecs', 'ls-tree', '--full-tree', '--name-only', rev, '--', file]);
+  return listed.trim() ? sh('git', ['show', `${rev}:${file}`]) : null;
+}
+
+/** #2373: a settings file's RT_AUTOPILOT, undefined where the file is absent or its line is missing or empty, as the settings read it; throws where it cannot be parsed. @param {string | null} text */
+const modeIn = (text) => (text == null ? undefined : new Map(parseEnvLines(text, PRODUCT_FILE).map((l) => [l.name, l.value])).get('RT_AUTOPILOT') || undefined);
+
 /**
  * #2193: RT_AUTOPILOT as the car's base holds it, its product file's over the system's defaults (this copy's where the
- * base has none), so no car changes its own mode; soft where it is unset or not a mode.
+ * base has none), so no car changes its own mode; soft where it is unset or not a mode. #2373: a base, a file or this
+ * copy's defaults that cannot be read, or a settings file that cannot be parsed, is soft too, never this copy's full.
  * @param {{ base: string, sh: Sh, prefix?: string, systemFile?: string }} o @returns {'soft' | 'full'}
  */
 export function autopilotAt({ base, sh, prefix = systemPrefix(), systemFile = SYSTEM_FILE }) {
-  const own = () => (fs.existsSync(systemFile) ? fs.readFileSync(systemFile, 'utf8') : null);
-  const value = [shownAt(sh, base, PRODUCT_FILE), shownAt(sh, base, `${prefix}${DEFAULTS}`) ?? own()].map((t) => valuesOf(t)?.get('RT_AUTOPILOT')).find(Boolean);
-  return value === 'full' ? 'full' : 'soft';
+  try {
+    const value = modeIn(presentAt(sh, base, PRODUCT_FILE)) ?? modeIn(presentAt(sh, base, `${prefix}${DEFAULTS}`) ?? fs.readFileSync(systemFile, 'utf8'));
+    return value === 'full' ? 'full' : 'soft';
+  } catch {
+    return 'soft';
+  }
 }
 
 /** #2193: what still holds a trip under RT_AUTOPILOT=full, in words. @param {{ trips: Trip[], base: string, head: string, sh: Sh, ciPolicy: import('../ci/policy/port.mjs').CiPolicy, prefix?: string }} o */

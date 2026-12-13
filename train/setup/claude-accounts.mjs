@@ -2,7 +2,7 @@
 import os from 'node:os';
 import path from 'node:path';
 
-import { PROVIDER_ENV } from '../../lib/config.mjs';
+import { claudeCli, PROVIDER_ENV } from '../../lib/config.mjs';
 import { claudeAccountList } from '../../lib/settings.mjs';
 import { defaultAccount } from '../usage.mjs';
 
@@ -17,12 +17,13 @@ export function gateAccounts(settings, env) {
 }
 
 /**
- * `defaultLogins().claude`'s check for a folder other than ~/.claude: `claude auth status` there, without the provider variables.
+ * `defaultLogins().claude`'s check for a folder other than ~/.claude: `claude auth status` there, the PATH's claude or Claude Desktop's (#2305), without the provider variables.
  * @param {import('./wizard.mjs').Io} io @param {string} dir
  */
 export function subscriptionAt(io, dir) {
   const unset = Object.keys(io.env).filter((name) => PROVIDER_ENV.test(name)).flatMap((name) => ['-u', name]);
-  const r = io.run('env', [...unset, `CLAUDE_CONFIG_DIR=${dir}`, 'claude', 'auth', 'status', '--json'], { timeoutMs: 30_000 });
+  const claude = claudeCli({ env: io.env, home: io.home, onPath: () => io.run('sh', ['-c', 'command -v "$1"', 'sh', 'claude']).stdout.trim() })?.path ?? 'claude';
+  const r = io.run('env', [...unset, `CLAUDE_CONFIG_DIR=${dir}`, claude, 'auth', 'status', '--json'], { timeoutMs: 30_000 });
   try {
     const status = JSON.parse(r.stdout);
     return r.status === 0 && status?.loggedIn === true && status.authMethod === 'claude.ai';

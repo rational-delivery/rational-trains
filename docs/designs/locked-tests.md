@@ -296,7 +296,13 @@ The record half of §2 and §3 is built; the run that fills it
   fenced as `lib/issue-guard.mjs` fences it. Every run has 15 minutes, and
   all of them 40, so the none row is written before the step's ceiling.
 - **The checks on an answer:** HEAD unmoved; only new files (untracked or
-  added), each under a test path (`isTestPath`); then each run alone by
+  added), each under a test path (`isTestPath`); every one is locked, and
+  each a runner takes alone (`isRunnableTest`: a test's file name, or a file
+  under a test folder, in any language) is run, while anything under a
+  fixtures folder (`fixtures`, `__fixtures__`, `testdata`, `__snapshots__`)
+  and a data file by its extension (`.json`, `.yaml`, `.txt`, `.csv`, an
+  image, an archive and the like), even one with a test's name, never are
+  (#2412), none such refusing the answer; each run alone by
   `RT_TEST_ONE` (`testOne`), given no variable that names a key, token,
   secret or password (the author's file is the author's code), and no
   longer than the budget left: any `passed` refuses the answer, a `broken` goes
@@ -577,9 +583,12 @@ next round reads it, and nothing outside the ladder starts a round.
     recorded developer (`authorsOf`, `couldBeSame`). On Claude Code a
     conductor shares its lanes' session, so a ruling on a car its own lane
     developed is run from another session;
-  - a ruled file that does not run alone at the head, or that passes at the
-    car's base (the first write's parent, in a tree as a revise's author
-    has): the ruling has to show the bug as the test did.
+  - a ruled test file that does not run alone at the head, or that passes at
+    the car's base (the first write's parent, in a tree as a revise's author
+    has): the ruling has to show the bug as the test did. Only a file a runner
+    takes alone (`isRunnableTest`) is run; a fixture the ruled commit adds
+    under a test path is locked with it and copied into the base's tree,
+    never run (#2412). A revise's answer is checked the same way.
 - **The record:** the next revision, one `locked` row per file at the
   commit with its blob, `author` `owner:<login>`, `harness` `owner`,
   `author_model` NULL, `reason` `ruling <link>: <its first 300 characters,

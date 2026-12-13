@@ -1,5 +1,5 @@
 // @ts-check
-/** The page's POSTs: the owner's message from the Dispatcher's composer and its receipts (#1940), and which POSTs a proxy in front of the page passes (#2091). No DOM. */
+/** The page's POSTs: the owner's message from the Dispatcher's composer and its receipts (#1940), a health finding's Close and Reopen (#2207), and which POSTs a proxy in front of the page passes (#2091). No DOM. */
 
 const DAY_MS = 86_400_000;
 
@@ -9,8 +9,8 @@ const DAY_MS = 86_400_000;
 /** @typedef {{ ok: true, body: any } | { ok: false, answered: boolean, off: boolean, status: number, why: string, body: any }} Posted */
 /** @typedef {{ action: string, ok: true } | { action: string, ok: false, answered: boolean, off: boolean, status: number, why: string }} Probed */
 
-/** #2091: the page's four POSTs, by the word of their path, as the header line names them. */
-export const ACTIONS = Object.freeze({ refresh: 'Refresh', say: 'Say', restart: 'Restart', 'train-quality': "a train's figures" });
+/** #2091: the page's POSTs, by the word of their path, as the header line names them. */
+export const ACTIONS = Object.freeze({ refresh: 'Refresh', say: 'Say', restart: 'Restart', 'train-quality': "a train's figures", finding: 'Close', upgrade: "an upgrade step's Run" });
 
 /** Send is on for a running train and a text that is not blank. @param {{ state?: string } | null | undefined} train @param {unknown} text */
 export const canSend = (train, text) => train?.state === 'running' && String(text ?? '').trim() !== '';
@@ -98,15 +98,24 @@ export function offLine(off, shown, at) {
 export const refusedReport = (off) => `refused-posts?actions=${[...off.keys()].join(',')}&status=${[...off.values()][0]?.status ?? 0}`;
 
 /**
- * The composer's click: the page's own server sends it through say.mjs; its answer, or why not, as the server said it.
- * `proxy` is an answer that was not the server's (#2091).
- * @param {Fetch} fetchImpl @param {number} train @param {string} text @returns {Promise<Sent>}
+ * #2207: a finding's Close (with its reason, optional) or Reopen, through the page's own server; its answer, or why not, as
+ * the server said it, `proxy` an answer that was not the server's. @param {Fetch} fetchImpl @param {'close' | 'reopen'} action
+ * @param {string} id @param {string} [reason] @returns {Promise<Sent>}
  */
-export async function sendMessage(fetchImpl, train, text) {
-  const p = await posted(fetchImpl, 'say', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ train, text }) });
+export const actOnFinding = async (fetchImpl, action, id, reason = '') => sentOf(await posted(fetchImpl, 'finding', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, id, reason }) }));
+
+/** A POST's answer as the page says it: the id the server gave, or why not. @param {Posted} p @returns {Sent} */
+function sentOf(p) {
   if (p.ok) return typeof p.body?.id === 'string' ? { ok: true, id: p.body.id } : { ok: false, refused: 'the server answered without an id' };
   const { answered, off, status, why, body } = /** @type {Extract<Posted, { ok: false }>} */ (p);
   if (!answered) return { ok: false, refused: `the server was ${why}` };
   const refused = String(body?.refused ?? `the server answered ${why}`);
   return off ? { ok: false, refused, proxy: { status, why } } : { ok: false, refused };
 }
+
+/**
+ * The composer's click: the page's own server sends it through say.mjs; its answer, or why not, as the server said it.
+ * `proxy` is an answer that was not the server's (#2091).
+ * @param {Fetch} fetchImpl @param {number} train @param {string} text @returns {Promise<Sent>}
+ */
+export const sendMessage = async (fetchImpl, train, text) => sentOf(await posted(fetchImpl, 'say', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ train, text }) }));

@@ -105,7 +105,7 @@ test('#1377 three main moves while a train holds the dispatcher give one version
   const versions = (/** @type {number} */ i) => ({ from: 'snapshot', value: { rt: null, main: { version: `0.9.${i}`, sha: `ma1n000${i}` }, dispatcher: { installed: true, version: '0.9.0', behind: i, sha: 'd15ba7c0', movedAt: at(NOW - (4 - i) * H), endedAt: null, minutes: [6, 26, 46] }, train: { number: 900, version: '0.9.9', mark: '🚅' } } });
   const ticks = [1, 2, 3].map((i) => healthOf({ ...base(NOW), versions: versions(i) }));
   assert.deepEqual(ticks.map((h) => of(h, 'version')[0].id), Array(3).fill('version:d15ba7c0'));
-  assert.equal((await told(ticks)).said.length, 1);
+  assert.equal((await told(ticks)).said.filter((s) => !s.includes('the upgrade to')).length, 1, "the upgrade window's info is its own notice (#2213)");
 });
 
 // protects: a reviewer's failure streak longer than the last 5 cars given a new id with every failing car (#1377 L16)

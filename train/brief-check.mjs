@@ -2,6 +2,7 @@
 // @ts-check
 // node rational-trains/train/brief-check.mjs <brief> | --write <brief> --body <file> --car N --title T --branch B --version V
 // Exit 0 clean; 1 a secret, named by shape and line, the files rewritten scrubbed; 2 no brief; 3 a self-matching wait, by line.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -12,6 +13,7 @@ import { selfMatchingWait } from '../lib/self-matching.mjs';
 import { prompt } from '../lib/prompts.mjs';
 import { isMainModule, loadSettings, primaryCheckout, REPO_ROOT } from '../lib/settings.mjs';
 import { autopilotNow } from './plan-digest.mjs';
+import { autopilotAt } from './tripwire.mjs';
 import { worktreePrefix } from '../quality/sessions.mjs';
 import { productRoot, systemPrefix } from '../lib/system-root.mjs';
 import { managerOf } from '../ci/runner-tag.mjs';
@@ -110,8 +112,28 @@ function testWords(source, rt) {
   return { testStep: testStep(source, rt), testSource: ci };
 }
 
-/** @param {{ car: string, title: string, branch: string, version: string, body: string, primary?: string, appDir?: string, installCommand?: string | null, prepareCommand?: string | null, prepareOutputs?: string | null, manager?: 'pnpm' | 'npm' | null, testSource?: string | null, autopilot?: 'soft' | 'full' }} o */
-export function briefText({ car, title, branch, version, body, primary = primaryCheckout(REPO_ROOT) ?? REPO_ROOT, appDir = loadProduct().appDir, installCommand = productFact('installCommand'), prepareCommand = productFact('prepareCommand'), prepareOutputs = productFact('prepareOutputs'), manager, testSource = loadSettings().get('testSource'), autopilot = autopilotNow() }) {
+/** @typedef {import('./tripwire.mjs').Sh} Sh */
+
+/** @type {Sh} */
+const gitHere = (cmd, args) => execFileSync(cmd, args, { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000 });
+
+/**
+ * #2373: the mode the release queue reads for the train's cars, at its branch; where that branch cannot be read, this
+ * checkout's, said so.
+ * @param {string} version @param {Sh} [sh] @returns {string}
+ */
+export function trainMode(version, sh = gitHere) {
+  const base = `origin/train/${version}`;
+  try {
+    sh('git', ['rev-parse', '--verify', '--quiet', `${base}^{commit}`]);
+  } catch {
+    return `${autopilotNow()} (read from this checkout: ${base} cannot be read)`;
+  }
+  return autopilotAt({ base, sh });
+}
+
+/** @param {{ car: string, title: string, branch: string, version: string, body: string, primary?: string, appDir?: string, installCommand?: string | null, prepareCommand?: string | null, prepareOutputs?: string | null, manager?: 'pnpm' | 'npm' | null, testSource?: string | null, sh?: Sh, autopilot?: string }} o */
+export function briefText({ car, title, branch, version, body, primary = primaryCheckout(REPO_ROOT) ?? REPO_ROOT, appDir = loadProduct().appDir, installCommand = productFact('installCommand'), prepareCommand = productFact('prepareCommand'), prepareOutputs = productFact('prepareOutputs'), manager, testSource = loadSettings().get('testSource'), sh, autopilot = trainMode(version, sh) }) {
   const worktree = path.join(path.dirname(primary), `${worktreePrefix()}${car}`);
   const prepare = prepareCommand == null || prepareCommand === NONE ? null : prepareCommand;
   const pm = manager !== undefined ? manager : installCommand == null ? lockfileManager(productRoot(), prepare) : 'npm';

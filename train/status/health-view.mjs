@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { config } from '../../lib/config.mjs';
-import { tailOf } from '../../lib/files.mjs';
+import { activationFile, deploymentOf, readJson, stateDir as ownStateDir, tailOf } from '../../lib/files.mjs';
 import { googleCloudOff, loadSettings, primaryCheckout } from '../../lib/settings.mjs';
 import { dispatcherSystems } from '../../lib/skill-pointers.mjs';
 import { productRoot, SYSTEM_FOLDER } from '../../lib/system-root.mjs';
@@ -12,14 +12,17 @@ import { bqIso } from '../../lib/time.mjs';
 import { ofRepo, STALE_MS, syncedAt } from '../../quality/journal.mjs';
 import { journalFile } from '../../quality/sqlite-schema.mjs';
 import { onMac, readSchedule, taggedLines } from '../dispatch-cron.mjs';
+import { activationStop } from '../ops/core/components.mjs';
+import { CLOSED_FILE, closeLapse, MEMORY_FILE } from '../finding-closes.mjs';
 import { logOf, readRecord } from '../journal-pull-schedule.mjs';
 import { MARK, REVISION as RIDE_REVISION, WAIT } from '../ride-rungs.mjs';
 import { silence } from '../watchdog.mjs';
-import { BUSY, catchUp, waitsOf } from '../watch/rt-version.mjs';
+import { BUSY, catchUp, readVersions, waitsOf } from '../watch/rt-version.mjs';
 
 /** @typedef {Record<string, any>} Row */
 /** @typedef {{ id: string, signal: string, severity: 'red' | 'amber' | 'info', what: string, since: string | null, link: string | null, source: string }} Finding */
-/** @typedef {{ signal: string, ok: boolean | null, why: string, applies?: false, revision?: number, entities?: Record<string, boolean | null> }} Checked */
+/** @typedef {Finding & { closed_at: string, reason: string | null, by: string, occurrence: string | null, closed_severity: string | null }} Closed */
+/** @typedef {{ signal: string, ok: boolean | null, why: string, applies?: false, revision?: number, entities?: Record<string, boolean | null>, closed?: Closed[] }} Checked */
 /** @typedef {{ from: string, value?: any, why?: string | null, outside?: number[], cut?: boolean }} Read */
 /** @typedef {{ checked: Checked, findings: Finding[] }} Signal */
 /** @typedef {{ at: string, line: string }} Tick */
@@ -89,8 +92,11 @@ function waitingFor(v, log, lastTick) {
   return why ? ` (${v.main.version} waits: ${why})` : '';
 }
 
-/** @param {{ versions: Read, log: Read, lastTick: Row | null, now: Date }} o @returns {Signal} */
-function versionBehind({ versions, log, lastTick, now }) {
+/** #2210: the failed activation's reason word for word, each ❌ item and each command it names on a line of its own. @param {Row | null | undefined} a */
+const failedOf = (a) => (a ? `\nits activation of ${a.version ?? 'the new release'} failed at its step ${a.step ?? 'unknown'}:\n${a.lines.join('\n')}${a.commands.length ? `\nrun:\n${a.commands.join('\n')}` : ''}` : '');
+
+/** @param {{ versions: Read, log: Read, lastTick: Row | null, now: Date, activation?: Row | null }} o @returns {Signal} */
+function versionBehind({ versions, log, lastTick, now, activation }) {
   const S = 'version';
   if (versions.why) return unread(S, versions.why);
   const v = versions.value;
@@ -100,7 +106,7 @@ function versionBehind({ versions, log, lastTick, now }) {
   if (d.behind === 0) return quiet(S, `the dispatcher runs ${mainOf(v)}`);
   if (d.behind == null) return unread(S, `the dispatcher's lag behind ${mainOf(v)} could not be counted`);
   const wait = catchUp(v, lastTick?.at ?? null, now.getTime());
-  const what = `the dispatcher runs ${d.version ?? '?'}, ${d.behind} behind ${mainOf(v)}: ${wait ?? `a tick that could have caught it up did not${waitingFor(v, log, lastTick)}`}`;
+  const what = `the dispatcher runs ${d.version ?? '?'}, ${d.behind} behind ${mainOf(v)}: ${wait ?? `a tick that could have caught it up did not${waitingFor(v, log, lastTick)}`}${failedOf(activation)}`;
   return broken(S, [{ id: `${S}:${d.sha ?? v.main?.sha}`, severity: wait ? 'amber' : 'red', what, since: d.movedAt ?? null, link: null, source: versions.from }]);
 }
 
@@ -320,6 +326,100 @@ function usageWindows({ usage, reserves: base, lanes, now }) {
   return quiet(S, `each account's newest reading is above its reserves (5-hour ${reserves.fiveHour}%${lanes ? ` with ${lanes} lane(s) running` : ''}, weekly ${reserves.weekly}%)`);
 }
 
+/** A release named by its version, with its commit where both sides share one. @param {string | null | undefined} version @param {string | null | undefined} sha @param {string | null | undefined} other */
+const releaseName = (version, sha, other) => (version && version !== other ? version : `${version ?? 'the release'} @${sha ?? '?'}`);
+
+/**
+ * #2213: what a release waiting on main means for the trains, or null when the dispatcher is not behind it. A running train
+ * holds activation and keeps the release it runs on until it ends; a pending train's release is fixed only when it starts,
+ * after the tick's activation attempt. `ready` is the next dispatch, `queued` a train behind it the advice is for, and
+ * `starting` a train this tick starts, after its activation attempt.
+ * @param {Row | null | undefined} v status.deployment.versions
+ * @param {{ running?: number | null, ready?: number | null, queued?: number | null, starting?: boolean, activation?: Row | null, paused?: 'owner' | 'health' | null }} [o] `running` defaults to the versions' train
+ * @returns {{ kind: 'held' | 'failed' | 'next_tick' | 'starting', from: string, to: string, running: number | null, ready: number | null, text: string } | null}
+ */
+export function upgradeWindowOf(v, o = {}) {
+  const d = v?.dispatcher;
+  if (!d?.installed || !(Number(d.behind) > 0)) return null;
+  const at = { from: releaseName(d.version, d.sha, v?.main?.version), to: releaseName(v?.main?.version, v?.main?.sha, d.version), running: o.running === undefined ? (v?.train?.number ?? null) : o.running, ready: o.ready ?? null };
+  const stop = liveStop(o.activation, d.sha);
+  const kind = windowKind(at.running, o.starting === true, stop);
+  return { kind, ...at, text: wordsOf(kind, { ...at, stop }, o) };
+}
+
+/** @param {'held' | 'failed' | 'next_tick' | 'starting'} kind @param {Omit<WindowFacts, 'next'> & { ready: number | null }} at @param {{ queued?: number | null, paused?: 'owner' | 'health' | null }} o */
+function wordsOf(kind, at, { queued = null, paused = null }) {
+  const next = at.ready ? `#${at.ready}` : 'the next train';
+  const behind = queued && queued !== at.ready ? `; #${queued} starts only after ${next}, its release fixed only when it starts` : '';
+  return `${PAUSED_WORDS.get(paused)?.(at.to) ?? ''}${WINDOW_WORDS.get(kind)?.({ ...at, next }) ?? ''}${behind}`;
+}
+
+/** #2213 (round 2, S2): dispatch.sh skips activation under an owner's pause; the health check's hold still activates and starts no train. @type {ReadonlyMap<unknown, (to: string) => string>} */
+const PAUSED_WORDS = new Map([
+  ['owner', (to) => `the dispatcher is paused by its owner: no tick tries ${to} or starts a train until dispatch.sh --resume; after that, `],
+  ['health', (to) => `the health check holds the dispatcher: its ticks still try ${to}, but no train starts until a check passes; after that, `],
+]);
+
+/** The pause file's kind: the health check's hold or an owner's pause; null with no file. @param {boolean} there @param {Row | null | undefined} json */
+export const pauseKind = (there, json) => (!there ? null : json?.owner === 'health' ? 'health' : 'owner');
+
+/** @param {number | null} running @param {boolean} starting @param {Row | null} stop @returns {'held' | 'failed' | 'next_tick' | 'starting'} */
+const windowKind = (running, starting, stop) => (running ? 'held' : starting ? 'starting' : stop ? 'failed' : 'next_tick');
+
+/** A stop of the commit the dispatcher already runs is stale. @param {Row | null | undefined} stop @param {string | null | undefined} sha */
+const liveStop = (stop, sha) => (stop && !(sha && String(stop.sha ?? '').startsWith(sha)) ? stop : null);
+
+/** @typedef {{ from: string, to: string, running: number | null, next: string, stop: Row | null }} WindowFacts */
+/** @type {ReadonlyMap<unknown, (w: WindowFacts) => string>} */
+const WINDOW_WORDS = new Map([
+  ['starting', (w) => `${w.next} starts on the release the dispatcher runs when it starts: ${w.from} now, where this tick's activation left it; ${w.to} then waits for the gap after ${w.next} ends`],
+  ['held', (w) => `train #${w.running} runs on ${w.from} and keeps it until it ends; ${w.to} waits for the gap after it: the first tick after #${w.running} ends tries ${w.to} before it dispatches ${w.next}, so plan the upgrade for that gap; ${w.next}'s release is fixed only when it starts`],
+  ['failed', (w) => `the activation of ${w.stop?.version ?? w.to} failed at its step ${w.stop?.step ?? 'unknown'}: each tick tries again before it dispatches ${w.next}, and while it fails the dispatcher stays on ${w.from}; ${w.next}'s release is fixed only when it starts`],
+  ['next_tick', (w) => `no train runs: the next tick tries to activate ${w.to} before it dispatches ${w.next}, which rides ${w.to} only if that activation succeeds, else ${w.from}`],
+]);
+
+/**
+ * #2213: the signal's reader of the window's words, from this machine's versions and its last failed activation, read
+ * once at the first ask; a read that fails says so in the words. @param {{ home?: string, read?: typeof readVersions }} [o]
+ * @returns {(o: { running: number | null, ready: number, starting?: boolean }) => string | null}
+ */
+export function upgradeReader({ home = os.homedir(), read = readVersions } = {}) {
+  /** @type {ReturnType<typeof readVersions> | undefined} */
+  let v;
+  return ({ running, ready, starting = false }) => {
+    try {
+      const deployment = deploymentOf() || null;
+      v ??= read({ root: productRoot(), crontabText: readSchedule({ home, crontab: 'crontab' }), deployment, reading: null });
+      return upgradeWindowOf(v, { running, ready, starting, activation: activationStop(readJson(activationFile(home, deployment), null)) })?.text ?? null;
+    } catch (error) {
+      return `the upgrade window could not be read (${whyOf(error)})`;
+    }
+  };
+}
+
+/**
+ * #2213: info while a train runs or waits ready behind a release on main, in the snapshot's own words (an older snapshot's
+ * worked out here); a failed activation stays the version signal's. @param {{ versions: Read, activation?: Row | null, ready?: number | null, upgrade?: Row | null, paused?: Read }} o @returns {Signal}
+ */
+function upgradeWindow({ versions, activation, ready, upgrade, paused }) {
+  const S = 'upgrade_window';
+  if (versions.why) return unread(S, versions.why);
+  const v = versions.value;
+  if (!v) return unread(S, 'the snapshot carries no versions: they could not be read where it was written');
+  if (v.dispatcher?.installed && v.dispatcher.behind == null) return unread(S, `the dispatcher's lag behind ${mainOf(v)} could not be counted`);
+  const w = windowNow(v, upgrade ?? upgradeWindowOf(v, { ready: ready ?? null, activation: activation ?? null }), { activation, paused });
+  if (!w) return quiet(S, 'no release waits on main for the dispatcher');
+  if (!w.running && !w.ready) return quiet(S, `${w.to} waits on main, and no train runs or waits ready`);
+  const finding = { id: `${S}:${v.dispatcher?.sha ?? w.to}:${w.kind}:${w.running ?? w.ready}`, severity: /** @type {const} */ ('info'), what: `the upgrade to ${w.to}: ${w.text}`, since: v.dispatcher?.movedAt ?? null, link: null, source: versions.from };
+  return { ...quiet(S, `${w.to} waits on main; its window is told as info`), findings: [{ ...finding, signal: S }] };
+}
+
+/** The snapshot's window in words read with the pause now, which health reads itself. @param {Row} v @param {Row | null} w @param {{ activation?: Row | null, paused?: Read }} o */
+function windowNow(v, w, { activation, paused }) {
+  const now = paused && !paused.why ? pauseKind(paused.value != null, paused.value?.json) : null;
+  return w && now ? upgradeWindowOf(v, { running: w.running, ready: w.ready, activation: activation ?? null, paused: now }) : w;
+}
+
 /** @param {{ trains: Read, newest: Read, now: Date }} o @returns {Signal} */
 function journalRows({ trains, newest, now }) {
   const S = 'journal_rows';
@@ -458,13 +558,43 @@ const timeOf = (f) => (f.since && Number.isFinite(Date.parse(f.since)) ? Date.pa
 
 /**
  * Pure: a source not read is `ok: null` with its reason, never a pass.
- * @param {{ now: Date, clock: Row | null, health: Read, versions: Read, lastTick: Row | null, beats: Read, log: Read, paused: Read, journal: Read, pull: Read, lastGood: string | null, busyTicks?: number | null, lanes?: number | null, schedule?: Read } & JournalReads} o
+ * @param {{ now: Date, clock: Row | null, health: Read, versions: Read, lastTick: Row | null, activation?: Row | null, beats: Read, log: Read, paused: Read, journal: Read, pull: Read, lastGood: string | null, busyTicks?: number | null, lanes?: number | null, ready?: number | null, upgrade?: Row | null, schedule?: Read, closures?: Read, memory?: Read } & JournalReads} o
  */
 export function healthOf(o) {
-  const signals = [deploymentHealth(o), versionBehind(o), conductor(o), activationLock(o), pause(o), journalSignal(o), journalPull(o), reviewerFailures(o), testCost(o), nightlyCoverage(o), usageWindows(o), journalRows(o), probeDown(o), rideChecks(o), dispatcherSchedule(o)];
-  const findings = signals.flatMap((s) => s.findings).sort((a, b) => RANK[a.severity] - RANK[b.severity] || timeOf(a) - timeOf(b));
-  return { findings, checked: signals.map((s) => ({ ...s.checked, revision: REVISIONS[s.checked.signal] ?? 1 })) };
+  const signals = [deploymentHealth(o), versionBehind(o), conductor(o), activationLock(o), pause(o), journalSignal(o), journalPull(o), reviewerFailures(o), testCost(o), nightlyCoverage(o), usageWindows(o), journalRows(o), probeDown(o), rideChecks(o), dispatcherSchedule(o), upgradeWindow(o)];
+  const { open, closed } = closedOut(signals.flatMap((s) => s.findings), o);
+  const findings = open.sort((a, b) => RANK[a.severity] - RANK[b.severity] || timeOf(a) - timeOf(b));
+  return { findings, checked: signals.map((s) => withClosed({ ...s.checked, revision: REVISIONS[s.checked.signal] ?? 1 }, closed.get(s.checked.signal))) };
 }
+
+/**
+ * #2207: a red or amber finding the owner closed, its close still holding, leaves `findings` for its signal's `checked`,
+ * which stays failed; a projection not read closes nothing. @param {Finding[]} all @param {{ now: Date, closures?: Read, memory?: Read }} o
+ */
+function closedOut(all, { now, closures, memory }) {
+  const closes = closures?.why ? null : closures?.value?.closed;
+  /** @type {Map<string, Closed[]>} */
+  const closed = new Map();
+  const open = all.filter((f) => {
+    const c = closes?.[f.id];
+    if (!c || f.severity === 'info' || closeLapse(f, c, memory?.why ? null : memory?.value ?? null, now.getTime())) return true;
+    closed.set(f.signal, [...(closed.get(f.signal) ?? []), { ...f, closed_at: c.at, reason: c.reason ?? null, by: c.by, occurrence: c.occurrence ?? null, closed_severity: c.severity ?? null }]);
+    return false;
+  });
+  return { open, closed };
+}
+
+/** A failed check with closed findings says each close, and never reads as a pass. @param {Checked} c @param {Closed[] | undefined} closed @returns {Checked} */
+const withClosed = (c, closed) => (closed ? { ...c, why: `${c.why}; closed: ${closed.map((f) => `${f.closed_at}, ${f.reason ?? 'no reason given'}`).join('; ')}`, closed } : c);
+
+/** #2213: the first ready train in the snapshot's queue, the one the next dispatch takes; null with none. @param {Row | null} raw */
+function readyOf(raw) {
+  const ready = new Set((Array.isArray(raw?.trains) ? raw.trains : []).filter((t) => t?.state === 'ready').map((t) => t.train));
+  return (Array.isArray(raw?.queue) ? raw.queue : []).find((n) => ready.has(n)) ?? null;
+}
+
+/** #2213: the next dispatch and the snapshot's own upgrade words. @param {Row | null} raw */
+const upgradeReads = (raw) => ({ ready: readyOf(raw), upgrade: raw?.status?.deployment?.upgrade ?? null });
 
 /** @param {Row | null} raw @param {string} file @param {string | null} why */
 export function snapshotReads(raw, file, why) {
@@ -472,8 +602,10 @@ export function snapshotReads(raw, file, why) {
   return {
     versions: status ? { from: `${file} (status.deployment.versions)`, value: status.deployment?.versions ?? null } : { from: file, why: why ?? `${file} cannot be read` },
     lastTick: raw?.last_tick ?? null,
+    activation: status?.deployment?.activation ?? null,
     lastGood: status?.sources?.journal?.read_at ?? null,
     lanes: Number.isInteger(status?.machine?.reserves?.lanes) ? status.machine.reserves.lanes : null,
+    ...upgradeReads(raw),
   };
 }
 
@@ -548,8 +680,11 @@ function scheduleRead(home, deployment) {
   }
 }
 
-/** @param {{ stateDir: () => string, beatDir: () => string, log: () => string, home?: string, train?: number | null, settings?: () => { get: (key: string) => unknown } }} o */
-export function machineReads({ stateDir, beatDir, log, home = process.env.HOME || os.homedir(), train = null, settings = loadSettings }) {
+/**
+ * `ownDir`: the deployment's own state folder, where the station keeps the closes and the health memory (#2207).
+ * @param {{ stateDir: () => string, beatDir: () => string, log: () => string, home?: string, train?: number | null, settings?: () => { get: (key: string) => unknown }, ownDir?: () => string }} o
+ */
+export function machineReads({ stateDir, beatDir, log, home = process.env.HOME || os.homedir(), train = null, settings = loadSettings, ownDir = () => ownStateDir() }) {
   const beats = readOr(beatDir, (dir) => beatsIn(dir, train));
   const busyTicks = orNull(() => Number(settings().get('busyPushAfter')));
   const most = Number.isInteger(busyTicks) && Number(busyTicks) > 0 ? Number(busyTicks) : null;
@@ -563,6 +698,8 @@ export function machineReads({ stateDir, beatDir, log, home = process.env.HOME |
     busyTicks: most,
     pull: pullRead({ stateDir, home, local: orNull(() => googleCloudOff(/** @type {any} */ (settings()))) === true }),
     schedule: scheduleRead(home, () => /** @type {string | null} */ (settings().get('deployment') ?? null)),
+    closures: readOr(() => path.join(ownDir(), CLOSED_FILE), jsonOf),
+    memory: readOr(() => path.join(ownDir(), MEMORY_FILE), jsonOf),
   };
 }
 

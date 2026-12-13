@@ -38,6 +38,8 @@ import { QUESTION, questionIn } from './question-wait.mjs';
 import { parse } from './versions.mjs';
 import { journalTrains } from './watch/train-follow.mjs';
 import { dispatcherCheckout, formatLine, pluginReadings, readComponents, readVersions, systemCheckout, tickAfter } from './watch/rt-version.mjs';
+import { activationStop } from './ops/core/components.mjs';
+import { pauseKind, upgradeWindowOf } from './status/health-view.mjs';
 
 /** @typedef {Record<string, unknown>} Row */
 /** @typedef {{ train: number, state: string, state_at: string | null, arrived_at: string | null, kind: string | null, short_name: string | null, version: string | null, go: string | null, state_check?: ReturnType<typeof stateOf>['state_check'] }} Train */
@@ -69,6 +71,8 @@ import { dispatcherCheckout, formatLine, pluginReadings, readComponents, readVer
  * @property {Record<string, any> | null} [ledger] the station's ledger reading (ingest.mjs ledgerLine), read now
  * @property {Awaited<ReturnType<typeof localFacts>> | null} [machine] this machine's facts (status/local-facts.mjs), read now
  * @property {ReturnType<typeof import('./question-wait.mjs').questionIn>} [question] the dispatcher's question of its running conductor, read now (#1857)
+ * @property {import('./ops/core/components.mjs').Stop | null} [activation] the deployment's failed activation, read now (#2210)
+ * @property {'owner' | 'health' | null} [paused] the dispatcher's pause, read now (#2213)
  * @property {Record<string, any> | null} previous
  */
 
@@ -80,6 +84,10 @@ export const INPUTS_FILE = 'train-inputs.json';
 export const INPUTS_READ = 'train-inputs.read';
 /** ingest.mjs's LEDGER_FILE, likewise. */
 export const LEDGER_FILE = 'migration-ledger.json';
+/** lib/files.mjs activationFile's name, in the same state folder. */
+const ACTIVATION_FILE = 'activation.json';
+/** dispatch.sh's pause, in the same state folder (#2213). */
+const PAUSED_FILE = 'dispatch-paused.json';
 const STORAGE = 'https://storage.googleapis.com';
 const OPEN = ['draft', 'ready', 'running'];
 const FINISHED = ['arrived', 'closed'];
@@ -435,7 +443,7 @@ const workflowOf = (seen) => ({ stage: seen?.status ? /** @type {Record<string, 
  * @typedef {{ state: State, read: StatusRows, got: (n: number) => Map<string, { value: string, said_at: string | null }>,
  *   lanesOfTrain: (n: number) => { lane: any, car: any, status: any, since: any }[], reviews: Map<number, Row[]>,
  *   costs: Map<number, Row[]>, events: Row[], steps: Map<number, Row[]>, gates: Map<number, Row[]>, asked: Map<number, Row[]>,
- *   hands: ReturnType<typeof handBacksOf>, waiting: Record<string, any>[], carCosts: Record<string, any>[] }} StatusContext
+ *   hands: ReturnType<typeof handBacksOf>, waiting: Record<string, any>[], carCosts: Record<string, any>[], line?: { running: number | null, ready: number | null } }} StatusContext
  */
 
 /** @param {State} state @param {StatusRows | null} read @param {Record<string, any> | null} prev */
@@ -491,12 +499,24 @@ function trainStatus(ctx, t) {
   const go = value('go') ?? t.go;
   const owner = { train: t.train, state: t.state, queue_stop: stopFromInputs(value), go_check: goCheckOf(mine, t.train) };
   const boxes = goBoxesOf(mine);
-  ctx.waiting.push(...trainWaits(t, { go, boxes, goSince: mine.get('go')?.said_at ?? null, manual, steps }), ...(t.state === 'running' ? gateWaitsOf(ctx.gates.get(t.train) ?? [], t.train, new Set(list.filter((c) => !['closed', 'merged'].includes(String(c.state))).map((c) => c.car))) : []), ...[goWaitOf(owner)].filter((w) => w != null));
+  const upgrade = goUpgrade(ctx, t);
+  ctx.waiting.push(...trainWaits(t, { go, boxes, goSince: mine.get('go')?.said_at ?? null, manual, steps, upgrade }), ...(t.state === 'running' ? gateWaitsOf(ctx.gates.get(t.train) ?? [], t.train, new Set(list.filter((c) => !['closed', 'merged'].includes(String(c.state))).map((c) => c.car))) : []), ...[goWaitOf(owner)].filter((w) => w != null));
   const merged = (/** @type {number} */ pr, /** @type {number | null} */ car) => (car ? Boolean(diffFromInputs(value, pr)?.mergedAt) || prs.some((r) => num(r.pr) === pr && r.state === 'MERGED') : ride.release?.heading === true);
   const parked = steps.map((r) => ({ step_id: String(r.step_id), status: String(r.status), title: text(r.title), ts: bqIso(r.ts), kind: text(r.kind) }));
   ctx.waiting.push(...mergeWaitsOf({ train: t.train, state: t.state, inputs: new Map([...mine].map(([k, v]) => [k, v.value])), steps: parked, merged }));
   const forming = t.state === 'draft' || t.state === 'ready';
   return { train: t.train, state: t.state, state_check: t.state_check ?? null, version: t.version, kind: t.kind, short_name: t.short_name, arrived_at: t.arrived_at, go, go_boxes: boxes, lanes, heartbeat: heartbeatOf(ctx.state.beats[t.train]), critical_path: criticalPath(list), critical_path_ran: ranPath(list), cars: list, manual, closeout: forming ? null : closeOutOf(mine, t.state, steps), gate, roles: rolesOf(ctx.asked.get(t.train)), ride, queue_stop: owner.queue_stop, go_check: owner.go_check };
+}
+
+/**
+ * #2213: a pending go's words for train `t`, behind the next dispatch where it is not that one; an Ambulance may pass a red
+ * first train at the signal, so it is told behind none. @param {StatusContext} ctx @param {Train} t
+ */
+function goUpgrade(ctx, t) {
+  const line = ctx.line ?? { running: null, ready: null };
+  const own = t.kind === 'ambulance' ? { ready: t.train, queued: null } : { ready: line.ready ?? t.train, queued: t.train };
+  const w = upgradeWindowOf(ctx.state.versions, { running: line.running, ...own, paused: ctx.state.paused ?? null, activation: failedActivation(ctx.state.activation ?? null, [], ctx.state.versions) });
+  return w?.text ?? null;
 }
 
 /** #1262: a journal step's own fields beside a wait's `what`, which the notify memory keys on and stays as it was. @param {TailStep} s @param {Row[]} steps */
@@ -515,13 +535,14 @@ function goOpen(go, boxes) {
 }
 
 /**
- * @param {Train} t @param {{ go: string | null, boxes: ReturnType<typeof goBoxesOf>, goSince: string | null, manual: ReturnType<typeof tailOf> | null, steps: Row[] }} o
+ * #2213: a pending go carries what a release waiting on main means for it, before the owner ticks.
+ * @param {Train} t @param {{ go: string | null, boxes: ReturnType<typeof goBoxesOf>, goSince: string | null, manual: ReturnType<typeof tailOf> | null, steps: Row[], upgrade: string | null }} o
  */
-function trainWaits(t, { go, boxes, goSince, manual, steps }) {
+function trainWaits(t, { go, boxes, goSince, manual, steps, upgrade }) {
   /** @type {Record<string, any>[]} */
   const waits = [];
   const [open, of] = goOpen(go, boxes);
-  if (['draft', 'ready'].includes(t.state) && go?.includes('-') && open) waits.push({ kind: 'go', train: t.train, car: null, what: `${open} of ${of} go boxes unticked`, since: goSince });
+  if (['draft', 'ready'].includes(t.state) && go?.includes('-') && open) waits.push({ kind: 'go', train: t.train, car: null, what: `${open} of ${of} go boxes unticked`, since: goSince, ...(upgrade ? { upgrade } : {}) });
   if (manual?.state === 'open') for (const s of manual.open) waits.push({ kind: 'manual', train: t.train, car: s.rule === 'car' ? num(s.what.slice(1)) : null, what: `${s.rule}: ${s.what}`, since: manual.read_at, ...stepFields(s, steps) });
   // #2195: a step opened since the train started running is a stop; its groomed tail waits for the arrival, a parked merge for mergeWaitsOf (G2).
   if (t.state === 'running') for (const r of steps.filter((r) => stopOf(r, t.state_at))) {
@@ -625,7 +646,12 @@ function statusOf(rows, state, one) {
   const prev = state.previous?.status ?? null;
   const read = rows ? (state.status?.rows ?? null) : null;
   const sources = sourcesOf(state, read, prev);
-  const deployment = { repo: state.repo, deployment: state.deployment, product_label: state.productLabel ?? null, system_name: state.systemName ?? null, versions: one.versions };
+  const plain = { repo: state.repo, deployment: state.deployment, product_label: state.productLabel ?? null, system_name: state.systemName ?? null, versions: one.versions };
+  const withStop = (/** @type {Row[]} */ trains) => {
+    const stop = failedActivation(state.activation ?? null, trains, one.versions);
+    const upgrade = upgradeWindowOf(one.versions, { ...lineOf(trains), paused: state.paused ?? null, activation: stop });
+    return { ...plain, ...(stop ? { activation: stop } : {}), ...(upgrade ? { upgrade } : {}) };
+  };
   // The state folder is read now, whatever the journal: a carried train takes this beat and lanes, never the last read's.
   const lanesOfTrain = (/** @type {number} */ n) => one.lanes.filter((/** @type {any} */ l) => l.train === n).map((/** @type {any} */ l) => ({ lane: l.lane, car: l.car, status: l.status, since: l.since }));
   const local = (/** @type {any} */ t) => ({ ...t, lanes: lanesOfTrain(t.train), heartbeat: heartbeatOf(state.beats[t.train]) });
@@ -639,7 +665,7 @@ function statusOf(rows, state, one) {
   if (!read || !rows) {
     const was = carriedOf(prev);
     const waiting = [...was.waiting.filter((/** @type {any} */ w) => w?.kind !== QUESTION), ...asked];
-    return { generated_at: state.at, deployment, trains: was.trains.map(local).map(counted), waiting, costs: was.costs, sources, telemetry, ledger, dispatch: was.dispatch, machine, signal: signalOf(one, machine) };
+    return { generated_at: state.at, deployment: withStop(was.trains), trains: was.trains.map(local).map(counted), waiting, costs: was.costs, sources, telemetry, ledger, dispatch: was.dispatch, machine, signal: signalOf(one, machine) };
   }
   const inputs = inputsOf(read.inputs, state.inputs);
   const got = (/** @type {number} */ n) => inputs.get(n) ?? new Map();
@@ -659,9 +685,12 @@ function statusOf(rows, state, one) {
     hands: handBacksOf([...read.handbacks, ...(state.inbox?.rows ?? [])]),
     waiting: [...asked],
     carCosts: [],
+    line: { running: null, ready: null },
   };
   // #1990: the state shown is the journal's, unless the station saw the State line move after it.
-  const trains = statusTrains(read.trains, inputs).map((t) => trainStatus(ctx, { ...t, ...stateOf(t, got(t.train).get(STATE_LINE), state.inputsReadAt) }));
+  const listed = statusTrains(read.trains, inputs).map((t) => ({ ...t, ...stateOf(t, got(t.train).get(STATE_LINE), state.inputsReadAt) }));
+  ctx.line = lineOf(listed);
+  const trains = listed.map((t) => trainStatus(ctx, t));
   const { waiting, carCosts } = ctx;
   const trainCosts = trains.map((t) => {
     const priced = carCosts.filter((c) => c.train === t.train && c.usd != null);
@@ -669,8 +698,27 @@ function statusOf(rows, state, one) {
     return { train: t.train, usd: total('usd'), review_usd: total('review_usd'), test_usd: total('test_usd'), session_usd: total('session_usd'), human_hours: total('human_hours'), unpriced: carCosts.filter((c) => c.train === t.train && c.usd == null).map((c) => c.car) };
   });
   const dispatch = dispatchHolds({ trains: ordered(rows.trains), blocksOf: (n) => blocksOf(got(n)), ledger });
-  return { generated_at: state.at, deployment, trains: trains.map((t, i) => counted({ ...t, cost: trainCosts[i] })), waiting, costs: { trains: trainCosts, cars: carCosts }, sources, telemetry, ledger, dispatch, machine, signal: signalOf(one, machine) };
+  return { generated_at: state.at, deployment: withStop(trains), trains: trains.map((t, i) => counted({ ...t, cost: trainCosts[i] })), waiting, costs: { trains: trainCosts, cars: carCosts }, sources, telemetry, ledger, dispatch, machine, signal: signalOf(one, machine) };
 }
+
+/**
+ * #2210: the deployment's failed activation, its train the one it holds back (the running one, else the next ready) or none;
+ * one the dispatcher already runs, or with nothing left to activate (not behind main), is stale. @param {import('./ops/core/components.mjs').Stop | null} stop @param {Row[]} trains @param {State['versions']} versions
+ */
+function failedActivation(stop, trains, versions) {
+  const running = versions?.dispatcher?.sha;
+  if (!stop || versions?.dispatcher?.behind === 0 || (running && stop.sha?.startsWith(running))) return null;
+  return { ...stop, train: firstIn(trains, 'running') ?? readyFirst(trains) };
+}
+
+/** @param {Row[]} trains @param {string} state */
+const firstIn = (trains, state) => /** @type {any[]} */ (trains).filter((t) => t?.state === state).sort(byVersion)[0]?.train ?? null;
+/** @param {Row[]} trains */
+const readyFirst = (trains) => firstIn(trains, 'ready');
+/** #2213: the running train and the next dispatch, from the states the snapshot shows (#1990), never the journal's alone. @param {Row[]} trains */
+const lineOf = (trains) => ({ running: firstIn(trains, 'running'), ready: passable(trains) ? null : readyFirst(trains) });
+/** A ready Ambulance behind the first ready train may start past it: the next dispatch is then not known. @param {Row[]} trains */
+const passable = (trains) => trains.some((t) => t?.state === 'ready' && t.kind === 'ambulance' && t.train !== readyFirst(trains));
 
 const OUTCOME = /** @type {Record<string, string>} */ ({ '🟢': 'green', '🔴': 'red', '🚑': 'ambulance', idle: 'idle' });
 const ID = '(?:G|A[23]|[1-6])';
@@ -883,7 +931,7 @@ export async function gather({ by, tick = null, train = null, dir = stateDir(), 
   const versions = await versionsOf(() => versionsImpl({ trains: known }), componentsImpl, dir);
   return {
     rows,
-    state: { by, at: tick?.at ?? now().toISOString(), repo: c?.repo ?? null, deployment: c?.deployment ?? null, rowsAt, journalError, journalSync, dispatcher: tick, beats, lanes, versions, closeoutReviewers: soft(closeoutImpl), inputs: readJson(path.join(dir, INPUTS_FILE), null), ledger: readJson(path.join(dir, LEDGER_FILE), null), inputsAt: soft(() => changedAt(path.join(dir, INPUTS_FILE))), inputsReadAt: soft(() => stampOf(path.join(dir, INPUTS_READ))), status, inbox, productLabel: soft(labelImpl), systemName: soft(() => displayName(namesOf(cfg))), telemetry: soft(() => telemetryImpl(status.rows?.cars ?? [])), machine, question: soft(() => questionIn(dispatchDir || process.env.DISPATCH_STATE_DIR || dir)), previous },
+    state: { by, at: tick?.at ?? now().toISOString(), repo: c?.repo ?? null, deployment: c?.deployment ?? null, rowsAt, journalError, journalSync, dispatcher: tick, beats, lanes, versions, closeoutReviewers: soft(closeoutImpl), inputs: readJson(path.join(dir, INPUTS_FILE), null), ledger: readJson(path.join(dir, LEDGER_FILE), null), inputsAt: soft(() => changedAt(path.join(dir, INPUTS_FILE))), inputsReadAt: soft(() => stampOf(path.join(dir, INPUTS_READ))), status, inbox, productLabel: soft(labelImpl), systemName: soft(() => displayName(namesOf(cfg))), telemetry: soft(() => telemetryImpl(status.rows?.cars ?? [])), machine, question: soft(() => questionIn(dispatchDir || process.env.DISPATCH_STATE_DIR || dir)), activation: activationStop(readJson(path.join(dir, ACTIVATION_FILE), null)), paused: soft(() => pauseKind(fs.existsSync(path.join(dir, PAUSED_FILE)), readJson(path.join(dir, PAUSED_FILE), null))), previous },
   };
 }
 

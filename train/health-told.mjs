@@ -1,14 +1,21 @@
 // @ts-check
 // What the health tool finds, said once when it starts and once when it clears (#1273), on the snapshot writer's tick:
 // a journal row for the Inbox, and a push where the machine's notifications level lets its severity through (#1651, over #1545).
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { repoOf } from '../lib/config.mjs';
+import { putResult } from '../lib/inbox.mjs';
 import { readJson } from '../lib/files.mjs';
+import { ownProvenance } from '../lib/provenance.mjs';
+import { findingActionFile } from '../lib/result-file.mjs';
 import { loadSettings } from '../lib/settings.mjs';
+import { repoStamp } from '../quality/journal.mjs';
+import { closuresOf, MEMORY_FILE, rankOf } from './finding-closes.mjs';
 import { commandPush, levelOf, notify } from './notify.mjs';
 
-export const MEMORY_FILE = 'health-memory.json';
+export { MEMORY_FILE };
 /** #1545: a release before it writes this one alone; read once to seed MEMORY_FILE, never written. */
 export const LEGACY_FILE = 'health-told.json';
 const READ_MS = 60_000;
@@ -21,7 +28,8 @@ const OF_TRAIN = new Set(['conductor', 'ride_check']);
 /** @typedef {import('./status/health-view.mjs').Finding} Finding */
 /** @typedef {import('./status/health-view.mjs').Checked} Checked */
 /** @typedef {{ findings: Finding[], checked: Checked[] }} Health */
-/** @typedef {{ signal: string, severity: string, what: string, train: number | null, link: string | null, at: string, revision?: number, misses?: number, retold_at?: string }} Told */
+/** @typedef {import('./finding-closes.mjs').Close} Close */
+/** @typedef {{ signal: string, severity: string, what: string, train: number | null, link: string | null, at: string, revision?: number, misses?: number, retold_at?: string, follows?: string }} Told  follows: the clearing it came back after */
 /** @typedef {{ revision: number, at: string, retold_at?: string }} Cleared */
 /** @typedef {{ told: Record<string, Told>, cleared: Record<string, Cleared>, observed_at: string | null }} Memory */
 /** @typedef {{ kind: string, severity: 'info' | 'warn' | 'action', train: number | null, text: string, link: string | null }} Notice */
@@ -79,7 +87,7 @@ function seen(f, rev, m, r) {
   if (c && (rev === null || rev < c.revision)) return {};
   const quiet = c != null && recent(c.at, r) && recent(c.retold_at, r);
   const retold = c != null && recent(c.at, r) ? { retold_at: quiet ? c.retold_at : r.at } : {};
-  const told = { signal: f.signal, severity: f.severity, what: f.what, train: trainOf(f), link: f.link, at: r.at, revision: rev ?? 0, misses: 0, ...retold };
+  const told = { signal: f.signal, severity: f.severity, what: f.what, train: trainOf(f), link: f.link, at: r.at, revision: rev ?? 0, misses: 0, ...retold, ...(c ? { follows: c.at } : {}) };
   return { told, notice: quiet ? null : started(told) };
 }
 
@@ -93,11 +101,12 @@ function unseen(t, pass, r) {
 
 /**
  * Pure: the memory after this read, and what it tells.
- * @param {Health} health @param {Memory} memory @param {Rules & { at: string }} rules
+ * @param {Health} health @param {Memory} memory @param {Rules & { at: string }} rules @param {Record<string, Close>} [closed]
  */
-export function changesOf(health, memory, rules) {
+export function changesOf(health, memory, rules, closed = {}) {
   const checks = new Map(health.checked.map((c) => [c.signal, c]));
-  const now = new Map(health.findings.map((f) => [f.id, f]));
+  // #2207: a closed finding is still observed, so only a recovery the signal read retires its close.
+  const now = new Map(observedOf(health).map((f) => [f.id, f]));
   /** @type {Memory['told']} */
   const told = {};
   const cleared = Object.fromEntries(Object.entries(memory.cleared).filter(([, c]) => Date.parse(rules.at) - Date.parse(c.at) < KEEP_MS));
@@ -118,6 +127,11 @@ export function changesOf(health, memory, rules) {
     else take(id, unseen(t, passOf(id, checks.get(t.signal)), rules));
   }
   for (const f of now.values()) if (!Object.hasOwn(memory.told, f.id)) read(f);
+  // #2401: a closed finding never told, read absent after its close, has recovered, so its next occurrence is another.
+  for (const [id, close] of Object.entries(closed)) {
+    const pass = told[id] || now.has(id) || (cleared[id]?.at ?? '') > close.at || rules.at <= close.at ? null : passOf(id, checks.get(close.signal));
+    if (pass !== null) cleared[id] = { revision: pass, at: rules.at };
+  }
   return { told, cleared, notices };
 }
 
@@ -158,15 +172,17 @@ function within(read, ms) {
 /**
  * Under the snapshot writer's lock: the health read first, then the memory. A read observed before the memory's last one
  * decides nothing, so a writer that outlived a stale lock never undoes a newer writer's decision.
- * @param {{ dir: string, health?: () => Promise<Health>, notice?: (n: Notice) => unknown, now?: () => Date, hold?: () => void, readMs?: number, rules?: () => Rules }} o
+ * A closed finding that recovered, or whose severity rose, has its close retired through the inbox, after the memory is written (#2207).
+ * @param {{ dir: string, health?: () => Promise<Health>, notice?: (n: Notice) => unknown, now?: () => Date, hold?: () => void, readMs?: number, rules?: () => Rules, retire?: (file: unknown) => Promise<unknown> }} o
  */
-export async function tellHealth({ dir, health = healthNow, notice = recordNotice, now = () => new Date(), hold = () => {}, readMs = READ_MS, rules = rulesNow }) {
+export async function tellHealth({ dir, health = healthNow, notice = recordNotice, now = () => new Date(), hold = () => {}, readMs = READ_MS, rules = rulesNow, retire = putResult }) {
   hold();
   const observed = now().toISOString();
   const got = await within(health(), readMs);
   const memory = memoryOf(dir);
   if (memory.observed_at && observed < memory.observed_at) return { said: [], decided: false };
-  const next = changesOf(got, memory, { ...rules(), at: observed });
+  const closed = closuresOf(dir)?.closed ?? {};
+  const next = changesOf(got, memory, { ...rules(), at: observed }, closed);
   for (const n of next.notices) {
     hold();
     notice(n);
@@ -174,5 +190,27 @@ export async function tellHealth({ dir, health = healthNow, notice = recordNotic
   const file = path.join(dir, MEMORY_FILE);
   fs.writeFileSync(`${file}.tmp`, `${JSON.stringify({ told: next.told, cleared: next.cleared, observed_at: observed }, null, 1)}\n`);
   fs.renameSync(`${file}.tmp`, file);
-  return { said: next.notices.map((n) => n.text), decided: true };
+  const ended = endedCloses(closed, memory, next);
+  for (const [close, told] of ended) await retire(retireFile(close, told, observed));
+  return { said: next.notices.map((n) => n.text), decided: true, retired: ended.map(([close]) => close.finding_id) };
+}
+
+/**
+ * The closes this read ends: their finding recovered, or its severity rose. @param {Record<string, Close>} closed @param {Memory} memory
+ * @param {{ told: Memory['told'], cleared: Memory['cleared'] }} next @returns {[Close, Told][]}
+ */
+function endedCloses(closed, memory, next) {
+  const recovered = Object.keys(memory.told).filter((id) => closed[id] && !next.told[id] && next.cleared[id]);
+  const risen = Object.keys(next.told).filter((id) => closed[id] && rankOf(next.told[id].severity) < rankOf(closed[id].severity));
+  return [...recovered.map((id) => /** @type {[Close, Told]} */ ([closed[id], memory.told[id]])), ...risen.map((id) => /** @type {[Close, Told]} */ ([closed[id], next.told[id]]))];
+}
+
+/** The findings the read observed, closed ones included. @param {Health} health @returns {Finding[]} */
+const observedOf = (health) => [...health.findings, ...health.checked.flatMap((c) => c.closed ?? [])];
+
+/** One retirement per close it ends, however often it is told. @param {Close} close @param {Told} told @param {string} at @returns {unknown} */
+function retireFile(close, told, at) {
+  const occurrence = told.at ?? close.occurrence;
+  const row = { action_id: crypto.createHash('sha256').update(`retire\n${close.action_id}`).digest('hex').slice(0, 24), ends: close.action_id, action: 'retire', finding_id: close.finding_id, signal: close.signal, severity: close.severity, occurrence, what: close.what, reason: null, install: String(repoStamp()), sender: 'health-told', sender_login: null, acted_at: at, recorded_at: at, source: 'health-told' };
+  return findingActionFile({ repo: repoOf(), row, producer: 'health-told.mjs', now: new Date(at), provenance: ownProvenance() });
 }

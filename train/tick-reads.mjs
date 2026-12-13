@@ -52,15 +52,15 @@ function beatTrains(dir) {
 function journalStates(dir, read) {
   const list = beatTrains(dir).join(', ') || '0';
   const rows = read(
-    `SELECT 'move' AS kind, train_issue, state AS value, state_at AS at FROM \`{{project}}.{{dataset}}.trains_latest\` WHERE train_issue IN (${list}) AND ${ofRepo()}
-UNION ALL SELECT 'line' AS kind, train_issue, value, said_at AS at FROM \`{{project}}.{{dataset}}.train_inputs\` WHERE input = '${STATE_LINE}' AND train_issue IN (${list}) AND ${ofRepo(null, { raw: true })}`,
+    `SELECT 'move' AS kind, train_issue, state AS value, state_at AS moved_at FROM \`{{project}}.{{dataset}}.trains_latest\` WHERE train_issue IN (${list}) AND ${ofRepo()}
+UNION ALL SELECT 'line' AS kind, train_issue, value, said_at AS moved_at FROM \`{{project}}.{{dataset}}.train_inputs\` WHERE input = '${STATE_LINE}' AND train_issue IN (${list}) AND ${ofRepo(null, { raw: true })}`,
   );
-  const atOf = (/** @type {Record<string, any> | undefined} */ r) => bqIso(r?.at) ?? '';
+  const atOf = (/** @type {Record<string, any> | undefined} */ r) => bqIso(r?.moved_at) ?? '';
   /** @type {Map<number, Record<string, any>>} */
   const newest = new Map();
   for (const r of rows.filter((x) => x.kind === 'line')) if (atOf(r) >= atOf(newest.get(Number(r.train_issue)))) newest.set(Number(r.train_issue), r);
   const inputs = inputsOf(
-    [...newest.values()].map((r) => ({ train_issue: r.train_issue, input: STATE_LINE, value: r.value, said_at: r.at })),
+    [...newest.values()].map((r) => ({ train_issue: r.train_issue, input: STATE_LINE, value: r.value, said_at: r.moved_at })),
     jsonOf(path.join(dir, INPUTS_FILE)),
   );
   let readAt = null;
@@ -70,7 +70,7 @@ UNION ALL SELECT 'line' AS kind, train_issue, value, said_at AS at FROM \`{{proj
     // No whole read stamped yet: a line seen with no time never moves the state.
   }
   const moves = rows.filter((x) => x.kind === 'move');
-  return new Map(moves.map((r) => [Number(r.train_issue), shownState({ state: String(r.value), state_at: bqIso(r.at) }, inputs.get(Number(r.train_issue))?.get(STATE_LINE), readAt).state]));
+  return new Map(moves.map((r) => [Number(r.train_issue), shownState({ state: String(r.value), state_at: bqIso(r.moved_at) }, inputs.get(Number(r.train_issue))?.get(STATE_LINE), readAt).state]));
 }
 
 /** Read once a tick, only when a beat is old enough to ask about; null for a train the journal has no row of. @param {any} c the dispatcher's config */

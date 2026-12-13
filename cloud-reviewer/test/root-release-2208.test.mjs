@@ -364,5 +364,5 @@ test('the tag: v<version> at the root, rt-v<version> beside a product, the hand 
 test('#943 the command hands the queue the artifact publisher, after the tag and before the production check', () => {
   const cli = fs.readFileSync(fileURLToPath(new URL('../../train/release-queue.mjs', import.meta.url)), 'utf8');
   assert.match(cli, /releaseCar\(\{[^\n]*publish: publishReleases,[^\n]*\}\)/);
-  assert.match(cli, /const tagged = tag\(\{[^\n]*\}\);\n\s+if \(tagged\) publish\?\.\(\{ tag: tagged, sh, log \}\);\n\s+await step\('production serves the release'/);
+  assert.match(cli, /const tagged = tag\(\{[^\n]*\}\);\n\s+if \(tagged\) publish\?\.\(\{ tag: tagged, sh, log, train \}\);\n\s+await step\('production serves the release'/, "#2344: the train's own manual tail takes a public publish that stopped");
 });

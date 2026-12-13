@@ -80,6 +80,29 @@ rewrote each other's snapshot whole, and the Factory Center flipped its name, us
 - `status.deployment`: `repo`, `deployment`, `product_label`, `versions`, and `system_name` (#1262), the system's
   display name by the factory's own rule (`displayName()` in `lib/settings.mjs`: `RT_SYSTEM_NAME`, else the
   deployment's name, else the repository's), which the Factory Center's header reads.
+- `status.deployment.activation` (#2210): the deployment's stop when its last activation failed, `activation.json`'s
+  `failed` read at each write and never carried (`activationStop()`, `train/ops/core/components.mjs`): `version`, `sha`,
+  `step`, `at`, the reason `why` whole, its `lines` (each ❌ item) and `commands` (each one it names, once), `key` (the
+  incident: the same failure tick after tick is one), and `train`, the one it holds back (the running one, else the next
+  ready one) or null, never a number made up. Absent once an activation succeeds or a tick finds nothing to activate,
+  or when the dispatcher already runs that commit or is not behind main; no train is no reason to drop it. The version
+  finding, the Factory Center's strip, the status line, the band and the pane say it, and the tick's notice tells it
+  once per incident (`train/copy-offer.mjs`), under the health check's hold too.
+- `status.deployment.upgrade` (#2213): what a release waiting on main means for the trains (`upgradeWindowOf()`,
+  `train/status/health-view.mjs`), absent when the dispatcher is not behind main or its versions were not read:
+  `kind` `held` while a train runs (it keeps the release it runs on until it ends, and the first tick after it ends
+  tries the new one before it dispatches), `failed` with the stop above, `next_tick` otherwise; `from` the dispatcher's
+  release, `to` main's, `running` and `ready` (the first ready train), read from the states the snapshot shows (the
+  State line's where it is newer, #1990), and `text`. A pending train's release is fixed only when it starts, after
+  that tick's activation, so no text promises it, and none promises an activation succeeds because no train runs. A
+  draft or ready train's `go` wait carries the same words for it as `upgrade`, a train behind the next dispatch told
+  it starts only after that one, and an Ambulance, which may pass a red first train, told behind none (`ready` is then
+  null while one waits ready behind the first); the signal's comment on a train this tick starts says it starts on the release the
+  dispatcher runs then (`starting`). An owner's pause (`dispatch-paused.json`, read at each write) is said first: no
+  tick tries the release or starts a train until `dispatch.sh --resume`; the health check's hold still activates and
+  starts no train; health reads the pause itself, now. The go
+  card (`train/ops/core/triage.mjs`, its "how") and the go's push (`train/notify-decisions.mjs`, a line of its own,
+  never cut) say before the owner ticks; the signal's comment says them under "The upgrade" (`train/signal.mjs`).
 - Each train's `cost` (#1262): its own entry of `status.costs.trains`, inline.
 - A `manual` wait of a journal step (#1262) carries `step_id`, `step_kind`, `title` and `blocks` beside its `kind`
   and `what`, which stay byte-equal: the notify memory keys a wait on them, so the fields send no push and clear none.
@@ -443,7 +466,13 @@ null and its reason when the source could not be read: a signal not read is neve
 - `version`: the dispatcher behind `origin/main` (the snapshot's `status.deployment.versions`): while
   `catchUp()` (`train/watch/rt-version.mjs`) says a tick can still catch it up, amber with its words; once a tick could
   have and did not, red, since main moved; one incident per dispatcher HEAD, so main moving on while a train holds the
-  dispatcher is no new one (#1377).
+  dispatcher is no new one (#1377). A failed activation adds its reason word for word, each item and each command on a
+  line of its own (`status.deployment.activation`, #2210).
+- `upgrade_window` (#2213): info while a train runs or waits ready behind a release on main, its words
+  `status.deployment.upgrade`'s (worked out from the versions for a snapshot written before it): the running train's
+  release, the target and the gap it needs; no train running or ready is a pass, versions not read are null, never a
+  clearance, and a failed activation stays the `version` finding's. The Factory Center's upgrade screen (#2209) is
+  not linked yet: the finding's `link` is null until a screen has an address to name.
 - `conductor`: each `heartbeat-N.json` by the watchdog's own rule (`silence()`, `train/watchdog.mjs`: 30 minutes with
   cars in progress), whether or not its push went; amber where the host slept through most of it. `train` narrows this
   one signal to that train's conductor.
@@ -634,17 +663,27 @@ the launch serves at the next call** (#1853): rt-setup's bootstrap lays the copy
 running, and `/reload-plugins` does not restart it, so while the product has no copy the server looks for one again on
 each call and hands that call, and every later one, to the copy's `statusTools` once it is there, built again when
 the product's `rational-trains.env` changes, where the wizard names the deployment after bootstrap. Until then its
-refusal says no copy is there yet, never "install or update". **A journal tool never answers from the settings a
-session read before they changed** (#1951): Node keeps a module's settings for the process (the journal's store, the
-config), so a rebuilt `statusTools` would still read the old product. On every launch, the copy serving itself, the
-plugin's handing over to it, or the copy laid late, the server notes the `rational-trains.env` the loader reads (the
-checkout's own, else its primary checkout's) at the first journal call; once that file changes, is made or is removed,
-each journal tool refuses with "the settings changed after this session read them: open a new session here", and the
-snapshot tools and `todo` still answer, from tools built again on either copy, so they read the state folder the file
-now names. **A change is new bytes, never a new time** (#2093): the server notes the file by its path and a SHA-256 of
-its content (`settingsHash`, `lib/settings.mjs`, the hub's fingerprint too), so a rewrite of the same bytes
-(`dispatch.sh --install`) refuses nothing. Under the Factory Center no person can open a new session: its server
-restarts its status MCP once on that refusal and asks again ([Operations center](operations-center.md)). **A linked
+refusal says no copy is there yet, never "install or update". **A journal tool answers under the settings as they are now** (#1951, #2212): Node keeps a module's
+settings for the process (the journal's store, the config, `ownSettings()`), so the copy's `statusTools` runs in a worker
+thread of its own, a generation (`train/status/mcp-generation.mjs`, loaded from beside the copy). On every launch, the
+copy serving itself, the plugin's handing over to it, or the copy laid late, each call reads the fingerprint of the
+`rational-trains.env` the loader reads (the checkout's own, else its primary checkout's) and of the product file; once it
+moves, the next call starts a new generation, whose modules load afresh, and answers there: the deployment, the
+repository, the dataset, the store and what `overridesOf` reports, read whole. A call runs whole in one generation, so
+two calls on either side of a change each read one consistent set; the old generation ends once its last call has
+answered. Before #2212 such a call refused with "the settings changed after this session read them: open a new session
+here" (`SETTINGS_MOVED`, which the Factory Center's client still restarts on for an older copy). **A change is new
+bytes, never a new time** (#2093): the server notes the file by its path and a SHA-256 of its content (`settingsHash`,
+`lib/settings.mjs`, the hub's fingerprint too), so a rewrite of the same bytes (`dispatch.sh --install`) starts no
+generation. **A server whose code is behind its copy says so in every answer** (#2212): its protocol code is what the
+client started, so while the copy's `VERSION` is another, each answer carries `behind`, and each refusal a last line,
+naming both versions and the client's one action: `/mcp`, then `plugin:rational-trains:trains`, Reconnect, which keeps
+the conversation (Claude Code does not start a stdio server that exited). Under the Factory Center, whose client starts
+its server again, the server exits once no call has been open for a second, and the line says so. The session hook
+says it once per session and pair of versions on the session's next prompt (`lib/session-hook.mjs --prompt`, its
+`UserPromptSubmit` entry beside `SessionStart`; the update's tick writes it on a machine that has the hook): it finds
+the session's server among the recorded ones (`mcp-sessions.mjs`) as a child of the client its own process descends
+from, and only reads. **A linked
 worktree with no copy serves from its primary checkout's** (#2103): where the product's own folder holds no copy and it
 is a linked worktree whose primary checkout holds one, that copy serves, with `--product` the primary, so the snapshot,
 journal, to-do and inbox are the deployment's, as `say.mjs` run there would use, and every answer names it once,

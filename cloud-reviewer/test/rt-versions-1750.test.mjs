@@ -21,7 +21,7 @@ const sql = Object.fromEntries(
 );
 const TABLES = fs.readdirSync(path.join(quality, 'schema')).filter((f) => f.endsWith('.json')).map((f) => f.replace(/\.json$/, ''));
 const ALL = new Set(TABLES);
-const NOT_DELIVERY = ['benchmark_runs', 'car_proofs', 'inbox_ledger', 'train_inputs', 'settings_snapshots', 'journal_identity', 'deployment_health', 'notifications', 'review_rounds', 'finding_status', 'turn_usage', 'locked_tests', 'owner_messages', 'policy_moments', 'read_refusals'];
+const NOT_DELIVERY = ['benchmark_runs', 'car_proofs', 'inbox_ledger', 'train_inputs', 'settings_snapshots', 'journal_identity', 'deployment_health', 'notifications', 'review_rounds', 'finding_status', 'turn_usage', 'locked_tests', 'owner_messages', 'policy_moments', 'read_refusals', 'finding_actions'];
 /** `have` as pendingColumnsSql reads it: every pending name on `names`. @param {string[]} names */
 const haveOn = (names) => haveOf([...PENDING_COLUMNS.flatMap((e) => [...e.columns, ...e.views]), ...IDENTITY_COLUMNS].flatMap((c) => names.map((n) => ({ table_name: n, column_name: c }))));
 

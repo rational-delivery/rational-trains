@@ -107,11 +107,13 @@ test("knownOf: each filed known issue's reviewer, finding, severity and issue; a
 test('allViews health: a failed read with no error, and findings and checks with only what the tool gave', () => {
   assert.equal(allViews({ calls: {} }).health, null, 'never read');
   assert.deepEqual(allViews({ calls: { health: { ok: false } } }).health, { ok: false, error: null, read_at: null });
-  assert.deepEqual(allViews({ calls: { health: ok({}) } }).health, { ok: true, findings: [], elsewhere: { amber: 0, info: 0 }, checked: [], read_at: null });
+  assert.deepEqual(allViews({ calls: { health: ok({}) } }).health, { ok: true, findings: [], amber: [], closed: [], elsewhere: { amber: 0, info: 0 }, checked: [], read_at: null });
   const health = ok({ findings: [{ id: 'f1', signal: 'heartbeat', severity: 'red', what: 'no heartbeat' }], checked: [{ signal: 'usage' }] });
   assert.deepEqual(allViews({ health_at: '2026-11-19T06:00:00Z', calls: { health } }).health, {
     ok: true,
     findings: [{ id: 'f1', signal: 'heartbeat', severity: 'red', what: 'no heartbeat', since: null, link: null }],
+    amber: [],
+    closed: [],
     elsewhere: { amber: 0, info: 0 },
     checked: [{ signal: 'usage', ok: null, why: '', applies: true }],
     read_at: '2026-11-19T06:00:00Z',

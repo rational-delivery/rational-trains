@@ -49,12 +49,12 @@ s.listen(0, '127.0.0.1', () => console.log('12:00:00 Factory Center on http://12
 setInterval(() => { try { process.kill(hub, 0); } catch { process.exit(0); } }, 500);
 `;
 
-/** A stand-in Factory Center in the checkout's rational-trains/, for the hub to start and restart. @param {string} checkout @param {string} id */
-function standIn(checkout, id) {
+/** A stand-in Factory Center in the checkout's rational-trains/, for the hub to start and restart. @param {string} checkout @param {string} id @param {string} [version] */
+function standIn(checkout, id, version = '0.1.0') {
   const system = path.join(checkout, 'rational-trains');
   fs.mkdirSync(path.join(system, 'train', 'ops'), { recursive: true });
   fs.mkdirSync(path.join(system, 'lib'), { recursive: true });
-  fs.writeFileSync(path.join(system, 'VERSION'), '0.1.0\n');
+  fs.writeFileSync(path.join(system, 'VERSION'), `${version}\n`);
   fs.writeFileSync(path.join(system, 'train', 'ops', 'server.mjs'), STAND_IN);
   fs.writeFileSync(path.join(system, 'train', 'ops', 'index.html'), "<title>Factory Center</title><script>fetch('view.json')</script>");
   fs.writeFileSync(path.join(system, 'lib', 'files.mjs'), `console.log(${JSON.stringify(id)});\n`);
@@ -85,7 +85,7 @@ test('[2093-68e113] one settings file: a rewrite of the same bytes is no change 
   const home = tmp('shared-home');
   fs.mkdirSync(path.join(product, '.git'));
   for (const part of ['lib', 'quality', 'train', path.join('cloud-reviewer', 'lib'), 'VERSION', 'settings.defaults.conf']) fs.cpSync(path.join(ROOT, part), path.join(product, part), { recursive: true });
-  standIn(product, 'shared-2093');
+  standIn(product, 'shared-2093', '0.8.1');
   const env = path.join(product, 'rational-trains.env');
   fs.writeFileSync(env, '# written by setup\n');
   const ask = statusServer(t, product);
@@ -105,7 +105,7 @@ test('[2093-68e113] one settings file: a rewrite of the same bytes is no change 
 
     fs.writeFileSync(env, '# written by setup\nRT_TODO_LIST=none\n');
     const said = await restartStale(hub);
-    assert.deepEqual([await ask('size_effect'), said.length], [SETTINGS_MOVED, 1], 'a change to both');
+    assert.deepEqual([await ask('size_effect') === SETTINGS_MOVED, said.length], [false, 1], 'a change to both: the hub restarts its server, and the status MCP reads the settings again (#2212)');
     assert.equal(said[0], `shared-2093: restarting its Factory Center: its settings changed (${env})`);
   } finally {
     for (const { proc } of hub.kids.values()) proc.kill('SIGKILL');

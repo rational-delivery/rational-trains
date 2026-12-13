@@ -156,7 +156,7 @@ const newer = (a, b) => {
   return (x[0] - y[0] || x[1] - y[1] || x[2] - y[2]) > 0;
 };
 
-/** hookVerdict's label in train/deployment.mjs and its words in lib/session-hook-install.mjs, the older copy its one lack */
+/** hookVerdict's label in train/deployment.mjs and its words in lib/session-hook-install.mjs, the older copy its one lack (#2410: the gaps its machine step lays follow the command) */
 const HOOK_ITEM = 'the session hook (the primary checkout follows main)';
 const HOOK_SKEW = /^not installed as it should be \(its copy is (\d+(?:\.\d+){2}), older than (\d+(?:\.\d+){2})\):/;
 

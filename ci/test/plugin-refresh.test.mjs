@@ -96,9 +96,11 @@ function world({ installs = [], marketplace = 'v0.7.25', source = { source: 'git
   return { base, home, account, env, product, calls, listing, failOn, mutating: () => calls().filter((c) => c.args !== 'plugin list --json') };
 }
 
+// Every pin here is a tag its repository holds, read without the network (#2344's check has its own test).
+const tagged = () => true;
 const refresh = (w, root, ...args) => {
   const said = [];
-  const code = main(['--refresh', '--root', root, ...args], { env: w.env, say: (l) => said.push(l), waitMs: 5000 });
+  const code = main(['--refresh', '--root', root, ...args], { env: w.env, say: (l) => said.push(l), waitMs: 5000, tagged });
   return { code, line: said.join('\n') };
 };
 const versions = (w) => w.listing().map((e) => `${e.scope}${e.projectPath ? ` ${path.basename(e.projectPath)}` : ''} ${e.version}${e.enabled === false ? ' off' : ''}`).sort();

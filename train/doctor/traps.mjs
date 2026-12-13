@@ -2,6 +2,7 @@
 import path from 'node:path';
 
 import { FALLBACK, sandboxVerdict } from '../../cloud-reviewer/lib/codex-sandbox.mjs';
+import { conductorClaude } from '../../lib/config.mjs';
 import { jobEnv } from '../../lib/platform.mjs';
 import { MACHINE_DIR } from '../../lib/settings.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
@@ -110,8 +111,8 @@ export const TRAPS = Object.freeze([
     test: (io) => {
       const PATH = jobEnv({ home: io.home, platform: 'darwin' }).PATH;
       const shellOnly = JOB_COMMANDS.filter((name) => !where(io, name, PATH) && where(io, name));
-      // The dispatcher starts DISPATCH_CLAUDE, else ~/.local/bin/claude by its full path, never a claude off the PATH.
-      const claude = io.settings()?.get('claudeCommand') || path.join(io.home, '.local', 'bin', 'claude');
+      // The dispatcher starts DISPATCH_CLAUDE, else ~/.local/bin/claude or Desktop's own by its full path, never a claude off the PATH.
+      const claude = io.settings()?.get('claudeCommand') || conductorClaude({ home: io.home, env: io.env, platform: 'darwin', list: io.list, isFile: io.exists }) || path.join(io.home, '.local', 'bin', 'claude');
       const elsewhere = where(io, claude, PATH) ? '' : where(io, 'claude');
       const found = [...(shellOnly.length ? [`on the shell's PATH only: ${shellOnly.join(', ')}`] : []), ...(elsewhere ? [`the dispatcher starts ${tilde(claude, io.home)}, and claude is at ${tilde(elsewhere, io.home)}`] : [])];
       const fixes = [...shellOnly.map((name) => `brew install ${BREW[name] ?? name}`), ...(elsewhere ? [`add DISPATCH_CLAUDE=${elsewhere} to ${DISPATCH_ENV}`] : [])];
