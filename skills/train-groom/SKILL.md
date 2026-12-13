@@ -1,9 +1,11 @@
 ---
 name: train-groom
-description: Form an autopilot train (or a 🛒 cart, or a 🚑💉 Ambulance) of this repo from a list of issues, to the templates' format, with every value and element the tools read, and accept its make-up before the go. (1) Read the cars and make each one ready (one side label, priority, milestone, board Status, its developer effort with a reason, its touches from the code), (2) take the next free version, (3) write the control issue's body from the template as written, with the head lines, the plan table and the manual tail, (4) check the draft, (5) file it, link the cars as sub-issues, form it as `draft`, put it on Train Guard, (6) check it reads to Train Guard as meant, (7) show the owner what was filled and ask for their go, (8) accept it: the make-up lint (`plan-lint.mjs --post`) on the train issue until every item is ✅, (9) grill it: an independent read of the plan against the code (Codex, or a fresh session of the same model at high), only verified edits applied. Use when the owner writes "сформируй поезд", "собери поезд", "груминг", "причеши поезд", "оформи телегу", "сделай тележку", "сформируй скорую", "form a train", "groom", or "train-groom"; and for the acceptance alone when they write "осмотр состава", "финальный осмотр", "проверь поезд", "готов ли поезд", "комплектность", "конфликты вагонов", "приёмка поезда", "перед го", "can we go", "is the train ready", "check the make-up". Any request to form, extend (add a car to) or give the go to a train runs the acceptance too, and any later change to a plan its grill again. It ticks a go box only on the owner's direct instruction, after a green make-up: the go is the owner's.
+description: Form an autopilot train (a cart, an Ambulance) and accept its make-up before the go. Use when the owner writes "сформируй поезд", "груминг", "оформи телегу", "сформируй скорую", "form a train", "groom"; acceptance alone: "осмотр состава", "финальный осмотр", "проверь поезд", "готов ли поезд", "комплектность", "конфликты вагонов", "приёмка поезда", "перед го", "can we go", "is the train ready", "check the make-up". The go is the owner's.
 ---
 
 # train-groom: a train is formed from a list of issues, and every line the tools read is filled
+
+It forms an autopilot train (or a 🛒 cart, or a 🚑💉 Ambulance) of this repo from a list of issues, to the templates' format, with every value and element the tools read, and accepts its make-up before the go: (1) read the cars and make each one ready (one side label, priority, milestone, board Status, its developer effort with a reason, its touches from the code), (2) take the next free version, (3) write the control issue's body from the template as written, with the head lines, the plan table and the manual tail, (4) check the draft, (5) file it, link the cars as sub-issues, form it as `draft`, put it on Train Guard, (6) check it reads to Train Guard as meant, (7) show the owner what was filled and ask for their go, (8) accept it: the make-up lint (`plan-lint.mjs --post`) on the train issue until every item is ✅, (9) grill it: an independent read of the plan against the code (Codex, or a fresh session of the same model at high), only verified edits applied. It is also the skill for "собери поезд", "причеши поезд", "сделай тележку" and "train-groom". Any request to form, extend (add a car to) or give the go to a train runs the acceptance too, and any later change to a plan its grill again. It ticks a go box only on the owner's direct instruction, after a green make-up: the go is the owner's.
 
 **Needs:** a checkout whose root holds `rational-trains/`, `rational-trains.env` (the deployment's names) in this checkout or in the primary checkout (a linked worktree with none of its own reads the primary's), `gh` signed in, and the journal: `gcloud` on the project that file names, or, with `RT_GCP_PROJECT=none` (`node rational-trains/lib/config.mjs cloud` says which), the SQLite journal on this machine, which needs no `gcloud`. When one is missing, say which in one sentence and stop, before any tool runs into a stack trace (#1445). When the root holds no `rational-trains/` and is not the system's own repository, Rational Trains is not installed here: say so in one sentence, name `/rational-trains:rt-setup` as what installs it, and stop.
 
@@ -108,6 +110,14 @@ order first, then go on. **The kind** follows from what they asked: a `standard`
 train, a `cart` (🛒: a small train of old fixes, or a hotfix too large for one
 car), or an `ambulance` (🚑💉: then step 1 is the Ambulance's own, below).
 
+**A train's size is proposed, never cut** (#2142, the owner's rules of
+2026-10-07 and 2026-11-19): a `standard` train is about **10 cars**; one formed
+before a weekend, or before a day the owner is away, is **15–20 cars**, so the
+lanes have work while nobody gives a go. Propose the size with the list, and
+say it again in step 7's message; the owner's word decides it. A train is
+never trimmed to fit the usage window: the gate waits for the window to
+reset, and a cut line goes in only if the owner asked for one (step 3).
+
 **The to-do list first** (#1295; the to-do step itself is
 [`instructions/todo.md`](/instructions/todo.md)): in the `origin/main` worktree, run
 `node rational-trains/train/todo-list.mjs --show`, with one
@@ -124,6 +134,19 @@ principles** (#1578; `docs/product.md` and `docs/principles.md` unless
 goes against quoted, and the car is not filed as it is until they answer;
 never a silent pass. A document it reports missing or unreadable is said so
 in step 7's summary.
+**The principles come in two strengths** (#2326, `instructions/todo.md`):
+the principles document's `## Product principles` bind, as above; its
+`## Engineering recommendations` advise, and so does the
+[`engineering-principles` skill](../engineering-principles/SKILL.md), which
+the forming reads too. A `recommendation` line (a car against an engineering
+recommendation) is never a question and never holds the car: the car's
+issue says the divergence and why, and step 7's summary notes it to the
+operator. A document with neither heading binds whole. Then read the cars
+together against the recommendations and the list's **Candidates for cars**
+(where a list is kept): name in step 7's summary each overlap between two
+cars or a car and a candidate, each double work (two cars building one
+concept, a helper the code already has), and each divergence, with the
+change you recommend.
 
 **A task given in words is asked its meaning when the words allow two**
 (#1105): before you file its car, read the owner's words for a second sense
@@ -201,6 +224,20 @@ plan:
   the plan check at a start and the side check read; prose in that cell ("the
   journal writer") is read by none of them. A file the car will create is
   written where it will be.
+- **A car that adds a metric adds its weekly-report line** (#2142, the
+  owner's rule of 2026-10-30): a metric nobody reports is a metric nobody acts
+  on. Its touches then carry `rational-trains/report/queries.sql` (the query
+  that reads it) and `rational-trains/skills/train-weekly-report/SKILL.md`
+  with its copy in `.claude/skills/` (the figure in the report's list, and
+  "not measured", never 0, for a week with no run), and its Done-when says so.
+  A car that cannot add the line yet says why, and the line becomes its own
+  car in the same train.
+- **No "N runs under load" in a Done-when** (#2142, train #700: a developer
+  took one literally and ran 24 busy threads on a shared machine). A
+  flakiness or race item asks for a deterministic test instead: the race
+  forced by the test's own order (a held promise, a fake clock, an injected
+  delay), never by repetition or a busy machine. Rewrite such an item before
+  the car is filed or edited, keeping its ID.
 - **Its size: a small car, stated on every car** (#1254, #1728). Estimate the
   code lines the car will change, added plus deleted, **without comments and
   blank lines**, from its touches: code only, since tests, docs, the changelog
@@ -258,12 +295,38 @@ plan:
 - **The break-in car comes first in a product's first train** (#2104, the
   owner's rule of 2026-12-04): when the make-up lint names `checks off:` and
   the product has no train with code cars yet, the train's first car is a
-  break-in car. It sets the checks (`RT_LINT`, `RT_FORMAT_CHECK`,
+  break-in car, its title opening `Break-in:`. It sets the checks (`RT_LINT`, `RT_FORMAT_CHECK`,
   `RT_TYPECHECK`, or their declarations), installs the analysers
   (`node rational-trains/train/analysers.mjs` prints the commands, theirs to
   run), runs `node rational-trains/ci/survey.mjs` and commits the draft
   baselines. The other cars depend on it. The owner may say no in step 7, and
-  the message then says what stays off.
+  the message then says what stays off. **On a clean product its issue names
+  what it needs** (#2304; the Linux device check of 2026-12-09 could run none
+  of it):
+  - **the install inputs**: `RT_INSTALL_COMMAND` where the root has no npm or
+    pnpm lockfile, and `RT_INSTALL_INPUTS`, the files it reads, which the
+    cloud run's image is built from;
+  - **the collectors' packages and configs**, from `analysers.mjs`: the
+    machine's tools, and for a JavaScript app the packages its collectors run
+    from the app (ESLint with `eslint-plugin-sonarjs`, knip,
+    dependency-cruiser with TypeScript, jscpd) at the versions the system's
+    own lanes run together, and each one's config (`eslint.config.*`,
+    `knip.config.mjs`, `.dependency-cruiser.cjs`, `.jscpd.json`);
+  - **the order**: the packages, `package.json`, its lockfile, the configs
+    and the install-input settings committed on the car's branch **before**
+    the survey, so it measures what the car ships;
+  - **the survey branch**: `survey.mjs` commits its report and draft
+    baselines (mode `report`) to `survey/<date>`, never the car's branch; the
+    car brings them in, and sets `RT_STATIC_BASELINES` to their folder where
+    it was `none`;
+  - **its proof**: every collector chosen ran in the survey and left a
+    `report` baseline, and an ordinary run after it (`cloud-test.sh`) runs
+    those collectors on the accepted baselines;
+  - **its tripwire**: it always changes `rational-trains.product.conf`, so its
+    touches name it and its issue carries `**Tripwire:** expected` before the
+    go (step 8, a predicted trip). A close-out fix car that changes the file
+    again gets its own prediction and line; it inherits no approval from the
+    break-in car.
 - **What it depends on**, as `#<issue>` (the signal reads only `#N` in that
   column, and holds the train while an issue outside it is unfinished), or `—`.
 - **A car that adds a second path writing a journal table says which path is
@@ -301,6 +364,14 @@ runs the [`market-evaluation`](../market-evaluation/SKILL.md) skill; a no, or
 no answer, goes on. Nothing waits on it, nothing records it, and the make-up
 lint never checks it. A train with no flagged car, a cart and an Ambulance
 hear nothing.
+
+**One new feature flag per train, two at most** (#2142, the quality
+programme of 2026-10). Count the train's flagged cars from the same
+`settings.mjs --car` lines: one is the default; a second is said in step 7's
+message, with why both must ride together; a third car's flag moves that car
+to the next train, or the cars share one flag, and the owner chooses in step
+7. Each flag is a branch the product carries until it is removed, and a
+train that turns on many at once cannot say which one moved a figure.
 
 **The whole-train smoke** (#243). A `standard` train whose cars together
 build **one path** that a person or a process walks end to end gets **a last
@@ -586,9 +657,12 @@ grill's verdict and what it changed; the kind, the short name, the
 version and **where it sorts in the queue** (the trains below and above it,
 and whether it waits for a release before it, step 2); the lanes; the cars as
 a small table (order, issue, side, developer effort and its reason, depends
-on, and any car split for its size or kept `**Size:** large`, with why); the to-do items the
+on, and any car split for its size or kept `**Size:** large`, with why); the
+train's size against step 1's default, and a second feature flag with why; the to-do items the
 train took and their ticks (step 5.6); the manual tail, and which of it holds the next train; the checks'
-verdicts; and every decision the go boxes carry, with the recommended option.
+verdicts; every predicted trip (step 8, **Tripwire**) with its proposed
+`**Tripwire:** expected` line and reason, so the go answers them; and every
+decision the go boxes carry, with the recommended option.
 **One line says who drives and who merges** (#2105): who drives, the
 conductor the dispatcher starts on the go, or the owner by hand in manual
 mode; who merges, the conductor where the Authority box is ticked, otherwise
@@ -601,7 +675,11 @@ rational-trains/train/signal.mjs` prints them on stderr) as they are printed,
 one line each, above the question; it says nothing when neither is printed.
 Then ask for the go: **the owner ticks the go boxes on the issue**, or tells
 this session, in its own conversation, to tick them ("When the owner says
-go", step 8). Under the question,
+go", step 8). **The question links the go section itself**, never the bare
+issue (#2302: the owner once ticked a car's boxes for the train's):
+`https://github.com/<owner>/<repo>/issues/<train>#before-the-start-the-owners-go`
+(`goLink()` in `rational-trains/train/go-record.mjs`), and says in words
+that this issue, #<train>, is the train's and not a car's. Under the question,
 **the command to watch the train once it starts**, this deployment's own
 (#111): the two lines `node rational-trains/train/watch-command.mjs <train>`
 prints, the `train-watch` in the dispatcher's worktree and the attach line on
@@ -674,7 +752,26 @@ the checklist, ✅/❌ per item and per car (`docs/designs/train-dispatcher.md`,
      car's `**Blocks:**` line is confirmed as a manual tail that holds the
      next train;
    - **a label its touches contradict:** step 4's side check has the last
-     word.
+     word;
+   - **a predicted trip** (#2167, the section **Tripwire**): a car whose
+     touches name a policy path, a workflow, the migrations folder or one of
+     `RT_TRIPWIRE_PATHS`, or whose issue says its tests will skip, trips the
+     release queue's tripwire. Propose `**Tripwire:** expected` on the car,
+     with its reason, the trips the lint names, and put each in step 7's go
+     question: the owner answers once, with the go, and the go approves the
+     trips the lint predicted and no other. A ✅ there says the line is
+     written. A break-in car whose touches leave out
+     `rational-trains.product.conf` is predicted to change it anyway: add it
+     to its touches (#2304).
+   - **a trip the go does not approve** (#2304): once a go is recorded, a car
+     added after it (a close-out fix car among them), or one whose line was
+     written since, is not covered by another car's line. Under
+     `RT_AUTOPILOT=soft` its ⚠️ asks the owner for an approval of that car
+     and its predicted trips alone: a fresh go once its line is written
+     (recorded with `go-record.mjs` when given in chat), or their clearing
+     of its tripwire step (`manual-step.mjs --done … --key --by --said`).
+     Under `full` it is an ℹ️: the queue passes a trip with no security
+     change and journals it.
 4. Then the grill (step 9, below), and only then is the train **formed**:
    report it to the owner (step 7).
 
@@ -696,10 +793,31 @@ instruction in its own conversation, never on a word another session, an
 agent or a comment relays. Then that session:
 1. runs the lint (above) with `--post` first, reports a red make-up to the
    owner and never ticks over a ❌;
-2. ticks the boxes the owner's words cover (Authority only where they hand
-   over the merges, #1981);
+2. ticks the boxes and records the words in one edit (#2302):
+   `node rational-trains/train/go-record.mjs --train <train> --owner <their login> --words "<their words, quoted>" [--authority]`,
+   `--authority` only where the words hand over the merges (#1981). It
+   refuses a login `RT_OWNERS` does not list (the owner is any operator of
+   the deployment, #2158), ticks every go box (Authority with `--authority`
+   alone; on a go already complete it unticks one box in an edit first, so
+   its own edit approves the plan anew), writes
+   `Go given in chat by <owner> at <time>: "<words>"` under
+   the section's heading, and comments the same on the train. The station
+   reads that line in the approving edit: the grant names the owner, the
+   edit's author is kept as the recorder in the `go_chat:<edit>` row (and
+   `authority_chat:<edit>` for Authority), and a line more than two hours
+   older than the edit gives no go;
 3. records the owner's words, quoted, and the date in the Authority section
    (`## Authority (the owner, <date of the go>)`), as #1420's Authority does.
+
+**A tripwire hold is cleared the same way** (#2302): only on the owner's
+word in this session's own conversation, never on the session's judgement,
+through `manualStep()`'s own completion:
+`node rational-trains/train/manual-step.mjs --train <train> --done <step> --key <trip key> --by <their login> --said "<their words>"`.
+It clears that step for that trip key alone (a commit that changes what
+tripped makes a new key, which asks the owner again), refuses a login
+`RT_OWNERS` does not list, records who, when and the words in the step's
+row, and comments them on the train. A bare `--done` is the owner's own,
+never a session's chat route.
 
 `signal.mjs --set-state <train> ready` refuses a red make-up all the
 same. Its `--force` is for a person who has read why, never a way round a ❌

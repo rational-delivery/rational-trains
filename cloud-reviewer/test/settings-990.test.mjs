@@ -128,7 +128,7 @@ test('an unknown name fails loudly, in rational-trains.env, the product file and
     assert.throws(() => real().get('dataset'), /line 2: RT_DATASETS, which no tool reads.*RT_DATASET \(the BigQuery dataset of the journal\), which line 1 sets: take this line out/);
     fs.rmSync(path.join(box.checkout, ENV_FILE));
     write(box.systemFile, 'RT_DATASET=d\n');
-    assert.throws(() => real().check(), (e) => e.message.startsWith(`${box.systemFile}, line 1: RT_DATASET is the BigQuery dataset of the journal, a setting of the local level`));
+    assert.throws(() => real().check(), (e) => e.message.startsWith(`${box.systemFile}, line 1: RT_DATASET is the BigQuery dataset of the journal, a setting of the local or project level`));
     fs.rmSync(box.systemFile);
 
     write(path.join(box.localDir, 'dispatch.env'), `DISPATCH_CLAUDE=/home/x/bin/claude-conductor\nDISPATCH_CONDUCTOR_MODEL=claude-opus-5-5\nDISPATCH_CONDUCTOR_EFFORT=medium\nDISPATCH_DEVELOPER_EFFORT=high\nWATCHDOG_NOTIFY_CMD=/home/x/.local/lib/${OLD_MACHINE_NAMES.dir}/notify.sh\n`);
@@ -233,7 +233,7 @@ test('the registry: every key once, the two modules\' keys and RT_REVIEW_FACTS; 
   for (const [key, spec] of Object.entries(KEYS)) assert.equal(REGISTRY.find((e) => e.key === key)?.variable, spec.variable, key);
   for (const [key, spec] of Object.entries(PRODUCT_KEYS)) assert.equal(REGISTRY.find((e) => e.key === key)?.variable, spec.variable, key);
   for (const variable of TRAIN_1441) assert.ok(variables.includes(variable), variable);
-  assert.equal(REGISTRY.length, Object.keys(KEYS).length + Object.keys(PRODUCT_KEYS).length + 1 + 18 + TRAIN_1441.length + 13 + 14 + 6 + 1 + 2 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 1 + 6 + 2 + 1 + 1 + 3 + 1 + 1 + 1 + 1 + 1 + 3 + 1 + 3 + 1 + 1 + 2 + 1 + 2 + 1 + 3 + 1 + 1 + 1 + 4 + 1 + 1 + 1 + 1 + 1 + 1 + 2 + 1 + 1 + 2 + 1 + 2 + 1 + 4 + 1 + 1 + 1 + 2 + 1 + 2 + 1 + 1 + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 5 + 4 + 1 + 1 + 1);
+  assert.equal(REGISTRY.length, Object.keys(KEYS).length + Object.keys(PRODUCT_KEYS).length + 1 + 18 + TRAIN_1441.length + 13 + 14 + 6 + 1 + 2 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 1 + 6 + 2 + 1 + 1 + 3 + 1 + 1 + 1 + 1 + 1 + 3 + 1 + 3 + 1 + 1 + 2 + 1 + 2 + 1 + 3 + 1 + 1 + 1 + 4 + 1 + 1 + 1 + 1 + 1 + 1 + 2 + 1 + 1 + 2 + 1 + 2 + 1 + 4 + 1 + 1 + 1 + 2 + 1 + 2 + 1 + 1 + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 5 + 4 + 1 + 1 + 1 + 1 + 1);
   assert.deepEqual(REGISTRY.find((e) => e.variable === 'RT_REVIEW_FACTS')?.levels, ['project']);
 
   const s = loadSettings({ env: {}, root: null, localDir: null, repoRoot: PRODUCT, probes: NONE });

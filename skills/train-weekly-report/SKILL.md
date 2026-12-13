@@ -1,9 +1,11 @@
 ---
 name: train-weekly-report
-description: Write the week's CTO→CEO report of this repo, from the journal, GitHub, git, the production account count and the Claude transcripts, compared with the previous week and with industry benchmarks, leading with outcomes (users, the first paying client, what reached the app). Post it as a GitHub Discussion in English, content only; its PDF is the separate report-pdf skill. Weekly, and only when the owner asks for it. Use when the owner writes "отчёт за неделю", "недельный отчёт", "итоги недели", "отчёт CTO", "отчёт для CEO", "weekly report", "CTO report", or "train-weekly-report". It never starts, holds or changes a train.
+description: Write the week's CTO→CEO report of this repo from the journal, GitHub, git and the transcripts, against the previous week and industry benchmarks, leading with outcomes, and post it as a GitHub Discussion in English; its PDF is the report-pdf skill. Weekly, only when the owner asks. Use when the owner writes "отчёт за неделю", "недельный отчёт", "итоги недели", "отчёт CTO", "отчёт для CEO", "weekly report", "CTO report", or "train-weekly-report". It never starts, holds or changes a train.
 ---
 
 # train-weekly-report: the week's CTO report, from the journal, against last week and the industry
+
+Its sources are the journal, GitHub, git, the production account count and the Claude transcripts; it leads with outcomes (users, the first paying client, what reached the app) and posts the content only.
 
 **Needs:** a checkout whose root holds `rational-trains/`, `rational-trains.env` (the deployment's names) in this checkout or in the primary checkout (a linked worktree with none of its own reads the primary's), `gh` signed in, and the journal: `gcloud` and `bq` on the project that file names, or, with `RT_GCP_PROJECT=none` (`node rational-trains/lib/config.mjs cloud` says which), the SQLite journal on this machine, which needs neither. When one is missing, say which in one sentence and stop, before any tool runs into a stack trace (#1445). When the root holds no `rational-trains/` and is not the system's own repository, Rational Trains is not installed here: say so in one sentence, name `/rational-trains:rt-setup` as what installs it, and stop.
 

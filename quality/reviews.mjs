@@ -6,6 +6,7 @@ import { settingsColumns } from '../train/settings.mjs';
 import { BILLING, HARNESS, KEY_OF_LETTER, KEY_OF_NAME, LETTERS, REVIEWER_KEYS, UNCACHED_INPUT } from '../lib/reviewers.mjs';
 import { liveDetail, production, productFact } from '../lib/product.mjs';
 import { carColumn, carIssueOf as carOfBranch } from '../lib/car-issue.mjs';
+import { ghText } from './gh.mjs';
 
 // deepseek_agentic and gemini_toolless are reviewers of their own: (pr, head, reviewer) is a review's key in every view.
 export { BILLING, HARNESS, REVIEWER_KEYS, UNCACHED_INPUT };
@@ -247,6 +248,27 @@ export function syncRows(node, checkRuns = [], { recordedAt = new Date().toISOSt
     ),
   ].filter(Boolean);
   return { car, events };
+}
+
+// #2157: the forge's own record of each successful push, whoever pushed, one id each: a failed push leaves none.
+const PUSHED = ['push', 'force_push', 'branch_creation'];
+
+/** @param {Record<string, any>[]} items the activity API's, as branchPushes reads them */
+export const pushRecords = (items) => items.filter((a) => PUSHED.includes(a?.kind)).map((a) => ({ id: String(a.id), after: sha(a.after), at: iso(a.at) }));
+
+/**
+ * #2157: a branch's push records (pushes, force pushes, its creation), from the repository's activity; null when the
+ * forge cannot say, which the counter takes as unknown.
+ * @param {{ repo: string, branch: string, gh?: (args: string[]) => string }} o
+ */
+export function branchPushes({ repo, branch, gh = ghText }) {
+  try {
+    const ref = encodeURIComponent(`refs/heads/${branch}`);
+    const lines = gh(['api', '--paginate', `repos/${repo}/activity?ref=${ref}&per_page=100`, '--jq', '.[] | {id, after, at: .timestamp, kind: .activity_type}']);
+    return pushRecords(String(lines).split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l)));
+  } catch {
+    return null;
+  }
 }
 
 // One project names its run plain `Cloudflare Pages` (#755): its project is then the link's `/pages/view/<project>/`.

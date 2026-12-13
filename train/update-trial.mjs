@@ -10,17 +10,18 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
-import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
+import { ignoredFiles, SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { compareVersions, fetchRelease, FLOOR, refresh, Refused, SOURCE, TAG } from '../ci/copy-refresh.mjs';
 import { FAILED_MARK, systemFolderOf } from '../ci/system-smoke.mjs';
 import { deploymentOf, named } from '../lib/files.mjs';
 import { runtimeVerdict } from '../lib/runtime.mjs';
-import { ENV_FILE, localFilesOf, machinePath, ownVersion, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../lib/settings.mjs';
+import { ENV_FILE, localFilesOf, machinePath, NONE, ownVersion, parseEnvFile, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../lib/settings.mjs';
 import { productRoot } from '../lib/system-root.mjs';
-import { migrateText, NAME_BRIDGE, nameIn, nameOut } from '../lib/update-migrations.mjs';
+import { migrateText, namesIn, namesOut, rollbackBridges, sessionsBack } from '../lib/update-migrations.mjs';
 import { quote } from './command-result.mjs';
 import { COPY_VERSION } from './copy-offer.mjs';
-import { VERSIONS_ITEM } from './setup/plugin-settings.mjs';
+import { ownedAt, withoutOwned } from './setup/claude-settings.mjs';
+import { CLAUDE_SETTINGS, readClaudeSettings, VERSIONS_ITEM, writeClaudeSettings } from './setup/plugin-settings.mjs';
 import { ownRepository } from './update-changes.mjs';
 
 const USAGE = 'node rational-trains/train/update-trial.mjs --to v<version> [--source <owner/repo>] [--keep]';
@@ -220,39 +221,46 @@ export function migrateStep(root, from, to, run = runCommand, env = {}) {
 }
 
 /**
- * #1415 G1: RT_SYSTEM_NAME's `value` into `write`, the text of `read` (the env file a loader reads now), where no file of the
- * local level sets one: an override and every other line stay. Null where nothing is written, or `read` is not there.
- * @param {{ value: string | null, read: string, write: string, deployment: string | null, env: NodeJS.ProcessEnv }} o @returns {string | null}
+ * #1415 G1, #2158: each of `values` into `write`, the text of `read` (the env file a loader reads now, a new one where there is
+ * none), where no file of the local level sets the name: an override and every other line stay. Null where nothing is written.
+ * @param {{ values: Record<string, string>, read: string, write: string, deployment: string | null, env: NodeJS.ProcessEnv }} o @returns {string | null}
  */
-export function nameLocally({ value, read, write, deployment, env }) {
-  const text = value ? readIfThere(read) : null;
+export function keepLocally({ values, read, write, deployment, env }) {
   const dir = env[LOCAL_SETTINGS];
   const local = localFilesOf(deployment).map((n) => (dir ? path.join(dir, n) : machinePath(env.HOME || os.homedir(), n)));
-  const next = text == null ? null : nameIn(text, read, local.map((file) => ({ file, text: readIfThere(file) ?? '' })), value);
+  const next = namesIn(readIfThere(read) ?? '', read, local.map((file) => ({ file, text: readIfThere(file) ?? '' })), values);
   if (next == null) return null;
-  fs.writeFileSync(write, next, { mode: 0o600 });
-  return `RT_SYSTEM_NAME=${value} into ${write}${write === read ? '' : `, read by the trial in place of ${read}`}, where the release's loader reads it`;
+  fs.writeFileSync(write, next.text, { mode: 0o600 });
+  return `${next.written.join(', ')} into ${write}${write === read ? '' : `, read by the trial in place of ${read}`}, where the release's loader reads ${next.written.length === 1 ? 'it' : 'them'}`;
 }
 
 /**
- * #1415 G1: a rollback below NAME_BRIDGE lays a loader that refuses RT_SYSTEM_NAME in the product file: its lines go from the
- * trial's (the rollback's PR carries that), and its value, the product's on main, into the trial's own rational-trains.env.
- * @param {{ worktree: string, repo: string, at: string | undefined, version: string, deployment: string | null, env: NodeJS.ProcessEnv }} o
+ * #1415 G1, #2158: a rollback lays a loader that refuses, in the product file, each name a release it rolls back let the project
+ * level set (rollbackBridges): their lines go from the trial's (the rollback's PR carries that), and their values, the product's
+ * on main, into the trial's own rational-trains.env, under each entry's version.
+ * @param {{ worktree: string, repo: string, at: string | undefined, from: string, version: string, deployment: string | null, env: NodeJS.ProcessEnv }} o
  *   at: the tag a root trial's worktree is, whose product file names nothing yet: the repository's names it
  * @returns {{ files: string[], lines: string[] }}
  */
-function nameDown({ worktree, repo, at, version, deployment, env }) {
-  if (compareVersions(version, NAME_BRIDGE) >= 0) return { files: [], lines: [] };
+function levelsDown({ worktree, repo, at, from, version, deployment, env }) {
   const conf = path.join(worktree, PRODUCT_FILE);
-  const text = readIfThere(conf) ?? '';
-  const out = nameOut(text, conf);
-  const value = at ? nameOut(readIfThere(path.join(repo, PRODUCT_FILE)) ?? '', PRODUCT_FILE).value : out.value;
-  const files = out.text === text ? [] : [PRODUCT_FILE];
-  if (files.length) fs.writeFileSync(conf, out.text);
   const own = path.join(worktree, ENV_FILE);
-  const local = nameLocally({ value, read: fs.existsSync(own) ? own : path.join(primaryCheckout(worktree) ?? worktree, ENV_FILE), write: own, deployment, env });
-  const said = (/** @type {string} */ l) => `the rollback's bridge (${NAME_BRIDGE}): ${l}`;
-  return { files, lines: [...(files.length ? [said(`RT_SYSTEM_NAME out of ${PRODUCT_FILE}, whose line the release's loader refuses; the PR carries that`)] : []), ...(local ? [said(local)] : [])] };
+  /** @type {{ files: string[], lines: string[] }} */
+  const out = { files: [], lines: [] };
+  for (const { version: bridge, names } of rollbackBridges(from, version)) {
+    const text = readIfThere(conf) ?? '';
+    const taken = namesOut(text, conf, names);
+    const values = at ? namesOut(readIfThere(path.join(repo, PRODUCT_FILE)) ?? '', PRODUCT_FILE, names).values : taken.values;
+    const said = (/** @type {string} */ l) => `the rollback's bridge (${bridge}): ${l}`;
+    if (taken.text !== text) {
+      fs.writeFileSync(conf, taken.text);
+      out.files = [PRODUCT_FILE];
+      out.lines.push(said(`${taken.found.join(', ')} out of ${PRODUCT_FILE}, whose line${taken.found.length === 1 ? '' : 's'} the release's loader refuses; the PR carries that`));
+    }
+    const local = keepLocally({ values, read: fs.existsSync(own) ? own : path.join(primaryCheckout(worktree) ?? worktree, ENV_FILE), write: own, deployment, env });
+    if (local) out.lines.push(said(local));
+  }
+  return out;
 }
 
 /**
@@ -285,6 +293,32 @@ function newerOut({ worktree, at, version, old, run, env }) {
   fs.writeFileSync(conf, m.text);
   return { files: [PRODUCT_FILE], lines: [...m.changed.map(said), said(`those are ${old}'s settings, which ${version}'s loader refuses; the PR carries the file, and an update back to ${old} writes them again where its migration wrote them (one set by hand is yours to set again)`)] };
 }
+
+/**
+ * #2156: a rollback's settings without the allow rules the last update added (its own commit records them), every other rule and
+ * key kept, a container they made gone; a file git ignores is the product's. @param {string} worktree @param {Run} [run]
+ * @returns {{ files: string[], lines: string[] }}
+ */
+export function allowBack(worktree, run = runCommand) {
+  try {
+    const owned = ownedAt((args) => {
+      const r = git(run, worktree, args);
+      return r.status === 0 ? r.stdout : null;
+    }, 'HEAD');
+    if (!owned || ignoredFiles(worktree, [CLAUDE_SETTINGS]).length) return { files: [], lines: [] };
+    const value = readClaudeSettings(worktree);
+    const next = withoutOwned(value, owned);
+    if (next === value) return { files: [], lines: [] };
+    if (next) writeClaudeSettings(worktree, next);
+    else fs.rmSync(path.join(worktree, CLAUDE_SETTINGS));
+    return { files: [CLAUDE_SETTINGS], lines: [`the rollback's settings: ${owned.rules.length} allow rule(s) the last update added taken out of ${CLAUDE_SETTINGS}${next ? ', every other rule and key kept' : ', which it made: removed'}`] };
+  } catch (error) {
+    return { files: [], lines: [`the rollback's settings: ${CLAUDE_SETTINGS} kept as main has it: ${messageOf(error)}`] };
+  }
+}
+
+/** allowBack on a product's rollback, nothing else. @param {{ worktree: string, at: string | undefined, from: string, to: string, run: Run }} o */
+const rollbackAllow = ({ worktree, at, from, to, run }) => (at || compareVersions(to, from) >= 0 ? { files: [], lines: [] } : allowBack(worktree, run));
 
 /** @param {DryMachine | null} m @returns {{ ok: boolean, lines: string[] }} */
 function dryStep(m) {
@@ -371,12 +405,15 @@ export function trial({ repo, tag, source, from, gh, since, deployment = null, r
     ({ refreshed, skills } = laid);
     if (laid.step) return end(laid.step, laid.more, laid.refused);
   }
-  const bridged = nameDown({ worktree, repo, at: start.at, version, deployment, env });
+  const bridged = levelsDown({ worktree, repo, at: start.at, from: /** @type {string} */ ([old, onMain].sort(compareVersions).at(-1)), version, deployment, env });
   const newer = newerOut({ worktree, at: start.at, version, old: onMain, run, env });
-  lines.push(...bridged.lines, ...newer.lines);
+  const copyOnly = () => parseEnvFile(readIfThere(path.join(worktree, PRODUCT_FILE)) ?? '', PRODUCT_FILE).RT_COPY_UPDATE_RELEASE === NONE;
+  const sessions = sessionsBack(worktree, { from: onMain, to: version, ignores: (paths) => ignoredFiles(worktree, paths), copyOnly });
+  const allow = rollbackAllow({ worktree, at: start.at, from: onMain, to: version, run });
+  lines.push(...bridged.lines, ...newer.lines, ...sessions.steps.map((l) => `the rollback's entry file: ${l}`), ...allow.lines);
   const migration = migrateStep(worktree, old, version, run, { ...env, RT_DEPLOYMENT: deployment ?? '' });
   lines.push(...migration.lines);
-  migrated = { files: [...new Set([...migration.files, ...bridged.files, ...newer.files])], localDir: migration.localDir };
+  migrated = { files: [...new Set([...migration.files, ...bridged.files, ...newer.files, ...sessions.files, ...allow.files])], localDir: migration.localDir };
   if (!migration.ok) return end('migrate', [], migration.refused);
   const view = migrated.localDir ? { ...env, [LOCAL_SETTINGS]: migrated.localDir } : env;
   const settings = settingsStep(before, checkMarks(worktree, run, view), { down: compareVersions(version, old) < 0 });

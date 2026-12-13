@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { systemRoot } from '../../lib/system-root.mjs';
+import { CLAUDE_SETTINGS, withoutRules } from './claude-settings.mjs';
 
-export const CLAUDE_SETTINGS = '.claude/settings.json';
+export { CLAUDE_SETTINGS };
+export const LOCAL_SETTINGS = '.claude/settings.local.json';
 export const VERSIONS_ITEM = "the plugin's version beside the copy's";
 export const OWN_REPOSITORY = "the system's own repository never loads the plugin: its .claude/skills/ hold the skills";
 
@@ -34,12 +36,17 @@ export function readClaudeSettings(root) {
   return value;
 }
 
-/** In Claude Code's own order (#871 F5; since 2.1.323 `enabledPlugins`, then `extraKnownMarketplaces`, last, #1064), so a teammate's install leaves the file as it is. @param {string} root @param {Json} value */
+/** In Claude Code's own order (#871 F5; since 2.1.323 `enabledPlugins`, then `extraKnownMarketplaces`, last, #1064), so a teammate's install leaves the file as it is. @param {Json} value */
+export function settingsText(value) {
+  const { enabledPlugins, extraKnownMarketplaces, ...rest } = value;
+  return `${JSON.stringify({ ...rest, ...(enabledPlugins === undefined ? {} : { enabledPlugins }), ...(extraKnownMarketplaces === undefined ? {} : { extraKnownMarketplaces }) }, null, 2)}\n`;
+}
+
+/** @param {string} root @param {Json} value */
 export function writeClaudeSettings(root, value) {
   const file = path.join(root, CLAUDE_SETTINGS);
-  const { enabledPlugins, extraKnownMarketplaces, ...rest } = value;
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify({ ...rest, ...(enabledPlugins === undefined ? {} : { enabledPlugins }), ...(extraKnownMarketplaces === undefined ? {} : { extraKnownMarketplaces }) }, null, 2)}\n`);
+  fs.writeFileSync(file, settingsText(value));
 }
 
 /** #871 F2: Claude Code installs a project's plugin on no trust alone, so each teammate runs this once in the trusted folder. @param {Catalog} cat */
@@ -147,6 +154,43 @@ export function listed({ project, personal, plugin, prefix, overrides = {} }) {
 /** The names a listing holds more than once, by their bare name. @param {string[]} names */
 export const twice = (names) => [...new Set(names.map((n) => n.split(':').at(-1)).filter((n, i, all) => all.indexOf(n) !== i))];
 
+/** @param {string} file */
+const textAt = (file) => {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+};
+/** @param {string} dir */
+const namesAt = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir) : []);
+/** @param {string | null} text @returns {Json | null} */
+const jsonOf = (text) => {
+  try {
+    const v = JSON.parse(text ?? 'null');
+    return isObject(v) ? v : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * #2159: what one Claude account's session lists in a checkout: the account's settings.json, the project's, then its local
+ * file, the last that names the plugin or an override winning; a shared pointer the overrides hide is no duplicate.
+ * @param {{ account: string, root: string, system: string, read?: (file: string) => string | null, list?: (dir: string) => string[] }} o
+ */
+export function sessionListing({ account, root, system, read = textAt, list = namesAt }) {
+  const cat = catalog(system);
+  const files = [path.join(account, 'settings.json'), path.join(root, CLAUDE_SETTINGS), path.join(root, LOCAL_SETTINGS)].map((f) => jsonOf(read(f)) ?? {});
+  const plugin = files.map((v) => v.enabledPlugins?.[cat.key]).reduce((on, said) => (typeof said === 'boolean' ? said : on), false);
+  const overrides = Object.assign({}, ...files.map((v) => (isObject(v.skillOverrides) ? v.skillOverrides : {})));
+  const skills = (/** @type {string} */ dir) => list(dir).filter((n) => read(path.join(dir, n, 'SKILL.md')) != null).sort();
+  const personal = skills(path.join(account, 'skills'));
+  const names = listed({ project: skills(path.join(root, '.claude', 'skills')), personal, plugin: plugin ? skills(path.join(system, 'skills')) : [], prefix: cat.plugin, overrides });
+  const dirOf = (/** @type {string} */ n) => (n.startsWith(`${cat.plugin}:`) ? path.join(system, 'skills', n.slice(cat.plugin.length + 1)) : path.join(personal.includes(n) ? path.join(account, 'skills') : path.join(root, '.claude', 'skills'), n));
+  return { plugin, key: cat.key, prefix: cat.plugin, names, twice: twice(names), files: names.map((name) => ({ name, file: path.join(dirOf(name), 'SKILL.md') })) };
+}
+
 /** The sync's part (#763): a product that enables the plugin gets the overrides of a skill its copy adds; null: nothing to write. @param {string} root @param {string[]} skills @param {string} system */
 export function ruleSkills(root, skills, system) {
   const value = readClaudeSettings(root);
@@ -170,14 +214,19 @@ const parsed = (text) => (text == null ? {} : JSON.parse(text));
 /** #871: an object's keys in one order, an array's items as they are. @param {unknown} v @returns {unknown} */
 const keyOrdered = (v) => (Array.isArray(v) ? v.map(keyOrdered) : isObject(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, keyOrdered(v[k])])) : v);
 
-/** #763: the settings differ from origin/main's by the plugin's entries alone, so a commit of them carries no change of the person's; key order is no change (#871). @param {string} text @param {string | null} main */
+/**
+ * #763: the settings differ from origin/main's by the plugin's entries alone, so a commit of them carries no change of the person's;
+ * key order is no change (#871). #2156: the factory's allow rules are the copy's too, beside the plugin's or with no plugin on.
+ * @param {string} text @param {string | null} main
+ */
 export function pluginChangeAlone(text, main) {
   try {
     const cat = catalog();
     const [now, was] = [parsed(text), parsed(main)];
     const skills = [...new Set([...skillsIn(systemRoot()), ...ruledIn(now, cat), ...ruledIn(was, cat)])];
-    const bare = (/** @type {Json} */ v) => JSON.stringify(keyOrdered(withoutPlugin(v, skills, cat)));
-    return enables(now, cat) && bare(now) === bare(was);
+    const ruled = (/** @type {Json} */ v) => withoutRules(v) ?? {};
+    const bare = (/** @type {Json} */ v) => JSON.stringify(keyOrdered(enables(now, cat) ? withoutPlugin(ruled(v), skills, cat) : ruled(v)));
+    return bare(now) === bare(was);
   } catch {
     return false;
   }

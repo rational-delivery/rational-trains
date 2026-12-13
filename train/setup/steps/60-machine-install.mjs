@@ -7,7 +7,8 @@ import { COPY_FILE } from '../../../ci/copy-integrity.mjs';
 import { claudeOn, openOnce, trusts } from '../../../lib/conductor-worktree.mjs';
 import { conductorsDir, installOf, stateDir } from '../../../lib/files.mjs';
 import { PlatformError, platformOf, standIn } from '../../../lib/platform.mjs';
-import { ConfigError, ENV_FILE, googleCloudOff, isValid, localFilesOf, MACHINE_DIR, machinePath, parseEnvLines, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../../../lib/settings.mjs';
+import { compareVersions } from '../../../ci/copy-refresh.mjs';
+import { ConfigError, ENV_FILE, googleCloudOff, isValid, localFilesOf, MACHINE_DIR, machinePath, ownVersion, parseEnvLines, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../../../lib/settings.mjs';
 import { heldEntries, holdKeys, olderCopy } from '../../../lib/session-hook-install.mjs';
 import { SYSTEM_FOLDER } from '../../../lib/system-root.mjs';
 import { placesOf } from '../../dispatch-cron.mjs';
@@ -16,9 +17,11 @@ import { HUB_UNIT, hubFiles, twPlaces, twState } from '../../machine.mjs';
 import { changeWords, checkDeployment, defaultIo, MARK, notesFileOf, wizardChangesOff } from '../../deployment.mjs';
 import { status as guardStatus } from '../../push-guard.mjs';
 import { NOTIFY_ENV, pushChannelVerdict } from '../../push-verdict.mjs';
-import { directionLaid, FACTS_BRANCH } from '../../wizard-changes.mjs';
+import { tilde } from '../../doctor/core.mjs';
+import { directionLaid, FACTS_BRANCH, ignoringRule } from '../../wizard-changes.mjs';
 import { gateAccounts } from '../claude-accounts.mjs';
-import { CLAUDE_SETTINGS, pluginChangeAlone } from '../plugin-settings.mjs';
+import { accountSettings, ALLOW_SINCE, autoModeBlock, FACTORY, knowsFactory, missingRules, readAccount, withRules } from '../claude-settings.mjs';
+import { CLAUDE_SETTINGS, pluginChangeAlone, readClaudeSettings, writeClaudeSettings } from '../plugin-settings.mjs';
 import { applyFile, planFile } from '../settings-file.mjs';
 import { AGAIN, settingsRefused, withAnchor } from './40-product.mjs';
 
@@ -254,6 +257,54 @@ function guardLines(io, system) {
 function guardBack(io, system) {
   const r = guardRun(io, system, ['--status']);
   return r ? [{ mark: r.ok ? MARK.ok : MARK.bad, text: r.said[0] ?? `push guard: not read (${r.why}): \`${r.command}\`` }] : [];
+}
+
+/**
+ * #2156: the factory's allow rules into the product's settings before its files go to main, every other rule and key kept; the
+ * system's own root, and a file git ignores, are left. @param {Io} io @returns {Line[]}
+ */
+export function allowLines(io) {
+  const root = String(io.root);
+  const copy = ownVersion(path.join(root, SYSTEM_FOLDER, 'VERSION'));
+  if (!fs.existsSync(path.join(root, COPY_FILE)) || !copy || compareVersions(copy, ALLOW_SINCE) < 0) return [];
+  let before, after;
+  try {
+    before = readClaudeSettings(root);
+    after = withRules(before);
+  } catch (error) {
+    return [{ mark: MARK.bad, text: `${/** @type {Error} */ (error).message}, ${AGAIN}` }];
+  }
+  if (!after) return [{ mark: MARK.ok, text: `the factory's allow rules: in ${CLAUDE_SETTINGS}` }];
+  const rule = ignoringRule(gitText(io, root, ['check-ignore', '-v', '--', CLAUDE_SETTINGS]));
+  if (rule) return [{ mark: MARK.notMine, text: `the factory's allow rules: not written, since git ignores ${CLAUDE_SETTINGS} (${rule}) and they would never reach your trains` }];
+  const added = missingRules(before);
+  const said = [{ mark: io.dryRun ? MARK.notMine : MARK.ok, text: `${io.dryRun ? 'would write' : 'wrote'} the factory's ${added.length} allow rule(s) into ${CLAUDE_SETTINGS}, every other rule and key kept, so the trains' own read-only commands run without a prompt:` }, ...added.map((r) => ({ mark: '', text: `  + ${r}` }))];
+  if (io.dryRun) return said;
+  writeClaudeSettings(root, after);
+  const known = before ? null : io.run('git', ['-C', root, 'add', '--intent-to-add', '--', CLAUDE_SETTINGS]);
+  return known && known.status !== 0 ? [...said, { mark: MARK.bad, text: `git did not take ${CLAUDE_SETTINGS} as a new file, so no commit below carries it: git -C ${root} add --intent-to-add -- ${CLAUDE_SETTINGS}, ${AGAIN}` }] : said;
+}
+
+/**
+ * #2156: auto mode's lines naming the factory in each conductor account's own settings, read only: the classifier reads them from
+ * there alone, never from a product's settings, and no session writes an account's settings, so they are the operator's to add.
+ * @param {Io} io @returns {Line[]}
+ */
+export function autoModeLines(io) {
+  let accounts;
+  try {
+    accounts = gateAccounts(io.settings(), { ...io.env, HOME: io.home });
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    return [];
+  }
+  const where = (/** @type {{ name: string, dir: string }} */ a) => `${tilde(accountSettings(a.dir), io.home)} (${a.name})`;
+  const lacking = accounts.filter((a) => !knowsFactory(readAccount(accountSettings(a.dir))));
+  if (!lacking.length) return [{ mark: MARK.ok, text: `auto mode knows the factory: the lines naming ${FACTORY} in ${accounts.map(where).join(', ')}` }];
+  return [
+    { mark: MARK.notMine, text: `auto mode's lines for the factory, your own step, which no session takes: add them to "autoMode": { "environment": [...] } in ${lacking.map(where).join(' and ')}, after "$defaults" (or in a session of that account: /permissions, its Auto mode tab); auto mode reads them from an account's own settings alone, never from ${CLAUDE_SETTINGS}, and without them it refuses the trains' releases and reviews as unsanctioned:` },
+    { mark: '', text: autoModeBlock().join('\n') },
+  ];
 }
 
 /** @param {{ conductors: string, accounts: string[], untrusted: { name: string, command: string, folder: string }[] }} trust @param {string} checkout @returns {Line[]} */
@@ -505,6 +556,7 @@ export function machineInstallStep({ check = (root) => checkDeployment(defaultIo
       if (lines.length) return done();
       if (facts.copy === 'absent') none(`no ${COPY_FILE}: the system's own checkout, so no copy to wait for`);
       else ok(facts.mergedAs ? `the copy (${COPY_FILE}) is on main: the install pull request of ${facts.branch} merged as ${facts.mergedAs}` : `the copy (${COPY_FILE}) is on origin/main`);
+      lines.push(...allowLines(io));
       const shared = onMain(io);
       lines.push(...shared.lines);
       if (shared.lines.some((l) => l.mark === MARK.bad)) {
@@ -525,7 +577,7 @@ export function machineInstallStep({ check = (root) => checkDeployment(defaultIo
       }
       if (!io.dryRun) fs.mkdirSync(trust.conductors, { recursive: true });
       // #1105: the trust is asked last, and never of a folder a dry run has not made
-      const trusted = () => lines.push(...trustLines(trust, checkout));
+      const trusted = () => lines.push(...autoModeLines(io), ...trustLines(trust, checkout));
 
       const system = systemIn(io.root);
       const why = 'the crontab line and the systemd instance on Linux, the LaunchAgents on macOS';

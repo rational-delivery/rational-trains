@@ -291,7 +291,7 @@ test('#207 the step in the wizard: offered after a green check, filed on a yes, 
   assert.deepEqual(first.ran, []);
   assert.equal(await main(['--yes', 'proof.file'], { io: /** @type {any} */ (first.io), steps: [checkStepOf(true), proofStep({ read: journal({ train: null }).read })] }), 1);
   assert.equal(first.ran.filter((r) => r.includes('--file')).length, 1);
-  assert.ok(first.text().includes(`✅ the train filed, issue 42, the car its one sub-issue, no box ticked\n✅ the train's make-up check: #42 make-up: ready for the go (2 warnings)\n⚠️ ## What's new is still the template's placeholder: right before the go; the conductor writes it before the release. Expected on a proof train, and it does not hold your go\n⚠️ no number in the go's Lanes: box. Not expected on a proof train; it does not hold your go, but read it before you tick\n${SETTLED}\n⏳ Read the train's issue and tick its go boxes yourself; then run this step again.`), first.text());
+  assert.ok(first.text().includes(`✅ the train filed, issue 42, the car its one sub-issue, no box ticked\n✅ the train's make-up check: #42 make-up: ready for the go (2 warnings)\n⚠️ ## What's new is still the template's placeholder: right before the go; the conductor writes it before the release. Expected on a proof train, and it does not hold your go\n⚠️ no number in the go's Lanes: box. Not expected on a proof train; it does not hold your go, but read it before you tick\n${SETTLED}\n⏳ Read the train's issue and tick its go boxes yourself, in its "Before the start: the owner's go" section: https://github.com/${REPO}/issues/${TRAIN}#before-the-start-the-owners-go (issue ${TRAIN} is the train, not its car); then run this step again.`), first.text());
   first.done();
 
   const unticked = standIn({ body: goBody(false) });
@@ -416,7 +416,7 @@ test('#1181 the proof ends with how to watch it: tw, the train, the board when t
   const first = standIn();
   const steps = () => [/** @type {any} */ (checkStepOf(true)), proofStep({ read: journal({ train: null }).read })];
   assert.equal(await main(['--yes', 'proof.file'], { io: /** @type {any} */ (first.io), steps: steps() }), 1);
-  assert.ok(first.text().includes(`⏳ Read the train's issue and tick its go boxes yourself; then run this step again.\n${WATCH}`), first.text());
+  assert.ok(first.text().includes(`⏳ Read the train's issue and tick its go boxes yourself, in its "Before the start: the owner's go" section: https://github.com/${REPO}/issues/${TRAIN}#before-the-start-the-owners-go (issue ${TRAIN} is the train, not its car); then run this step again.\n${WATCH}`), first.text());
   assert.doesNotMatch(first.text(), /^Train Guard's board: /m, 'no board: no line');
   first.done();
 

@@ -1,9 +1,11 @@
 ---
 name: train-polish
-description: Close a polish or hotfix session of this repo in four steps, so that hours of hand-found fixes never stay in a local worktree. (1) File the findings issue, (2) push the branch with a draft PR, (3) ask the owner ONE question about the route (this moving train, the next train, its own cart, or a direct 0.5.N.y release), (4) carry out the route they chose. Use at the end of any session that clicked through the app by hand and fixed things outside a train, or that made a hotfix, when the owner writes "полировка", "отполировали", "закрываем полировку", "хотфикс", "оформи полировку", "не потерять результат", "polish", "hotfix", or "train-polish". It never stops, holds or delays a train.
+description: Close a polish or hotfix session so hand-found fixes never stay in a local worktree: the findings issue, the branch pushed with a draft PR, ONE route question to the owner, the route carried out. Use at the end of a session that fixed things by hand outside a train, or made a hotfix, when the owner writes "полировка", "отполировали", "закрываем полировку", "хотфикс", "оформи полировку", "не потерять результат", "polish", "hotfix", or "train-polish". It never stops, holds or delays a train.
 ---
 
 # train-polish: a polish or hotfix session ends with an issue, a pushed branch and one question
+
+The four steps: (1) file the findings issue, (2) push the branch with a draft PR, (3) ask the owner ONE question about the route (this moving train, the next train, its own cart, or a direct 0.5.N.y release), (4) carry out the route they chose. It closes any session that clicked through the app by hand and fixed things outside a train, or that made a hotfix.
 
 **Needs:** a checkout whose root holds `rational-trains/`, `gh` signed in, and a git remote to push to. When one is missing, say which in one sentence and stop, before any tool runs into a stack trace (#1445). When the root holds no `rational-trains/` and is not the system's own repository, Rational Trains is not installed here: say so in one sentence, name `/rational-trains:rt-setup` as what installs it, and stop.
 

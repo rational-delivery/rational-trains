@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { DIRECTION_SINCE, directionFiles, directionPointer, placesAt, readDirection, TODO_POINTER } from '../../lib/instructions.mjs';
+import { DIRECTION_SINCE, directionFiles, directionPointer, placesAt, readDirection, SESSIONS_POINTER, TODO_POINTER } from '../../lib/instructions.mjs';
 import { ENV_FILE, loadSettings, parseEnvFile, PRODUCT_FILE } from '../../lib/settings.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { todoPointerAlone } from '../../train/copy-update.mjs';
@@ -94,7 +94,7 @@ test("bootstrap lays the drafts and both pointers into the first commit, at the 
     const { add } = productFiles(p.root, 'shop-app');
     assert.match(add['docs/product.md'] ?? '', /^# Product\n/);
     assert.equal(add['docs/principles.md'], undefined);
-    assert.equal(add['AGENTS.md'], `${OWN_AGENTS}\n${TODO_POINTER}\n\n${directionPointer(placesAt(p.root))}\n`);
+    assert.equal(add['AGENTS.md'], `${OWN_AGENTS}\n${TODO_POINTER}\n\n${directionPointer(placesAt(p.root))}\n\n${SESSIONS_POINTER}\n`);
   } finally {
     p.done();
   }

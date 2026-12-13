@@ -111,6 +111,16 @@ file of the doctor's own (`train/doctor.mjs`, `train/doctor/`) names `gh`
   command waits on a prompt nobody answers. `permissions.defaultMode`
   `bypassPermissions` is a `warn`: it reaches every session on the machine,
   and the trains never need it (Discussion #1449);
+- **each skill listed once** (`skills.listed-once`, #2159): for each
+  account the trains use, what a session in this checkout lists, read from
+  the files by the plugin's own listing rule (`sessionListing` in
+  `train/setup/plugin-settings.mjs`): the account's `settings.json`, the
+  project's and its `settings.local.json` turn the plugin on or off and give
+  the overrides, a personal pointer goes over a project copy of its name, and
+  an override hides a bare name. A machine-wide pointer another deployment
+  keeps is no duplicate while the overrides hide it; a skill still listed
+  twice is a `warn` per account, naming the skills and that account's own
+  file as the place for the overrides where the plugin is on there alone;
 - **the settings**: `checkSettings` once, `ok` with no required group
   missing, else a `FAIL` naming the groups, its fix `node
   rational-trains/lib/config.mjs --check`, whose lines say what each item

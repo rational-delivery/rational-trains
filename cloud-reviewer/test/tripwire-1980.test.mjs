@@ -68,13 +68,13 @@ test('[1980-b407cf] a car whose diff edits a workflow, a migration or a policy f
     const reasons = 'it changes a CI workflow (.github/workflows/ci.yml); a migration (supabase/migrations/20261203000000_add.sql); the merge and review policy (train/release-queue.mjs); a skip marker added to a test (test/car.test.mjs:2)';
     await held(release(car, wired(j)), (m) => {
       assert.ok(m.startsWith(`the tripwire holds PR #9 of #9 for the owner (RT_OWNERS is unset: whoever clears its step stands for the owner): ${reasons}. Its step 7:m1 is open: the owner clears it with \``), m);
-      assert.match(m, /train\/manual-step\.mjs --train 7 --done 7:m1`, never a conductor or a lane, and the queue runs again; no go is recorded as a grant \(none\)/);
+      assert.match(m, /train\/manual-step\.mjs --train 7 --done 7:m1`, or a session on the owner's word in its own chat with `… --done 7:m1 --key [0-9a-f]{12} --by <owner> --said "<their words>"` \(#2302\), never a conductor or a lane on its own judgement, and the queue runs again; no go is recorded as a grant \(none\)/);
     });
     const [opened] = j.latest.values();
     assert.deepEqual([j.latest.size, opened.step_id, opened.status, opened.kind, opened.source, opened.owner, opened.issue], [1, '7:m1', 'open', 'decision', 'tripwire', 'owner', TRAIN]);
     assert.match(opened.title, /^Tripwire [0-9a-f]{12}: PR #9 of #9 waits for the owner's decision on a CI workflow, a migration, the merge and review policy, a skip marker added to a test$/);
 
-    await held(release(car, wired(j)), (m) => assert.match(m, /\. Its step 7:m1 is open: the owner clears it with `node \S*train\/manual-step\.mjs --train 7 --done 7:m1`, never a conductor or a lane, and the queue runs again\.$/));
+    await held(release(car, wired(j)), (m) => assert.match(m, /\. Its step 7:m1 is open: the owner clears it with `node \S*train\/manual-step\.mjs --train 7 --done 7:m1`, or a session on the owner's word in its own chat with `… --done 7:m1 --key [0-9a-f]{12} --by <owner> --said "<their words>"` \(#2302\), never a conductor or a lane on its own judgement, and the queue runs again\.$/));
     assert.equal(j.latest.size, 1, 'a run again opens no second step');
 
     const cleared = await manualStep({ train: TRAIN, action: 'done', step: 'm1', why: 'read the workflow', token: 'sqlite', queryImpl: j.queryImpl, recordImpl: (t) => j.write(t.manual_steps ?? []), gh: () => '[]', now: NOW });
@@ -146,7 +146,7 @@ test("[1980-ab6ff2] the same car with the owner's **Tripwire:** expected line wr
   assert.deepEqual([effectiveValues('car', { issue: 9, body: '**Tripwire:** expected', inherited: {} }).tripwire, 'tripwire' in plain], ['expected', false], 'no line, no row: a go recorded before the line still holds');
 
   const goWith = (/** @type {Record<string, string>} */ plan, by = 'example-owner') => new Map([['go_edit', 'E1'], ['go_grant:E1', `digest 0f3a9c1d2e4b5a69 at ${GO} by ${by}`], ['go_plan:E1', JSON.stringify(plan)]]);
-  const expected = goWith({ 'plan:cars': '9', 'effective:9:tripwire': 'expected' });
+  const expected = goWith({ 'plan:cars': '9', 'plan:9:touches': '.github/workflows/ci.yml', 'effective:9:tripwire': 'expected', 'effective:9:tripwire_scope': 'workflow:.github/workflows/ci.yml' });
   assert.deepEqual(expectedOf(9, goWith({ 'plan:cars': '9' }), null), { ok: false, said: `the go of ${GO} carries no **Tripwire:** expected line on #9; one written since counts from a fresh go` });
   assert.deepEqual(expectedOf(9, goWith({ 'effective:9:tripwire': 'expected' }, 'mallory'), ['example-owner']), { ok: false, said: `the go of ${GO} was ticked by @mallory, not one of RT_OWNERS (example-owner)` });
   assert.equal(expectedOf(9, expected, ['example-owner']).ok, true);
@@ -165,7 +165,7 @@ test("[1980-ab6ff2] the same car with the owner's **Tripwire:** expected line wr
     assert.deepEqual([passed.status, passed.why, passed.kind], ['done', `passed on #9's **Tripwire:** expected line, in the go of ${GO} by example-owner`, 'decision']);
 
     const late = journal(goWith({ 'plan:cars': '9' }));
-    await held(release(car, wired(late)), (m) => assert.ok(m.endsWith(`--done 7:m1\`, never a conductor or a lane, and the queue runs again; the go of ${GO} carries no **Tripwire:** expected line on #9; one written since counts from a fresh go.`), m));
+    await held(release(car, wired(late)), (m) => assert.ok(m.endsWith(`\` (#2302), never a conductor or a lane on its own judgement, and the queue runs again; the go of ${GO} carries no **Tripwire:** expected line on #9; one written since counts from a fresh go.`), m));
     assert.equal(late.latest.get('7:m1')?.status, 'open', 'a line written after the go: the step opens for the owner');
   } finally {
     fs.rmSync(car.dir, { recursive: true, force: true });

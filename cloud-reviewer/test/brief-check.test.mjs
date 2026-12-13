@@ -159,6 +159,22 @@ test('#1734 the generated brief carries the sandbox routes and the comment rule,
   assert.doesNotMatch(brief, /AGENTS\.md/, 'a product without one is sent to none');
 });
 
+// protects: [2144-f64e19] a mutation check that erases pending fixes, and a reviewer rerun past the read gate's one retry
+test('#2144 the brief and the exec prompt carry the mutation check; the brief the reviewer rerun, and still checks clean', () => {
+  const brief = flat(briefText({ car: '2144', title: 'A title', branch: 'feat/2144-x', version: '0.8.4', body: 'THE BODY\n', primary: '/srv/work/product', appDir: 'app', manager: 'npm' }));
+  const exec = flat(fs.readFileSync(path.join(systemRoot(), 'prompts/lane/exec.txt'), 'utf8'));
+  for (const [name, text] of [['brief', brief], ['exec', exec]]) {
+    for (const words of ['The mutation check (#2144)', 'an isolated copy of the exact implementation and tests under verification', 'never git archive', 'link node_modules into', 'confirm the intended test is there', 'restored from a cp backup made successfully before the mutation', 'register the cleanup only after that backup succeeds', 'restore on success, on failure and on interruption', 'a negative proof needs the intended test to run and fail as expected', 'a restoration that fails always fails the check', 'Never git checkout -- or git restore a mutated file.']) {
+      assert.ok(text.includes(words), `${name}: "${words}"`);
+    }
+  }
+  assert.ok(brief.includes('never in the worktree you edit') && brief.includes("the weekly-report skill's scratch index"), 'the brief: the copy method');
+  assert.ok(brief.includes(`A reviewer's rerun (#2144): ${systemPrefix()}cloud-reviewer/claude-pr.mjs already gives an eligible Sonnet run that read too little one more run, its --focus naming the changed or unread files. Keep that retry and its limit: coverage still incomplete after it, or partial coverage that already satisfies the read gate, never starts another run.`), 'the brief: the rerun rule');
+  const d = dir();
+  fs.writeFileSync(path.join(d, 'brief.md'), briefText({ car: '2144', title: 'A title', branch: 'feat/2144-x', version: '0.8.4', body: 'THE BODY\n', primary: '/srv/work/product', appDir: 'app', manager: 'npm' }));
+  assert.equal(spawnSync(process.execPath, [SCRIPT, path.join(d, 'brief.md')], { encoding: 'utf8' }).status, 0, 'brief-check passes the brief');
+});
+
 // protects: every lane of an npm product told to pnpm install, and left a pnpm-lock.yaml to delete (#94 item 3)
 test('#395 an npm product\'s brief installs with npm ci, by the product\'s lockfile', () => {
   const primary = '/srv/work/example-product';

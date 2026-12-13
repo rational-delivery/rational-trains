@@ -16,14 +16,18 @@ import { updateTrainStatus } from '../quality/train-status.mjs';
 import { heartbeatFile, lanesFile, parseOrder, stateDir } from './beat-file.mjs';
 import { heartbeatLeases } from './lease.mjs';
 import { parkedCars } from './queue-authority.mjs';
+import { heldPast } from './queue-held.mjs';
 import { config } from '../lib/config.mjs';
-import { namesOf } from '../lib/settings.mjs';
+import { loadSettings, namesOf } from '../lib/settings.mjs';
 import { readJson } from '../lib/files.mjs';
 import { accountsOf, pickAccount } from './usage.mjs';
 import { writeSnapshot } from './snapshot.mjs';
 import { notifyCmd } from './signal.mjs';
 import { closeoutFailing, readTrainReviews } from '../quality/train-reviews.mjs';
-import { FAILURES } from '../cloud-reviewer/lib/ladder.mjs';
+import { FAILURES, fixPushes, loopLine, loopPast } from '../cloud-reviewer/lib/ladder.mjs';
+import { cachedRounds } from '../cloud-reviewer/lib/round-loader.mjs';
+import { carIssueOf } from '../lib/car-issue.mjs';
+import { branchPushes } from '../quality/reviews.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { NAMES } from '../lib/reviewers.mjs';
 import { pushUnanswered, watchLanes, watchLines } from './lane-watch.mjs';
@@ -91,7 +95,41 @@ export function summary(statuses, lanes) {
 
 const byLane = (inProgress) => [...inProgress].sort((x, y) => (x.lane != null ? Number(x.lane) : Infinity) - (y.lane != null ? Number(y.lane) : Infinity) || Number(x.car) - Number(y.car));
 
-const beatLine = (done, total, inProgress) => `${done} of ${total} done; ${inProgress.length ? `in progress: ${inProgress.map((p) => `#${p.car}${p.lane != null ? ` (lane ${p.lane})` : ''}${p.status === 'Ready for Deployment' ? ' ready' : ''}`).join(', ')}` : 'nothing in progress'}`;
+const beatLine = (done, total, inProgress) => `${done} of ${total} done; ${inProgress.length ? `in progress: ${inProgress.map((p) => `#${p.car}${p.lane != null ? ` (lane ${p.lane})` : ''}${p.status === 'Ready for Deployment' ? ' ready' : ''}${p.loop != null ? ` ${loopLine(p.loop)}` : ''}`).join(', ')}` : 'nothing in progress'}`;
+
+/**
+ * #2157: each in-progress car whose open PR's branch took more pushes after its last counted round than
+ * RT_CAR_FIX_PUSHES_MAX, with its count; a count within it, or unknown, is absent. Never throws.
+ * @param {number[]} cars @param {{ gh?: (args: string[]) => string, repo?: string, rounds?: (pr: number) => any[], pushes?: (branch: string) => any[] | null, max?: number | null }} [o]
+ * @returns {Record<number, number>}
+ */
+export function carLoops(cars, { gh = ghText, repo, rounds = cachedRounds, pushes = (branch) => branchPushes({ repo: repo ?? config().repo, branch, gh }), max = null } = {}) {
+  try {
+    const wanted = cars.map(Number);
+    if (!wanted.length) return {};
+    const open = JSON.parse(gh(['pr', 'list', '--repo', repo ?? config().repo, '--state', 'open', '--json', 'number,headRefName', '--limit', '200']));
+    const limit = max ?? Number(loadSettings().get('carFixPushesMax'));
+    /** @type {Record<number, number>} */
+    const out = {};
+    for (const p of Array.isArray(open) ? open : []) {
+      const car = carIssueOf({ branch: p?.headRefName });
+      if (!car || !wanted.includes(car)) continue;
+      const c = fixPushes({ rounds: rounds(Number(p.number)), pushes: pushes(p.headRefName) });
+      if (loopPast(c, limit)) out[car] = Number(c.count);
+    }
+    return out;
+  } catch (error) {
+    process.stderr.write(`heartbeat: the cars' fix pushes were not counted (${String(error?.message ?? error).split('\n')[0]}); the beat goes on\n`);
+    return {};
+  }
+}
+
+/** @param {ReturnType<typeof summary>} s @param {{ gh: (args: string[]) => string, loops?: (cars: number[]) => Record<number, number> | Promise<Record<number, number>> }} o */
+async function withLoops(s, { gh, loops }) {
+  const counts = await (loops ?? ((cars) => carLoops(cars, { gh })))(s.inProgress.map((p) => p.car));
+  const inProgress = s.inProgress.map((p) => (counts[Number(p.car)] != null ? { ...p, loop: counts[Number(p.car)] } : p));
+  return { ...s, inProgress, line: beatLine(s.done, s.total, inProgress) };
+}
 
 /** Never throws. */
 export function hostSince(previous, clock, { from = previous?.at ?? null, to = new Date().toISOString() } = {}) {
@@ -163,6 +201,8 @@ export function billingPushes(train, failing, { dir = stateDir(), notify = notif
   }
 }
 
+const called = (value) => (typeof value === 'function' ? value() : value);
+
 /** Null when the reading throws. */
 const taken = (value) => {
   try {
@@ -183,8 +223,11 @@ function laneWatchOf(laneWatch, train, { previous, dir, ...o }) {
   return { part: { laneWatch: kept }, lines: watchLines(kept), push: (push) => pushUnanswered(Number(train), kept.flags, previous?.laneWatch?.flags ?? [], { dir, ...(push ? { push } : {}) }) };
 }
 
+/** #1873: a car held at the queue since before the last beat is held past one heartbeat. @param {{ at?: string } | null} previous */
+const lastBeat = (previous) => (previous?.at ? { since: previous.at } : {});
+
 /** By default both are taken after the board is read: a host that froze during the read would date them before the sleep. */
-export async function beat(train, { named = {}, post = false, gh = ghText, readStatusImpl = readStatus, primeImpl = primeStatuses, statusImpl = updateTrainStatus, dir = stateDir(), now: givenNow = () => new Date(), clock: givenClock = readClock, load: givenLoad = readLoad, trainLanes = null, order = null, leasesImpl = (o) => heartbeatLeases({ ...o, parked: () => parkedCars(o.train), fresh: boardOn() ? null : async (cars) => writtenStatuses(cars) }), account = accountNow, systemName = () => namesOf(config).name, notify = notifyCmd, closeOut = (t) => closeoutFailing(readTrainReviews(t)), laneWatch = null, blockPush = null, fresh = journalFresh() } = {}) {
+export async function beat(train, { named = {}, post = false, gh = ghText, readStatusImpl = readStatus, primeImpl = primeStatuses, statusImpl = updateTrainStatus, dir = stateDir(), now: givenNow = () => new Date(), clock: givenClock = readClock, load: givenLoad = readLoad, trainLanes = null, order = null, leasesImpl = (/** @type {{ train: number, statuses: Record<string, string> | null, since?: string }} */ { since, ...o }) => heartbeatLeases({ ...o, parked: () => parkedCars(o.train), held: async () => heldPast(o.train, since, { dir }), fresh: boardOn() ? null : async (cars) => writtenStatuses(cars) }), account = accountNow, systemName = () => namesOf(config).name, notify = notifyCmd, closeOut = (t) => closeoutFailing(readTrainReviews(t)), laneWatch = null, blockPush = null, fresh = journalFresh(), loops = null } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const previous = readJson(heartbeatFile(train, dir), null);
   // Read before the board: a missing rational-trains.env is said as itself, never taken for an unreadable board.
@@ -202,7 +245,8 @@ export async function beat(train, { named = {}, post = false, gh = ghText, readS
     const held = readJson(lanesFile(train, dir), {});
     const confirmed = await doneConfirmed({ ...held, ...named }, statuses, fresh);
     const lanes = nextLanes(held, named, confirmed.lanes);
-    s = summary(confirmed.seen, lanes);
+    const counted = summary(confirmed.seen, lanes);
+    s = await withLoops(counted, { gh, loops });
     writeWhole(lanesFile(train, dir), lanes);
   } catch (error) {
     // An unreadable board is not a silent conductor: the beat keeps the last summary and a lane named now.
@@ -227,7 +271,7 @@ export async function beat(train, { named = {}, post = false, gh = ghText, readS
   const sinceOf = new Map((previous?.inProgress ?? []).filter((p) => p?.since).map((p) => [Number(p.car), p.since]));
   const inProgress = (s.inProgress ?? []).map((p) => ({ ...p, since: sinceOf.get(Number(p.car)) ?? now.toISOString() }));
   const watched = laneWatchOf(laneWatch, train, { previous, dir, lanes: readJson(lanesFile(train, dir), {}), inProgress, now });
-  const acct = typeof account === 'function' ? account() : account;
+  const acct = called(account);
   // The installed watchdog reads no settings: its push's display name comes from here (#470).
   const name = systemName();
   const file = { train: Number(train), at: now.toISOString(), repo, ...(name ? { systemName: name } : {}), ...s, inProgress, notifiedAt: null, ...(host.clock ? { clock: host.clock } : {}), ...(host.slept ? { slept: host.slept } : {}), ...(lanesSet ? { trainLanes: lanesSet } : {}), ...(load ? { load } : {}), ...(runOrder ? { order: runOrder } : {}), ...(acct ? { account: acct } : {}), ...watched.part };
@@ -239,7 +283,7 @@ export async function beat(train, { named = {}, post = false, gh = ghText, readS
   if (load) s.load = load;
   // Never fails the beat.
   try {
-    const lines = await leasesImpl({ train: Number(train), statuses: read });
+    const lines = await leasesImpl({ train: Number(train), statuses: read, ...lastBeat(previous) });
     if (lines.length) s.leases = lines;
   } catch (error) {
     s.leases = [`not reached (${String(error?.message ?? error).split('\n')[0].slice(0, 200)}); they run out by themselves after their TTL`];

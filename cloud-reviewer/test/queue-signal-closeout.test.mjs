@@ -151,12 +151,15 @@ test('#727: a closed train whose board Train state is unset is still read', () =
   const closed = [issue(707, B707, { state: 'CLOSED', fields: { Status: 'Done', Version: '0.5.2' } }), issue(492, 'An issue template, with no State line.', { state: 'CLOSED' })];
   // #2216: over REST; the title's vehicles keep their board items, read from the board apart.
   const rest = restTrains({ board: [T504], items: [T504, ...open, ...closed], open, closed, asked });
-  const gh = (args) => rest(args) ?? assert.fail(`unexpected gh ${args.join(' ')}`);
+  const searched = [];
+  const gh = (args) => {
+    const q = /search\(query: ("(?:[^"\\]|\\.)*")/.exec(String(args.find((a) => String(a).startsWith('query=')) ?? ''))?.[1];
+    if (q) searched.push(JSON.parse(q));
+    return rest(args) ?? assert.fail(`unexpected gh ${args.join(' ')}`);
+  };
   const { trains } = readAll({ gh });
   assert.deepEqual(trains.map((t) => [t.number, t.state, t.open]).sort((a, b) => a[0] - b[0]), [[504, 'closed', false], [707, 'running', false], [708, 'ready', true]]);
-  const searched = asked.filter((u) => u.startsWith('search/issues?')).map((u) => new URLSearchParams(u.split('?')[1]));
-  assert.match(String(searched.find((p) => /is:closed/.test(p.get('q') ?? ''))?.get('q')), /^repo:\S+ is:issue is:closed in:title "Autopilot" sort:updated-desc$/);
-  assert.ok(searched.some((p) => p.get('sort') === 'updated' && p.get('order') === 'desc'), 'the closed search newest first');
+  assert.match(String(searched.find((q) => /is:closed/.test(q))), /^repo:\S+ is:issue is:closed in:title "Autopilot" sort:updated-desc$/, 'the closed search newest first');
 
   const r = signal({ trains, ...readers });
   assert.equal(r.outcome, 'red', 'released and closed, no retrospective yet: still running');

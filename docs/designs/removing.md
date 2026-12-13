@@ -145,8 +145,9 @@ The same commit takes the plugin out of your `.claude/settings.json` (#763), whe
 exactly `extraKnownMarketplaces["rational-delivery"]`, `enabledPlugins["rational-trains@rational-delivery"]` and the
 skill-loading rule's `skillOverrides` entries (each system skill's bare name `off`, its `rational-trains:<name>` `on`),
 each listed with a `-` line in the dry run, and the exact pair of a skill a newer release ruled and a rollback kept
-(#1393), with or without its folder. Every other key stays, and a container those entries alone filled goes; a
-file they alone filled is removed. A settings file that does not parse is kept as it is, its plugin entries with it,
+(#1393), with or without its folder; and the factory's allow rules in `permissions.allow`, each the setup or an
+update added (#2156), a rule of yours beside them kept. Every other key stays, and a container those entries alone
+filled goes; a file they alone filled is removed. A settings file that does not parse is kept as it is, its plugin entries with it,
 on a `kept:` line that says why: the uninstall never writes over it.
 
 ## What it keeps

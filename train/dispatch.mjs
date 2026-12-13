@@ -17,7 +17,7 @@ import { boardId } from './board-id.mjs';
 import { planOrder } from '../quality/train-board.mjs';
 // `config` is this file's own name for the tick's settings.
 import { config as deployment, repoOf } from '../lib/config.mjs';
-import { carLines, configuredRoles, EFFORTS, refusalText, ROLE_ENV, ROLES, settingsOf, systemDefault, trainLines } from './settings.mjs';
+import { carLines, configuredRoles, EFFORTS, overriddenSaid, refusalText, ROLE_ENV, ROLES, settingsOf, systemDefault, trainLines } from './settings.mjs';
 import { accountOf, choiceOf, configDirOf, envWords, executorPrompt, executorSaid, gateFor, keyFlags, onKey, onRelease, shellLine, startAfterLock, startByHand, trainRoles } from './conductor-start.mjs';
 import { checkPlan, ghOrNull, ghVia, gitRepo, isStale, makeUpAtStart, notCheckedComment, planComment, planSummary } from './plan-check.mjs';
 import { plannedTouches, rowsWithoutTouches, touchCells } from './release-queue.mjs';
@@ -689,7 +689,7 @@ function start(c, run, notify, n, light, { dry, now, sleep, repo, planned = null
   if (!pushed) notes.push(pushed === null ? `the start notice: ${PUSH_OFF}` : "the start notice reached no push channel (the conductor's own push is the only try)");
   const notice = pushed ? "The dispatcher pushed the start notice to the owner (#732); the conductor's own push, which its prompt asks for, is the second try." : pushed === null ? `The start notice was not pushed: ${PUSH_OFF} (#597).` : "The start notice reached no push channel (#732): the conductor's own push, which its prompt asks for, is the only try.";
 
-  const posted = comment(c, run, n, `🚦 **Started by the dispatcher** at ${utcMinute(now)} on ${light}: tmux \`${sessionOf(n)}\` (\`${attachLine(n, c.deployment)}\`), Remote Control "${remoteName(n, c.deployment, c.systemName)}", with the prompt \`стартуй #${n}\`.${goSentence(go)} ${notice}\n\n${watchSaid(c, n).comment}\n\nBy role: ${rolesSaid(roles)}. From: ${levelsSaid(roles)}.${acct.comment}\n\n${place.context}\n\n${plan.comment}${madeUp ? `\n\n${madeUp.comment}` : ''}\n\n${FOOTER}`);
+  const posted = comment(c, run, n, `🚦 **Started by the dispatcher** at ${utcMinute(now)} on ${light}: tmux \`${sessionOf(n)}\` (\`${attachLine(n, c.deployment)}\`), Remote Control "${remoteName(n, c.deployment, c.systemName)}", with the prompt \`стартуй #${n}\`.${goSentence(go)} ${notice}\n\n${watchSaid(c, n).comment}\n\nBy role: ${rolesSaid(roles)}. From: ${levelsSaid(roles)}.${acct.comment}${overriddenSaid(roles)}\n\n${place.context}\n\n${plan.comment}${madeUp ? `\n\n${madeUp.comment}` : ''}\n\n${FOOTER}`);
   journal(rolesRow(n, roles, startedAt));
   if (acct.step) notes.push(acct.step);
   if (!posted) notes.push('the start comment was not posted');

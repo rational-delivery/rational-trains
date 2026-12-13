@@ -259,6 +259,18 @@ deployment has no name; any other is named by `RT_DEPLOYMENT`. More:
 **Avoid:** "deploy" for a deployment: a deploy is a release reaching
 production.
 
+### operator
+
+A person who runs a deployment: gives a train its go, answers what waits for
+a person, updates the system. A deployment may have several, all with the
+same rights; `RT_OWNERS` lists them, and a go ticked by anyone else holds the
+train. A team key the product file sets is every operator's alike, and a
+machine that overrides one says so. More:
+[The settings](designs/rational-trains-settings.md#whose-a-key-is).
+
+**Avoid:** "admin" for an operator: there are no member roles, and every
+operator has the same rights.
+
 ### product
 
 The repository a deployment builds and ships, with its own code, version

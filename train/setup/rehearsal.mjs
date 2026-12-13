@@ -34,7 +34,7 @@ import { HEALTH_FILE, VERDICTS } from '../update-health.mjs';
 import { catalog, CLAUDE_SETTINGS, copyRelease, enables, pinnedSource, readClaudeSettings, ruledIn, skillsIn, teammateSteps } from './plugin-settings.mjs';
 import { argsOf, misused, modeRefusal, stateRefusal, tagOf, USAGE, versionRefusal, VIAS, walkOf, walkRefusal } from './rehearsal-args.mjs';
 import { changedIn, checkRed, contentOf, digestOf, inside, layMachines, LOGIN, MACHINE_MARK, OWN_MACHINE, profileEnv, rulesLeft, SIGN_IN, ticksLines, trustOn, untouched, updateApart, updateEnv, updateWhere } from './rehearsal-machine.mjs';
-import { bad, carryOn, create, deleteOf, deleteReleases, failedWhole, follow, gh, lastLine, leftIn, NAME, notesMoved, ok, OWED, owedOf, ownerStep, PREFIX, rehearses, repoAct, runTool, sayOwed, settle, TEAMMATES, TO_MAIN, tried, urlOf, WAIT, waiting } from './rehearsal-repos.mjs';
+import { bad, carried, carryOn, create, deleteOf, deleteReleases, failedWhole, follow, gh, lastLine, leftIn, NAME, notesMoved, ok, OWED, owedOf, ownerStep, PREFIX, rehearses, repoAct, runTool, sayOwed, settle, TEAMMATES, TO_MAIN, tried, urlOf, WAIT, waiting, wizardCommits } from './rehearsal-repos.mjs';
 import { pathsOf, reportOf, writeReport } from './rehearsal-report.mjs';
 import { BRIDGE_WALK, HOOKS, WALK, WALK_RUNGS } from './rehearsal-walk.mjs';
 import { fileTrain } from './steps/95-proof.mjs';
@@ -336,20 +336,21 @@ const STEPS = {
     const notes = notesFileOf(dir);
     // #1062: the wizard registers the plugin by default on a checkout too, so its settings file rides every channel's commit.
     const files = [PRODUCT_FILE, ...[notes, CLAUDE_SETTINGS].filter((f) => fs.existsSync(path.join(dir, f))), ...directionOff((args) => outOf(git(c, repo, args)), dir).flatMap((o) => (o.state === 'uncommitted' ? [o.file] : []))];
-    const added = git(c, repo, ['add', '--', ...files]);
-    if (added.status !== 0) return bad(`git add ${files.join(' ')}: ${lastLine(added)}`);
-    const fresh = git(c, repo, ['diff', '--cached', '--quiet', '--', ...files]).status !== 0;
-    for (const args of [...(fresh ? [['commit', '-q', '-m', `${PRODUCT_FILE}: the wizard's answers`, '--', ...files]] : []), TO_MAIN]) {
-      const r = git(c, repo, args);
-      if (r.status !== 0) return bad(`git ${args[0]} ${files.join(' ')}: ${lastLine(r)}`);
-    }
+    const first = carried((args) => git(c, repo, args), files, `${PRODUCT_FILE}: the wizard's answers`);
+    if ('mark' in first) return first;
     // The machine step offers the dispatcher only once the wizard's files are on origin/main: its commands are read again. #592
-    const again = jsonOf(tool(c, repo, 'train/setup/wizard.mjs', ['--answers', path.join(c.scratch, `${repo.name}.answers.json`), '--json', '--root', dir]));
+    const read = () => jsonOf(tool(c, repo, 'train/setup/wizard.mjs', ['--answers', path.join(c.scratch, `${repo.name}.answers.json`), '--json', '--root', dir]));
+    let again = read();
+    // #2371: an older release's wizard lays its own words over what the candidate's bootstrap laid, and offers to commit them; the candidate's own offer stays its machine rung's ❌.
+    const own = again && c.state.system && copyIn(c, repo) !== c.state.system.target ? wizardCommits(again) : [];
+    const second = own.length ? carried((args) => git(c, repo, args), own, "Rational Trains: the wizard's facts") : null;
+    if (second && 'mark' in second) return second;
+    if (second) again = read();
     if (!again) return bad('wizard.mjs --answers, run again after the push, printed no report');
     const wait = handed(c, repo, again);
     if (!wait) return bad('wizard.mjs --only machine-install --dry-run, on your own HOME where cron runs the ticks, printed no report');
     repo.wait = wait;
-    return ok(`${files.join(' and ')} ${fresh ? 'committed alone' : 'already committed'}, pushed to main`);
+    return ok(`${files.join(' and ')} ${first.fresh ? 'committed alone' : 'already committed'}${own.length ? `, then ${own.join(' and ')}, which the clone's own wizard offers to commit as its own` : ''}, pushed to main`);
   },
   teammate: (c, repo) => {
     const dir = path.join(c.scratch, `${repo.name}.teammate`);

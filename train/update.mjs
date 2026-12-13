@@ -37,7 +37,8 @@ import { copyVerifyCommand } from './copy-update.mjs';
 import { CALL_LIMIT_MS } from './release-queue.mjs';
 import { display, NO_LINE, parse } from './versions.mjs';
 import { changesMarkdown, MARKDOWN_CAP, standLines, whereItStands } from './update-changes.mjs';
-import { catalog, CLAUDE_SETTINGS, readClaudeSettings } from './setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS, enables, readClaudeSettings } from './setup/plugin-settings.mjs';
+import { allowOutFirst } from './update-allow.mjs';
 import { installMachine, REFRESH_UNKILLED } from './update-migrate.mjs';
 import { discard, discardCommands, LOCAL_SETTINGS, MIGRATE, releaseRuntime, runCommand, STEPS, trial, trialOf, trialPlace } from './update-trial.mjs';
 
@@ -366,7 +367,7 @@ export async function update(o) {
   const pinned = `GH_REPO=${quote(ownRepo)}`;
   if (!refuseIfRuns('nothing was changed')) return end(3);
   s.did.push('nothing runs here');
-  const unrun = runtimeRefused(`node ${SYSTEM_DIR}/train/update.mjs`);
+  const unrun = await startRefused(`node ${SYSTEM_DIR}/train/update.mjs`);
   if (unrun != null) return end(unrun);
 
   const since = open && compareVersions(open.from, stand.from) < 0 ? open.from : stand.from;
@@ -461,7 +462,7 @@ export async function update(o) {
   const n = /\/pull\/(\d+)/.exec(url)?.[1];
   if (!n) return failed(`gh pr create printed no PR link: ${url.slice(0, 160)}`, true);
   s.did.push(`the change: ${t.branch} pushed, PR #${n} opened: ${url}`);
-  if (t.migrated.files.includes(CLAUDE_SETTINGS)) {
+  if (pinMoved(t)) {
     s.did.push(`the plugin's pin: v${stand.to} in ${CLAUDE_SETTINGS}, in PR #${n} with the copy`);
     const byHand = `node ${SYSTEM_DIR}/lib/plugin-refresh.mjs --refresh, then a restart of their session`;
     if (stand.down) teammatesDown(t.worktree, settingsBack);
@@ -525,6 +526,16 @@ export async function update(o) {
     s.did.push(`PR #${n}: the queue exited ${q.status}, and the PR reads ${state}; the trial is kept`);
     s.left.push(`look at PR #${n} before anything else (${url}): do not run the queue again until it reads open and unmerged`, `once it is merged: ${again}`);
     return end(1);
+  }
+
+  /** #2156: the runtime, then, before a rollback's trial, the factory's allow rules out under none. @param {string} rerun @returns {Promise<number | null>} */
+  async function startRefused(rerun) {
+    const refused = runtimeRefused(rerun);
+    if (refused != null || !stand.down || !repo) return refused;
+    const r = await allowOutFirst({ root, base, deployment, from: stand.from, to: stand.to, check: Boolean(o.check), yes: Boolean(o.yes), repo, pinned: `GH_REPO=${quote(repo)}`, git, own, state: stateOf, ask, queue, run, log });
+    s.did.push(...r.did);
+    s.left.push(...r.left);
+    return r.code;
   }
 
   /**
@@ -695,6 +706,15 @@ export async function update(o) {
     const repo = readClaudeSettings(trialTree)?.extraKnownMarketplaces?.[cat.marketplace]?.source?.repo;
     const how = !moved && fs.existsSync(path.join(trialTree, SYSTEM_DIR, 'lib/plugin-refresh.mjs')) ? `node ${SYSTEM_DIR}/lib/plugin-refresh.mjs --refresh --rollback` : `claude plugin marketplace remove ${cat.marketplace}, claude plugin marketplace add ${repo}@v${to}, then claude plugin install ${cat.key} in each project that had it`;
     refresh = `each teammate, once they pull main: ${how}, then a restart of their session (no session hook moves a plugin down, and v${to} waits on v${was}'s)`;
+  }
+
+  /** #2156: the trial's settings moved, and they register the plugin, whose pin moved with them. @param {{ worktree: string, migrated: { files: string[] } }} at */
+  function pinMoved(at) {
+    try {
+      return at.migrated.files.includes(CLAUDE_SETTINGS) && enables(readClaudeSettings(at.worktree), catalog());
+    } catch {
+      return false;
+    }
   }
 
   /** #1032: the session hook moves the primary checkout to origin/main and its plugin to the pin by itself (#935, #950). */

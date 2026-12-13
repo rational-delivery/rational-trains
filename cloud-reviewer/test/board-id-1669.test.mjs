@@ -46,6 +46,7 @@ test('#470: the first deployment resolves its board by RT_BOARD_NUMBER, once, as
   const gh = (args) => {
     const q = String(args.find((a) => a.startsWith('query=')) ?? '');
     assert.notEqual(args[0], 'project', 'the board is resolved before the reads');
+    if (q.includes('... on ProjectV2 { items(')) queries.push(q);
     const answer = rest(args);
     if (answer != null) return answer;
     queries.push(q);
@@ -55,11 +56,10 @@ test('#470: the first deployment resolves its board by RT_BOARD_NUMBER, once, as
   readAll({ gh, board: FIRST_BOARD });
   readFields({ gh, board: FIRST_BOARD });
   setOption('item-1', 'Train state', 'ready', { gh, board: FIRST_BOARD });
-  assert.equal(queries.length, 3);
+  // #2311: with the journal off readAll lists the board's items by this deployment's board node id.
+  assert.equal(queries.length, 4);
   for (const q of queries) assert.ok(q.includes(FIRST_BOARD), q.slice(0, 120));
-  // #2216: readAll reads the board over REST, by this deployment's owner and RT_BOARD_NUMBER.
-  const boardReads = urls.filter((u) => u.includes('/projectsV2/'));
-  assert.deepEqual(boardReads.map((u) => u.split('?')[0]), [`users/${config().repoOwner}/projectsV2/${config().boardNumber}/fields`, `users/${config().repoOwner}/projectsV2/${config().boardNumber}/items`]);
+  assert.ok(!urls.some((u) => u.includes('/projectsV2/')), 'no REST read of the board');
 });
 
 test("#1669: a named deployment resolves its own board by number, once, and never the first deployment's", () => {
@@ -97,8 +97,12 @@ test('#1669: two boards: the vehicles, --set-state and its field go to the named
   const urls = [];
   const rest = restTrains({ asked: urls });
   /** @param {string[]} args @param {string} [input] */
+  /** @type {string[]} */
+  const listed = [];
   const gh = (args, input) => {
     if (args[0] === 'issue' && args[1] === 'edit') return (text = String(input)), '';
+    const listing = String(args.find((a) => a.startsWith('query=')) ?? '');
+    if (listing.includes('... on ProjectV2 { items(')) listed.push(listing);
     const answer = rest(args);
     if (answer != null) return answer;
     const q = String(args.find((a) => a.startsWith('query=')) ?? '');
@@ -117,9 +121,9 @@ test('#1669: two boards: the vehicles, --set-state and its field go to the named
   assert.match(text, /^\*\*State:\*\* ready$/m);
   const boardQueries = queries.filter((q) => /addProjectV2ItemById|fields\(first: 100\)|updateProjectV2ItemFieldValue/.test(q));
   assert.equal(boardQueries.length, 3, queries.join('\n'));
-  // #2216: the vehicles over REST, from this process's board number, never by another board's node id.
-  assert.ok(urls.some((u) => u.startsWith(`users/${config().repoOwner}/projectsV2/${config().boardNumber}/items?q=has:train-state&`)), urls.join('\n'));
-  for (const q of boardQueries) {
+  // #2311: the vehicles by this deployment's own board node id, never another board's.
+  assert.equal(listed.length, 1);
+  for (const q of [...boardQueries, ...listed]) {
     assert.ok(q.includes(OWN_BOARD), q.slice(0, 160));
     assert.ok(!q.includes(FIRST_BOARD), "never the first deployment's board");
   }
@@ -233,8 +237,8 @@ test("#1689: a board item of another repository never replaces this repository's
   assert.equal(trains[0].title, 'Autopilot train: ours');
   assert.equal(trains[0].state, 'ready', "this repository's State line, never the other issue's");
   assert.equal(trains[0].foundBy, 'title');
-  // #2216: the board's items are read from the board's own REST path, each with its issue's repository.
-  assert.ok(urls.some((u) => /^users\/[^/]+\/projectsV2\/\d+\/items\?q=has:train-state&/.test(u)), urls.join('\n'));
+  // #2311: the board's items are listed with each issue's repository, no body.
+  assert.ok(urls.includes('graphql:node'), urls.join('\n'));
 
   const onBoardToo = { ...ours, repository: { nameWithOwner: REPO.toUpperCase() }, projectItems: { nodes: [{ id: 'item-53', project: { id: FIRST_BOARD, number: 2 }, fieldValues: valuesOf({ 'Train state': 'ready' }) }] } };
   const both = restTrains({ board: [theirs, onBoardToo], boardNode: FIRST_BOARD });

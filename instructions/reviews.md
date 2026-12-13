@@ -100,6 +100,20 @@ reports, deduplicate by fingerprint, only then fix.
   car merge only where that head is the PR's head now and the verifier did not
   write the car; a commit after it wants the re-read again, and so does a later
   verdict on the finding, `real` again included (#1605).
+- **A last round's real P2 that is the car's own regression, or in its subject, is fixed by the car at its head, with no new round** (#2164):
+  the exception, for the car's own work, to the Authority's line that a
+  review's verified P1 or P2 becomes a fix car (#2203). The verifier gives
+  each real P2 its kind with the evidence (`R2S1=real@regression:<note>`):
+  `regression` (a line of the car's diff brought it in), `in-subject` (the
+  files and the behaviour its issue names) or `other`; `verify-findings.mjs`
+  hands it the car's issue and its diff. In the car's last round (2, or 3 by
+  its line) a `regression` or `in-subject` P2 holds the release as a last
+  round's P1 does, until a session that did not write the car verifies its fix
+  at the PR's head (#1575). An `other` P2 holds nothing and goes to the
+  known-issues issue, the only P2 `known-issue.mjs` files. A real P2 with no
+  kind recorded (one judged before #2164) is never read as `other`: it holds
+  the release, and is not filed, until a fresh `verify-findings.mjs` run,
+  which offers it again, gives it one.
 - **A gating review that read too little of a large car gets one cross-check,
   then counts** (#1136, #1544): on a car of `RT_REVIEW_READ_GATE_FILES` (8)
   changed files or more, a Sonnet review that opened under
@@ -130,8 +144,8 @@ template carry the same table (`ladder.test.mjs`):
 | round | who reviews | when it runs | what blocks the merge | everything else |
 |---|---|---|---|---|
 | **1** | Sonnet, and whoever `RT_CAR_REVIEWERS` adds (Codex and Gemini among them) | always | verified real **P1 and P2**: fix them | P3 and "Known issues" lines: verify against the code, then into the train's ONE known-issues issue if they fail silently (#1159) |
-| **2, the last by default** | Sonnet alone | only after round 1's fixes | verified real **new P1**: fix it; a car with `**Review rounds:** 3` fixes a new P2 too. None found: **green light** | P2 of a two-round car: verify, then append to the known-issues issue; P3 as round 1 |
-| **3**, only with `**Review rounds:** 3` | Sonnet alone | only if round 2 found and fixed a P1 or P2, and the car's issue says `**Review rounds:** 3` with its reason (#1776) | verified real **P1 only** | **P2: verify, then append to the known-issues issue; P3 as round 1** |
+| **2, the last by default** | Sonnet alone | only after round 1's fixes | verified real **new P1**: fix it; a car with `**Review rounds:** 3` fixes a new P2 too, a two-round car one that is its own regression or in its subject, at its head with no new round (#2164). None found: **green light** | another P2 of a two-round car: verify, then append to the known-issues issue; P3 as round 1 |
+| **3**, only with `**Review rounds:** 3` | Sonnet alone | only if round 2 found and fixed a P1 or P2, and the car's issue says `**Review rounds:** 3` with its reason (#1776) | verified real **P1**, and a **P2 that is the car's own regression or in its subject**, fixed at its head with no new round (#2164) | **another P2: verify, then append to the known-issues issue; P3 as round 1** |
 | 4 | — | **never** | — | — |
 
 - "New" means not reported in an earlier round: something missed earlier, or a regression the fixes caused.
@@ -142,6 +156,25 @@ template carry the same table (`ladder.test.mjs`):
 
 A fix needs no step before its push: a review of an earlier commit is kept as
 that commit's round (#621).
+
+**No gate beside the ladder** (#2157): a reviewer that the owner, a product's
+brief or a session adds is a round-1 reviewer. It goes into `RT_CAR_REVIEWERS`
+or the car's `**Reviewers:**` line, and the ladder holds it as it holds
+Sonnet's partners: its P1 and P2 verified, then fixed; its P3 to the
+known-issues issue; no round of its own after round 1. A brief that asks for
+another gate is turned into that setting, and the conductor says so on the
+train issue once. No session runs a review loop of its own beside the ladder.
+
+**A car's fix loop is counted and stopped** (#2157): `RT_CAR_FIX_PUSHES_MAX`
+(3) is the most pushes a car's branch takes after its last counted round,
+counted from the forge's own record of each successful push, whoever pushed
+(one push of four commits is one; a failed push is none). A count the records
+cannot give is unknown and stops nothing. Past it, the heartbeat's car line
+reads `⛔ loop: N pushes after the last round`, and the car's fixes stop: the
+lane driver checks before every developer turn, a resume's first included, and
+hands the car back blocked with no further turn or push (a car with no PR: one
+open step through `rational-trains/train/manual-step.mjs`, found again on a
+resume). The station pushes that stop to the owner once; no round starts for it.
 
 **Reviewers report P1 and P2 only, and a car fixes only those** (#529).
 Anything smaller that fails silently is a "Known issues" line (#1159): verified, then filed by

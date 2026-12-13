@@ -6,8 +6,8 @@ export const LADDER = [
   '| round | who reviews | when it runs | what blocks the merge | everything else |',
   '|---|---|---|---|---|',
   "| **1** | Sonnet, and whoever `RT_CAR_REVIEWERS` adds (Codex and Gemini among them) | always | verified real **P1 and P2**: fix them | P3 and \"Known issues\" lines: verify against the code, then into the train's ONE known-issues issue if they fail silently (#1159) |",
-  "| **2, the last by default** | Sonnet alone | only after round 1's fixes | verified real **new P1**: fix it; a car with `**Review rounds:** 3` fixes a new P2 too. None found: **green light** | P2 of a two-round car: verify, then append to the known-issues issue; P3 as round 1 |",
-  "| **3**, only with `**Review rounds:** 3` | Sonnet alone | only if round 2 found and fixed a P1 or P2, and the car's issue says `**Review rounds:** 3` with its reason (#1776) | verified real **P1 only** | **P2: verify, then append to the known-issues issue; P3 as round 1** |",
+  "| **2, the last by default** | Sonnet alone | only after round 1's fixes | verified real **new P1**: fix it; a car with `**Review rounds:** 3` fixes a new P2 too, a two-round car one that is its own regression or in its subject, at its head with no new round (#2164). None found: **green light** | another P2 of a two-round car: verify, then append to the known-issues issue; P3 as round 1 |",
+  "| **3**, only with `**Review rounds:** 3` | Sonnet alone | only if round 2 found and fixed a P1 or P2, and the car's issue says `**Review rounds:** 3` with its reason (#1776) | verified real **P1**, and a **P2 that is the car's own regression or in its subject**, fixed at its head with no new round (#2164) | **another P2: verify, then append to the known-issues issue; P3 as round 1** |",
   '| 4 | — | **never** | — | — |',
 ];
 
@@ -33,7 +33,13 @@ export const LADDER_RULES = [
 // reviews.md and both copies of the train-review skill quote it; ladder.test.mjs holds them.
 export const NEW_BY_KEY = "The ladder computes \"new\" from the findings' keys (#1594): a finding is new when no earlier round reported its key, and of unknown novelty when it or an earlier report has no key (a round saved before #1584). A repeat earns no further round, yet it still blocks until a session that did not write the car verifies its fix at the head (verify-findings.mjs, #1575). The car report shows each finding once, with its status and the reviewers and rounds that saw it.";
 
-export const LAST_ROUND_NOTE = 'the last round: only a verified real P1 blocks; P2 goes to the known-issues issue, P3 only if it fails silently';
+export const LAST_ROUND_NOTE = "the last round: a verified real P1 blocks, and a P2 that is the car's own regression or in its subject (#2164); another P2 goes to the known-issues issue, P3 only if it fails silently";
+
+// #2164: a real P2's kind, which the verifier gives with its evidence; none recorded is unknown, never other.
+export const P2_KINDS = ['regression', 'in-subject', 'other'];
+/** @param {{ p2Kind?: string } | null | undefined} f */
+export const p2KindOf = (f) => (P2_KINDS.includes(String(f?.p2Kind)) ? String(f?.p2Kind) : 'unknown');
+const OWN_P2 = "a P2 that is the car's own regression or in its subject (#2164)";
 
 export const reviewHappened = (gate, stats = null) => {
   if (gate == null || /^PASS/.test(String(gate)) || /critical/.test(String(gate))) return true;
@@ -92,8 +98,8 @@ export const roundLabel = (n, last = MAX_ROUNDS) => `${n} / ${lastOf(last)}`;
 
 export const round4Refusal = (pr, files = [], last = MAX_ROUNDS) =>
   [
-    `PR #${pr}: there is no round ${lastOf(last) + 1} (#600${thirdNote(last, (t) => `, #1776: ${t}`)}). Round ${lastOf(last)} is the last: only a verified real P1 blocks it.`,
-    'Fix that P1 and merge without another review round; P2 is verified and appended to the known-issues issue (known-issue.mjs), P3 only if it fails silently (#1159).',
+    `PR #${pr}: there is no round ${lastOf(last) + 1} (#600${thirdNote(last, (t) => `, #1776: ${t}`)}). Round ${lastOf(last)} is the last: only a verified real P1, or ${OWN_P2}, blocks it.`,
+    'Fix it and merge without another review round; another P2 is verified and appended to the known-issues issue (known-issue.mjs), P3 only if it fails silently (#1159).',
     ...(files.length ? [`If this review ran by mistake, move its results out of the cache and post again: ${files.join(', ')}`] : []),
   ].join('\n');
 
@@ -152,7 +158,7 @@ export function startRefusal({ pr, head, rounds = [], file = null, last = MAX_RO
   if (before < lastOf(last)) return repeatRefusal({ pr, head, all, n: before, lastRound: lastOf(last) });
   return [
     `PR #${pr}: there is no round ${lastOf(last) + 1} (#600), and ${String(head).slice(0, 7)} would be one: ${before} rounds already took their places${file ? ` (${file})` : ''}. Nothing was started, so nothing was paid for.`,
-    `Round ${lastOf(last)} is the last${thirdNote(last, (t) => ` (#1776: ${t})`)}: fix its verified real P1 and merge without another review round; P2 is verified and appended to the known-issues issue (known-issue.mjs), P3 only if it fails silently (#1159).`,
+    `Round ${lastOf(last)} is the last${thirdNote(last, (t) => ` (#1776: ${t})`)}: fix its verified real P1, or ${OWN_P2}, and merge without another review round; another P2 is verified and appended to the known-issues issue (known-issue.mjs), P3 only if it fails silently (#1159).`,
   ].join('\n');
 }
 
@@ -186,7 +192,7 @@ function verifierHold(rounds) {
 }
 
 // "?" (no severity) blocks; a real claim the quote gate could not check (dropped, stray) blocks as a kept one.
-const blocksIn = (n, lastRound) => (f) => ['kept', 'dropped', 'stray'].includes(f.kind) && f.verdict === 'real' && ['P0', 'P1', '?', ...(n < lastRound ? ['P2'] : [])].includes(f.severity);
+const blocksIn = (n, lastRound) => (f) => ['kept', 'dropped', 'stray'].includes(f.kind) && f.verdict === 'real' && (['P0', 'P1', '?'].includes(f.severity) || (f.severity === 'P2' && (n < lastRound || p2KindOf(f) !== 'other')));
 const fixedAt = (f, head, authors) => f.fixed?.head === head && Boolean(f.fixed.by?.session) && !authors.some((a) => couldBeSame(a, f.fixed.by));
 
 const openIds = (all, r, list, { n, head, lastRound }) => {
@@ -281,10 +287,55 @@ export function reviewsHold({ rounds = [], head = null, lastRound = MAX_ROUNDS }
   if (!own.length) return null;
   const named = namedIn(all, n, lastRound);
   if (earnsNext(all, n, lastRound)) return `round ${n} has a verified real blocking finding: ${named(own)}; its fix is reviewed in round ${n + 1}`;
-  const which = n < lastRound ? `round ${n}, whose blocking findings an earlier round all reported (so no round ${n + 1}, #1594), has a verified real blocking finding` : `round ${n}, the last, has a verified real P1`;
+  const unknown = kindsToGive({ rounds: all, head, lastRound });
+  if (unknown.length) return `round ${n}, the last, has a verified real P2 of no known kind: ${named(unknown)}; a session that did not write the car says whether it is the car's own regression, in its subject, or other (verify-findings.mjs, #2164)`;
+  const which = n < lastRound ? `round ${n}, whose blocking findings an earlier round all reported (so no round ${n + 1}, #1594), has a verified real blocking finding` : `round ${n}, the last, has a verified real ${ids([last], (f) => blocks(f) && f.severity === 'P2').length ? 'P1 or P2 of its own (#2164)' : 'P1'}`;
   if (last.head === head) return `${which} not yet fixed: ${named(own)}`;
   const unverified = fixesToVerify({ rounds: all, head, lastRound });
   return unverified.length ? `${which} not verified fixed at ${String(head).slice(0, 7)}: ${named(unverified)}; a session that did not write the car re-reads each at this head (verify-findings.mjs, #1575)` : null;
 }
 
 export const reviewsLetMerge = (o) => reviewsHold(o) === null;
+
+/**
+ * #2164: the last counted round's real P2s of no known kind, not verified fixed at `head`, which verify-findings offers for their kind.
+ * @param {{ rounds?: any[], head?: string | null, lastRound?: number }} o @returns {string[]}
+ */
+export function kindsToGive({ rounds = [], head = null, lastRound = MAX_ROUNDS }) {
+  const all = Array.isArray(rounds) ? rounds : [];
+  const counted = all.filter(countsOnLadder);
+  const last = counted.at(-1);
+  if (!last || counted.length < lastRound) return [];
+  return openIds(all, last, findingsIn(last).filter((f) => f.severity === 'P2' && p2KindOf(f) === 'unknown'), { n: counted.length, head, lastRound });
+}
+
+const sameSha = (a, b) => Boolean(a && b) && (String(a).startsWith(String(b)) || String(b).startsWith(String(a)));
+
+/**
+ * #2157: the pushes a car's branch took after the push that brought its last counted round's head, the last such push
+ * by the round's recordedAt (the first one when it has none). `pushes` are the forge's records, or null when they
+ * cannot be read: unknown is never 0.
+ * @param {{ rounds?: any[], pushes?: { id: string | number, after: string | null, at: string | null, ok?: boolean }[] | null }} o
+ * @returns {{ state: 'none' | 'unknown' | 'known', count: number | null, round: number, why?: string }}
+ */
+export function fixPushes({ rounds = [], pushes = null }) {
+  const counted = (Array.isArray(rounds) ? rounds : []).filter(countsOnLadder);
+  const last = counted.at(-1);
+  if (!last) return { state: 'none', count: 0, round: 0 };
+  const round = counted.length;
+  if (!Array.isArray(pushes)) return { state: 'unknown', count: null, round, why: 'the push records cannot be read' };
+  const ids = new Set();
+  const once = pushes.filter((p) => p && p.ok !== false && p.id != null && !ids.has(String(p.id)) && ids.add(String(p.id)));
+  const at = (p) => Date.parse(p.at ?? '') || 0;
+  const order = once.sort((a, b) => at(a) - at(b) || Number(a.id) - Number(b.id));
+  const brought = order.flatMap((p, i) => (sameSha(p.after, last.head) ? [i] : []));
+  const recorded = Date.parse(last.recordedAt ?? '');
+  const from = brought.filter((i) => at(order[i]) <= recorded).at(-1) ?? brought[0] ?? -1;
+  if (from < 0) return { state: 'unknown', count: null, round, why: `no push record brought round ${round}'s head ${String(last.head).slice(0, 7)}` };
+  return { state: 'known', count: order.length - from - 1, round };
+}
+
+/** @param {ReturnType<typeof fixPushes>} c @param {number} max RT_CAR_FIX_PUSHES_MAX */
+export const loopPast = (c, max) => c.state === 'known' && Number(c.count) > max;
+/** @param {number} count */
+export const loopLine = (count) => `⛔ loop: ${count} pushes after the last round`;

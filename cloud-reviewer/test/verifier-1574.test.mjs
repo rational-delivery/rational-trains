@@ -262,9 +262,9 @@ test('#1615 verify-findings: its arguments, the car read, the checkout, the sess
   const said = [];
   const out = { result: '```json\n[{"id":"S1","verdict":"real"},{"id":"S2","verdict":"fixed"},{"id":"S3","verdict":"false"}]\n```' };
   const items = [item('S1', 'a'), { ...item('S2', 'b'), fix: true }, item('S3', 'c')];
-  assert.deepEqual(verdictsOf(out, items, [item('S1', 'a'), item('S2', 'b'), item('S3', 'moved')], (l) => said.push(l)), ['S1=real', 'S2=fixed']);
+  assert.deepEqual(verdictsOf(out, items, [item('S1', 'a'), item('S2', 'b'), item('S3', 'moved')], { say: (l) => said.push(l) }), ['S1=real', 'S2=fixed']);
   assert.deepEqual(said, ['== verify-findings: 1 verdict(s) left out: their id names another finding now\n']);
-  assert.deepEqual(verdictsOf(out, items, items, () => assert.fail('nothing left out')), ['S1=real', 'S2=fixed', 'S3=false']);
+  assert.deepEqual(verdictsOf(out, items, items, { say: () => assert.fail('nothing left out') }), ['S1=real', 'S2=fixed', 'S3=false']);
   const report = reportArgs({ pr: 7, head: H2, verdicts: ['S1=real'], post: true });
   assert.deepEqual([path.basename(report[0]), ...report.slice(1)], ['car-report.mjs', '--pr', '7', '--at-head', H2, '--verdict', 'S1=real', '--post']);
   assert.equal(reportArgs({ pr: 7, head: H2, verdicts: [], post: false }).includes('--post'), false);

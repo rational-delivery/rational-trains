@@ -213,7 +213,9 @@ rewrote each other's snapshot whole, and the Factory Center flipped its name, us
   supersedes it; the station reads it from the train's comments it already reads each tick for the retrospective
   (`train_inputs` `queue_stop`, `queue_stop_url`, `queue_stop_why`). And `go_check`: `train/plan-digest.mjs`'s
   `goVerdict` over the train's inputs now, the queue's own check, with the plan's digest now; `null` with no go
-  recorded. Both are absent in a snapshot written before them.
+  recorded. Both are absent in a snapshot written before them. Its `retick` (#2303) is `false` where the train's
+  edits since the go cannot show a box ticked again (`train_inputs` `go_folded`): the wait's `action` then names
+  the `Plan digest:` line alone.
 - `status.costs`: per car (its PRs' `car_costs_latest` rows) and per train (its priced cars, the unpriced named).
 - `status.generated_at`, and `status.sources`: the journal, the inputs, the inbox and the state folder, each with
   when it was read, its age and its error. The inputs' `read_at` is the station's read stamp (`train-inputs.read`,

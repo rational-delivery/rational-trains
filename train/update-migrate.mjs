@@ -22,16 +22,17 @@ import { compareVersions } from '../ci/copy-refresh.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { identity, userOwner } from '../lib/code-host/github/owners.mjs';
 import { activationFile, activationHolder, activationLock, heldBy, holdActivation, installId, journalRepo, readJson } from '../lib/files.mjs';
-import { DIRECTION_SINCE, directionFilesAt, placesAt, TODO_RULE_SINCE, todoRuleFilesAt, uncarried } from '../lib/instructions.mjs';
+import { DIRECTION_SINCE, DIRECTION_STRENGTHS_SINCE, directionFilesAt, placesAt, SESSIONS_RULE_SINCE, sessionsRuleFilesAt, strengthsFilesAt, TODO_RULE_SINCE, todoRuleFilesAt, uncarried } from '../lib/instructions.mjs';
 import { OLD_WORKTREE_PREFIX } from '../lib/product.mjs';
 import { ENV_FILE, isDeployment, isValid, localFilesOf, MACHINE_DIR, machinePath, NONE, OLD_MACHINE_NAMES, ownVersion, parseEnvFile, parseRemote, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../lib/settings.mjs';
-import { productRoot, systemRoot } from '../lib/system-root.mjs';
+import { productRoot, SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
 import { inRange, order, outsideLine, reinstallLine, supportedRange } from '../lib/version.mjs';
 import { due, inversesOf, keepMigrated, keepUpdate, LABEL_BRIDGE, labelOf, LEDGER, ledgerFile, ledgerRefused, machineLines, MIGRATIONS, migrateText, movedValues, moveSources, pinPlugin, projectNames, readLedger, redactHistory, restoreOwned, sameLabel, SHARED_FILE, sourceMoves, UPDATE_ID, updateId, writeLedger } from '../lib/update-migrations.mjs';
 import { quote } from './command-result.mjs';
 import { lockDispatcher, lockOf, placesOf, readSchedule, taggedLines } from './dispatch-cron.mjs';
 import { hubStep, installWatchdog, refreshTw, stateStep } from './machine.mjs';
 import { GRANT } from './plan-digest.mjs';
+import { ALLOW_SINCE, missingRules, withRules } from './setup/claude-settings.mjs';
 import { catalog, CLAUDE_SETTINGS, readClaudeSettings, writeClaudeSettings } from './setup/plugin-settings.mjs';
 import { LOCAL_SETTINGS, runCommand, TIMEOUT_MS } from './update-trial.mjs';
 
@@ -235,8 +236,14 @@ function machineSetting(env, files, name) {
   return found.at(-1) ?? null;
 }
 
-/** RT_GCP_PROJECT=none as googleCloudOff reads it. @param {NodeJS.ProcessEnv} env @param {string[]} files */
-const cloudOff = (env, files) => machineSetting(env, files, 'RT_GCP_PROJECT')?.value === NONE;
+/**
+ * #2158: a team's fact as the loader reads it, the environment and the machine's files first, then `root`'s product file; no probe.
+ * @param {NodeJS.ProcessEnv} env @param {string[]} files @param {string} root @param {string} name
+ */
+const teamSetting = (env, files, root, name) => machineSetting(env, files, name) ?? machineSetting({}, [path.join(root, PRODUCT_FILE)], name);
+
+/** RT_GCP_PROJECT=none as googleCloudOff reads it. @param {NodeJS.ProcessEnv} env @param {string[]} files @param {string} root */
+const cloudOff = (env, files, root) => teamSetting(env, files, root, 'RT_GCP_PROJECT')?.value === NONE;
 
 /** #1415: each moved name's value in `files` alone, never the environment's or notify.env's. @param {readonly Migration[]} entries @param {string[]} files */
 const movedIn = (entries, files) => movedValues(entries, (name) => machineSetting({}, files.filter((f) => path.basename(f) !== SHARED_FILE), name)?.value ?? null);
@@ -256,7 +263,7 @@ function projectOf(entries, root) {
  * @param {NodeJS.ProcessEnv} env @param {string[]} files @param {string} root @returns {string | null}
  */
 function productRepoOf(env, files, root) {
-  const [owner, name] = ['RT_REPO_OWNER', 'RT_REPO_NAME'].map((n) => machineSetting(env, files, n)?.value);
+  const [owner, name] = ['RT_REPO_OWNER', 'RT_REPO_NAME'].map((n) => teamSetting(env, files, root, n)?.value);
   if (owner && name) return `${owner}/${name}`;
   const origin = runCommand('git', ['-C', root, 'remote', 'get-url', 'origin']);
   const remote = origin.status === 0 ? parseRemote(origin.stdout) : null;
@@ -348,6 +355,28 @@ function pinSettings(root, to) {
   return pin && { line: pin.line, changed: Boolean(pin.value) };
 }
 
+/**
+ * #2156: the factory's allow rules the product's settings lack, on an update forward to ALLOW_SINCE or later, every other rule and
+ * key kept; the system's own root, and a file git ignores, are left. @param {string} root @param {{ from: string, to: string }} r
+ * @returns {{ line: string, changed: boolean } | null}
+ */
+function allowSettings(root, { from, to }) {
+  if (compareVersions(to, from) <= 0 || compareVersions(to, ALLOW_SINCE) < 0 || !fs.existsSync(path.join(root, SYSTEM_FOLDER))) return null;
+  let value, next, ignored;
+  try {
+    value = readClaudeSettings(root);
+    next = withRules(value);
+    ignored = next != null && ignoredFiles(root, [CLAUDE_SETTINGS]).length > 0;
+  } catch (error) {
+    return { line: String(error instanceof Error ? error.message : error).split('\n')[0], changed: false };
+  }
+  if (!next) return null;
+  const added = missingRules(value).length;
+  if (ignored) return { line: `the factory's ${added} allow rule(s) not written: git ignores ${CLAUDE_SETTINGS}, so no commit would carry them`, changed: false };
+  writeClaudeSettings(root, next);
+  return { line: `the factory's allow rules: ${added} added, every other rule and key kept`, changed: true };
+}
+
 /** The env file a checkout's loader reads, its own else its primary checkout's, then this deployment's local files. @param {string} root @param {string} home @param {string | null} deployment */
 function machineFilesOf(root, home, deployment) {
   const own = path.join(root, ENV_FILE);
@@ -373,7 +402,7 @@ export function migrateProductFile({ root, from, to, env, list, readers }) {
   const lanes = machineSetting(env, [conf], 'RT_SYSTEM_LANES')?.value ?? (deployment == null ? null : 'skip');
   const noTests = facts?.value !== 'off' && machineSetting(env, [conf], 'RT_TEST_COMMAND')?.value === NONE && lanes === 'skip';
   const entries = due(from, to, list);
-  const [repo, off] = [productRepoOf(env, machineFiles, root), cloudOff(env, machineFiles)];
+  const [repo, off] = [productRepoOf(env, machineFiles, root), cloudOff(env, machineFiles, root)];
   const found = factsOf({ root, env, home, read, conf, entries, repo, off, readers });
   const product = migrateFile(conf, entries, { deployment, cloudOff: off, productLabel: was.label, noTests, repo, local: movedIn(entries, machineFiles), ...found });
   sameLabel(was, labelOf({ env, text: product?.text ?? before, file: PRODUCT_FILE, hidden: hides(to) }));
@@ -382,7 +411,7 @@ export function migrateProductFile({ root, from, to, env, list, readers }) {
 
 /**
  * Files written once, by the update that crosses `since` (#1294: the to-do rule's pointer; #1578: the direction's drafts and
- * pointer); a file the product ignores stays its own. @param {string} root
+ * pointer; #2326: that pointer's line refreshed; #2139: the session rules' pointer); a file the product ignores stays its own. @param {string} root
  * @param {{ since: string, from: string, to: string, files: () => Record<string, string>, said: (rel: string) => string }} o
  */
 function layOnce(root, { since, from, to, files, said }) {
@@ -392,17 +421,35 @@ function layOnce(root, { since, from, to, files, said }) {
   const due = files();
   const ignored = uncarried(Object.keys(due), (paths) => ignoredFiles(root, paths));
   for (const [rel, text] of Object.entries(due).filter(([r]) => !ignored.includes(r))) {
+    const written = landing(root, rel);
+    if (written == null) {
+      out.steps.push(`${rel}: left as it is, since its link leaves the checkout (#2139)`);
+      continue;
+    }
     out.steps.push(`${rel}: ${said(rel)}`);
     fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     fs.writeFileSync(path.join(root, rel), text);
-    const written = path.relative(fs.realpathSync(root), fs.realpathSync(path.join(root, rel))).split(path.sep).join('/');
-    if (!written.startsWith('../') && !out.files.includes(written)) out.files.push(written);
+    if (!out.files.includes(written)) out.files.push(written);
   }
   return out;
 }
 
-/** @param {string} root @param {string} rel */
-const todoSaid = (root, rel) => `${rel === 'CLAUDE.md' ? '@AGENTS.md' : "the to-do rule's pointer"}${fs.existsSync(path.join(root, rel)) ? ', below its own lines' : ', a new file'}`;
+/** Where a write to `rel` lands, relative to `root`, through any link; null where it leaves the checkout. @param {string} root @param {string} rel */
+function landing(root, rel) {
+  const abs = path.join(root, rel);
+  const dangling = fs.lstatSync(abs, { throwIfNoEntry: false })?.isSymbolicLink() && !fs.existsSync(abs);
+  let at = dangling ? path.resolve(path.dirname(abs), fs.readlinkSync(abs)) : abs;
+  const rest = [];
+  while (!fs.existsSync(at)) {
+    rest.unshift(path.basename(at));
+    at = path.dirname(at);
+  }
+  const written = path.relative(fs.realpathSync(root), path.join(fs.realpathSync(at), ...rest)).split(path.sep).join('/');
+  return written.startsWith('../') ? null : written;
+}
+
+/** @param {string} root @param {string} pointer @returns {(rel: string) => string} */
+const pointerSaid = (root, pointer) => (rel) => `${rel === 'CLAUDE.md' ? '@AGENTS.md' : pointer}${fs.existsSync(path.join(root, rel)) ? ', below its own lines' : ', a new file'}`;
 /** @param {string} rel */
 const directionSaid = (rel) => (rel === 'AGENTS.md' ? "the direction's pointer, below its own lines" : 'a draft, for the owner to write and approve');
 
@@ -425,16 +472,22 @@ export function migrateSettings({ root, from, to, env, readers }) {
     files.push(PRODUCT_FILE);
     steps.push(...product.changed.map((c) => `${PRODUCT_FILE}: ${c}`));
   }
-  const todo = layOnce(root, { since: TODO_RULE_SINCE, from, to, files: () => todoRuleFilesAt(root), said: (rel) => todoSaid(root, rel) });
+  const todo = layOnce(root, { since: TODO_RULE_SINCE, from, to, files: () => todoRuleFilesAt(root), said: pointerSaid(root, "the to-do rule's pointer") });
   files.push(...todo.files);
   steps.push(...todo.steps);
   const direction = layOnce(root, { since: DIRECTION_SINCE, from, to, files: () => directionFilesAt(root, placesAt(root)), said: directionSaid });
   files.push(...direction.files.filter((f) => !files.includes(f)));
   steps.push(...direction.steps);
-  const machine = { deployment, cloudOff: cloudOff(env, [read, ...localFiles.map((l) => l.file)]), project: projectOf(entries, root) };
-  const pin = pinSettings(root, to);
-  if (pin) steps.push(`${CLAUDE_SETTINGS}: ${pin.line}`);
-  if (pin?.changed) files.push(CLAUDE_SETTINGS);
+  const strengths = layOnce(root, { since: DIRECTION_STRENGTHS_SINCE, from, to, files: () => strengthsFilesAt(root, placesAt(root)), said: () => "the direction's pointer line, in the words of its two strengths" });
+  files.push(...strengths.files.filter((f) => !files.includes(f)));
+  steps.push(...strengths.steps);
+  const sessions = layOnce(root, { since: SESSIONS_RULE_SINCE, from, to, files: () => sessionsRuleFilesAt(root), said: pointerSaid(root, "the session rules' pointer") });
+  files.push(...sessions.files.filter((f) => !files.includes(f)));
+  steps.push(...sessions.steps);
+  const machine = { deployment, cloudOff: cloudOff(env, [read, ...localFiles.map((l) => l.file)], root), project: projectOf(entries, root) };
+  const claude = [pinSettings(root, to), allowSettings(root, { from, to })].flatMap((r) => r ?? []);
+  steps.push(...claude.map((r) => `${CLAUDE_SETTINGS}: ${r.line}`));
+  if (claude.some((r) => r.changed)) files.push(CLAUDE_SETTINGS);
   // #1969: forward only; a rollback's moves back are its updater's, since the older copy that runs this step has none.
   const moved = moveSources(root, compareVersions(to, from) > 0 ? sourceMoves(from, to) : []);
   steps.push(...moved.steps);
@@ -671,7 +724,7 @@ function staged({ primary, root, envAt, stage, entries, env, update }) {
   /** @type {string[]} */
   const steps = [];
   for (const e of entries.filter((x) => changesSettings(x) && !l.applied[`${x.version} settings`])) {
-    const machine = { deployment, cloudOff: cloudOff(env, files.map((f) => f.staged)), project: projectOf([e], root) };
+    const machine = { deployment, cloudOff: cloudOff(env, files.map((f) => f.staged), root), project: projectOf([e], root) };
     for (const f of files) {
       const m = migrateFile(f.staged, [e], machine);
       if (!m?.changed.length) continue;
@@ -777,7 +830,7 @@ export function migrateMachine({ from, to, env, run = runCommand, held = false, 
       if (!changesSettings(e)) continue;
       once(`${e.version} settings`, () => {
         const all = files();
-        const machine = { deployment, cloudOff: cloudOff(env, all), project: projectOf([e], productRoot(env)) };
+        const machine = { deployment, cloudOff: cloudOff(env, all, productRoot(env)), project: projectOf([e], productRoot(env)) };
         return all.flatMap((f) => {
           const m = migrateFile(f, [e], machine);
           if (!m?.changed.length) return [];

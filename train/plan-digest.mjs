@@ -22,6 +22,8 @@ export const GO_EDIT = 'go_edit';
 export const GRANT = 'go_grant:';
 export const PLAN = 'go_plan:';
 export const CARS = 'plan:cars';
+/** #2303: why the edits since the go in force cannot show a re-tick, `none` where they can; a row of each tick, never a grant's. */
+export const GO_FOLDED = 'go_folded';
 /** #1981: Authority's own grant, beside the go's. */
 export const AUTHORITY_GRANT = 'authority_grant:';
 
@@ -49,8 +51,8 @@ export function coveredOf(inputs) {
 
 /** #2196: the sub-issues closed, the finished cars, as ingest.mjs reads them. */
 export const SUBS_CLOSED = 'subs_closed';
-/** #2196: a car's own word on itself, its **Tripwire:** line, which a finished car no longer carries into the plan. */
-const MARK = /^effective:(\d+):tripwire$/;
+/** #2196: a car's own word on itself, its **Tripwire:** line and the scope it approves (#2167), which a finished car no longer carries into the plan. */
+const MARK = /^effective:(\d+):tripwire(?:_scope)?$/;
 
 /** @param {Map<string, string>} inputs */
 const finishedOf = (inputs) => new Set(String(inputs.get(SUBS_CLOSED) ?? '').split(' ').filter((c) => /^\d+$/.test(c)));
@@ -76,8 +78,17 @@ export const grantValue = (g) => `digest ${g.digest} at ${g.at} by ${g.by ?? 'un
 /** @param {{ at: string, by: string | null, why: string }} g */
 export const unestablishedValue = (g) => `unestablished at ${g.at} by ${g.by ?? 'unknown'}: ${g.why}`;
 
-/** #2105: the way back from a moved plan, its digest now named. @param {string} digest */
-const fresh = (digest) => `a fresh go is needed: the go approves a plan, not a train: tick \`Plan digest: ${digest}\` under "Before the start", one line; or untick one box and tick it again`;
+/** #2303: why a re-tick cannot be read as a fresh go now, or null where the edits can show one. @param {Map<string, string>} inputs */
+export const foldedOf = (inputs) => {
+  const why = inputs.get(GO_FOLDED);
+  return why && why !== 'none' ? why : null;
+};
+
+/** #2105: the way back from a moved plan, its digest now named; #2303: the Plan digest line alone where the edits cannot show a re-tick. @param {string} digest @param {string | null} [folded] */
+const fresh = (digest, folded = null) =>
+  folded
+    ? `a fresh go is needed: the go approves a plan, not a train, and the train's edits since the go cannot show a box ticked again (${folded}): tick \`Plan digest: ${digest}\` under "Before the start", one line`
+    : `a fresh go is needed: the go approves a plan, not a train: tick \`Plan digest: ${digest}\` under "Before the start", one line; or untick one box and tick it again`;
 
 /** #1979: RT_OWNERS, read anew at each call; null where it is unset. @param {(key: string) => string | null} [get] */
 export const ownersNow = (get = (key) => loadSettings().get(key)) => ownersOf(get('owners'));
@@ -142,20 +153,22 @@ export function goVerdict(inputs, { train, owners = ownersNow(), autopilot = aut
   if (edit === 'unread') return { ok: false, text: `train #${train}'s go could not be read at the last ingestion (its edits, the train's issue or the configuration): run it again once GitHub answers` };
   const grant = inputs.get(`${GRANT}${edit}`);
   if (grant == null) return { ok: false, text: `train #${train}'s go (edit ${edit}) has no grant row yet: the station's next tick records it` };
+  const folded = foldedOf(inputs);
   const refused = refusedAuthor(/ by ([^\s:]+)/.exec(grant)?.[1], owners);
-  if (refused) return { ok: false, text: `train #${train}'s go was ${refused}: a fresh go from one of them, a box unticked and ticked again` };
-  if (grant.startsWith('unestablished')) return { ok: false, text: `train #${train}'s go is ${grant}; the plan now is digest ${digestOf(now)}: ${fresh(digestOf(now))}` };
+  if (refused) return { ok: false, text: `train #${train}'s go was ${refused}: a fresh go from one of them, ${folded ? `the \`Plan digest: ${digestOf(now)}\` line ticked, since the edits since the go cannot show a box ticked again (${folded})` : 'a box unticked and ticked again'}` };
+  if (grant.startsWith('unestablished')) return { ok: false, text: `train #${train}'s go is ${grant}; the plan now is digest ${digestOf(now)}: ${fresh(digestOf(now), folded)}` };
   const recorded = planOf(inputs.get(`${PLAN}${edit}`));
   const approved = recorded && unmarked(recorded, finishedOf(inputs));
   const said = /^digest (\S+) at (\S+) by (\S+)$/.exec(grant);
   if (!approved || !said) return { ok: false, text: `train #${train}'s grant for edit ${edit} cannot be read (${grant.slice(0, 80)})` };
+  // #2360: a go that recorded no scope beside a **Tripwire:** expected line reads the scope now as a move, never as its own.
   const moved = movedOf(approved, now);
   const given = `given by @${said[3]} at ${said[2]} (edit ${edit}), plan digest ${said[1]}`;
   if (!moved.length) return { ok: true, text: `${given}, unchanged since` };
   const wholesale = autopilot === 'full' ? wholesaleOf(approved, now) : null;
   if (autopilot === 'full' && !wholesale) return { ok: true, text: `${given}; the plan moved since in routine ways, which RT_AUTOPILOT=full lets pass (#2193): ${moved.join('; ')}` };
   const why = wholesale ? ` RT_AUTOPILOT=full lets a routine move pass, and this one is wholesale: ${wholesale}.` : '';
-  return { ok: false, text: `train #${train}'s plan moved after the go of ${said[2]} by @${said[3]} (digest ${said[1]}, now ${digestOf(now)}): ${moved.join('; ')}.${why} ${fresh(digestOf(now))}` };
+  return { ok: false, text: `train #${train}'s plan moved after the go of ${said[2]} by @${said[3]} (digest ${said[1]}, now ${digestOf(now)}): ${moved.join('; ')}.${why} ${fresh(digestOf(now), folded)}` };
 }
 
 /** @param {string | undefined} json @returns {Map<string, string> | null} */

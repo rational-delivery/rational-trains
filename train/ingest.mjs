@@ -27,11 +27,13 @@ import { releaseFacts } from './ride-rungs.mjs';
 import { readTailJournal } from './render.mjs';
 import { compare, parse, versionToken } from './version-words.mjs';
 import { carLineValues, effectiveValues, inheritedOf } from './settings.mjs';
+import { predictTrips, scopeValue } from './tripwire-scope.mjs';
 import { normalTouches, plannedTouches } from './release-queue.mjs';
 import { doneValues } from './done-ids.mjs';
 import { authorityEdit, bodiesAt, byVersion, goEdit, readInputs, readLedger, readTails, stateFile } from './signal.mjs';
-import { CARS, digestOf, GO_EDIT, GRANT, grantValue, immutable, ownersNow, PLAN as GO_PLAN, planNow, refusedAuthor, SUBS_CLOSED, unestablishedValue } from './plan-digest.mjs';
+import { CARS, digestOf, GO_EDIT, GO_FOLDED, GRANT, grantValue, immutable, ownersNow, PLAN as GO_PLAN, planNow, refusedAuthor, SUBS_CLOSED, unestablishedValue } from './plan-digest.mjs';
 import { AUTHORITY_EDIT, authorityRead, authorityValues, goComplete } from './authority.mjs';
+import { AUTHORITY_CHAT, chatEdit, chatValue, GO_CHAT } from './go-record.mjs';
 import { stopOf, stopValues } from './status/go-wait.mjs';
 import { MARK as REVIEWS_READ, REVIEW, reviewValues } from './status/closeout-reviews.mjs';
 import { diffFromInputs, diffValues } from './status/diff-inputs.mjs';
@@ -69,7 +71,7 @@ const GO = 'go:';
 const EFFECTIVE = 'effective:';
 // A family's input is said `none` once gone only when its marker input was read in the same tick.
 const LANES = 'lanes';
-const MARKERS = Object.freeze([[GO, 'go'], [LANES, 'go'], [BLOCKS, 'go'], [CAR, 'go'], [EFFECTIVE, 'go'], [PLAN, 'roster'], [MANUAL, 'manual'], [CLOSEOUT, 'closeout'], [REVIEW, REVIEWS_READ]]);
+const MARKERS = Object.freeze([[GO, 'go'], [LANES, 'go'], [BLOCKS, 'go'], [CAR, 'go'], [EFFECTIVE, 'go'], [PLAN, 'roster'], [MANUAL, 'manual'], [CLOSEOUT, 'closeout'], [REVIEW, REVIEWS_READ], [GO_FOLDED, GO_EDIT]]);
 const VALUE_MAX = 120;
 const OWED = ['open', 'unread'];
 const SHOWN = 8;
@@ -139,7 +141,7 @@ export async function readRoad({ gh = onceEach(tickGh), board, kept = null, trai
   const inherited = attempt(inheritedImpl);
   /** @type {{ number: number, state: string | null, stateFrom?: string | null, version?: string | null }[]} */
   let all = [];
-  const road = readInputs({ gh, board, pick: (trains) => ((all = trains), roadOf(trains)) });
+  const road = readInputs({ gh, board, pick: (trains) => ((all = trains), roadOf(trains)), want: ingestWant(kept) });
   const go = goContext(goRead, { gh, kept: await recordedOf(goRead, road, kept), inherited });
   const stateOf = new Map(all.map((t) => [t.number, t.state]));
   const versionOf = new Map(all.map((t) => [t.number, String(t.version ?? '')]));
@@ -156,13 +158,14 @@ export async function readRoad({ gh = onceEach(tickGh), board, kept = null, trai
   const out = [];
   for (const t of list) {
     const issue = attempt(() => trainImpl(t.train, { gh }));
-    const cars = 'go' in t ? readTails(t.train, { gh }).map((s) => ({ issue: s.number, lines: carLinesOf(s), effective: effectiveValues('car', { issue: s.number, body: s.body, inherited }) })) : undefined;
+    const facts = issueFacts(t.train, issue, inherited);
+    const cars = 'go' in t ? readTails(t.train, { gh }).map((s) => ({ issue: s.number, lines: carLinesOf(s), effective: scoped(effectiveValues('car', { issue: s.number, body: s.body, inherited }), facts.planTouches?.[s.number], s.body) })) : undefined;
     const manual = tails.includes(t.train) ? await manualImpl(t.train, { issue: issue ?? undefined, gh, token: auth, ...readFor(t.train) }) : undefined;
     const riding = isRiding(t.train);
     const closeout = closeOuts && riding ? (closeOuts.get(t.train) ?? null) : undefined;
     const ride = riding ? rideOf(t.train, versionOf.get(t.train), { kept, commentsImpl, main }) : {};
     const grant = grantFor(t, issue, stateOf.get(t.train), go);
-    out.push({ ...t, cars, ...issueFacts(t.train, issue, inherited), grant, authority: authorityFor(t, stateOf.get(t.train), go), manual, closeout, ...ride, ...readOf(t.train, { riding, closeout, diffsOf, kept, reviewsImpl }) });
+    out.push({ ...t, cars, ...facts, grant, authority: authorityFor(t, stateOf.get(t.train), go), manual, closeout, ...ride, ...readOf(t.train, { riding, closeout, diffsOf, kept, reviewsImpl }) });
   }
   return out;
 }
@@ -205,7 +208,16 @@ function goContext({ since = null, configFile = null, saveRun = true, nowMs = Da
 const grantFor = (t, issue, state, go) => ('go' in t ? grantRead(t.train, { ...go, boxes: t.go ?? null, state, subs: issue?.cars ?? null, closed: closedOf(issue) }) : undefined);
 
 /** #1981: Authority, read beside the go. @param {Inputs[number]} t @param {string | null | undefined} state @param {ReturnType<typeof goContext>} go */
-const authorityFor = (t, state, go) => ('go' in t ? authorityRead(t.train, { boxes: t.go ?? null, state, kept: go.kept, since: go.since, edits: go.authorityImpl }) : undefined);
+const authorityFor = (t, state, go) => ('go' in t ? authorityRead(t.train, { boxes: t.go ?? null, state, kept: go.kept, since: go.since, edits: (n, o) => withChat(go.authorityImpl(n, o)) }) : undefined);
+
+/** #2302: Authority's approving edit, named for the owner whose word in chat handed over the merges. @param {any} e */
+const withChat = (e) => (e?.edit && !e.known && e.body != null ? { ...e, edit: chatEdit(e, { authority: true }) } : e);
+
+/** #2302: a chat go's record, beside the grant it names, on the tick that first reads its edit. @param {string} prefix @param {import('./go-record.mjs').ChatEdit | null | undefined} edit @param {string | null} [digest] @returns {[string, string][]} */
+const chatRows = (prefix, edit, digest = null) => (edit?.chat ? [[`${prefix}${edit.id}`, chatValue(edit.chat, digest)]] : []);
+
+/** Authority's rows, and its chat record beside a grant read for the first time. @param {import('./authority.mjs').Read | undefined} a */
+const authorityRows = (a) => [...authorityValues(a), ...(a?.known ? [] : chatRows(AUTHORITY_CHAT, a?.edit))];
 
 /**
  * Since when (ms) the configuration has read as it reads now, the run kept in `file`; never, with no file. Only a tick saves the run (#1718 L5).
@@ -226,7 +238,7 @@ function steadySince(file, inherited, nowMs, save) {
   return from;
 }
 
-/** @typedef {{ edit?: { id: string, at?: string, by?: string | null } | null, known?: boolean, unread?: string, seen?: string, why?: string, explicit?: string, plan?: Map<string, string> }} Grant */
+/** @typedef {{ edit?: import('./go-record.mjs').ChatEdit | null, known?: boolean, folded?: string, unread?: string, seen?: string, why?: string, explicit?: string, plan?: Map<string, string> }} Grant */
 
 /** #1718 S1: the edit an unread tick read, kept in the state file alone (never a row) so the next tick still knows its grant. */
 const GO_SEEN = 'go_seen';
@@ -243,20 +255,31 @@ function grantRead(train, { boxes, state, kept, since, steady, subs, closed, inh
   if (!['draft', 'ready'].includes(String(state)) && !(state === 'running' && known)) return undefined;
   if (!goComplete(boxes)) return { edit: null };
   const recorded = (/** @type {string | undefined} */ id) => id != null && kept?.[`${train}|${GRANT}${id}`] != null;
+  const id = [known, kept?.[`${train}|${GO_SEEN}`]].find(recorded) ?? null;
   let e;
   try {
-    e = editsImpl(train, { known: [known, kept?.[`${train}|${GO_SEEN}`]].find(recorded) ?? null, since });
+    e = editsImpl(train, { known: id, grant: id == null ? null : kept?.[`${train}|${GRANT}${id}`], since });
   } catch (error) {
     return { unread: messageOf(error) };
   }
   if (e.unread || !e.edit) return e;
   // #1718 C9/L6: a known grant passes G, and a digest go is checked, only on a tick that read the plan.
   if (!subs || inherited == null) return { unread: "the train's issue or configuration could not be read", seen: e.edit.id };
-  if (e.known || recorded(e.edit.id)) return { edit: e.edit, known: true };
-  const refused = refusedAuthor(e.edit.by, owners);
-  if (refused) return { edit: e.edit, why: refused };
-  if (e.digest) return { edit: e.edit, explicit: e.digest };
-  return { edit: e.edit, ...snapshotOf(train, /** @type {any} */ (e), { subs, closed, inherited, steady, bodiesImpl }) };
+  if (e.known || recorded(e.edit.id)) return { edit: e.edit, known: true, folded: e.folded ?? foldedBefore(train, e.edit.id, kept) };
+  const edit = chatEdit(/** @type {any} */ (e));
+  const refused = refusedAuthor(edit.by, owners);
+  if (refused) return { edit, why: refused };
+  if (e.digest) return { edit, explicit: e.digest };
+  return { edit, ...snapshotOf(train, /** @type {any} */ (e), { subs, closed, inherited, steady, bodiesImpl }) };
+}
+
+/**
+ * #2303: what the last tick said of the grant still in force, since a walk stopped short of the edits it saw folded proves nothing new.
+ * @param {number} train @param {string} id @param {Record<string, string> | null} kept @returns {string | undefined}
+ */
+function foldedBefore(train, id, kept) {
+  const said = kept?.[`${train}|${GO_FOLDED}`];
+  return kept?.[`${train}|${GO_EDIT}`] === id && said && said !== 'none' ? said : undefined;
 }
 
 /**
@@ -285,7 +308,7 @@ function snapshotOf(train, e, { subs, closed, inherited, steady, bodiesImpl }) {
     [CARS, planned.map((c) => c.car).join(' ') || 'none'],
     ...planned.filter((c) => c.depends.length).map((c) => /** @type {[string, string]} */ ([`${PLAN}${c.car}:depends`, c.depends.join(' ')])),
     ...planned.map((c) => /** @type {[string, string]} */ ([`${PLAN}${c.car}:touches`, touchesValue(touches[c.car])])),
-    ...cars.flatMap((n) => Object.entries(effectiveValues('car', { issue: n, body: bodies.get(n) ?? null, inherited })).map(([k, v]) => /** @type {[string, string]} */ ([`${EFFECTIVE}${n}:${snake(k)}`, v]))),
+    ...cars.flatMap((n) => Object.entries(scoped(effectiveValues('car', { issue: n, body: bodies.get(n) ?? null, inherited }), touches[n], bodies.get(n))).map(([k, v]) => /** @type {[string, string]} */ ([`${EFFECTIVE}${n}:${snake(k)}`, v]))),
     ...Object.entries(effectiveValues('train', { issue: train, body: e.body, inherited })).map(([k, v]) => /** @type {[string, string]} */ ([`${PLAN}${snake(k)}`, v])),
     ...(lanes ? [/** @type {[string, string]} */ (['lanes', lanes])] : []),
     ...(closed ? [/** @type {[string, string]} */ ([SUBS_CLOSED, closed.join(' ')])] : []),
@@ -335,7 +358,7 @@ const planOf = (train, body, inherited) => ({ planTouches: body == null ? null :
 const issueFacts = (train, issue, inherited) =>
   issue
     ? { roster: rosterOf(issue), planned: typeof issue.body === 'string' ? (issue.roster ?? []).map((c) => c.car) : null, subs: issue.cars, closed: closedOf(issue), ...planOf(train, typeof issue.body === 'string' ? issue.body : null, inherited) }
-    : { roster: null, subs: null, closed: null };
+    : { roster: null, subs: null, closed: null, planTouches: null };
 
 /** @param {ReturnType<typeof readTrain> | null} issue @returns {number[] | null} */
 const closedOf = (issue) => (Array.isArray(issue?.subIssues) ? issue.subIssues.filter((s) => s.open === false).map((s) => s.number) : null);
@@ -465,6 +488,12 @@ export function roadOf(trains) {
   return [...open, ...done.filter((t) => held.has(t))];
 }
 
+/**
+ * #2311: ingestion's bodies, chosen from the journal's trains: the road, every arrived train, and a closed one whose tail was owed at the last tick.
+ * @param {Record<string, string> | null} kept @returns {(rows: { number: number, state: string | null, version: string | null }[]) => number[]}
+ */
+export const ingestWant = (kept) => (rows) => [...new Set([...roadOf(rows), ...rows.filter((r) => r.state === 'arrived' || (r.state === 'closed' && OWED.includes(String(kept?.[`${r.number}|manual`]))))].map((r) => r.number))];
+
 /** @param {{ ticked: boolean }[] | null} boxes */
 const goValue = (boxes) => (boxes == null ? 'no section' : boxes.length ? boxes.map((b) => (b.ticked ? 'x' : '-')).join('') : 'no box');
 
@@ -499,7 +528,7 @@ export function valuesOf(inputs, seen = null) {
       ...(t.diffs ?? []).flatMap(diffValues).map(([input, value]) => of(input, value)),
       ...(t.reviews ? reviewValues(t.reviews.number, t.reviews.comments, t.reviews.closed).map(([input, value]) => of(input, value)) : []),
     ];
-    return [...base, ...grantValues(t.grant, () => projectedOf(t.train, base, seen)).map(([input, value]) => of(input, value)), ...authorityValues(t.authority).map(([input, value]) => of(input, value))];
+    return [...base, ...grantValues(t.grant, () => projectedOf(t.train, base, seen)).map(([input, value]) => of(input, value)), ...authorityRows(t.authority).map(([input, value]) => of(input, value))];
   });
 }
 
@@ -530,14 +559,20 @@ function grantValues(g, projected) {
   if (g.unread || !g.edit) return [[GO_EDIT, g.unread ? 'unread' : 'none']];
   /** @type {[string, string]} */
   const head = [GO_EDIT, g.edit.id];
-  if (g.known) return [head];
+  if (g.known) return [head, [GO_FOLDED, g.folded ?? 'none']];
   const edit = { at: String(g.edit.at), by: g.edit.by ?? null };
   const live = g.explicit ? planNow(projected()) : null;
   const plan = live ? (digestOf(live) === g.explicit ? live : null) : g.plan;
   const why = live && !plan ? `the go approves plan digest ${g.explicit}, and the plan read now is ${digestOf(live)}` : String(g.why);
-  if (!plan) return [head, [`${GRANT}${g.edit.id}`, unestablishedValue({ ...edit, why })]];
-  return [head, [`${GRANT}${g.edit.id}`, grantValue({ ...edit, digest: digestOf(plan) })], [`${GO_PLAN}${g.edit.id}`, JSON.stringify(Object.fromEntries(plan))]];
+  if (!plan) return [head, [`${GRANT}${g.edit.id}`, unestablishedValue({ ...edit, why })], ...chatRows(GO_CHAT, g.edit)];
+  return [head, [`${GRANT}${g.edit.id}`, grantValue({ ...edit, digest: digestOf(plan) })], [`${GO_PLAN}${g.edit.id}`, JSON.stringify(Object.fromEntries(plan))], ...chatRows(GO_CHAT, g.edit, digestOf(plan))];
 }
+
+/**
+ * #2167: a car whose **Tripwire:** line says expected carries the trips its touches and issue predict, so the go approves that scope alone.
+ * @param {Record<string, string>} effective @param {string[] | undefined} touches @param {string | null | undefined} body
+ */
+export const scoped = (effective, touches, body) => (effective.tripwire === 'expected' ? { ...effective, tripwireScope: scopeValue(predictTrips({ touches: normalTouches(touches ?? []), body })) } : effective);
 
 /** Whole, never cut: the go's digest covers every touch (#1596); unread for no body, or no cell for the car. @param {string[] | undefined} touches */
 const touchesValue = (touches) => (touches == null ? 'unread' : normalTouches(touches).join(' ') || 'none');

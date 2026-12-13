@@ -84,11 +84,12 @@ test("each value's default is in one file of its level, and every reader reads i
   assert.match(text('ci/run-tests.sh'), /--maxWorkers="\$workers"/);
 });
 
-function checkoutCopy({ envFile = null } = {}) {
+function checkoutCopy({ envFile = null, productLines = '' } = {}) {
   const dir = tmp('rt-1442-');
   copySystem(path.join(dir, 'rational-trains'));
   fs.mkdirSync(path.join(dir, '.git'));
   fs.copyFileSync(path.join(REPO_ROOT, 'rational-trains.product.conf'), path.join(dir, 'rational-trains.product.conf'));
+  fs.appendFileSync(path.join(dir, 'rational-trains.product.conf'), productLines);
   if (envFile != null) write(path.join(dir, 'rational-trains.env'), envFile);
   const home = path.join(dir, 'home');
   fs.mkdirSync(home);
@@ -151,8 +152,8 @@ test("the image reads the job's environment first, then its own system defaults"
   }
 });
 
-function deploy({ env = {}, envFile = null, jobModel = null } = {}) {
-  const box = checkoutCopy({ envFile });
+function deploy({ env = {}, envFile = null, jobModel = null, productLines = '' } = {}) {
+  const box = checkoutCopy({ envFile, productLines });
   const bin = path.join(box.dir, 'bin');
   const log = path.join(bin, 'gcloud.log');
   const state = path.join(bin, 'job-model');
@@ -179,7 +180,8 @@ fi
   }
 }
 
-test("deploy.sh keeps the job's model unless told, and puts every image setting on the job", () => {
+// protects: [2158-c9d0fc] a team's model in the product file lost to the job's own, as if no one had chosen it
+test("[2158-c9d0fc] deploy.sh keeps the job's model unless told, by the environment, a local file or the product file, and puts every image setting on the job", () => {
   const kept = deploy({ jobModel: 'gemini-4-argon' });
   assert.equal(kept.status, 0, kept.out);
   assert.equal(kept.vars.REVIEW_MODEL, 'gemini-4-argon');
@@ -208,6 +210,13 @@ test("deploy.sh keeps the job's model unless told, and puts every image setting 
   const toldLocal = deploy({ jobModel: 'gemini-3.1-pro-preview', envFile: 'REVIEW_MODEL=gemini-4-argon\nREVIEW_TIMEOUT_SECONDS=1200\n' });
   assert.equal(toldLocal.status, 0, toldLocal.out);
   assert.deepEqual([toldLocal.vars.REVIEW_MODEL, toldLocal.vars.REVIEW_TIMEOUT_SECONDS], ['gemini-4-argon', '1200'], 'told by rational-trains.env');
+
+  const team = deploy({ jobModel: 'gemini-3.1-pro-preview', productLines: '\nREVIEW_MODEL=gemini-4-argon\n' });
+  assert.equal(team.status, 0, team.out);
+  assert.equal(team.vars.REVIEW_MODEL, 'gemini-4-argon', "the product file's model is the deployment's choice, over the job's own (#2158)");
+  assert.doesNotMatch(team.out, /keeping the job's own/);
+  const mine = deploy({ jobModel: 'gemini-3.1-pro-preview', productLines: '\nREVIEW_MODEL=gemini-4-argon\n', envFile: 'REVIEW_MODEL=gemini-3.1-pro-preview\n' });
+  assert.equal(mine.vars.REVIEW_MODEL, 'gemini-3.1-pro-preview', "this machine's file over the product file's");
 
   const refused = deploy({ envFile: 'REVIEW_TIMEOUT_SECONDS=1800\n' });
   assert.equal(refused.status, 1);

@@ -4,19 +4,20 @@ import path from 'node:path';
 
 import { compareVersions } from '../ci/copy-refresh.mjs';
 import { BASELINE_DIR } from '../ci/static/ratchet.mjs';
-import { DIRECTION_SINCE, directionFiles, placesOf, TODO_RULE_SINCE, todoRuleFiles } from '../lib/instructions.mjs';
+import { DIRECTION_SINCE, DIRECTION_STRENGTHS_SINCE, directionFiles, placesOf, SESSIONS_RULE_SINCE, sessionsOutFiles, sessionsRuleFiles, strengthsFiles, TODO_RULE_SINCE, todoRuleFiles } from '../lib/instructions.mjs';
 import { NONE, PRODUCT_FILE, REPO_ROOT } from '../lib/product.mjs';
 import { loadSettings, parseEnvFile } from '../lib/settings.mjs';
 import { SKILLS_HOST } from '../lib/skills.mjs';
 import { COPY_FILE, copyPrefix, systemPrefix } from '../lib/system-root.mjs';
 import { noVersionFile, shortName } from './release-files.mjs';
 import { COPY_VERSION } from './copy-offer.mjs';
+import { ownedAt, sameSettings, withoutOwned } from './setup/claude-settings.mjs';
 import { CLAUDE_SETTINGS, pluginChangeAlone } from './setup/plugin-settings.mjs';
 import { TEMPLATE_DIR, TEMPLATES } from './setup/templates.mjs';
 import { parse } from './versions.mjs';
 
 /** @typedef {(cmd: string, args: string[], opts?: { inherit?: boolean }) => string} Sh */
-/** @typedef {{ version: string, files: string[], prefix: string }} CopyUpdate */
+/** @typedef {{ version: string, files: string[], prefix: string, allowOut?: boolean }} CopyUpdate allowOut: the factory's allow rules out, ahead of a rollback (#2156) */
 
 /** Unset is `version`: an update is a release of the product as before. @param {(key: string) => string | null | undefined} [get] */
 export const copyUpdateNone = (get = (key) => loadSettings().get(key)) => get('copyUpdateRelease') === NONE;
@@ -60,19 +61,22 @@ const syncedSkill = (at, { prefix, base, head }) => (/** @type {string} */ file)
 };
 
 /**
- * #827 L3: the settings as the sync's ruleSkills leaves them, the plugin's entries their only change.
+ * #827 L3: the settings as the sync's ruleSkills leaves them, the plugin's entries their only change; #2156: or the factory's allow
+ * rules, a file they alone filled removed with them.
  * @param {(rev: string, file: string) => string | null} at @param {{ base: string, head: string }} o
  */
 export const pluginSettingsAlone = (at, { base, head }) => (/** @type {string} */ file) => {
-  const text = file === CLAUDE_SETTINGS ? at(head, file) : null;
-  return text != null && pluginChangeAlone(text, at(base, file));
+  const [now, was] = file === CLAUDE_SETTINGS ? [at(head, file), at(base, file)] : [null, null];
+  return (now ?? was) != null && pluginChangeAlone(now ?? '{}', was);
 };
 
 const ENTRY_FILES = ['AGENTS.md', 'CLAUDE.md'];
 
 /**
  * #1432: a root entry file, or the file its link names, exactly as the update crossing TODO_RULE_SINCE lays the to-do pointer in it;
- * #1578: and the direction's drafts and pointer as the update crossing DIRECTION_SINCE lays them over it, at the places head's files give.
+ * #1578: and the direction's drafts and pointer as the update crossing DIRECTION_SINCE lays them over it, at the places head's files give;
+ * #2326: and that pointer's line as the update crossing DIRECTION_STRENGTHS_SINCE refreshes it;
+ * #2139: and the session rules' pointer as the update crossing SESSIONS_RULE_SINCE lays it, or as a rollback below it takes it out.
  * @param {Sh} sh @param {{ base: string, head: string, prefix?: string }} o @returns {(file: string) => boolean}
  */
 export function todoPointerAlone(sh, { base, head, prefix = systemPrefix() }) {
@@ -88,15 +92,21 @@ export function todoPointerAlone(sh, { base, head, prefix = systemPrefix() }) {
   const lay = () => {
     const [from, to] = [base, head].map((rev) => show(rev, COPY_VERSION)?.trim());
     const crosses = (/** @type {string} */ since) => Boolean(from && to) && compareVersions(String(from), since) < 0 && compareVersions(String(to), since) >= 0;
-    if (!crosses(TODO_RULE_SINCE) && !crosses(DIRECTION_SINCE)) return {};
+    const below = Boolean(from && to) && compareVersions(String(to), SESSIONS_RULE_SINCE) < 0 && compareVersions(String(from), SESSIONS_RULE_SINCE) >= 0;
+    if (![TODO_RULE_SINCE, DIRECTION_SINCE, DIRECTION_STRENGTHS_SINCE, SESSIONS_RULE_SINCE].some(crosses) && !below) return {};
     const links = new Map(sh('git', ['ls-tree', base, '--', ...ENTRY_FILES]).split('\n').filter((l) => l.startsWith('120000 ')).map((l) => l.split('\t')[1]).map((rel) => [rel, path.posix.normalize(show(base, rel) ?? '')]));
     const real = (/** @type {string} */ rel) => links.get(rel) ?? rel;
     /** @type {Record<string, string>} */
     const out = {};
     const read = (/** @type {string} */ rel) => out[real(rel)] ?? show(base, real(rel));
     const keep = (/** @type {Record<string, string>} */ files) => Object.entries(files).forEach(([rel, text]) => (out[real(rel)] = text));
-    if (crosses(TODO_RULE_SINCE)) keep(todoRuleFiles(read, real('AGENTS.md') === real('CLAUDE.md')));
-    if (crosses(DIRECTION_SINCE)) keep(directionFiles(read, placesOf(show(head, `${prefix}settings.defaults.conf`), show(head, PRODUCT_FILE))));
+    const oneFile = real('AGENTS.md') === real('CLAUDE.md');
+    if (crosses(TODO_RULE_SINCE)) keep(todoRuleFiles(read, oneFile));
+    const places = placesOf(show(head, `${prefix}settings.defaults.conf`), show(head, PRODUCT_FILE));
+    if (crosses(DIRECTION_SINCE)) keep(directionFiles(read, places));
+    if (crosses(DIRECTION_STRENGTHS_SINCE)) keep(strengthsFiles(read, places));
+    if (crosses(SESSIONS_RULE_SINCE)) keep(sessionsRuleFiles(read, oneFile));
+    if (below) keep(sessionsOutFiles(read));
     return out;
   };
   return (file) => {
@@ -123,6 +133,28 @@ export function copyAlone(files, { prefix }, { sh, target = 'main' } = {}) {
 }
 
 /**
+ * #2156: the settings alone, and exactly base's without the allow rules its last update added: under none the older release's
+ * queue takes no such removal, so a rollback sends it first, through this one's. @param {Sh} sh @param {string[]} files @param {{ base: string, head: string }} o
+ */
+function allowOutAlone(sh, files, { base, head }) {
+  if (files.join() !== CLAUDE_SETTINGS) return false;
+  const git = (/** @type {string[]} */ args) => {
+    try {
+      return sh('git', args);
+    } catch {
+      return null;
+    }
+  };
+  const owned = ownedAt(git, base);
+  const json = (/** @type {string} */ rev) => JSON.parse(git(['show', `${rev}:${CLAUDE_SETTINGS}`]) ?? 'null');
+  try {
+    return owned != null && sameSettings(json(head), withoutOwned(json(base), owned));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Null: a merge that takes its version. A version-less one is a copy update only under none here and on the target, its copy moved, every path the copy's; else it throws.
  * @param {{ sh: Sh, target: string, head: string, release: { version: string | null }, none?: boolean, copy?: () => string | null, isCopyPath?: typeof copyPath }} o
  * @returns {CopyUpdate | null}
@@ -138,8 +170,9 @@ export function copyUpdateCheck({ sh, target, head, release, none = copyUpdateNo
   const there = parseEnvFile(at(`origin/${target}`, PRODUCT_FILE) ?? '', PRODUCT_FILE).RT_COPY_UPDATE_RELEASE;
   if (there !== NONE) throw refuse(`origin/${target}'s ${PRODUCT_FILE} reads ${there ?? 'no'} RT_COPY_UPDATE_RELEASE, so this PR cannot make itself one`);
   const version = at(head, COPY_VERSION);
-  if (!version || version === at(base, COPY_VERSION)) throw refuse(`this PR leaves ${COPY_VERSION} at ${version ?? 'nothing'}`);
   const files = sh('git', ['diff', '--name-only', '--no-renames', `${base}..${head}`]).split('\n').filter(Boolean);
+  if (version && version === at(base, COPY_VERSION) && allowOutAlone(sh, files, { base, head })) return { version, files, prefix, allowOut: true };
+  if (!version || version === at(base, COPY_VERSION)) throw refuse(`this PR leaves ${COPY_VERSION} at ${version ?? 'nothing'}`);
   const other = outsideCopy(files, { prefix, isCopyPath: orSynced(isCopyPath, sh, { prefix, base, head }) });
   if (other) throw refuse(other);
   return { version, files, prefix };
@@ -152,10 +185,9 @@ export function copyUpdateCheck({ sh, target, head, release, none = copyUpdateNo
  */
 export function mainStart({ sh, target, head, release, readFile, log, check = copyUpdateCheck }) {
   const copyUpdate = check({ sh, target, head, release });
-  if (copyUpdate) {
-    log(`== a copy update (RT_COPY_UPDATE_RELEASE=none): ${COPY_VERSION} ${copyUpdate.version}, ${copyUpdate.files.length} file(s), all the copy's: no version, no notes, no tag (#599)`);
-    return { copyUpdate, carVersion: null };
-  }
+  if (copyUpdate?.allowOut) log(`== the factory's allow rules out ahead of a rollback (RT_COPY_UPDATE_RELEASE=none): ${CLAUDE_SETTINGS} alone, exactly the rules its last update added: no version, no notes, no tag (#2156)`);
+  else if (copyUpdate) log(`== a copy update (RT_COPY_UPDATE_RELEASE=none): ${COPY_VERSION} ${copyUpdate.version}, ${copyUpdate.files.length} file(s), all the copy's: no version, no notes, no tag (#599)`);
+  if (copyUpdate) return { copyUpdate, carVersion: null };
   if (!release.version) throw Object.assign(new Error(noVersionFile('a release into main')), { step: 'start' });
   const carVersion = readFile(release.version).trim();
   if (!parse(carVersion)) throw Object.assign(new Error(`the car's ${shortName(release.version)} is not a release version: "${carVersion}"`), { step: 'start' });

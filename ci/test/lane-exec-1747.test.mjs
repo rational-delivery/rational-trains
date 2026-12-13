@@ -142,7 +142,7 @@ test('[1747-18736b] the diff checks refuse a release file, a change outside the 
   assert.deepEqual([blocked.code, blocked.result.status, blocked.result.pr, blocked.result.handBack, blocked.result.turns], [2, 'blocked', null, null, [1, 2]]);
   assert.match(blocked.result.block, /^a check refused the change twice: a system car .* brings its note as changelog\.d\/1747\.md, and this one does not/);
   assert.equal(git(never.origin, 'branch', '--list', 'feat/*'), '', 'nothing is pushed');
-  assert.deepEqual(never.calls.forge.map((a) => a.slice(0, 2)), [['pr', 'list']], "the start's look for the branch's PR, and no PR made");
+  assert.deepEqual(never.calls.forge.map((a) => [a[1], a[a.indexOf('--state') + 1]]), [['list', 'open'], ['list', 'all']], "the start's look for the branch's open PR, the loop counter's for its newest (#2157), and no PR made");
 
   const s = setup({ plan: {} });
   git(s.repo, 'worktree', 'add', '-q', '-b', 'feat/1747-x', s.worktree, BASE);
@@ -189,8 +189,8 @@ test('[1747-e5b484] the driver, never the executor, commits, pushes and opens th
   const branch = git(s.worktree, 'branch', '--show-current');
   assert.equal(git(s.origin, 'rev-parse', branch), s.head(), 'pushed by the driver');
   assert.equal(git(s.worktree, 'log', '-1', '--format=%B'), 'feat(#1747): the loop\n\nit drives');
-  assert.deepEqual(s.calls.forge.map((a) => a.slice(0, 2)), [['pr', 'list'], ['pr', 'list'], ['pr', 'create']]);
-  const create = s.calls.forge[2];
+  assert.deepEqual(s.calls.forge.map((a) => a.slice(0, 2)), [['pr', 'list'], ['pr', 'list'], ['pr', 'list'], ['pr', 'create']]);
+  const create = s.calls.forge[3];
   assert.deepEqual([create[create.indexOf('--base') + 1], create[create.indexOf('--head') + 1], create[create.indexOf('--title') + 1]], ['train/0.7.43', branch, 'Lane exec runs a car to Ready (#1747)']);
   assert.ok(!fs.existsSync(path.join(s.dir, 'hook-ran')), 'no hook runs under the driver');
   const { env } = s.seen(1);

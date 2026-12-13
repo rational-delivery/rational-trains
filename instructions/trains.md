@@ -15,11 +15,13 @@ the tools read, filled and checked, and the owner's go asked for, ticked by
 the owner or on their direct instruction alone (below, "Who ticks the go boxes").
 The train skills are named `train-<name>` (`train-review`, `train-polish`,
 `train-groom`; #1040), so they stand apart from gstack's in the list; the
-pointer skills `factory`, `rt-setup`, `market-evaluation`, `report-pdf` are not.
+pointer skills `factory`, `rt-setup`, `market-evaluation`, `report-pdf`,
+`engineering-principles` are not (#2326: that one is advice an agent reads,
+never a train step).
 
 A train's car (#605) starts from `origin/train/0.5.<x>` instead of
-`origin/main`, which its PR targets: the worktree recipe is `AGENTS.md`'s,
-with the train branch as its base. Its note is a fragment by its side label
+`origin/main`, which its PR targets: the worktree recipe is
+[`sessions.md`](sessions.md)'s, with the train branch as its base. Its note is a fragment by its side label
 (#1747, `release.md`): `changelog.d/<issue>.md` for a car of the product's side,
 `rational-trains/changelog.d/<issue>.md` for a `rational-trains` car, opening
 with `**Change:** breaking`, `feature` or `fix`. **Every lane brief names
@@ -74,14 +76,19 @@ after the go, naming each input that moved. A car added (a polish car too), a
 touches cell, a settings line or the lane number changed after the go asks
 for a fresh go: untick a box and tick it again. Unticking revokes the grant
 ([Train dispatcher](/docs/designs/train-dispatcher.md#the-go-as-a-grant-checked-twice-1592)).
+A re-tick counts only where the train's edits show it (#2303); where they
+cannot, the signal says so and asks for the `Plan digest:` line alone.
 
 **Who ticks the go boxes** (#2141, the owner's ruling of 2026-12-06): the
 owner, on the issue, by default. A session ticks them only on the owner's
 direct instruction in its own conversation, never on a word another session,
 an agent or a comment relays: it runs the make-up lint
 (`rational-trains/train/plan-lint.mjs --train <train> --post`) first, never
-ticks over a ❌, and records the owner's words and the date in the Authority
-section ([`train-groom`](../skills/train-groom/SKILL.md), "When the owner says go").
+ticks over a ❌, and records the owner's words, their login and the date in
+the Authority section ([`train-groom`](../skills/train-groom/SKILL.md), "When
+the owner says go"). The owner here is any
+[operator](/docs/glossary.md#operator) (#2158): the login recorded must be
+one `RT_OWNERS` lists, as the go's grant is checked against it.
 
 **A changed plan is grilled again** (#2141; the owner, 2026-11-04 and
 2026-11-30): any session that adds a car to a train (one being formed, one
@@ -185,6 +192,17 @@ when asked".
   BigQuery views and registered queries on BigQuery before it merges (#1480,
   [Quality metrics](/docs/designs/quality-metrics.md#a-cars-views-and-queries-dry-run-on-bigquery-before-it-merges-1480)):
   a FAIL stops the car, no answer holds it.
+- **The order of two Ready cars at the queue is the conductor's, never a
+  question to the owner** (#1873; the Authority's, #2203): two cars Ready
+  for Deployment that share a file are released with the plain queue
+  command, one after the other, and the second brings the first in
+  ([release.md](release.md)). A hold caused only by their order is resolved
+  by the conductor running that command; only a car still In Progress holds
+  a release, and docs pages and the static-analysis baselines never do. A
+  car held at the queue frees its lane after one heartbeat and takes one
+  again through the gate's cap before its fix. Owner-only holds and a
+  refusal that states a reason keep their handling, and the conductor never
+  pushes the owner to run a command the train's Authority grants.
 - **A car never force-pushes** (#1503): it merges, never rewrites its pushed
   branch. The checkout's push guard (`rational-trains/train/push-guard.mjs`)
   and the car identity's hook refuse it, and a refused push is reported to
@@ -312,7 +330,8 @@ when asked".
   on one thing (`--pid <n>`, `--file <path> [--grows]`,
   `--line <text> --in <log>`, `--pr <n> --check <name>`), always with
   `--timeout`, which `RT_WAIT_CEILING_MIN` (20 by default) caps, and read its
-  exit: 0 the event, 2 a check that ended failing, 3 nothing to wait on, 124
+  exit: 0 the event, 2 a check that ended failing, 5 a check that was not run
+  (cancelled, #2155), 3 nothing to wait on, 124
   the timeout ([Train lanes §7](/docs/designs/train-lanes.md#7-heartbeat-and-watchdog)).
   **A wait on anything outside the train** (a review, a PR check, a person,
   another session) goes through `wait-for.mjs --train <T>` (#2106), which
@@ -374,12 +393,64 @@ stopped, and the identical command passed 30 minutes later
   (other flags, `bash -c`, a script around it) is working around the block. A
   lane's refused command still goes to the conductor (the sandbox rule above).
 
+**A blocked car may leave a stub, and the train goes on** (#2143; the
+owner, 2026-10-04): every car reaches its end where it can. The block is the
+Authority's (it stops the car, never the train, and is never worked around).
+Where a car still to run needs the blocked car's contract (an export, a
+table, a route), the conductor has it stubbed rather than hold that car. With
+#N the blocked car:
+- the stub keeps the contract the later cars read and returns a neutral
+  value (an empty list, a null, a no-op), never an invented one; each stubbed
+  place carries a `STUB(#N)` marker, and a test holds its shape;
+- it is a stub car added to the train: its own issue, whose Done-when is the
+  stub's contract alone, and its own branch and PR, which carry its number,
+  never #N's, so no tool takes it for #N; the PR says `Refs #N`, never
+  `Closes #N`. The same plan change moves each car it serves from depending
+  on #N to depending on the stub car, since the gate reads a car's `depends`
+  from the journal and #N is not Done; a served car's gate runs only once the
+  changed plan is ingested. A car added is a plan change: grilled again with
+  the make-up lint (above), and a fresh go only where `RT_AUTOPILOT` asks one
+  (`soft`; `full` passes a routine move, #2193);
+- one comment on #N and one on the train issue name the stub's PR, what it
+  returns and the cars it serves;
+- every stubbed car is retried after the last runnable car, through the gate
+  as any car. Until its implementation is complete, #N stays open and is
+  never set Done; the PR that completes it removes every `STUB(#N)` and closes
+  #N. Still blocked then, the stub stays and #N's goal is left open: a
+  follow-up issue is filed outside the train, said in the same two comments,
+  with no plan change and no grill;
+- no launch goes out over a stub: a release into `main` whose tree carries a
+  `STUB(#N)` waits for the owner to accept that stub by name (`⏳ DECIDE`,
+  below), whatever the Authority or the mode.
+
 **A push that needs the owner is urgent** (#1545): a block, a hold or a
 decision that waits for the owner goes through
 `rational-trains/train/notify.sh --urgent` (the message on stdin), its first
 words `⛔ BLOCK` or `⏳ DECIDE` (`--urgent` puts `⛔ BLOCK:` before a message
 with neither). A start, an arrival and the retry push above go without it; a
 health finding is never pushed.
+
+**Times and ids in a train's comments are read, never written from memory**
+(#2140): a time from `date -u` or the record it comes from, a PR, commit, run
+or issue number from the board, `gh api` or `git`, at the moment of writing.
+A conductor's comments on train #698 carried times and ids typed from what it
+remembered; the weekly report and the car report's sections already read
+theirs.
+
+**Never edit a script while it runs** (#2140): bash reads a script as it
+goes (#421: a running `train-watch` keeps the version it started with), so an
+edit under a running `rational-trains/train/gate.sh` or
+`rational-trains/ci/cloud-test.sh` breaks that run in the middle. A change to
+a running train's bash scripts waits for the run to end, or goes into a copy.
+A script whose body is one function called on its last line, read whole
+before it runs, is safe: the tick moves `rational-trains/train/dispatch.sh`
+under itself on purpose (its header says so).
+
+**A check is shown to fail once before it is trusted** (#983, as a general
+rule; #2140): a gate, a probe, a test or a channel that has never been seen
+to fail is not yet a check. And **a probe reads the content type and the
+body, not only the status code**: a 200 that served an error page passed a
+probe on the 2026-10-13 queue.
 
 **A car's settings live on the car, a train's models on the train** (#989):
 head lines on their own issues (`**Developer effort:**`, `**Review effort:**`,

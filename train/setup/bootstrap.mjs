@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util';
 import { isMain } from '../../cloud-reviewer/lib/main.mjs';
 import { check, COPY_FILE, ignoredFiles, integrityLines, SYSTEM_DIR } from '../../ci/copy-integrity.mjs';
 import { compareVersions, FLOOR, refresh, Refused, SOURCE, TAG } from '../../ci/copy-refresh.mjs';
-import { entryFilesAt, uncarried } from '../../lib/instructions.mjs';
+import { entryFilesAt, SESSIONS_RULE_SINCE, uncarried } from '../../lib/instructions.mjs';
 import { OLD_PRODUCT_LABEL } from '../../lib/product.mjs';
 import { ENV_FILE, isProductLabel, ownVersion, parseEnvFile, parseEnvLines, parseRemote, PRODUCT_FILE, REGISTRY } from '../../lib/settings.mjs';
 import { filesUnder, SKILLS_HOST } from '../../lib/skills.mjs';
@@ -21,7 +21,8 @@ import { inRange, outsideLine, reinstallLine, supportedRange } from '../../lib/v
 import { ghText } from '../../quality/gh.mjs';
 import { latestRelease, releasesOf } from '../copy-offer.mjs';
 import { defaultIo, labelCommands } from '../deployment.mjs';
-import { catalog, CLAUDE_SETTINGS, enables, pluginChangeAlone, readClaudeSettings, teammateInstall } from './plugin-settings.mjs';
+import { ALLOW_SINCE, withRules } from './claude-settings.mjs';
+import { catalog, CLAUDE_SETTINGS, enables, pluginChangeAlone, readClaudeSettings, settingsText, teammateInstall } from './plugin-settings.mjs';
 import { gitignored } from './settings-file.mjs';
 import { classify, fromName, keptLine, labelled, readManifest, staleLine, systemText, unknownLine } from './templates.mjs';
 
@@ -207,9 +208,10 @@ const withSystemRepo = (text) => {
 
 /**
  * @param {string} root @param {string} [label] @param {import('./templates.mjs').Manifest | null} [manifest] the release's, before the copy is fetched the runner's
+ * @param {string | null} [version] the release laid; null: the runner's own
  * @returns {{ add: Record<string, string | null>, templates: import('./templates.mjs').Templates }} null: the system's template
  */
-export function productFiles(root, label = OLD_PRODUCT_LABEL, manifest = readManifest(systemRoot())) {
+export function productFiles(root, label = OLD_PRODUCT_LABEL, manifest = readManifest(systemRoot()), version = null) {
   /** @type {Record<string, string | null>} */
   const add = {};
   const has = (/** @type {string} */ rel) => fs.existsSync(path.join(root, rel));
@@ -223,11 +225,23 @@ export function productFiles(root, label = OLD_PRODUCT_LABEL, manifest = readMan
   }
   if (!has('VERSION')) add.VERSION = `${productVersion(root)}\n`;
   if (!has('CHANGELOG.md')) add['CHANGELOG.md'] = CHANGELOG_START;
-  const todo = entryFilesAt(root);
+  const todo = entryFilesAt(root, version == null || compareVersions(version, SESSIONS_RULE_SINCE) >= 0);
   // A product whose git ignores its entry file keeps it its own: the commit could not carry it.
   for (const rel of uncarried(Object.keys(todo), (paths) => ignoredFiles(root, paths))) delete todo[rel];
   Object.assign(add, todo);
+  const rules = version == null || compareVersions(version, ALLOW_SINCE) >= 0 ? allowedText(root) : null;
+  if (rules) add[CLAUDE_SETTINGS] = rules;
   return { add, templates };
+}
+
+/** #2156: the settings with the factory's allow rules, every other rule and key kept; null where they hold them, git ignores them or they are no JSON object. @param {string} root */
+function allowedText(root) {
+  try {
+    const next = withRules(readClaudeSettings(root));
+    return next && !ignoredFiles(root, [CLAUDE_SETTINGS]).length ? settingsText(next) : null;
+  } catch {
+    return null;
+  }
 }
 
 const PRETTIER_IGNORE = '.prettierignore';
@@ -247,6 +261,7 @@ const PR_BODY = `The first copy of Rational Trains. Read: ${COPY_FILE}, ${PRODUC
 function addedLine({ root, rel, text, over, label }) {
   if (text === null) return `the system's template${over ? `, over ${fromName(over)}'s` : ''}`;
   if (rel === 'VERSION') return text.trim();
+  if (rel === CLAUDE_SETTINGS) return `the factory's allow rules, every other rule and key kept`;
   if (rel === PRODUCT_FILE && fs.existsSync(path.join(root, rel))) return [...(label === null ? [] : [`RT_PRODUCT_LABEL=${label}`]), ...(systemRepoUnset(fs.readFileSync(path.join(root, rel), 'utf8')) ? [REPO_KEPT] : [])].join(', ');
   return TODO_LINE[rel] && fs.existsSync(path.join(root, rel)) ? TODO_LINE[rel] : 'new';
 }
@@ -322,7 +337,7 @@ export async function main(argv, o = {}) {
   // #866: a product file with no label line reads the core's fallback, as the wizard's sideLabel does, so its issues keep theirs.
   const label = named ?? a.label ?? (named === null ? OLD_PRODUCT_LABEL : proposedLabel(found.origin.name));
   if (!isProductLabel(label)) return refuse(named ? `${PRODUCT_FILE} says RT_PRODUCT_LABEL=${JSON.stringify(label)}, which is no side label: name the product's own, or remove the line` : `--label ${JSON.stringify(label)} ${LABEL_RULE}: give another`);
-  const { add, templates } = productFiles(root, label);
+  const { add, templates } = productFiles(root, label, undefined, tag.slice(1));
   const ignore = [ENV_FILE, WORKTREES].filter((entry) => !gitignored(root, entry));
   const unformatted = prettierSkips(root) ? [] : [PRETTIER_IGNORE];
   const ignored = ignoredFiles(root, [COPY_FILE, '.claude/skills/rt-setup/SKILL.md', ...Object.keys(add), ...unformatted]);
@@ -370,7 +385,7 @@ export async function main(argv, o = {}) {
     for (const line of `${skills.stdout ?? ''}`.trim().split('\n').filter(Boolean)) io.say(`  ${line}`);
     if (!fs.existsSync(path.join(root, '.claude/skills/rt-setup/SKILL.md'))) throw new Error(`the skills were not synced: ${String(skills.stderr ?? skills.error ?? '').trim().split('\n')[0]}`);
     const fetched = readManifest(path.join(root, SYSTEM_DIR));
-    const laid = fetched ? productFiles(root, label, fetched) : { add, templates };
+    const laid = fetched ? productFiles(root, label, fetched, tag.slice(1)) : { add, templates };
     if (fetched) for (const s of laid.templates.stale) io.say(staleLine(s));
     willWrite([...Object.keys(laid.add), ...(ignore.length ? ['.gitignore'] : []), ...unformatted]);
     for (const [rel, text] of Object.entries(laid.add)) {

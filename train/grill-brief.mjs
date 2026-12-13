@@ -19,7 +19,7 @@ import { recordLate } from '../quality/record.mjs';
 import { ghText } from '../quality/gh.mjs';
 import { planOf } from './dispatch.mjs';
 import { touchesMeet } from './release-queue.mjs';
-import { readAll, readTrain } from './signal.mjs';
+import { formedWant, readAll, readTrain } from './signal.mjs';
 import { compare, parse } from './versions.mjs';
 import { readDiscussion, subjectOf, subjectPrompt, verifyPrompt } from './grill.mjs';
 
@@ -79,7 +79,7 @@ function ghReads(gh = ghText) {
   const memo = new Map();
   const issue = (n) => memo.get(n) ?? memo.set(n, readTrain(n, { gh, on: false })).get(n);
   const epics = () => JSON.parse(gh(['issue', 'list', '--repo', config().repo, '--label', 'epic', '--state', 'open', '--limit', '100', '--json', 'number'])).map((e) => issue(e.number));
-  return { issue, discussion: (n) => readDiscussion(n, gh), trains: () => readAll({ gh }).trains, epics, file: (f) => fs.readFileSync(f, 'utf8') };
+  return { issue, discussion: (n) => readDiscussion(n, gh), trains: () => readAll({ gh, want: formedWant }).trains, epics, file: (f) => fs.readFileSync(f, 'utf8') };
 }
 
 /** Rewritten whole each run: a file left from another subject would be read as this one's. */

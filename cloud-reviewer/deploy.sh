@@ -28,7 +28,7 @@ while IFS=$'\t' read -r name value level; do
   case "$name" in
     REVIEW_MODEL)
       model_default=$value
-      if [ "$level" = env ] || [ "$level" = local ]; then model_told=$value; fi ;;
+      case "$level" in env|local|project) model_told=$value ;; esac ;;
     *) image_env="$image_env,$name=$value" ;;
   esac
 done <<< "$image_settings"
@@ -57,8 +57,9 @@ job_env_before() {
 }
 job_model_before() { job_env_before REVIEW_MODEL 'name the model (REVIEW_MODEL=<model> deploy.sh gemini)'; }
 
-# --set-env-vars REPLACES the job's environment, so the model is always named: the one this deploy is told, else the
-# job's own (a switch made by hand stays), else the system default. Argon is off for its car cost.
+# --set-env-vars REPLACES the job's environment, so the model is always named: the one this deploy is told (the
+# environment, a local file, or the product file, the deployment's own choice, #2158), else the job's own (a switch made
+# by hand stays), else the system default. Argon is off for its car cost.
 if [ -n "$model_told" ]; then
   REVIEW_MODEL=$model_told
 else

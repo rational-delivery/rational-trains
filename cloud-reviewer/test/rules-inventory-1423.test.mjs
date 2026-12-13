@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { blocksOf, doctrineOf, homeOf, homeProblems, INVENTORY, inventoryProblems, parseInventory, productHeld, reader, RULE_FILES, ruleFilesOf, rulesOf, SOURCES } from '../../lib/rules-inventory.mjs';
-import { CONCERNS, INSTRUCTIONS, instructionFile, loadInstructions, loadSet, SETS, TODO_POINTER, tokenLines } from '../../lib/instructions.mjs';
+import { CONCERNS, INSTRUCTIONS, instructionFile, loadInstructions, loadSet, SESSIONS_POINTER, SETS, TODO_POINTER, tokenLines } from '../../lib/instructions.mjs';
 import { estimateTokens } from '../lib/deepseek.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { notHeld } from '../../ci/test/fixtures/product.mjs';
@@ -37,8 +37,8 @@ test("a rule of the product's entry files with no line, or gone from its home, f
   assert.deepEqual(heading, [`AGENTS.md: § A new section has no line in ${INVENTORY}`]);
   const bold = inventoryProblems(withFiles({ 'CLAUDE.md': `${read('CLAUDE.md')}\n- **Always answer in\n  verse.** Even here.\n` }));
   assert.deepEqual(bold, [`CLAUDE.md: **Always answer in verse.** has no line in ${INVENTORY}`]);
-  const gone = inventoryProblems(withFiles({ 'AGENTS.md': agents.replace('**Never stash or discard changes you did not make**', 'Never stash') }));
-  assert.match(gone.join('\n'), /\*\*Never stash or discard changes you did not make\*\* \(.*INVENTORY\.md:\d+\) is not in its home, CLAUDE\.md or AGENTS\.md/);
+  const gone = inventoryProblems(withFiles({ 'AGENTS.md': agents.replace('**Never apply a migration in auto mode.**', 'Never apply') }));
+  assert.match(gone.join('\n'), /\*\*Never apply a migration in auto mode\.\*\* \(.*INVENTORY\.md:\d+\) is not in its home, CLAUDE\.md or AGENTS\.md/);
   const phrase = inventoryProblems(withFiles({ 'AGENTS.md': agents.replace('A reviewer never reads this file', 'A reviewer reads this file') }));
   assert.match(phrase.join('\n'), /"A reviewer never reads this file" \(.*\) is not in its home/);
 });
@@ -157,8 +157,8 @@ test('after the move, each rule is found in its home and a deleted one nowhere',
   assert.equal(homeOf('instructions/../x.md').ok, false);
 });
 
-test('--tokens prints what each role starts with', () => {
-  const lines = tokenLines(root, estimateTokens);
+test('--tokens prints what each role starts with', async () => {
+  const lines = await tokenLines(root, estimateTokens);
   const bytes = {};
   for (const name of Object.keys(SETS)) {
     const files = loadSet(root, name);
@@ -168,9 +168,9 @@ test('--tokens prints what each role starts with', () => {
     assert.match(head, new RegExp(`~${tokens.toLocaleString('en')} tokens`));
     bytes[name] = files.reduce((a, f) => a + f.bytes, 0);
   }
-  assert.deepEqual(SETS.app.reads, []);
+  assert.deepEqual(SETS.app.reads, [instructionFile('sessions')], '#2139: the session rules, read before the first change');
   assert.deepEqual(SETS.conductor.reads, CONCERNS.map(instructionFile));
-  assert.ok(loadSet(root, 'app').every((f) => !f.file.startsWith(`${INSTRUCTIONS}/`)),'an app-only start reads no instruction file');
+  assert.ok(loadSet(root, 'app').every((f) => !f.file.startsWith(`${INSTRUCTIONS}/`) || f.file === instructionFile('sessions')), 'an ordinary start reads no train rule');
   assert.ok(bytes.app * 2 < bytes.conductor, `the app-only start (${bytes.app} bytes) is far below the conductor's (${bytes.conductor})`);
   assert.throws(() => loadSet(root, 'nobody'), /no instruction set "nobody"/);
   const out = execFileSync(process.execPath, [path.join(systemRoot(), 'lib/instructions.mjs'), '--tokens', root], { encoding: 'utf8' });
@@ -185,7 +185,7 @@ test('the check runs as a command', () => {
   const out = execFileSync(process.execPath, [path.join(systemRoot(), 'lib/rules-inventory.mjs'), root], { encoding: 'utf8' });
   assert.match(out, new RegExp(`^every rule has one home and is in it: \\d+ lines, and every rule of ${ruleFilesOf(read).length} files has its line$`, 'm'));
   const list = execFileSync(process.execPath, [path.join(systemRoot(), 'lib/rules-inventory.mjs'), '--list', root], { encoding: 'utf8' }).split('\n');
-  if (product) assert.ok(list.includes('AGENTS.md\t**Do every task in its own git worktree**'));
+  assert.ok(list.includes(`${instructionFile('sessions')}\t**Do every task in its own git worktree**`));
   assert.ok(list.includes(`${REVIEWS}\t**Repeat rounds only where they earn it: the ladder**`));
   const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'rules-1443-'));
   try {
@@ -243,4 +243,48 @@ test('#1294 the to-do rule is a concern, every rule of it has its line there, an
   assert.equal(pointer?.home, 'always', 'the installed pointer is an always rule of AGENTS.md');
   assert.ok(own('AGENTS.md').includes(pointer.key.slice(1, -1)), "the factory's own AGENTS.md carries it");
   assert.doesNotMatch(own('instructions/todo.md'), /discussions\/\d|https?:\/\//, 'no concrete list is named');
+});
+
+// protects: [2139-381c99] a session rule with no home, the worktree recipe counted twice, or the rules unreachable by a session in this repository
+test('[2139-381c99] the session rules are a concern holding the four rules, each with its line, and this repository\'s AGENTS.md reaches them', () => {
+  assert.ok(CONCERNS.includes('sessions'));
+  const own = (rel) => fs.readFileSync(path.join(systemRoot(), rel), 'utf8');
+  const keys = rulesOf(own('instructions/sessions.md')).map((r) => r.key);
+  for (const key of ['§ Working in this repo: every task gets a worktree', '**Do every task in its own git worktree**', '**Never stash or discard changes you did not make**', '§ A git write runs alone', '§ A long body is written from a file', '§ A SHA is read, never typed']) assert.ok(keys.includes(key), `instructions/sessions.md holds ${key}`);
+  const entries = parseInventory(own('instructions/INVENTORY.md'));
+  for (const key of keys) assert.deepEqual(entries.filter((e) => e.key === key).map((e) => e.home), ['instructions/sessions.md'], `${key}: one line, homed in instructions/sessions.md`);
+  for (const phrase of ['Directory `<RT_WORKTREE_PREFIX><issue>`, branch `feat/<issue>-<slug>`', '`git checkout main` fails in a worktree']) assert.equal(entries.find((e) => e.key === `"${phrase}"`)?.home, 'instructions/sessions.md', phrase);
+  const pointer = entries.find((e) => e.source === 'AGENTS.md' && e.key.startsWith('"') && SESSIONS_POINTER.includes(e.key.slice(1, -1)));
+  assert.equal(pointer?.home, 'always', 'the installed pointer is an always rule of AGENTS.md');
+  const loaded = loadInstructions(systemRoot(), 'AGENTS.md');
+  assert.ok(loaded.text.includes(pointer.key.slice(1, -1)), "this repository's AGENTS.md carries the pointer");
+  assert.ok(loaded.links.includes('instructions/sessions.md') && fs.existsSync(path.join(systemRoot(), 'instructions/sessions.md')), 'an ordinary session here reaches the rules');
+  assert.match(own('instructions/trains.md'), /the worktree recipe is\s+\[`sessions\.md`\]\(sessions\.md\)'s/);
+});
+
+// protects: [2140-7d31f2] the three train rules of #2131's audit dropped from trains.md, or left without their inventory lines
+test('[2140-7d31f2] trains.md holds the read-not-remembered, no-edit-while-running and shown-to-fail rules, each with its line', () => {
+  const own = (rel) => fs.readFileSync(path.join(systemRoot(), rel), 'utf8');
+  const keys = rulesOf(own('instructions/trains.md')).map((r) => r.key);
+  const entries = parseInventory(own('instructions/INVENTORY.md'));
+  for (const key of ["**Times and ids in a train's comments are read, never written from memory**", '**Never edit a script while it runs**', '**A check is shown to fail once before it is trusted**']) {
+    assert.ok(keys.includes(key), `instructions/trains.md holds ${key}`);
+    assert.deepEqual(entries.filter((e) => e.key === key).map((e) => e.home), ['instructions/trains.md'], `${key}: one line, homed in instructions/trains.md`);
+  }
+  assert.match(own('instructions/trains.md'), /\*\*a probe reads the content type and the\s+body, not only the status code\*\*/);
+  assert.deepEqual(homeProblems(read), []);
+  assert.deepEqual(inventoryProblems(read), []);
+});
+
+// protects: [2143-df2e0f] the stub rule dropped from trains.md, left without its inventory line, or the train template no longer pointing to it
+test('[2143-df2e0f] trains.md holds the blocked-car stub rule with its line, and the train template points to it', () => {
+  const own = (rel) => fs.readFileSync(path.join(systemRoot(), rel), 'utf8');
+  const key = '**A blocked car may leave a stub, and the train goes on**';
+  assert.ok(rulesOf(own('instructions/trains.md')).some((r) => r.key === key), `instructions/trains.md holds ${key}`);
+  assert.deepEqual(parseInventory(own('instructions/INVENTORY.md')).filter((e) => e.key === key).map((e) => e.home), ['instructions/trains.md']);
+  const rule = own('instructions/trains.md').split(key)[1].split('\n\n')[0];
+  for (const part of ['`STUB(#N)`', 'a test holds its shape', '`Refs #N`, never\n  `Closes #N`', 'to depending on the stub car', 'retried after the last runnable car', 'accept that stub by name']) assert.ok(rule.includes(part), `the rule says ${part}`);
+  assert.ok(own('.github/ISSUE_TEMPLATE/autopilot-train.md').includes(`- ${key} (\`rational-trains/instructions/trains.md\``), 'the template\'s Rules point to the home');
+  assert.deepEqual(homeProblems(read), []);
+  assert.deepEqual(inventoryProblems(read), []);
 });

@@ -57,7 +57,8 @@ if (args[0] === 'api' && args[1] === 'graphql') {
 }
 
 // #2216: readAll's REST reads with no board: the title searches, the blockers, a train by its number, its sub-issues.
-const searched = new URLSearchParams(String(args.find((a) => String(a).startsWith('search/issues?')) ?? '').split('?')[1] ?? '').get('q') ?? '';
+const graphSearch = /search\(query: ("(?:[^"\\]|\\.)*")/.exec(String(args.find((a) => String(a).startsWith('query=')) ?? ''))?.[1];
+const searched = graphSearch ? JSON.parse(graphSearch) : (new URLSearchParams(String(args.find((a) => String(a).startsWith('search/issues?')) ?? '').split('?')[1] ?? '').get('q') ?? '');
 const byTitle = (/** @type {string} */ state) => Object.values(github.issues).filter((i) => (i.state ?? 'OPEN') === state && searched && i.title.includes(/in:title "([^"]+)"/.exec(searched)?.[1] ?? '')).map(node);
 const restAnswer = restTrains({ open: byTitle('OPEN'), closed: byTitle('CLOSED'), issues: Object.values(github.issues).map(node) })(args);
 if (restAnswer != null) answer(restAnswer);

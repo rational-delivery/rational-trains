@@ -99,3 +99,77 @@ export function boxName(line) {
   const text = line.replace(/^\s*[-*+]\s+(?:\*\*|__)?\[[ xX]\](?:\*\*|__)?/, '').replace(/`[^`]*`/g, (span) => span.replace(/\*\*|__/g, ''));
   return (text.match(/^\s*\*\*(.+?)\*\*/)?.[1] ?? text).replace(/\*\*|__/g, '').replace(/[\s.,:;]+$/, '').trim();
 }
+
+/** @typedef {{ owner: string, at: string, words: string, authority: boolean }} Chat */
+
+/** #2302: the line a session writes in the go section on the owner's word in chat. */
+const CHAT_LINE = /^Go given in chat by @?([A-Za-z0-9-]+) at (\S+?)(, Authority included)?: "(.*)"\s*$/;
+const BOX_LINE = /^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/;
+const plainText = (/** @type {string} */ text) => text.replace(/\*\*|__/g, '');
+/** @param {string} line */
+const tick = (line) => line.replace(/^(\s*[-*+]\s+(?:\*\*|__)?)\[ \]/, '$1[x]');
+/** @param {string} line */
+const untick = (line) => line.replace(/^(\s*[-*+]\s+(?:\*\*|__)?)\[[xX]\]/, '$1[ ]');
+
+/** @param {Chat} c */
+export const chatLine = (c) => `Go given in chat by ${c.owner} at ${c.at}${c.authority ? ', Authority included' : ''}: "${String(c.words).replace(/\s+/g, ' ').trim()}"`;
+
+/** The go section's visible lines, as [index, text, raw]. @param {string} body */
+function goSection(body) {
+  const lines = visibleLines(body);
+  const at = lines.findIndex(([, text]) => /^##\s+Before the start\b/i.test(text));
+  if (at < 0) return null;
+  const end = lines.findIndex(([, text], i) => i > at && /^##\s/.test(text));
+  return { heading: lines[at][0], lines: lines.slice(at + 1, end < 0 ? undefined : end) };
+}
+
+/**
+ * The go section's boxes as goBoxes reads them, Ambulance after Ambulance left out: each line's index, its tick, Authority's.
+ * @param {{ lines: [number, string, string][] }} section
+ */
+const goBoxLines = (section) =>
+  section.lines.flatMap(([i, text]) => {
+    const m = BOX_LINE.exec(plainText(text));
+    return m && !/^Ambulance after Ambulance\b/i.test(m[2].trim()) ? [{ i, ticked: m[1] !== ' ', authority: /^Authority\b/i.test(boxName(text)) }] : [];
+  });
+
+/** #2361: every chat line of the go section, in order. @param {string | null | undefined} body @returns {Chat[]} */
+export const chatsOf = (body) =>
+  (goSection(String(body ?? ''))?.lines ?? []).flatMap(([, text]) => {
+    const m = CHAT_LINE.exec(text);
+    return m ? [{ owner: m[1].toLowerCase(), at: m[2], words: m[4], authority: Boolean(m[3]) }] : [];
+  });
+
+/** #2302: the go section's last chat line; null for none. @param {string | null | undefined} body @returns {Chat | null} */
+export const chatOf = (body) => chatsOf(body).at(-1) ?? null;
+
+/**
+ * #2302: the body with every go box ticked (Authority only where the words hand over the merges) and the chat line under
+ * the section's heading, an older one replaced. @param {string} body @param {Chat} chat
+ */
+export function withChatGo(body, chat) {
+  const section = goSection(body);
+  if (!section) throw new Error('the train\'s body has no "## Before the start" section');
+  const raw = body.split('\n');
+  for (const b of goBoxLines(section)) if (!b.ticked && (chat.authority || !b.authority)) raw[b.i] = tick(raw[b.i]);
+  const old = new Set(section.lines.filter(([, text]) => CHAT_LINE.test(text)).map(([i]) => i));
+  const kept = raw.filter((_, i) => !old.has(i));
+  kept.splice(section.heading + 1, 0, '', chatLine(chat));
+  return kept.join('\n');
+}
+
+/**
+ * #2302: a go already complete, with one box unticked, so the chat go's own edit approves the plan anew; null where the go
+ * is not complete. @param {string} body
+ */
+export function goAgain(body) {
+  const section = goSection(body);
+  const boxes = section ? goBoxLines(section).filter((b) => !b.authority) : [];
+  if (!boxes.length || boxes.some((b) => !b.ticked)) return null;
+  const raw = body.split('\n');
+  raw[boxes[0].i] = untick(raw[boxes[0].i]);
+  return raw.join('\n');
+}
+
+/** A train's body now, for the edit that records a chat go. @param {number} train @param {{ gh: (args: string[]) => string, repo: string }} o */
+export const trainBodyNow = (train, { gh, repo }) => gh(['issue', 'view', String(train), '--repo', repo, '--json', 'body', '--jq', '.body']).replace(/\n$/, '');

@@ -3,11 +3,10 @@
 // node rational-trains/ci/static/comment-only.mjs --base <ref>: whether the branch changed only comments since its merge
 // base with <ref>. Exit 0 and `comments only: N files`; 1 and the first difference; 2 when it cannot tell.
 import { execFileSync } from 'node:child_process';
-import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
+import { isMain } from '../../cloud-reviewer/lib/main.mjs';
 import { loadProduct } from '../../lib/product.mjs';
 import { stripTypes, TYPED } from '../../lib/strip-types.mjs';
 
@@ -309,6 +308,81 @@ export function compareFile(file, before, after, espree) {
   return firstDiff(codeLines(lang, before), codeLines(lang, after), (l) => JSON.stringify(l.text), lineOf);
 }
 
+/** #2167: an Error's message, its string parts blanked wherever they stand in it. @param {any} node */
+function blankWords(node) {
+  if (node?.type === 'Literal' && typeof node.value === 'string') Object.assign(node, { value: '', raw: "''" });
+  else if (node?.type === 'TemplateLiteral') for (const q of node.quasis) q.value = { raw: '', cooked: '' };
+  else if (node?.type === 'BinaryExpression' && node.operator === '+') for (const side of [node.left, node.right]) blankWords(side);
+}
+
+/** @param {any} node */
+function blankMessages(node) {
+  if (!node || typeof node !== 'object') return;
+  if (node.type === 'NewExpression' && node.callee?.type === 'Identifier' && /Error$/.test(node.callee.name)) blankWords(node.arguments[0]);
+  for (const [k, v] of Object.entries(node)) if (!POSITIONS.has(k)) for (const child of Array.isArray(v) ? v : [v]) blankMessages(child);
+}
+
+/**
+ * #2167: null when two versions of a JavaScript file differ only in comments and in the words of the messages its
+ * Errors carry, its directives unmoved; else the first difference.
+ * @param {string} file @param {string} before @param {string} after @param {any} espree
+ */
+export function messageOnly(file, before, after, espree) {
+  if (!/\.(?:js|mjs|cjs)$/.test(file)) return 'not a JavaScript file whose messages this check reads (.js .mjs .cjs)';
+  const options = { ecmaVersion: 'latest', sourceType: file.endsWith('.cjs') ? 'commonjs' : 'module', tokens: true, comment: true, loc: true, range: true };
+  let a;
+  let b;
+  try {
+    [a, b] = [espree.parse(before, options), espree.parse(after, options)];
+  } catch (error) {
+    return `it does not parse (${/** @type {Error} */ (error).message})`;
+  }
+  const moved = firstDiff(directives(a), directives(b), (d) => d.text, lineOf);
+  if (moved) return moved;
+  for (const ast of [a, b]) blankMessages(ast);
+  return program(a) === program(b) ? null : 'it changes more than comments and the words of its Errors';
+}
+
+/** How many of `quote` a line holds, an escaped `\\"` or a doubled `''` aside. @param {string} raw @param {string} quote */
+const quotesIn = (raw, quote) => (quote === '"' ? raw.replace(/\\./g, '') : raw.replace(/''/g, '')).split(quote).length - 1;
+
+/**
+ * #2167: a workflow's lines but its whole-line comments; a block scalar (`run: |`) kept whole, a script's comment being
+ * its own, and so is a line while a quote stands open. A stray quote keeps the comments after it as content.
+ * @param {string} text
+ */
+function yamlCode(text) {
+  const out = [];
+  let block = -1;
+  let open = '';
+  for (const raw of text.split('\n')) {
+    const indent = raw.length - raw.trimStart().length;
+    if (open || (block >= 0 && (!raw.trim() || indent > block))) {
+      out.push(raw);
+      if (open && quotesIn(raw, open) % 2) open = '';
+      continue;
+    }
+    block = -1;
+    if (/^\s*#/.test(raw)) continue;
+    out.push(raw);
+    if (/(?::|^\s*-)\s*[|>][-+0-9]*\s*(?:#.*)?$/.test(raw)) block = indent;
+    else open = ['"', "'"].find((q) => quotesIn(raw, q) % 2) ?? '';
+  }
+  return out.join('\n');
+}
+
+/** #2167: whether two versions of a workflow differ only in their whole-line comments. @param {string} before @param {string} after */
+export const yamlCommentsOnly = (before, after) => yamlCode(before) === yamlCode(after);
+
+/** #2167: espree as the comment-only check finds it under `root`; null where it is not installed. @param {string} root */
+export function espreeAt(root) {
+  try {
+    return findEspree(root, appDirOf(root)).espree;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Every file HEAD changed since its merge base with `base`, checked in git's order until the first that fails.
  * @param {{ root: string, base: string, espree: any }} options
@@ -341,7 +415,7 @@ function appDirOf(root) {
   }
 }
 
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const at = process.argv.indexOf('--base');
   const base = at < 0 ? undefined : process.argv[at + 1];
   if (!base || base.startsWith('-')) {

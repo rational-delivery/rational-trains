@@ -64,7 +64,7 @@ test('Dev Time and Release Time from the moves, with the merge for a car before 
 
 test('ready for deployment when the tests pass and the last round blocks nothing', () => {
   const round = (head, findings, gate = 'PASS') => ({ head, sonnet: { ran: true, gate }, findings });
-  const f = (severity, verdict) => ({ kind: 'kept', severity, verdict });
+  const f = (severity, verdict) => ({ kind: 'kept', severity, verdict, p2Kind: 'other' });
   assert.equal(readyToDeploy({ rounds: [round('a', [])], testsPassed: true, head: 'a' }), true);
   assert.equal(readyToDeploy({ rounds: [{ head: 'a', gemini: { ran: true, gate: 'PASS' }, findings: [] }], testsPassed: true, head: 'a' }), false, 'Gemini alone');
   assert.equal(readyToDeploy({ rounds: [{ head: 'a', codex: { ran: true, gate: 'PASS' }, findings: [] }], testsPassed: true, head: 'a' }), false, 'Codex alone: Sonnet gives a round its place (#1567)');

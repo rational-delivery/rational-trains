@@ -1,9 +1,11 @@
 ---
 name: market-evaluation
-description: Run a synthetic market panel over one text (a feature's description, a landing page, a file or an https URL) and post what it found as a GitHub Discussion marked synthetic and unverified, with the method and the prompts word for word in its first comment. LLM personas per segment answer one question in a fixed schema; the yes/maybe/no counts are the script's (rational-trains/market/panel.mjs), never the synthesis model's. It finds blind spots and questions for real interviews; it never measures demand, and nothing it says reaches a public page. Use when the owner writes "рыночная оценка", "синтетическая панель", "прогони через рынок", "спроси персон", "market evaluation", "synthetic panel", or "market-evaluation", or says yes to train-groom's offer for a train that ships a flagged feature. Every run costs money (Vertex): it runs only on the owner's yes.
+description: Run a synthetic market panel over one text (a feature's description, a page, a file or a URL) and post what it found as a GitHub Discussion marked synthetic and unverified. It finds blind spots and questions for real interviews; it never measures demand. Use when the owner writes "рыночная оценка", "синтетическая панель", "прогони через рынок", "спроси персон", "market evaluation", "synthetic panel", or "market-evaluation", or says yes to train-groom's offer. Every run costs money: it runs only on the owner's yes.
 ---
 
 # market-evaluation: a text past a synthetic market, posted as an unverified Discussion
+
+It reads a feature's description, a landing page, a file or an https URL. The Discussion's first comment carries the method and the prompts word for word. LLM personas per segment answer one question in a fixed schema; the yes/maybe/no counts are the script's (rational-trains/market/panel.mjs), never the synthesis model's, and nothing it says reaches a public page. `train-groom` offers it for a train that ships a flagged feature; the money a run costs is Vertex's.
 
 **Needs:** a checkout whose root holds `rational-trains/` (`market/panel.mjs`, `lib/config.mjs`), `rational-trains.env` here or in the primary checkout, `gcloud` signed in on the project that file names (the panel calls Vertex), and `gh` signed in. When one is missing, say which in one sentence and stop, before any tool runs into a stack trace (#1445). When the root holds no `rational-trains/` and is not the system's own repository, Rational Trains is not installed here: say so in one sentence, name `/rational-trains:rt-setup` as what installs it, and stop.
 

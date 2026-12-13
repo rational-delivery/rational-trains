@@ -47,6 +47,14 @@ From a shell at the same root, the same two steps are
 `claude plugin marketplace add rational-delivery/rational-trains`, then
 `claude plugin install rational-trains@rational-delivery --scope project`.
 
+**Make the session see the plugin before the setup.** After `/plugin install`,
+read the last line of its summary: "Plugin is now active." means you can go
+on; "Run /reload-plugins to apply." means type `/reload-plugins` first. Claude
+Desktop may install at user scope with no dialog and need no reload; the setup
+then pins your project. After `claude plugin install` from a shell, a session
+already open does not see the plugin: type `/reload-plugins` there, or better
+open a new session, which also starts the plugin's MCP server `trains`.
+
 ## 3. Start the setup
 
 Say *"install Rational Trains here"* in Claude Code, or run

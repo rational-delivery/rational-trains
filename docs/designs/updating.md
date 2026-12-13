@@ -427,16 +427,22 @@ version for each update adds nothing: the app has not changed, and its What's ne
 | value | the update's PR | into `main` |
 |---|---|---|
 | `version` (unset reads it) | the next manual version and both notes (step 5) | your queue takes the next free version, as for any release |
-| `none` (a new install's default, the wizard asks it) | the copy, its record, the refreshed templates, the synced skill copies and their plugin overrides, a migration's product file, the to-do pointer in `AGENTS.md` and `CLAUDE.md` (#1432), the lowered baselines; no `VERSION`, no manifest, no notes | your queue merges it with no version, no notes and no tag |
+| `none` (a new install's default, the wizard asks it) | the copy, its record, the refreshed templates, the synced skill copies and their plugin overrides, a migration's product file, the to-do pointer in `AGENTS.md` and `CLAUDE.md` (#1432), the session rules' pointer laid (#2139), the factory's allow rules in `.claude/settings.json` (#2156), the lowered baselines; no `VERSION`, no manifest, no notes | your queue merges it with no version, no notes and no tag |
 
 Under `none` the queue holds a version-less PR into `main` to exactly a copy update. It refuses, naming the files,
 a PR that changes any other path, one whose `rational-trains/VERSION` does not move, and one on a `main` whose
 product file does not say `none` already (a PR cannot make itself a copy update). A file in `.claude/skills/` is
 the copy's only as the sync leaves it (#755): the same bytes as its source in `rational-trains/skills/`, or removed
 with its source. `.claude/settings.json` is the copy's only when the plugin's entries are its whole change (#827),
-the overrides the sync writes for a skill the copy adds. The root `AGENTS.md` and `CLAUDE.md` (or the file a root
+the overrides the sync writes for a skill the copy adds, or the factory's allow rules, with the plugin registered or
+not (#2156). A PR that leaves the copy where it is passes only as the factory's allow rules out ahead of a rollback:
+`.claude/settings.json` alone, exactly `main`'s without the rules its last update added (#2156). The root `AGENTS.md` and `CLAUDE.md` (or the file a root
 link of theirs names) are the copy's only on the update that crosses 0.7.33, and only with exactly the to-do
-pointer and the `@AGENTS.md` import its migration lays (#1432); an entry file your git ignores is left as it is,
+pointer and the `@AGENTS.md` import its migration lays (#1432); likewise on the update that crosses 0.8.4, with
+the session rules' pointer it lays, and on a rollback below 0.8.4, with exactly that pointer taken out, its blank
+line above with it and every other line kept (#2139). The updater that runs the rollback takes it out before the
+older release's steps, under `version`; under `none` the older release's queue guards the PR and knows no such
+removal, so the line stays, the trial says so, and you take it out by hand once the rollback has merged. An entry file your git ignores is left as it is,
 and an ignored `AGENTS.md` gives `CLAUDE.md` no import of it, here and at the first install (#1397). Your own skills, another file of `.claude/`, a change of
 yours in the settings or in either entry file, or a copy that differs from its source are refused,
 when the queue starts and again on the diff as it would merge. A PR that bumps the product's
@@ -765,6 +771,13 @@ decision 7 of #444), and **so does a setting a deployment needs to work as inten
 - **0.7.24 makes the journal's views itself** (#932), after the tables, so a release's changed view is no
   `setup.sh --views` by hand. Its first run replaces every view once, since none carries a version label yet; a copy
   older than 0.7.24 still replaces them all, unlabelled, when someone runs its `setup.sh --views`.
+- **0.8.4 lets the product file set the team's keys** (#2158): every key says whose it is, the team's or a machine's
+  ([the settings page](rational-trains-settings.md#whose-a-key-is)), and the deployment's facts (`RT_REPO_OWNER`,
+  `RT_REPO_NAME`, `RT_GCP_PROJECT`, `RT_DATASET`, `RT_BOARD_NUMBER`, `RT_TODO_LIST` and the like) and the keys that
+  shape how a train or a review runs (the models, the efforts, the reserves, the timeouts) may come from
+  `rational-trains.product.conf` too, a local value still over it and said. The update moves no value: an operator
+  moves one by a pull request once every machine of the deployment runs 0.8.4, since an older loader refuses the line
+  (#1424). Its entry names the keys (`opened`), which a rollback below 0.8.4 bridges ([Roll back](#roll-back-953)).
 - **A removed key, between the merge and step 7**: from 0.7.24's tick on, the dispatcher's first tick after the merge
   activates the new release, whose migration takes the key out (#934); 0.7.23's tick, which brings 0.7.24, moves its
   worktree to it, whose loader skips the key with a notice (#929) until step 7 takes it out. A copy older than
@@ -1081,7 +1094,10 @@ release: finish with `node rational-trains/train/update.mjs --machine` once the 
   `rational-trains.product.conf` where a release's migration renames or removes a key in it. Beside those it
   writes the plugin's pin in `.claude/settings.json`, refreshes the issue templates a release laid (a hand-edited
   one is kept), and, on the update that crosses 0.7.33 or 0.7.40, adds the to-do rule's pointer to `AGENTS.md`
-  (and `CLAUDE.md`'s import of it) and the drafts of the product and principles documents where none is there.
+  (and `CLAUDE.md`'s import of it) and the drafts of the product and principles documents where none is there;
+  on the update that crosses 0.8.4 it adds the session rules' pointer to `AGENTS.md`
+  (`rational-trains/instructions/sessions.md`, #2139), and a rollback below 0.8.4 takes that exact line out
+  (under `RT_COPY_UPDATE_RELEASE=none` it stays, said, for you to take out after the merge).
 - It never merges around your release: with a version file, or under `RT_COPY_UPDATE_RELEASE=none`, only your
   queue merges the PR. An update to a release
   older than 0.7.15, whose copy has no `update-release.mjs`, leaves the PR open for you to release.
@@ -1124,11 +1140,14 @@ It is the update's own path, downward, and ends with the same summary, its head 
    newly red item. Its release step writes the product's note, `Rational Trains <from> → <to> (<source>): the system's
    copy, rolled back to the release before <from>, whose changes leave with it`, from the previous copy's
    `update-release.mjs` (0.7.25's, the oldest a rollback reaches, still says `updated`).
-   **Below 0.7.35, the display name's bridge** (#1415, this newer updater's, since the older copy knows none):
-   before the trial's settings migration and its checks, `RT_SYSTEM_NAME` goes from the trial's product file, which
-   the older loader refuses there, and the PR carries that; its value goes into the trial's own `rational-trains.env`
-   where no file of the local level names one, so the checks read the deployment as it will run. An override and
-   every other line stay.
+   **Below 0.7.35 and 0.8.4, the bridges of the levels** (#1415, #2158, this newer updater's, since the older copy
+   knows none): before the trial's settings migration and its checks, each key a release it rolls back let the
+   product file set (an entry's `moved` or `opened`: `RT_SYSTEM_NAME` below 0.7.35, the team's keys below 0.8.4,
+   `rollbackBridges` in `lib/update-migrations.mjs`) goes from the trial's product file, which the older loader
+   refuses there, and the PR carries that; their values go into the trial's own `rational-trains.env` where no file
+   of the local level names them, so the checks read the deployment as it will run. An override, the environment's
+   over every file, and every other line stay; an env file there is none of is made. The update back moves none of
+   them: they stay this machine's lines until an operator moves them again by a pull request.
    **The product file's newer lines** (#2073, this newer updater's, from 0.8.0's on): before the trial's settings
    migration and its checks, each line of `rational-trains.product.conf` naming a setting this release reads and the
    previous release's registry does not know (its `lib/settings.mjs --names`) goes, or takes back the name the previous
@@ -1137,6 +1156,11 @@ It is the update's own path, downward, and ends with the same summary, its head 
    line set by hand is yours to set again. Every other byte stays. The factory's own root keeps its file. The newer
    release is the copy on `main` before the trial lays the older one, so an update still open in the ledger, whose
    range starts at the target, changes nothing here.
+   **The factory's allow rules** (#2156, this newer updater's): the rules the last update added to `.claude/settings.json`,
+   read from that update's own commit, go, and every other rule and key stays, the file itself where that update made
+   it. Under `version` the rollback's PR carries that. Under `none` the older release's queue takes no change to
+   them, so first a PR of their own, `Rational Trains: the factory's allow rules out, before the rollback to <to>`,
+   goes through this release's queue, which takes exactly that removal; once it has merged the trial starts.
 4. **Its PR, `Rational Trains <from> → <to> (rollback)`**, goes through your queue as an update's does.
 5. **After the merge, this newer updater's controller** (`train/activate.mjs`, which the older copy lacks for this):
    - puts back, before any older code writes the ledger, every settings record of an entry newer than the target,
@@ -1147,11 +1171,11 @@ It is the update's own path, downward, and ends with the same summary, its head 
      secret, a comment unless it comments out any other setting), since the older copy's restore reads them verbatim; a secret beside
      one stays its name, so that record is the older copy's to leave and name. The next update's `history-redact`
      redacts them again;
-   - below 0.7.35, right after that restore and before the candidate's checks (#1415): where no file of the local
-     level names `RT_SYSTEM_NAME` (the 0.7.35 machine step took the line out and the restore could not put it back,
-     or a fresh 0.7.35 install never had one), the installed release's product file's name goes into
-     `rational-trains.env` above its project part, so the deployment keeps its name under the older loader; a failed
-     activation puts the file back with the rest;
+   - below 0.7.35 and 0.8.4, right after that restore and before the candidate's checks (#1415, #2158): where no
+     file of the local level names a bridged key (the 0.7.35 machine step took `RT_SYSTEM_NAME`'s line out and the
+     restore could not put it back, or a fresh install never had one), the installed release's product file's value
+     goes into `rational-trains.env` above its project part, so the deployment keeps it under the older loader, on
+     every machine that rolls back; a failed activation puts the file back with the rest;
    - then activates the previous release as any activation does: its staged migration, check, smoke, switch and its
      own machine step, or the whole rollback of all of it, the restored files and the ledger included;
    - records the ledger's `migrated` at the target, every entry newer than it unapplied, so the next update applies

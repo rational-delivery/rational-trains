@@ -328,7 +328,7 @@ test('round 3 of 3 carries the last-round rule, and earlier rounds read n / 3', 
   const sonnet = { kind: 'claude-review', head: HEAD, gate: 'PASS (no findings)', kept: [], dropped: [], stray: [], changedRead: 2, readable: 2, seconds: 50, costUsd: 0.1 };
   const body = renderCar({ pr: 600, head: HEAD, tests, sonnet, gemini: null, rows: findingsOf({ sonnet }), version: '0.1.239', earlier: [r('1'.repeat(40)), r('2'.repeat(40))] });
   assert.match(body, /### Car report: PR #600 · v0\.1\.239 · round 3 \/ 3 · `abc1234`/);
-  assert.match(body, /\*\*Round 3 \/ 3\*\*, the last round: only a verified real P1 blocks; P2 goes to the known-issues issue, P3 only if it fails silently\./);
+  assert.match(body, /\*\*Round 3 \/ 3\*\*, the last round: a verified real P1 blocks, and a P2 that is the car's own regression or in its subject \(#2164\); another P2 goes to the known-issues issue, P3 only if it fails silently\./);
   assert.match(body, /\| 1 \/ 3 at `1111111` \|/);
   assert.match(body, /\| 2 \/ 3 at `2222222` \|/);
   const two = renderCar({ pr: 600, head: HEAD, tests, sonnet, gemini: null, rows: findingsOf({ sonnet }), version: '0.1.239', earlier: [r('1'.repeat(40))] });

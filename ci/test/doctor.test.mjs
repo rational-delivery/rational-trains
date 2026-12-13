@@ -15,6 +15,7 @@ import { cureOf, FALLBACK, SANDBOX_FILE } from '../../cloud-reviewer/lib/codex-s
 import { USERNS_SYSCTL } from '../../cloud-reviewer/codex-train.mjs';
 import { reviewsDir } from '../../lib/reviewers.mjs';
 import { scheduleLine, unreadLine } from '../../train/watch/schedule-line.mjs';
+import { catalog } from '../../train/setup/plugin-settings.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const DOCTOR = path.join(ROOT, 'train', 'doctor.mjs');
@@ -332,4 +333,27 @@ test('[2127-282cf7] schedule.lines: a warn naming each line or LaunchAgent none 
   const bad = row('linux', { 'crontab -l': `${other}\n` });
   assert.deepEqual([bad.level, bad.found], ['warn', `${other.replace('RT_OWNERS=a', 'RT_OWNERS=…')}: the word after its NAME=value assignments is no …/train/dispatch.sh`]);
   assert.match(String(bad.fix), /train\/dispatch\.sh --install from its checkout, in manual mode$/);
+});
+
+// protects: [2159-82da80] a skill listed twice in an account's sessions the doctor does not name, or a shared pointer the overrides hide named as a duplicate
+test('[2159-82da80] skills.listed-once: ok without the plugin and with it ruled beside the shared pointers; a warn per account where the plugin is on in its own settings alone', () => {
+  const home = tmp('listing');
+  const root = path.join(home, 'code', 'product');
+  const [main, family] = ['.claude', '.claude-family'].map((d) => path.join(home, d));
+  const put = (/** @type {string} */ file, /** @type {string} */ text) => (fs.mkdirSync(path.dirname(file), { recursive: true }), fs.writeFileSync(file, text));
+  const shared = ['train-groom', 'train-review'];
+  for (const dir of [path.join(root, '.claude'), main, family]) for (const n of shared) put(path.join(dir, 'skills', n, 'SKILL.md'), `---\nname: ${n}\ndescription: x\n---\n`);
+  const io = defaultIo({ env: { HOME: home, USER: 'u' }, root, accounts: () => [{ name: 'main', dir: main }, { name: 'family', dir: family }] });
+  const rows = () => runChecks(io, [check('skills.listed-once')]).checks.map((r) => [r.level, r.found, r.fix]);
+  const cat = catalog();
+  const skills = fs.readdirSync(path.join(ROOT, 'skills'));
+
+  assert.deepEqual(rows(), [['ok', 'main: 2, family: 2 skills, each listed once', null]], 'no plugin: a pointer over the copy of its name');
+  put(path.join(root, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { [cat.key]: true }, skillOverrides: Object.fromEntries(skills.flatMap((n) => [[n, 'off'], [`${cat.plugin}:${n}`, 'on']])) }));
+  assert.deepEqual(rows(), [['ok', `main: ${skills.length}, family: ${skills.length} skills, each listed once beside ${cat.key}`, null]], 'the shared pointers kept, hidden');
+  fs.rmSync(path.join(root, '.claude', 'settings.json'));
+  put(path.join(family, 'settings.json'), JSON.stringify({ enabledPlugins: { [cat.key]: true } }));
+  const [[level, found, fix], ...more] = rows();
+  assert.deepEqual([level, found, more], ['warn', `~/.claude-family (family) lists ${shared.join(', ')} twice here, a copy or a pointer beside ${cat.plugin}:<name>, so every session pays for each description twice`, []]);
+  assert.match(fix, /lib\/skills\.mjs --sync writes the overrides into \.claude\/settings\.json where it turns the plugin on; where ~\/\.claude-family\/settings\.json turns it on, put "skillOverrides"/);
 });

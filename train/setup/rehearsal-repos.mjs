@@ -38,6 +38,26 @@ export const waiting = (/** @type {string} */ text, /** @type {string[]} */ line
 /** @param {Ran} r */
 export const lastLine = (r) => `${r.stdout}\n${r.stderr}`.trim().split('\n').filter((l) => l.trim()).at(-1)?.trim() ?? `exit ${r.status}`;
 
+/** `files` added, committed alone where they changed, and main pushed. @param {(args: string[]) => Ran} git @param {string[]} files @param {string} message @returns {{ fresh: boolean } | Said} */
+export function carried(git, files, message) {
+  const added = git(['add', '--', ...files]);
+  if (added.status !== 0) return bad(`git add ${files.join(' ')}: ${lastLine(added)}`);
+  const fresh = git(['diff', '--cached', '--quiet', '--', ...files]).status !== 0;
+  for (const args of [...(fresh ? [['commit', '-q', '-m', message, '--', ...files]] : []), TO_MAIN]) {
+    const r = git(args);
+    if (r.status !== 0) return bad(`git ${args[0]} ${files.join(' ')}: ${lastLine(r)}`);
+  }
+  return { fresh };
+}
+
+/** The files the clone's own machine step offers to commit as the wizard's, which must reach origin/main before it offers the dispatcher. @param {any} report @returns {string[]} */
+export function wizardCommits(report) {
+  const steps = Array.isArray(report?.steps) ? report.steps : [];
+  const argv = steps.find((/** @type {any} */ s) => s?.id === 'machine-install')?.commands?.find((/** @type {any} */ x) => String(x?.name ?? x?.id).endsWith('product-commit'))?.argv;
+  const at = Array.isArray(argv) ? argv.indexOf('--') : -1;
+  return at < 0 ? [] : argv.slice(at + 1).map(String);
+}
+
 /** #1813: a failed run's every line, said under its ❌ and kept in the report past a later run that passes. @param {Ctx} c @param {Repo} repo @param {Ran} r @param {string} what @returns {Said} */
 export function failedWhole(c, repo, r, what) {
   const output = `${r.stdout}\n${r.stderr}`.split('\n').filter((l) => l.trim()).map((l) => l.trimEnd());

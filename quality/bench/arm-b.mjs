@@ -110,7 +110,8 @@ const reviewSummary = (r) => ({
 /** @param {any} round */
 const onLadder = (round) => {
   const s = round.reviews[GATING_REVIEWER];
-  return { head: round.head, findings: round.findings, [GATING_REVIEWER]: { ran: true, gate: s.gate, readable: s.readable, changedRead: s.changed_read } };
+  // #2164: the arm has no car issue to give a P2 its kind, so it keeps the ladder its runs were measured on.
+  return { head: round.head, findings: round.findings.map((/** @type {any} */ f) => ({ p2Kind: 'other', ...f })), [GATING_REVIEWER]: { ran: true, gate: s.gate, readable: s.readable, changedRead: s.changed_read } };
 };
 
 /**

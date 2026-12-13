@@ -18,6 +18,8 @@ const CALLS_GUARD = /push-guard\.mjs'? pre-push/;
 const PLAIN_PATH = /^[\w./-]+$/;
 const OWN_NAME = /\$\{?0|BASH_SOURCE|__filename|__file__|__FILE__|import\.meta|argv\[[01]\]|PROGRAM_NAME/;
 const SOURCES = /^[ \t]*(?:\.|source)[ \t]+\S/m;
+/** An install before #2163 wrote the kept hook's path absolute. */
+const OLD_KEPT = /^kept='([^']*)'$/m;
 
 /** @typedef {{ localRef: string, localSha: string, remoteRef: string, remoteSha: string }} Update */
 /** @typedef {{ lines: string[], isAncestor: (older: string, newer: string) => boolean, known: (sha: string) => boolean, own: boolean, rewrite?: string[] }} Push */
@@ -110,15 +112,15 @@ const quote = (text) => {
 export const callLine = (node = process.execPath, guard = SELF) =>
   `in=$(mktemp) || exit 1; cat > "$in"; ${quote(node)} ${quote(guard)} pre-push "$1" "$2" < "$in" || { rm -f "$in"; exit 1; }; exec < "$in"; rm -f "$in"`;
 
-/** @param {{ node: string, installed: string, relative: string, kept: string }} hook */
-export function hookScript({ node, installed, relative, kept }) {
+/** The kept hook is found beside the hook at run time, so a moved checkout keeps it: #2163 @param {{ node: string, installed: string, relative: string }} hook */
+export function hookScript({ node, installed, relative }) {
   if (!PLAIN_PATH.test(relative)) throw new Error(`${relative.slice(0, 120)} is not a plain path`);
   return [
     '#!/bin/sh',
     `${MARKER}: push-guard.mjs --install wrote it; the pushing worktree's own guard runs, else the installing checkout's`,
     `node=${quote(node)}`,
     `installed=${quote(installed)}`,
-    `kept=${quote(kept)}`,
+    'kept="$(dirname "$0")/pre-push.kept"',
     'top=$(git rev-parse --show-toplevel 2>/dev/null)',
     `guard="$top/${relative}"`,
     '[ -n "$top" ] && [ -f "$guard" ] || guard=$installed',
@@ -168,6 +170,8 @@ export function status({ cwd = process.cwd() } = {}) {
   if (!hooks) return { code: 1, line: `push guard: not installed: ${cwd} is not a git checkout` };
   const text = readText(path.join(hooks.dir, 'pre-push'));
   if (text != null && !runnable(path.join(hooks.dir, 'pre-push'))) return { code: 1, line: `push guard: not installed: ${hooks.dir}/pre-push is not executable, so git skips it` };
+  const keptAt = text != null && !hooks.moved && text.includes(MARKER) ? OLD_KEPT.exec(text)?.[1] : null;
+  if (keptAt && realPath(path.dirname(keptAt)) !== realPath(hooks.dir)) return { code: 1, line: `push guard: installed in ${hooks.dir}, but its pre-push runs the kept hook at ${keptAt}, a place this checkout has left: node ${SELF} --install --root ${hooks.top} rewrites it` };
   if (text != null && (CALLS_GUARD.test(text) || (!hooks.moved && text.includes(MARKER)))) return { code: 0, line: `push guard: installed in ${hooks.dir}` };
   if (hooks.moved) return { code: 1, line: `push guard: not installed: core.hooksPath is ${hooks.moved}, and its pre-push does not call the guard` };
   return { code: 1, line: `push guard: not installed: ${text == null ? `no pre-push in ${hooks.dir}` : `${hooks.dir}/pre-push is another hook's`}` };
@@ -183,7 +187,7 @@ function install({ cwd = process.cwd(), dryRun = false } = {}) {
   }
   const hook = path.join(hooks.dir, 'pre-push');
   const kept = path.join(hooks.dir, 'pre-push.kept');
-  const script = hookScript({ node: process.execPath, installed: SELF, relative: `${systemPrefix()}train/push-guard.mjs`, kept });
+  const script = hookScript({ node: process.execPath, installed: SELF, relative: `${systemPrefix()}train/push-guard.mjs` });
   const old = readText(hook);
   const keep = old != null && !old.includes(MARKER);
   if (old === script || (keep && CALLS_GUARD.test(old) && runnable(hook))) return { code: 0, lines: [`push guard: installed in ${hooks.dir} already`] };
@@ -224,8 +228,9 @@ function runnable(keptAt) {
 
 /** @param {string[]} args @param {string} input @param {Io} [io] */
 function prePush(args, input, { cwd = process.cwd(), err = console.error } = {}) {
-  const keptAt = args[0] === '--kept' ? args[1] : null;
-  const [remote = '', url = remote] = keptAt == null ? args : args.slice(2);
+  const withKept = args[0] === '--kept';
+  const keptAt = withKept && args[1] ? path.resolve(cwd, args[1]) : null;
+  const [remote = '', url = remote] = withKept ? args.slice(2) : args;
   const origins = [...gitLines(['remote', 'get-url', '--all', 'origin'], cwd), ...gitLines(['remote', 'get-url', '--push', '--all', 'origin'], cwd)];
   const { refused, rewritten } = judge({
     lines: input.split('\n'),

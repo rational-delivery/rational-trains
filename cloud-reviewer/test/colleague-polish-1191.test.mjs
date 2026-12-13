@@ -201,7 +201,7 @@ test("#1189 step 6: the uninstall names the machine's locks, tw's socket and the
   const r = c.it.run(c.product, process.execPath, [path.join(c.plugin, 'train', 'uninstall.mjs'), '--root', c.product], { RT_CLAUDE_ACCOUNTS: 'main=~/.claude,work=~/.claude-work' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const lines = r.stdout.split('\n');
-  for (const line of [`  removed the machine's lock ${path.join(c.it.home, '.rational-trains', 'activation.lock')}`, `  removed the tmux socket ${socket}, no server on it`, "    .claude/settings.json: removed: the plugin's entries were all it held:"]) assert.ok(lines.includes(line), `${line}\n${r.stdout}`);
+  for (const line of [`  removed the machine's lock ${path.join(c.it.home, '.rational-trains', 'activation.lock')}`, `  removed the tmux socket ${socket}, no server on it`, "    .claude/settings.json: removed: the plugin's entries and the factory's allow rules were all it held:"]) assert.ok(lines.includes(line), `${line}\n${r.stdout}`);
   const at = lines.indexOf(`Optional: the marketplace rational-delivery in ${work} too (Claude Code adds it where the product's folder is trusted), which no other installation there uses:`);
   assert.equal(lines[at + 1], `  CLAUDE_CONFIG_DIR=${work} claude plugin marketplace remove rational-delivery && rm -rf ${path.join(work, 'plugins', 'cache', 'rational-delivery')}`, r.stdout);
   assert.notEqual(c.sh('git show rational-trains/uninstall:.claude/settings.json').status, 0, 'no emptied extraKnownMarketplaces left behind');

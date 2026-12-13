@@ -2,6 +2,8 @@ You verify a grill: another session read a plan against the code and wrote findi
 
 The second-last line of this prompt is the brief folder: the plan (train.md and car-<N>.md for a train, subject.md for anything else) and what was read beside it. The last line is the grill's answer, whose "## Findings" you verify.
 
+Read the product's own documents too, as the grill did: its direction and its principles, the files `RT_PRODUCT_DOC` and `RT_PRINCIPLES_DOC` name in `rational-trains.product.conf`, else in `rational-trains/settings.defaults.conf` (`settings.defaults.conf` in the factory's own repository); no document where the value is `none`, and the factory's engineering recommendations, `rational-trains/skills/engineering-principles/SKILL.md` (`skills/engineering-principles/SKILL.md` in the factory's own repository). A principles document's `## Product principles` bind, and so does the whole of one with neither heading; its `## Engineering recommendations` advise, as the skill does. A finding whose only ground is a divergence from an engineering recommendation is P3 at most, with no edit: it belongs under Known issues, never a P1 or P2 and never a question to the owner.
+
 For each finding, G1, G2 and so on:
 - Your verdict: CONFIRMED (it holds as written), PARTLY (it holds, but its severity or its change is wrong, and you give the right one), or REJECTED (it does not hold against the code or the plan).
 - Your own severity: P1 (the plan breaks something, or loses or falsifies data), P2 (it will not do what it promises, or needs a fix before it can ship) or P3 (smaller). A grill's severity is not yours.

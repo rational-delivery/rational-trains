@@ -19,6 +19,14 @@ import { AGAIN, NO_PRODUCT, settingsRefused } from './40-product.mjs';
 
 const BAD = MARK.bad;
 const KEPT = Object.freeze(['RT_DEPLOYMENT', 'RT_SYSTEM_NAME', 'RT_GCP_PROJECT', 'RT_DATASET', 'RT_GCP_REGION', 'RT_BOARD_NUMBER', 'RT_STATE_STORE']);
+/** #2158: the deployment's facts every operator shares, which the product file may hold for a machine whose env file has none. */
+const SHARED = Object.freeze(['RT_REPO_OWNER', 'RT_REPO_NAME', 'RT_GCP_PROJECT', 'RT_DATASET', 'RT_GCP_REGION', 'RT_BOARD_NUMBER', 'RT_TODO_LIST']);
+/** A fact this machine's env file keeps, else the team's from the product file; facts read before #2158 hold no team's. @param {any} f @param {string} variable @returns {string | null} */
+const factOf = (f, variable) => f.kept[variable] ?? f.shared?.[variable] ?? null;
+/** @param {any} f @param {string} variable */
+const factWhy = (f, variable) => (f.shared?.[variable] == null ? `kept from ${ENV_FILE}` : `kept from ${PRODUCT_FILE}, the team's`);
+/** Where a fact was kept, else `otherwise`. @param {any} f @param {string} variable @param {string} otherwise */
+const whyOf = (f, variable, otherwise) => (factOf(f, variable) ? factWhy(f, variable) : otherwise);
 const DATASET = 'rational_trains';
 const NEW_MACHINE = 'E2_HIGHCPU_8';
 const YES_NO = /^(?:yes|no)$/;
@@ -47,8 +55,8 @@ function ownersQuestion(f) {
 const ownersOfAnswer = (f, answers) => (answers.RT_OWNERS != null ? ownersLine(answers.RT_OWNERS) : (f.owners?.kept ?? f.owners?.you ?? null));
 /** @param {string | null} owners */
 const ownersSaid = (owners) => `whose go a train accepts: ${owners ? owners.split(',').join(', ') : 'anyone, as before, until you name them here: each check says so, for this release only'}`;
-/** @param {Record<string, string>} env */
-const keptTodo = (env) => env.RT_TODO_LIST ?? null;
+/** @param {Record<string, string>} env @param {Record<string, string>} shared */
+const keptTodo = (env, shared) => env.RT_TODO_LIST ?? shared.RT_TODO_LIST ?? null;
 /** @param {string} todo */
 const todoSaid = (todo) => {
   if (todo === NONE) return 'the to-do list: none; the sessions say what is left in their final report';
@@ -175,6 +183,8 @@ function detect(io, ctx) {
   let region;
   let testMachine;
   let template;
+  /** @type {Record<string, string>} */
+  let shared;
   try {
     settings = io.settings();
     region = settings.get('region');
@@ -183,6 +193,8 @@ function detect(io, ctx) {
     product = linesOf(path.join(root, PRODUCT_FILE));
     store = settings.resolve('stateStore');
     testMachine = settings.resolve('testMachine');
+    const fromProduct = (/** @type {string} */ v) => settings.atLevel(v, 'project');
+    shared = Object.fromEntries(SHARED.flatMap((v) => ((value) => (env[v] == null && value ? [[v, value]] : []))(fromProduct(v))));
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
     return { refused: settingsRefused(error) };
@@ -198,7 +210,8 @@ function detect(io, ctx) {
   const deployment = kept.RT_DEPLOYMENT ?? (origin && !unnamed ? shortName(origin.name) : null);
   const machine = /** @type {any} */ (ctx.facts.machine);
   const keys = /** @type {any} */ (ctx.facts.keys);
-  const keptProject = kept.RT_GCP_PROJECT != null && kept.RT_GCP_PROJECT !== NONE ? kept.RT_GCP_PROJECT : null;
+  const ownProject = factOf({ kept, shared }, 'RT_GCP_PROJECT');
+  const keptProject = ownProject != null && ownProject !== NONE ? ownProject : null;
   const project = keptProject ?? (machine?.cloud ? machine.gcloud.project : null);
   const machineKept = testMachine && (testMachine.level !== 'system' || keptProject) ? { level: testMachine.level, where: testMachine.file ? path.basename(testMachine.file) : 'the environment' } : null;
   const job = Boolean(project && machine?.gcloud?.account) && io.run('gcloud', ['run', 'jobs', 'describe', GEMINI_JOB, '--project', project, '--region', String(region), '--format', 'value(metadata.name)']).stdout.trim() === GEMINI_JOB;
@@ -214,7 +227,7 @@ function detect(io, ctx) {
   const other = deployment && origin ? leftBy(io, deployment, origin, kept) : null;
   // #1104 G5: --only deployment has no machine facts, so the scope is read here
   const ghProject = machine ? Boolean(machine.gh?.project) : projectScope(io);
-  const boardFree = origin != null && kept.RT_BOARD_NUMBER == null && !io.env.RT_BOARD_NUMBER?.trim();
+  const boardFree = origin != null && factOf({ kept, shared }, 'RT_BOARD_NUMBER') == null && !io.env.RT_BOARD_NUMBER?.trim();
   return {
     origin,
     deployment,
@@ -223,6 +236,7 @@ function detect(io, ctx) {
     reinstall: reinstalled(io.home, deployment, origin, other),
     unnamed,
     kept,
+    shared,
     exportedBoard: io.env.RT_BOARD_NUMBER?.trim() || null,
     envStore: store?.level === 'env' ? store.value : null,
     systemStore: store?.level === 'system' ? store.value : null,
@@ -235,7 +249,7 @@ function detect(io, ctx) {
     reviewers,
     codexPlan: codexOnPlan(io, keys),
     codexChosen: codexChosen(io, deployment, other),
-    todo: keptTodo(env),
+    todo: keptTodo(env, shared),
     docs: Object.fromEntries(DIRECTION_DOCS.map((d) => [d.name, { kept: product[d.variable] ?? null, base: String(settings.atLevel(d.key, 'system') ?? NONE) }])),
     productName: product.RT_SYSTEM_NAME,
     owners: { kept: product.RT_OWNERS ?? null, you: machine && !machine.gh?.signedIn ? null : whoAmI(io) },
@@ -327,9 +341,10 @@ export function questions(f) {
   if (f.refused) return [];
   const kept = `kept from ${ENV_FILE}`;
   const why = f.kept.RT_DEPLOYMENT ? kept : f.origin ? `from your repository's name, ${f.origin.name}` : "your repository's remote names no GitHub repository";
-  const cloud = f.kept.RT_GCP_PROJECT === NONE ? 'local' : 'cloud';
-  // RT_GCP_PROJECT is always written, so it marks an installation this step wrote before: #687
-  const installed = f.kept.RT_GCP_PROJECT != null;
+  const cloud = factOf(f, 'RT_GCP_PROJECT') === NONE ? 'local' : 'cloud';
+  // RT_GCP_PROJECT is always written, here or in the team's product file, so it marks an installation: #687, #2158
+  const installed = factOf(f, 'RT_GCP_PROJECT') != null;
+  const project = factOf(f, 'RT_GCP_PROJECT');
   const set = (/** @type {unknown} */ value) => (value == null ? {} : { current: String(value) });
   return [
     ...(f.unnamed ? [] : [{ id: 'RT_DEPLOYMENT', text: 'A short name for this installation (lowercase letters, digits and dashes): it keeps its folders and files on this machine apart from any other installation', default: f.deployment, ...set(f.kept.RT_DEPLOYMENT), why }]),
@@ -338,15 +353,15 @@ export function questions(f) {
     ...(f.cloud.possible
       ? [
           { id: 'journal', text: 'Where the trains keep their records and run their tests: cloud (Google BigQuery and Cloud Build, in your project) or local (a SQLite file, and the tests on this machine)', default: cloud, ...set(installed ? cloud : null), why: `gcloud on this machine is set to the project ${f.cloud.project}`, valid: /^(?:cloud|local)$/, essential: true },
-          { id: 'RT_GCP_PROJECT', text: 'Which Google Cloud project to use (cloud only)', default: f.cloud.project, ...set(f.kept.RT_GCP_PROJECT === NONE ? null : f.kept.RT_GCP_PROJECT), why: f.kept.RT_GCP_PROJECT && f.kept.RT_GCP_PROJECT !== NONE ? kept : 'the project gcloud on this machine is set to' },
-          { id: 'RT_DATASET', text: "The BigQuery dataset that keeps the trains' records (cloud only)", default: f.kept.RT_DATASET ?? DATASET, ...set(f.kept.RT_DATASET) },
-          { id: 'RT_GCP_REGION', text: 'The Google Cloud region for the test builds and their storage (cloud only)', default: f.cloud.region, ...set(f.kept.RT_GCP_REGION), why: f.kept.RT_GCP_REGION ? kept : 'the default; if your organisation allows only some regions, pick one of them (gcloud compute regions list shows them)' },
+          { id: 'RT_GCP_PROJECT', text: 'Which Google Cloud project to use (cloud only)', default: f.cloud.project, ...set(project === NONE ? null : project), why: project && project !== NONE ? factWhy(f, 'RT_GCP_PROJECT') : 'the project gcloud on this machine is set to' },
+          { id: 'RT_DATASET', text: "The BigQuery dataset that keeps the trains' records (cloud only)", default: factOf(f, 'RT_DATASET') ?? DATASET, ...set(factOf(f, 'RT_DATASET')) },
+          { id: 'RT_GCP_REGION', text: 'The Google Cloud region for the test builds and their storage (cloud only)', default: f.cloud.region, ...set(factOf(f, 'RT_GCP_REGION')), why: whyOf(f, 'RT_GCP_REGION', 'the default; if your organisation allows only some regions, pick one of them (gcloud compute regions list shows them)') },
           { id: 'RT_TEST_MACHINE', text: 'The machine type the tests run on in the cloud: E2_HIGHCPU_8 or E2_HIGHCPU_32', default: f.cloud.machine, ...set(f.cloud.machineKept ? f.cloud.machine : null), why: machineWhy(f.cloud.machineKept) },
         ]
       : []),
     ...(f.board?.offered ? [boardQuestion(f)] : []),
-    { id: 'RT_BOARD_NUMBER', text: 'A GitHub Projects board to show your trains on: its number, or none', default: f.kept.RT_BOARD_NUMBER ?? NONE, ...set(f.kept.RT_BOARD_NUMBER ?? (installed ? NONE : null)), why: 'none: no board is needed, the trains keep their own records' },
-    todoQuestion(f.todo, installed, kept),
+    { id: 'RT_BOARD_NUMBER', text: 'A GitHub Projects board to show your trains on: its number, or none', default: factOf(f, 'RT_BOARD_NUMBER') ?? NONE, ...set(factOf(f, 'RT_BOARD_NUMBER') ?? (installed ? NONE : null)), why: whyOf(f, 'RT_BOARD_NUMBER', 'none: no board is needed, the trains keep their own records') },
+    todoQuestion(f.todo, installed, factWhy(f, 'RT_TODO_LIST')),
     ...docQuestions(f, installed),
     ...ownersQuestion(f),
     ...codexQuestion(f, installed),
@@ -454,6 +469,37 @@ export function reviewerList(f, list, answers, cloud) {
   return line == null && names.join(',') === from.join(',') ? null : names.join(',');
 }
 
+/** @typedef {{ variable: string, value: string }} Line */
+
+/**
+ * The env file's lines this step writes; a fact the team's product file holds stays there (#2158), this machine's line only
+ * for another answer, its own override, and `team` the facts left to the product file.
+ * @param {any} f @param {{ name: string | null, trains: { local: Line[] }, cloud: boolean, project: string, dataset: string, region: string, machineLine: Line[], board: string, store: string | null, todo: string }} o
+ * @returns {{ local: Line[], team: Line[] }}
+ */
+function localLines(f, { name, trains, cloud, project, dataset, region, machineLine, board, store, todo }) {
+  /** @type {Line[]} */
+  const team = [];
+  const own = (/** @type {Line[]} */ entries) =>
+    entries.filter((e) => {
+      const theirs = f.shared?.[e.variable] === e.value;
+      if (theirs) team.push(e);
+      return !theirs;
+    });
+  const local = [
+    ...(name == null ? [] : [{ variable: 'RT_DEPLOYMENT', value: name }]),
+    ...own([{ variable: 'RT_REPO_OWNER', value: f.origin.owner }, { variable: 'RT_REPO_NAME', value: f.origin.name }]),
+    ...trains.local,
+    // Written, never left unset: unset borrows gcloud's project and stays cloud (#216, #213).
+    ...own([{ variable: 'RT_GCP_PROJECT', value: cloud ? project : NONE }]),
+    ...(cloud ? [...own([{ variable: 'RT_DATASET', value: dataset }, { variable: 'RT_GCP_REGION', value: region }]), ...machineLine] : []),
+    ...(board !== NONE || factOf(f, 'RT_BOARD_NUMBER') != null ? own([{ variable: 'RT_BOARD_NUMBER', value: board }]) : []),
+    ...(store == null ? [] : [{ variable: 'RT_STATE_STORE', value: store }]),
+    ...own(todoEntry(todo, f.todo)),
+  ];
+  return { local, team };
+}
+
 /** @typedef {(io: Io) => { lines: string[], status: number }} Check */
 
 /** @param {any} f @param {Record<string, unknown>} answers @param {Io} io @param {Check} check @returns {import('../wizard.mjs').Applied} */
@@ -496,18 +542,7 @@ export function apply(f, answers, io, check) {
   const from = f.cloud.machineKept;
   const machineLeft = from?.level === 'local' && from.where !== ENV_FILE && !((name == null || isDeployment(name)) && localFilesOf(name).includes(from.where));
   const machineLine = cloud && (machine !== f.cloud.resolved || machineLeft) ? [{ variable: 'RT_TEST_MACHINE', value: machine }] : [];
-  const local = [
-    ...(name == null ? [] : [{ variable: 'RT_DEPLOYMENT', value: name }]),
-    { variable: 'RT_REPO_OWNER', value: f.origin.owner },
-    { variable: 'RT_REPO_NAME', value: f.origin.name },
-    ...trains.local,
-    // Written, never left unset: unset borrows gcloud's project and stays cloud (#216, #213).
-    { variable: 'RT_GCP_PROJECT', value: cloud ? project : NONE },
-    ...(cloud ? [{ variable: 'RT_DATASET', value: dataset }, { variable: 'RT_GCP_REGION', value: region }, ...machineLine] : []),
-    ...(board !== NONE || f.kept.RT_BOARD_NUMBER != null ? [{ variable: 'RT_BOARD_NUMBER', value: board }] : []),
-    ...(elsewhere == null ? [{ variable: 'RT_STATE_STORE', value: store }] : []),
-    ...todoEntry(todo, f.todo),
-  ];
+  const { local, team } = localLines(f, { name, trains, cloud, project, dataset, region, machineLine, board, store: elsewhere == null ? store : null, todo });
   const repo = `${f.origin.owner}/${f.origin.name}`;
   let other = null;
   try {
@@ -531,6 +566,7 @@ export function apply(f, answers, io, check) {
   // A scheduled job's body keeps the install id of its last schedule or deploy: #733
   if (clean && cloud) say(`the nightly builds and the availability probe, where they were scheduled before, still mark their records as the earlier installation's, which this one never reads: \`bash ${systemPrefix()}ci/coverage-daily.sh schedule\` and \`bash ${systemPrefix()}quality/probe.sh deploy\` once this run is done`, MARK.warn);
   say(cloud ? `the records: Google Cloud, the project ${project}, the BigQuery dataset ${dataset}; the test builds in ${region}, on ${machine}` : 'the records: a SQLite file on this machine, and the tests run here');
+  if (team.length) say(`the team's facts, kept in ${PRODUCT_FILE} for every operator: ${team.map((e) => e.variable).join(', ')}; nothing written for them into ${ENV_FILE}`);
   if (elsewhere != null) say(`this machine's state: ${store}, already set in ${elsewhere.file}: nothing written`, MARK.notMine);
   else if (f.localStore && f.localStore.file !== ENV_FILE) say(`this machine's state: ${store}, set in ${f.localStore.file}, which ${name ?? 'the first installation'} does not read: written into ${ENV_FILE}`);
   else say(store === 'sqlite' ? "this machine's state: a SQLite file in its state folder" : `this machine's state: ${store}, kept from ${ENV_FILE}`);
@@ -576,7 +612,7 @@ export function apply(f, answers, io, check) {
     if (clean) fs.rmSync(path.join(stateFolder(io.home, name), CODEX_CHOICE), { force: true });
     keepCodexChoice(io, name, answers);
     if (name != null && (other != null || installOf(io.home, name) == null)) recordInstall(io.home, name, { repo, ...(clean ? {} : { id: installOf(io.home, name)?.id ?? null }) });
-    readBack(io, [...local, ...product, ...(elsewhere == null ? [] : [{ variable: 'RT_STATE_STORE', value: store }]), ...(cloud && !machineLine.length ? [{ variable: 'RT_TEST_MACHINE', value: machine }] : [])], check, say);
+    readBack(io, [...local, ...team, ...product, ...(elsewhere == null ? [] : [{ variable: 'RT_STATE_STORE', value: store }]), ...(cloud && !machineLine.length ? [{ variable: 'RT_TEST_MACHINE', value: machine }] : [])], check, say);
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
     say(settingsRefused(error), BAD);

@@ -27,7 +27,7 @@ test('#924 841:m4 replayed: the wrong file, the right one named, and the update 
   assert.match(m4.text, /ship it as an update migration \(instructions\/release\.md\)/);
   assert.deepEqual(said('after the release: set RT_GCP_PROJECT=none in rational-trains.env'), ['ok RT_GCP_PROJECT goes into rational-trains.env, a file of its level (local)']);
   assert.match(said('add RT_RAILGUN_BASELINE_REPO=a/b to rational-trains.product.conf')[0], /^error RT_RAILGUN_BASELINE_REPO is set by hand in rational-trains\.product\.conf: ship it as an update migration/);
-  assert.match(said("echo 'RT_DATASET=x' >> rational-trains.product.conf")[0], /^error RT_DATASET goes into rational-trains\.product\.conf, a project-level file, .* its file is rational-trains\.env\b/);
+  assert.match(said("echo 'RT_CLAUDE_ACCESS=api-key' >> rational-trains.product.conf")[0], /^error RT_CLAUDE_ACCESS goes into rational-trains\.product\.conf, a project-level file, .* its file is rational-trains\.env\b/);
 });
 
 // protects: a name no tool reads is a ⚠️ (#972), a non-setting written into a file is refused, in a command's environment it passes

@@ -1,9 +1,11 @@
 ---
 name: train-review
-description: Review every car of this repo with Sonnet 5.5 (local, high effort) and Gemini (cloud) side by side, with DeepSeek V4 Pro beside them in round 1 on trial, triage what they find, and post the car report on the PR. Use on every car, right after the car's branch is pushed and its PR opened. Gemini and DeepSeek review round 1 only; rounds 2 and 3 are Sonnet's alone. Sonnet's review gates the release queue; Gemini's and DeepSeek's do not, and are triaged when they land, even after the merge. Codex reviews round 1 beside Sonnet where RT_CAR_REVIEWERS names it, on the ChatGPT plan alone and never gating (#1567), and the whole train at its close-out.
+description: Review every car of this repo with Sonnet 5.5 (local, high effort) and Gemini (cloud) side by side, with DeepSeek V4 Pro beside them in round 1 on trial, triage what they find, and post the car report on the PR. Use on every car, right after the car's branch is pushed and its PR opened. Gemini and DeepSeek review round 1 only; rounds 2 and 3 are Sonnet's alone. Sonnet's review gates the release queue; the others' do not. Codex reviews round 1 where RT_CAR_REVIEWERS names it, never gating, and the whole train at its close-out.
 ---
 
 # train-review: the review of every car
+
+Gemini's and DeepSeek's reviews are triaged when they land, even after the merge. Codex reviews round 1 beside Sonnet on the ChatGPT plan alone (#1567).
 
 **Needs:** a checkout whose root holds `rational-trains/`, `rational-trains.env` (the deployment's names) in this checkout or in the primary checkout (a linked worktree with none of its own reads the primary's), `gh` signed in, `claude`, and the journal: `gcloud` on the project that file names, or, with `RT_GCP_PROJECT=none` (`node rational-trains/lib/config.mjs cloud` says which), the SQLite journal on this machine, which needs no `gcloud`. Gemini, where the car's list names it, needs this machine's Antigravity install (#2095: `RT_AGY_BIN`, bubblewrap, the service account's key); without it its verdict reads `FAIL (…)` and nothing runs. When one is missing, say which in one sentence and stop, before any tool runs into a stack trace (#1445). When the root holds no `rational-trains/` and is not the system's own repository, Rational Trains is not installed here: say so in one sentence, name `/rational-trains:rt-setup` as what installs it, and stop.
 
@@ -261,6 +263,13 @@ For each:
    file:line>`) records the fixed head, the verifier and the time beside its
    `real`, which it never replaces, so its counts stay (#1575). The same
    fresh session gives it, never the car's developer.
+4. **A real P2 takes its kind** (#2164), with its evidence, from the same
+   session: `regression` (a line of the car's diff brought it in),
+   `in-subject` (the files and the behaviour the car's issue names) or `other`
+   (`R2S1=real@regression:<note>`). `verify-findings.mjs` hands it the car's
+   issue and its diff, and offers again a last round's real P2 that has no
+   kind recorded: until it has one, it holds the release, never read as
+   `other`.
 
 **Then the "Known issues" lines** (SK1, GK1…: the reviewers' one-liners below
 P2, which the quote gate does not check). Read the code each one names and give
@@ -271,7 +280,7 @@ really occurs (#1159). A real line that is cosmetic, theoretical, already loud
 or a refactor note keeps its verdict in the car report and is not filed; so
 does a `false` one, with its one-line reason. Before this rule, few of the
 lines filed were worth fixing. Nothing goes into that
-issue unverified: a kept finding, a P2 that the last round moves there, or a "Known
+issue unverified: a kept finding, an `other` P2 that the last round moves there, or a "Known
 issues" line.
 
 **A critical claim the gate could not check is still a claim.** Check `dropped`
@@ -290,8 +299,8 @@ round 1, and by Sonnet alone after it (#774):
 | round | who reviews | when it runs | what blocks the merge | everything else |
 |---|---|---|---|---|
 | **1** | Sonnet, and whoever `RT_CAR_REVIEWERS` adds (Codex and Gemini among them) | always | verified real **P1 and P2**: fix them | P3 and "Known issues" lines: verify against the code, then into the train's ONE known-issues issue if they fail silently (#1159) |
-| **2, the last by default** | Sonnet alone | only after round 1's fixes | verified real **new P1**: fix it; a car with `**Review rounds:** 3` fixes a new P2 too. None found: **green light** | P2 of a two-round car: verify, then append to the known-issues issue; P3 as round 1 |
-| **3**, only with `**Review rounds:** 3` | Sonnet alone | only if round 2 found and fixed a P1 or P2, and the car's issue says `**Review rounds:** 3` with its reason (#1776) | verified real **P1 only** | **P2: verify, then append to the known-issues issue; P3 as round 1** |
+| **2, the last by default** | Sonnet alone | only after round 1's fixes | verified real **new P1**: fix it; a car with `**Review rounds:** 3` fixes a new P2 too, a two-round car one that is its own regression or in its subject, at its head with no new round (#2164). None found: **green light** | another P2 of a two-round car: verify, then append to the known-issues issue; P3 as round 1 |
+| **3**, only with `**Review rounds:** 3` | Sonnet alone | only if round 2 found and fixed a P1 or P2, and the car's issue says `**Review rounds:** 3` with its reason (#1776) | verified real **P1**, and a **P2 that is the car's own regression or in its subject**, fixed at its head with no new round (#2164) | **another P2: verify, then append to the known-issues issue; P3 as round 1** |
 | 4 | — | **never** | — | — |
 
 - "New" means not reported in an earlier round: something missed earlier, or a regression the fixes caused.
@@ -307,7 +316,9 @@ rounds on simple UI polish burn compute and the conductor's tokens). Then a
 round 3 runs only to check round 2's. A P1 the last round finds is fixed and
 merged without another round, once `verify-findings.mjs` has verified the fix
 at the PR's head (step 3 of the triage, #1575): a later commit alone releases
-nothing, and a commit after the re-read wants it again.
+nothing, and a commit after the re-read wants it again. So is a last round's
+P2 that is the car's own regression or in its subject (step 4, #2164): the car
+fixes it, never a fix car (#2203's exception), and no round follows.
 `car-report.mjs` reads the car's line (`lastRoundOf`, `train/settings.mjs`),
 shows the round as `n / 2` or `n / 3`, prints the last-round rule when it
 records the last round, and refuses to record one past it; the review tools
@@ -330,7 +341,9 @@ was due, so nothing is run again.
 |---|---|
 | a `real` P1 or P2 in a round before the car's last (round 1; round 2 of a car with `**Review rounds:** 3`), from Sonnet (or Codex), or from Gemini if it landed in time | fix before merging; the next round, by the ladder, reviews the fixes |
 | a `real` P1 in the last round (2 by default, 3 by the car's line) | fix before merging; no further round: `verify-findings.mjs` verifies the fix at the new head (#1575) |
-| a `real` P2 in the last round | append it to the known-issues issue; merge |
+| a `real` P2 in the last round, `regression` or `in-subject` | fix before merging; no further round: `verify-findings.mjs` verifies the fix at the new head (#2164) |
+| a `real` P2 in the last round, `other` | append it to the known-issues issue; merge |
+| a `real` P2 in the last round with no kind recorded | run `verify-findings.mjs` again: it offers the finding for its kind (#2164) |
 | a `real` P3, or a `real` "Known issues" line, in any round | append it to the known-issues issue **only if it fails silently** (#1159), else leave it in the car report; never fixed in the car (#529) |
 | a `real` P1/P2 from Gemini that landed after the merge | a follow-up issue, P1 or P2, fixed before the train closes |
 | only `false`, `design`, `test` | merge |

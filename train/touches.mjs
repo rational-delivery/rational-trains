@@ -149,6 +149,7 @@ export function report({ train, car, allow = [], sh = live.sh, readStatusImpl = 
   if (!r.touches.length) return { code: EXIT.clear, lines: [`touches: car #${car} names no touches in train #${train}'s table: nothing to compare (fill its touches column, train-lanes.md §1)`] };
   // A touch naming no file of the repository holds nothing: it may be a file the car creates.
   const lines = r.unmatched.map((t) => `touches: warning: car #${car}'s planned touch ${t} names no file in the repository (a file the car creates, or a path not written from the repository's root)`);
+  lines.push(...r.overlaps.filter((m) => !r.allowed.includes(m) && !r.held.includes(m)).map((m) => `touches: info: shares with ${namedOverlap(m, hot)}; docs or a static-analysis baseline only, which a merge brings in: no hold (#1873)`));
   lines.push(...r.allowed.map((m) => `touches: shares with ${namedOverlap(m, hot)}; allowed by --allow-overlap`));
   if (r.held.length) {
     lines.push(...r.held.map((m) => `touches: shares with ${namedOverlap(m, hot)}`));

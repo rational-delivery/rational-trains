@@ -9,7 +9,6 @@ import { ghText, sleepSync } from '../quality/gh.mjs';
 import { boardFields, boardOn, fieldOf, itemState } from '../quality/project-fields.mjs';
 import { byVersion, isRetrospective, label, readAll, readTrain, trainOf } from './signal.mjs';
 import { config } from '../lib/config.mjs';
-import { compare } from './versions.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { utcMinute } from '../lib/time.mjs';
 import { itemPlace, SIDE_LABELS, treeFiles } from '../lib/boundary.mjs';
@@ -17,6 +16,7 @@ import { REPO_ROOT, systemRepo as systemRepoSetting } from '../lib/product.mjs';
 import { qualify } from '../move/issues.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { densityLines, densityOf } from './ambulance-density.mjs';
+import { ambulanceWant, lastAmbulance, retroTrains } from './holds.mjs';
 
 // The second is the wording before #471, matched back for one release so a re-run files no duplicate; #496 retires it.
 export const LIST_NAME = "the owner's decision list", OLD_LIST_NAME_496 = "Andy's decision list";
@@ -319,19 +319,7 @@ export function itemsOf({ blockers = [], known = [], retros = [] }) {
   return { sections, warnings };
 }
 
-export const lastAmbulance = (trains, self) =>
-  trains
-    .filter((t) => t.number !== Number(self) && t.kind === 'ambulance' && (t.state === 'arrived' || t.state === 'closed') && t.version)
-    .sort(byVersion)
-    .at(-1) ?? null;
-
-/** The train just before the last Ambulance is read too: its retrospective may have come later (`seen`). */
-export function retroTrains(trains, self, last) {
-  const ran = trains.filter((t) => t.number !== Number(self) && ['running', 'arrived', 'closed'].includes(t.state));
-  if (!last) return ran;
-  const before = ran.filter((t) => t.version && compare(t.version, last.version) < 0).sort(byVersion).at(-1);
-  return ran.filter((t) => t === before || (t.version && compare(t.version, last.version) >= 0));
-}
+export { ambulanceWant, lastAmbulance, retroTrains } from './holds.mjs';
 
 const ITEM = /^- `([BKR]\d+(?:-[0-9a-f]{6}(?:-\d+)?)?)` · (.*)$/;
 const PENDING = /^(car|backlog) #(\d+), not (linked|on the board) yet$/;
@@ -518,7 +506,7 @@ function readList(train, { gh = ghText, login = me(gh) } = {}) {
 function gather(train, { gh = ghText } = {}) {
   const target = trainOf(readTrain(train, { gh }));
   if (!COLLECTED_KINDS.includes(target.kind)) throw new Error(`#${train} is no Ambulance: its **Kind:** line says ${target.kindWord ?? 'nothing'} (a decision list is for \`ambulance\` or \`cart\`)`);
-  const { trains } = readAll({ gh });
+  const { trains } = readAll({ gh, want: ambulanceWant(train) });
   const last = lastAmbulance(trains, train);
   const seen = new Set();
   if (last) for (const c of readList(last.number, { gh })) for (const m of String(c.body).matchAll(/#issuecomment-(\d+)/g)) seen.add(Number(m[1]));

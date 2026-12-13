@@ -193,9 +193,9 @@ test('rt-tsc: journal contracts give exactly their strict codes, and a row writt
 // protects: the dozen readers of import('./settings.mjs').Entry keep a real type, never an any
 test('rt-tsc: lib/settings.mjs still exports Entry as a type, held by its declaration', async () => {
   const copied = Object.fromEntries(['lib/settings.mjs', 'lib/env-names.mjs', 'lib/system-root.mjs', 'types/settings.d.ts'].map((f) => [f, fs.readFileSync(path.join(systemRoot(), f), 'utf8')]));
-  const reader = "/** @type {import('../lib/settings.mjs').Entry} */\nexport const entry = { key: 'k', variable: 'RT_K', levels: ['local'], valid: /x/, what: 'w', readers: [] };\n/** @type {import('../lib/settings.mjs').Entry} */\nexport const wrong = { key: 'k' };\n";
+  const reader = "/** @type {import('../lib/settings.mjs').Entry} */\nexport const entry = { key: 'k', variable: 'RT_K', scope: 'machine', levels: ['local'], valid: /x/, what: 'w', readers: [] };\n/** @type {import('../lib/settings.mjs').Entry} */\nexport const wrong = { key: 'k' };\n";
   const got = await rtTsc(ctxIn(system({ ...copied, 'check/entry.mjs': reader }, { config: configOver(['check/*.mjs']), strict: strictOver(['check/*.mjs']) })));
-  assert.deepEqual(got.findings.map((f) => [f.rule, f.file.split('/').slice(-2).join('/'), f.line]), [['TS2739', 'check/entry.mjs', 4], ['strict/TS2739', 'check/entry.mjs', 4]]);
+  assert.deepEqual(got.findings.map((f) => [f.rule, f.file.split('/').slice(-2).join('/'), f.line]), [['TS2740', 'check/entry.mjs', 4], ['strict/TS2740', 'check/entry.mjs', 4]]);
 });
 
 function product({ copy }) {

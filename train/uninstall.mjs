@@ -22,6 +22,7 @@ import { masked } from './watch/schedule-line.mjs';
 import { uninstall as guardOut } from './push-guard.mjs';
 import { sideLabel } from './setup/bootstrap.mjs';
 import { gateAccounts } from './setup/claude-accounts.mjs';
+import { withoutRules } from './setup/claude-settings.mjs';
 import { catalog, CLAUDE_SETTINGS, changeLines, readClaudeSettings, ruledIn, skillsIn, withoutPlugin, writeClaudeSettings } from './setup/plugin-settings.mjs';
 import { classify, readManifest, TEMPLATE_DIR, TEMPLATES } from './setup/templates.mjs';
 import { defaultAccount } from './usage.mjs';
@@ -761,7 +762,8 @@ const pointersIn = (folder, texts) => new Map([...texts].filter(([name]) => read
 const firstOf = (error) => String(/** @type {Error} */ (error)?.message ?? error).split('\n')[0].slice(0, 160);
 
 /**
- * #763: the plugin's two keys and the rule's overrides out of the product's settings, every other key kept; null: none there.
+ * #763: the plugin's two keys and the rule's overrides out of the product's settings, #2156: and the factory's allow rules, every
+ * other key kept; null: none there.
  * @param {string} root @returns {{ value: Record<string, any> | null, lines: string[] } | null} value null: the file ends empty, so it goes
  */
 export function pluginRemoval(root) {
@@ -770,7 +772,7 @@ export function pluginRemoval(root) {
   const system = fs.existsSync(path.join(root, SYSTEM_DIR, '.claude-plugin')) ? path.join(root, SYSTEM_DIR) : systemRoot();
   const cat = catalog(system);
   // #1393: a newer copy's rule a rollback kept, by its exact pair alone.
-  const after = withoutPlugin(before, [...new Set([...skillsIn(system), ...ruledIn(before, cat)])], cat);
+  const after = withoutRules(withoutPlugin(before, [...new Set([...skillsIn(system), ...ruledIn(before, cat)])], cat)) ?? {};
   const lines = changeLines(before, after);
   return lines.length ? { value: Object.keys(after).length ? after : null, lines } : null;
 }
@@ -945,7 +947,7 @@ export function main(argv, { env = process.env, home = env.HOME || os.homedir(),
   else {
     say(`  the repository: one commit on ${BRANCH}, from its HEAD; nothing is pushed`);
     for (const rel of removals) say(`    - ${rel}`);
-    if (plugin) say(`    ${CLAUDE_SETTINGS}: ${plugin.value ? "the plugin's entries out, every other key kept" : "removed: the plugin's entries were all it held"}:`);
+    if (plugin) say(`    ${CLAUDE_SETTINGS}: ${plugin.value ? "the plugin's entries and the factory's allow rules out, every other key kept" : "removed: the plugin's entries and the factory's allow rules were all it held"}:`);
     for (const line of plugin?.lines ?? []) say(`      ${line}`);
     say(`    kept: ${a['remove-product'] ? '' : `${PRODUCT_FILE}, `}${ENV_FILE}, .gitignore, .prettierignore and every file of the product, its version and changelog among them`);
     if (!dry) {

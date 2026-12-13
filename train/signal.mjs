@@ -21,12 +21,13 @@ import { primeStatuses, readStatus } from '../quality/statuses.mjs';
 import { compare, parse, versionToken } from './versions.mjs';
 import { makeUpRefusal } from './plan-check.mjs';
 import { boxName, head, headLine, headWord, ownLines, saidLine, visibleLines } from './head-lines.mjs';
+import { byTime, knownOf, lagOf, lastWrite, rewritten, settled } from './go-history.mjs';
 import { arrivalManual, arrivalOf, arrivalStep, arrivedByHand, closeOutChild, conductorOf, isRetrospective, onTheWay, plain as plainPush, PUSH_OFF, statusSaid, trainArrivalLine } from './arrival.mjs';
 import { config } from '../lib/config.mjs';
 import { ownIssueRefs, thisRepo } from '../lib/issue-refs.mjs';
 import { boardId, ofThisRepo, onBoard } from './board-id.mjs';
 import { addToBoard, ensureSignalField, FIELDS, LIGHTS, readFields, setOption } from './signal-board.mjs';
-import { boardFailed, journalLines, journalState, journalTrains, moveLine, restBlockers, restIssue, restPages, staleNote, titleSearches } from './signal-journal.mjs';
+import { bodiesOf, boardFailed, boardItems, disagreement, discovery, journalLines, journalState, moveLine, restBlockers, restPages, signalWant, staleNote, timedGh, VALUES } from './signal-journal.mjs';
 import { stateDir } from '../lib/files.mjs';
 import { afterMove } from './status/snapshot-now.mjs';
 import { utcMinute } from '../lib/time.mjs';
@@ -42,7 +43,7 @@ import { byVersion, commentBody, FOOTER, IDLE_MARK, idleNotice, label, MARK, nam
 export { byVersion, commentBody, idleNotice, label, MARK, nextSaved, POST_BUDGET_MS, postUnposted, sameComment, unposted } from './signal-post.mjs';
 export { pendingMigrations, primeStatuses, readLedger, runGate };
 export { addToBoard, FIELDS, LIGHTS, readFields, setOption } from './signal-board.mjs';
-export { journalState } from './signal-journal.mjs';
+export { formedWant, journalState } from './signal-journal.mjs';
 
 export { headLine, headWord };
 export { isRetrospective };
@@ -155,28 +156,40 @@ const GO_PAGE = 10;
 
 const namedDigest = (body) => visibleLines(body).map(([, line]) => DIGEST_BOX.exec(plain(line))?.[1]).find(Boolean)?.toLowerCase() ?? null;
 
-/** #1592: the revision of the train's body that gave the go. */
-function approvedBy(n, issue) {
+/**
+ * #1592: the revision of the train's body that gave the go. #2361: `before` is the body just before that revision wrote it,
+ * '' before the issue's creation, null where no revision read shows it.
+ * @param {any} n @param {any} issue @param {string | null} before
+ */
+function approvedBy(n, issue, before) {
   const body = String(n.diff);
-  return { edit: { id: n.editedAt === issue.createdAt ? 'created' : n.id, at: n.editedAt, by: n.editor?.login ?? null }, body, boxes: goBoxes(body), digest: namedDigest(body) };
+  return { edit: { id: n.editedAt === issue.createdAt ? 'created' : n.id, at: n.editedAt, by: n.editor?.login ?? null }, body, before, boxes: goBoxes(body), digest: namedDigest(body) };
 }
+
+/** #2361: the oldest revision there is, read to the last page, had the creation alone before it. @param {any} n @param {any} issue */
+const firstBefore = (n, issue) => (n.editedAt === issue.createdAt ? '' : null);
 
 /**
  * #1592: the go's approving edit from the body's edits, newest first: the revision after the last one whose go was not
  * complete, or that named another `Plan digest:` (a deleted revision proves no go). `known` is the edit recorded
- * before, kept while every revision since `since` (ms) leaves the go as it was.
+ * before, `grant` its row, kept while every revision since `since` (ms) leaves the go as it was; #2303: the revisions
+ * read so far are ordered together, a stop near the oldest of them reads the next page first, and `folded` says why a
+ * re-tick since cannot be told from a plan edit.
  */
-export function goEdit(train, { gh = ghText, known = null, since = null, given = complete, named = namedDigest } = {}) {
+export function goEdit(train, { gh = ghText, known = null, grant = null, since = null, given = complete, named = namedDigest } = {}) {
+  const o = { ...knownOf(known, grant), since, given, named };
+  const read = [];
   let after = null;
-  let newer = null;
   for (let page = 0; page < GO_PAGES; page++) {
     const issue = editsPage(train, { gh, first: known && !page ? 3 : GO_PAGE, after });
     const { nodes, pageInfo } = issue.userContentEdits;
     if (!nodes.length && !page) return neverEdited(issue, given);
-    const step = walk(nodes, newer, { known, since, issue, given, named });
-    if (step.stop) return step.stop;
-    newer = step.newer;
-    if (!pageInfo?.hasNextPage) return newer ? approvedBy(newer, issue) : { edit: null };
+    read.push(...nodes);
+    const ordered = byTime(read);
+    const step = walk(ordered, null, { ...o, lag: lagOf(ordered, issue), issue });
+    const more = Boolean(pageInfo?.hasNextPage);
+    if (step.stop && settled(step.at, ordered, !more || page === GO_PAGES - 1)) return step.stop;
+    if (!more) return step.newer ? approvedBy(step.newer, issue, firstBefore(step.newer, issue)) : { edit: null };
     after = pageInfo.endCursor;
   }
   return { unread: `the go's approving edit is older than #${train}'s last ${GO_PAGES * GO_PAGE} revisions` };
@@ -184,14 +197,14 @@ export function goEdit(train, { gh = ghText, known = null, since = null, given =
 
 /** One page of the train body's edits, newest first; throws when it cannot be read. */
 function editsPage(train, { gh, first, after }) {
-  const edits = `userContentEdits(first: ${first}${after ? `, after: "${after}"` : ''}) { pageInfo { hasNextPage endCursor } nodes { id editedAt editor { login } diff } }`;
+  const edits = `userContentEdits(first: ${first}${after ? `, after: "${after}"` : ''}) { pageInfo { hasNextPage endCursor } nodes { id editedAt updatedAt editor { login } diff } }`;
   const q = `query { repository(owner: "${config().repoOwner}", name: "${config().repoName}") { issue(number: ${Number(train)}) { createdAt author { login } body ${edits} } } }`;
   const issue = JSON.parse(gh(['api', 'graphql', '-f', `query=${q}`]))?.data?.repository?.issue;
   if (!Array.isArray(issue?.userContentEdits?.nodes)) throw new Error(`#${train}'s edits could not be read`);
   return issue;
 }
 
-const neverEdited = (issue, given = complete) => (given(issue.body) ? approvedBy({ editedAt: issue.createdAt, editor: issue.author, diff: issue.body }, issue) : { edit: null });
+const neverEdited = (issue, given = complete) => (given(issue.body) ? approvedBy({ editedAt: issue.createdAt, editor: issue.author, diff: issue.body }, issue, '') : { edit: null });
 
 /** #1981: the edit that ticked Authority, walked as the go's is, its box alone deciding. */
 export const authorityEdit = (train, o = {}) => goEdit(train, { ...o, given: (body) => authorityTicked(goBoxes(body)), named: () => null });
@@ -199,12 +212,15 @@ export const authorityEdit = (train, o = {}) => goEdit(train, { ...o, given: (bo
 /** #1981: Authority on the train's issue now, for a queue with the journal off. @param {number} train @param {{ gh?: typeof ghText }} [o] */
 export const authorityOnIssue = (train, { gh = ghText } = {}) => authorityTicked(goBoxes(gh(['issue', 'view', String(train), '--json', 'body', '--jq', '.body'])));
 
-/** One page's revisions, newest first: where the walk stops, or the oldest revision it read on to. */
+/**
+ * The revisions read, newest first: where the walk stops and the time of the revision it stopped at, or the oldest revision it read on to.
+ * @param {any[]} nodes @param {any} newer @param {any} o @returns {{ stop?: any, at?: number, newer?: any }}
+ */
 function walk(nodes, newer, o) {
   let last = newer;
   for (const n of nodes) {
     const step = stepOf(n, last, o);
-    if (step.stop) return step;
+    if (step.stop) return { ...step, at: Date.parse(n.editedAt) };
     last = step.newer;
   }
   return { newer: last };
@@ -213,15 +229,31 @@ function walk(nodes, newer, o) {
 /**
  * The walk at one revision, `newer` the one after it: where it stops, or the revision to read on from.
  * @param {any} n @param {any} newer
- * @param {{ known: string | null, since: number | null, issue: any, given: (body: string) => boolean, named: (body: string) => string | null }} o
+ * @param {{ known: string | null, at: number, digest: string | null, lag: string | null, since: number | null, issue: any, given: (body: string) => boolean, named: (body: string) => string | null }} o
  */
-function stepOf(n, newer, { known, since, issue, given: gives, named: names }) {
-  const given = n.diff != null && gives(n.diff);
-  const named = given ? names(n.diff) : null;
-  if (newer && (!given || named !== newer.named)) return { stop: approvedBy(newer, issue) };
-  const unchanged = n.id === known || (since != null && Date.parse(n.editedAt) < since);
-  if (known && unchanged) return { stop: { edit: { id: known }, known: true } };
-  return given ? { newer: { ...n, named } } : { stop: { edit: null } };
+function stepOf(n, newer, o) {
+  const given = n.diff != null && o.given(n.diff);
+  const named = given ? o.named(n.diff) : null;
+  if (newer && (!given || named !== newer.named)) return { stop: approvedBy(newer, o.issue, n.diff ?? null) };
+  const own = ownEdit(n, named, o);
+  if (own.renewed) return { stop: own.renewed };
+  const folded = [...(newer?.folded ?? [o.lag].filter(Boolean)), ...[own.mine ? own.why : rewritten(n)].filter(Boolean)];
+  const unchanged = own.mine || (o.since != null && Date.parse(n.editedAt) < o.since);
+  if (o.known && unchanged) return { stop: { edit: { id: o.known }, known: true, ...(folded.length ? { folded: folded.join('; ') } : {}) } };
+  return given ? { newer: { ...n, named, folded } } : { stop: { edit: null } };
+}
+
+/**
+ * #2303: the grant's own edit read at another time: only a digest it never approved proves a new go, kept apart from
+ * the recorded grant; any other move is why a re-tick cannot be told. #2361: no revision shows the body the rewrite
+ * replaced, so the renewal's `before` is null.
+ * @param {any} n @param {string | null} named @param {{ known: string | null, at: number, digest: string | null, issue: any }} o
+ */
+function ownEdit(n, named, { known, at, digest, issue }) {
+  const mine = known != null && (n.id === known || known.startsWith(`${n.id}@`));
+  const moved = mine && Number.isFinite(at) && Date.parse(lastWrite(n)) !== at;
+  if (moved && named && named !== digest) return { mine, renewed: approvedBy({ ...n, id: `${n.id}@${lastWrite(n)}`, editedAt: lastWrite(n) }, issue, null) };
+  return { mine, why: moved ? `the go's edit ${n.id} now reads ${lastWrite(n)}` : null };
 }
 
 /** #1592: each car's body as it stood at `at`, from its edits; null where that revision cannot be read. */
@@ -413,6 +445,10 @@ export function signal({ trains, blockers = [], cut = null, whole = true, commen
   };
 
   const previousOf = (c) => previousTrain(all, c, { state: (t) => t.effective });
+  const rowed = (c) => all.filter((t) => t.row && t !== c).map((t) => ({ t, number: t.number, version: t.row.version, state: t.row.state }));
+  // #2311: the journal's own previous train and last finished one, so a body that left them can never pass for them.
+  const previousByRow = (c) => previousTrain(rowed(c), { t: c, number: c.number, version: c.row?.version ?? c.version, state: c.row?.state ?? c.state })?.t ?? null;
+  const lastByRow = (c) => rowed(c).filter((r) => (r.state === 'arrived' || r.state === 'closed') && r.version).sort(byVersion).at(-1)?.t ?? null;
   // A deployment's first train: none has run, runs or holds an unreadable line, and the read was whole.
   const firstTrain = (c) => cut == null && whole && all.every((t) => t === c || FORMING.includes(t.effective));
   const noEarlier = `no earlier train was found, so its arrival cannot be checked${cut ? `; the search for open trains returned ${cut.returned} of ${cut.count}, so an earlier one may be past it` : ''}${whole ? '' : '; the closed trains or the board were read only in part, so an earlier one may be past them'}`;
@@ -459,6 +495,7 @@ export function signal({ trains, blockers = [], cut = null, whole = true, commen
     else if (prev.effective === 'arrived' || prev.effective === 'closed') out.push(ok('2', 'the previous train arrived', `the previous train, ${label(prev)}, has arrived`));
     else out.push(fail('2', 'the previous train arrived', `the previous train, ${label(prev)}, has not arrived: it is ${prev.effective}${prev.why ? ` (${prev.why})` : ''}`));
 
+    out.push(...journalHold(c, [prev, previousByRow(c)]));
     out.push(blockers.length ? fail('3', 'no `blocks-trains`', `open \`blocks-trains\`: ${blockers.map((b) => `#${b.number}`).join(', ')}`) : ok('3', 'no `blocks-trains`', 'no open issue has the label `blocks-trains`'));
 
     const own = new Set([c.number, ...planOrder(c.body), ...c.cars.map((x) => x.number)]);
@@ -488,6 +525,7 @@ export function signal({ trains, blockers = [], cut = null, whole = true, commen
       go(a),
       again ? fail('A2', 'not right after an Ambulance', `the last train to run, ${label(last)}, was an Ambulance: tick "Ambulance after Ambulance: yes" on ${label(a)} to run another`) : ok('A2', 'not right after an Ambulance', last?.kind === 'ambulance' ? `the last train, ${label(last)}, was an Ambulance, and the box "Ambulance after Ambulance: yes" is ticked` : 'the last train to run was no Ambulance'),
       openCars ? ok('A3', 'a decision list', `${openCars} open car${openCars > 1 ? 's' : ''}`) : fail('A3', 'a decision list', `an empty decision list: ${label(a)} has no open car (sub-issue), so there is nothing to run`),
+      ...journalHold(a, [last, lastByRow(a)]),
       c6(a),
     ];
   };
@@ -556,11 +594,10 @@ export function hiddenNote(t, { on = boardOn() } = {}) {
   const chars = [...String(t.title ?? '')];
   const title = chars.length > 60 ? `${chars.slice(0, 59).join('').trimEnd()}…` : chars.join('');
   const found = `Only its title, "${title}", did, and a title that does not start with "${TITLE_WORD}" would have hidden it.`;
-  if (!on) return `!! ${label(t)} is ready, and the journal's trains, the index the dispatcher finds a vehicle by with no board, did not find it: it is not in the journal's trains. ${found} \`signal.mjs --set-state ${t.number} ready\` records it`;
+  if (!on || t.index === 'journal') return `!! ${label(t)} is ready, and the journal's trains, the index the dispatcher finds a vehicle by${on ? '' : ' with no board'}, did not find it: it is not in the journal's trains. ${found} \`signal.mjs --set-state ${t.number} ready\` records it`;
   return `!! ${label(t)} is ready, and the board's "Train state", the key the dispatcher finds a vehicle by, did not find it: ${key}. ${found} Set the key: \`signal.mjs --set-state ${t.number} ready\` (#1071)`;
 }
 
-const VALUES = 'fieldValues(first: 50) { nodes { ... on ProjectV2ItemFieldSingleSelectValue { name updatedAt field { ... on ProjectV2FieldCommon { id name } } } ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { id name } } } } }';
 // The node `id` puts an issue on the board; its repository and project ids are what the board readers check.
 // With no board no query names the board's types: GitHub refuses the whole query to a token without read:project.
 const issueFields = (on) => `number title state body repository { nameWithOwner } ${on ? `projectItems(first: 10) { nodes { id project { id number } ${VALUES} } } ` : ''}subIssues(first: 100) { nodes { number state } } id`;
@@ -569,58 +606,44 @@ const issueFields = (on) => `number title state body repository { nameWithOwner 
 export const TITLE_WORD = 'Autopilot';
 export const SEARCH_SIZE = 50;
 
-/** The key is the board's "Train state", or with no board the journal's trains; an `Autopilot …` title is the fallback, said loudly; a closed train never disappears. */
-export function readAll({ gh = ghText, board = boardId({ gh }), read = querySync } = {}) {
-  if (board == null) {
-    const r = journalTrains({ gh, read, title: TITLE_WORD, size: SEARCH_SIZE, named: (n) => Boolean(headOf(n.body).stateWord) });
-    const trains = [...r.found.values()].map((issue) => ({ ...trainOf(issue, { board: null, index: r.rows, read }), foundBy: r.byTitle.has(issue.number) ? 'title' : 'journal' })).filter((t) => t.state).map((t) => withCars(t, gh));
-    return { trains, blockers: r.blockers, cut: r.cut, whole: r.whole, warnings: [staleNote(r)].filter(Boolean).map((w) => `!! ${w}`) };
-  }
-  // #2216: REST, page by page: GitHub refused the one GraphQL query of every train and its body (Resource limits).
-  const base = `${JSON.parse(gh(['api', `users/${config().repoOwner}`])).type === 'Organization' ? 'orgs' : 'users'}/${config().repoOwner}/projectsV2/${config().boardNumber}`;
-  const defined = restPages(gh, `${base}/fields?per_page=100`).flat();
-  // A field is its node id first, its name second, so a renamed field is still read.
-  const fields = Object.entries(FIELDS).map(([key, id]) => ({ key, f: defined.find((x) => id && x?.node_id === id) ?? defined.find((x) => x?.name === key) })).filter((x) => x.f);
-  const stateField = fields.find((x) => x.key === 'Train state')?.f;
-  const items = (q) =>
-    restPages(gh, `${base}/items?q=${q}&fields=${fields.map((x) => x.f.id).join(',')}&per_page=100`)
-      .flat()
-      .filter((i) => i?.content?.number && (i.content_type ?? 'Issue') === 'Issue')
-      .map((i) => restIssue(i.content, itemNode(i, fields, board)));
-  const found = new Map();
-  const byTitle = new Set();
-  if (stateField) {
-    for (const n of items(`has:${String(stateField.name).toLowerCase().replace(/\s+/g, '-')}`)) {
-      // Another repository's issue on the board never replaces this repository's train of its number.
-      if (ofThisRepo(n)) found.set(n.number, n);
-    }
-  }
-  const { open, closed, full } = titleSearches(gh, TITLE_WORD, SEARCH_SIZE);
-  // One that names no state is read as unreadable, never dropped.
-  for (const n of [...open, ...closed]) {
-    if (found.has(n.number) || !headOf(n.body).stateWord) continue;
-    found.set(n.number, n);
-    byTitle.add(n.number);
-  }
-  // A vehicle its title alone found keeps its board item and fields, Train state unset or not.
-  if (byTitle.size) for (const n of items(encodeURIComponent(TITLE_WORD))) if (byTitle.has(n.number) && ofThisRepo(n)) found.get(n.number).projectItems = n.projectItems;
-  const blockers = restBlockers(gh);
-  const trains = [...found.values()].map((issue) => ({ ...trainOf(issue, { board }), foundBy: byTitle.has(issue.number) ? 'title' : 'board' })).filter((t) => t.state);
+/**
+ * #2311: discovery without a body (the journal's trains; the board's own key with the journal off), then a body by
+ * number for each train `want` picks from it; an `Autopilot …` title is the fallback, said loudly. A failed read names its call.
+ * @param {{ gh?: typeof ghText, board?: string | null, read?: typeof querySync, want?: (rows: any[]) => number[], journal?: boolean }} [o]
+ */
+export function readAll({ gh = ghText, board = boardId({ gh }), read = querySync, want = signalWant(), journal = board == null || !qualityOff() } = {}) {
+  const call = timedGh(gh);
+  const d = discovery(call, { board, read, journal, valuesOf: (item) => boardOf({ projectItems: { nodes: [item] } }, board), title: TITLE_WORD, size: SEARCH_SIZE });
+  const issues = bodiesOf(call, want, d, headOf);
+  const numbers = [...new Set([...d.rows.keys(), ...d.titled.keys(), ...issues.keys()])].filter((n) => issues.get(n));
+  const items = board == null ? null : boardItems(call, numbers);
+  if (board == null) primeStatuses(numbers, { read });
+  const trains = numbers.map((n) => vehicleOf(issues.get(n), { board, read, journal, d, items })).filter((t) => t != null).map((t) => withCars(t, call));
+  const unkeyed = trains.filter((t) => journal && t.foundBy === 'title' && !['ready', 'draft', 'arrived', 'closed'].includes(t.state)).map((t) => `${label(t)} is ${t.state}, and the journal's trains did not find it: only its title did. \`signal.mjs --set-state ${t.number} ${t.state === UNREADABLE ? '<state>' : t.state}\` records it`);
   // A full closed page: a train may be past it.
-  return { trains: trains.map((t) => withCars(t, gh)), blockers, cut: null, whole: !full };
+  return { trains, blockers: restBlockers(call), cut: null, whole: !d.full, warnings: [staleNote(d.found), ...unkeyed].filter(Boolean).map((w) => `!! ${w}`) };
 }
 
-/** #2216: a REST item's values as `boardOf` reads them, each under its field's node id and name; the item's last change stands for the Status's. */
-function itemNode(i, fields, board) {
-  const value = (v) => (v == null ? null : typeof v !== 'object' ? String(v) : (v.name?.raw ?? v.raw ?? (typeof v.name === 'string' ? v.name : null)));
-  const nodes = fields.map(({ f }) => ({ name: value((i.fields ?? []).find((x) => String(x?.id) === String(f.id))?.value), updatedAt: i.updated_at ?? null, field: { id: f.node_id, name: f.name } }));
-  return { id: i.node_id, project: { id: board }, fieldValues: { nodes: nodes.filter((v) => v.name != null) } };
+/** An issue read as a train, or null: one titled so with no State line is no vehicle (#408). */
+function vehicleOf(issue, { board, read, journal, d, items }) {
+  const n = Number(issue.number);
+  if (!ofThisRepo(issue) || (d.titled.has(n) && !headOf(issue.body).stateWord)) return null;
+  if (items) issue.projectItems = items.get(n);
+  const t = { ...trainOf(issue, { board, index: board == null ? d.rows : null, read }), foundBy: d.titled.has(n) ? 'title' : journal ? 'journal' : 'board', index: journal ? 'journal' : 'board', ...(journal && d.rows.has(n) ? { row: d.rows.get(n) } : {}) };
+  return t.state ? t : null;
 }
 
 /** #2216: the sub-issues of a vehicle not closed, the ones the signal counts; a closed one's are never read. */
 function withCars(t, gh) {
   if (t.state === 'closed') return t;
   return { ...t, cars: restPages(gh, `repos/${config().repo}/issues/${t.number}/sub_issues?per_page=100`).flat().map((s) => ({ number: Number(s.number), open: String(s.state).toUpperCase() === 'OPEN' })) };
+}
+
+/** #2311: a train whose body and journal row disagree holds the start: the candidate, and the trains its conditions read. */
+function journalHold(c, others) {
+  const said = [...new Set([c, ...others].filter(Boolean))].map((t) => [t, disagreement(t)]).filter(([, d]) => d.length);
+  if (!said.length) return [];
+  return [fail('J', 'the journal agrees', said.map(([t, d]) => `${label(t)}: ${d.join('; ')}`).join('; ') + `: the body and the journal's row disagree, so the train behind it may not be the one the journal knows; \`signal.mjs --set-state <N> <state>\` records the line (\`--force\` to move the journal back)`)];
 }
 
 function readComments(train, { gh = ghText } = {}) {
@@ -636,8 +659,8 @@ export function readTails(train, { gh = ghText } = {}) {
 }
 
 /** The rows say what the signal read: ingest.mjs parses nothing itself. */
-export function readInputs({ gh = ghText, board = boardId({ gh }), pick = (trains) => trains } = {}) {
-  return pick(readAll({ gh, board }).trains).map((t) => ({ train: t.number, line: t.stateFrom === 'line' ? t.state : null, go: goBoxes(t.body), weekly: weeklyWindowLine(weeklyWindowOf(t.body)), tails: readTails(t.number, { gh }).map((s) => ({ issue: s.number, open: s.open, blocks: blocksNextTrain(s.body) })) }));
+export function readInputs({ gh = ghText, board = boardId({ gh }), pick = (trains) => trains, want = undefined } = {}) {
+  return pick(readAll({ gh, board, ...(want ? { want } : {}) }).trains).map((t) => ({ train: t.number, line: t.stateFrom === 'line' ? t.state : null, go: goBoxes(t.body), weekly: weeklyWindowLine(weeklyWindowOf(t.body)), tails: readTails(t.number, { gh }).map((s) => ({ issue: s.number, open: s.open, blocks: blocksNextTrain(s.body) })) }));
 }
 
 export function readIssues(numbers, { gh = ghText, board = boardId({ gh }), read = querySync } = {}) {
@@ -729,7 +752,10 @@ const readSaved = (file) => {
 export function tick({ post = false, gh = ghText, gate = (o) => runGate(o), account = (t) => lineAccount(t.body, t.number, process.env), ledger = () => readLedger(), now = new Date(), dir = undefined, notify = notifyCmd, conductor = (n) => conductorOf(n, { now, dir }), read = querySync, write = record, owners = ownersNow() } = {}) {
   const boardNode = boardId({ gh });
   const on = boardNode != null;
-  const { trains, blockers, cut, whole, warnings: said = [] } = readAll({ gh, board: boardNode, read });
+  const file = stateFile(dir);
+  const saved = readSaved(file);
+  // #2311: the trains on the way at the tick before are read whatever their place, so an arrival by hand is never lost.
+  const { trains, blockers, cut, whole, warnings: said = [] } = readAll({ gh, board: boardNode, read, want: signalWant(saved) });
   const warnings = [...said];
   // A vehicle the key misses may be past the page.
   if (cut != null) warnings.push(`!! the search for open issues titled "${TITLE_WORD} …" counts ${cut.count} and returned ${cut.returned}: a vehicle the ${on ? "board's key" : "journal's index"} misses may be past them`);
@@ -768,11 +794,10 @@ export function tick({ post = false, gh = ghText, gate = (o) => runGate(o), acco
   });
   warnings.push(...result.notes, ...(owners == null && result.conditions.some((x) => x.id === 'G') ? [OWNERS_UNSET] : []));
 
-  if (!on) {
-    const lines = journalLines(trains, result.arrivals, { post, write });
-    warnings.push(...lines.warnings);
-    journal.push(...lines.rows);
-  }
+  // The trains the journal keys, a board's too (#2311).
+  const lines = journalLines(trains, result.arrivals, { post, write });
+  warnings.push(...lines.warnings);
+  journal.push(...lines.rows);
   for (const t of (on ? trains : []).filter((x) => x.stateFrom === 'line' && x.boardState !== x.state && !result.arrivals.includes(x.number))) {
     const where = t.itemId ? `the board's Train state says ${t.boardState ?? 'nothing'}` : 'it is not on the board';
     if (!post || !t.itemId) {
@@ -806,8 +831,6 @@ export function tick({ post = false, gh = ghText, gate = (o) => runGate(o), acco
     }
   }
 
-  const file = stateFile(dir);
-  const saved = readSaved(file);
   const byHand = arrivedByHand(trains, saved);
   for (const t of byHand) warnings.push(`${label(t)} reads arrived, set by hand since the tick before: its arrival is recorded now`);
   // Those whose board write failed after the line moved too: the next tick reads them as arrived already.

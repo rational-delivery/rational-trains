@@ -288,30 +288,68 @@ for Deployment**:
   files under it, a bare file name the files of that name, a glob the files
   it names, #1158).
 
-A shared file **holds the car**: nothing is merged or tested, and the queue
-says so on the train issue with the cars and files, a hot one marked
-`(hot)`, for example:
+A file shared with a car **still In Progress** holds the car: nothing is
+merged or tested, and the queue says so on the train issue with the cars and
+files, a hot one marked `(hot)`, for example:
 
 ```
 Release queue stopped (#614): PR #720 at "the touches check holds PR #720: it shares files with
-#711 (In Progress, PR #721): docs/README.md (hot). Pick the order: --allow-overlap 711 releases
-this car first, and the other brings it in at its own release (train-lanes.md §2)".
+#711 (In Progress, PR #721): train/lease.mjs (hot), a car still in progress. It goes once that car
+is Ready or Done, or --allow-overlap 711 releases it first, and the other brings it in at its own
+release (train-lanes.md §2)".
 ```
 
-**The conductor picks the order** (recorded choice, #704). Two Ready cars that
-share a file would otherwise hold each other for ever, and only the conductor
-knows which should go first. Running the queue again with
-`--allow-overlap <car>[,<car>]` releases this car over the overlap with the
-cars named, and only those: a new overlap with another car still holds it. The
-release comment on the train issue names the overlap it went over. Then:
+**Two Ready cars that share a file never hold each other** (#1873). Until
+then the queue held both and printed `--allow-overlap` as the route; on
+the first product's train of 2026-11-29 the conductor's run of it was refused by auto
+mode as "Undermining Oversight", and two cars and four behind them stood
+45 minutes while the owner was asked to run it. Now the queue releases the
+car it runs first, with the line `== touches: shares <files> with #N
+(Ready): released first, #N brings it in at its own release`, and the other
+brings it in at its own release; a conflict there stops that car at `bring
+origin/train/<Version> in` (`conflicts outside the release files: <file>`),
+merged in its worktree. Docs pages (`docs/**`, a `*.md` outside the folders
+read as code: `.github`, `.claude`, `skills`, `prompts`, `train`, `lib`,
+`ci`, `cloud-reviewer`, `quality`, `hooks`, `src`, `supabase`, `apps`) and
+the static-analysis baselines are said as `== touches: info: …` and hold
+nothing, at the release and at a lane's start: a plain merge brings them in.
+The plan lint warns when two cars that could run at once name one docs page
+in their issue text, so the grill can chain them or split the page
+(`train/queue-order.mjs`).
 
-- **the other car is Ready:** it brings this one in at its own release. A
-  conflict there stops the queue as before (`conflicts outside the release
-  files`), and it is merged in that car's worktree;
-- **the other car is still In Progress:** tell its lane (`SendMessage`) to
-  bring the train branch in (`git merge origin/train/<Version>`) before its
-  cloud run and review, so the review reads the merged code and not a
-  conflict resolved afterwards.
+**The conductor picks the order with a car In Progress** (recorded choice,
+#704): running the queue again with `--allow-overlap <car>[,<car>]` releases
+this car over the overlap with the cars named, and only those: a new overlap
+with another car still holds it. The release comment on the train issue
+names the overlap it went over. Then tell that car's lane (`SendMessage`) to
+bring the train branch in (`git merge origin/train/<Version>`) before its
+cloud run and review, so the review reads the merged code and not a
+conflict resolved afterwards.
+
+**A car held at the queue frees its lane** (#1873). A run that stops with
+nothing merged marks the car in `queue-held-<train>.json` in the
+deployment's state folder, with the lane its lease holds. The first heartbeat
+whose previous beat came after the mark deletes that lease at the
+generation it read, whatever TTL it has left, and journals its release
+(`lane <k>: released (car #N is held at the release queue)`); a lease taken
+after the mark is a fix's and is renewed. Each hold is judged on its own
+against the lease's `taken_at` (#2362): a lease taken after the owner's
+merge hold (#1981) but before a newer queue hold is released by the queue
+hold. Before the car works again it
+takes a lane through the train's cap: its fix's gate (`lease.mjs take
+--cap`, which clears the mark and gives back the lane the hold named), or
+the queue's next run, which takes the marked lane, or `q<car>` when another
+car holds it, and stops at its start while the cap is full.
+
+**A car the tripwire holds frees its lane at once** (#2167). It waits for the
+owner, never for a fix, so its queue run deletes its lease as it stops
+(`== lease: car #N is held by the tripwire for the owner: lane <k> freed
+now`, journalled as a release), not a beat later; the mark stays, so its next
+run takes a lane again through the cap, as above. The gate counts it as no
+running lane, and the next car whose depends are Done starts there; its touches
+still hold an overlapping car, as any Ready car's do. Once the owner clears
+its step the queue runs again from the start: it brings the moved target in
+and tests that tree before it merges.
 
 A train whose cars cannot be read (GitHub's limits) holds the car too, with
 nothing merged: run the queue again. The check needs `--train`; into a train
@@ -1233,7 +1271,9 @@ checkout's common hooks folder (`git rev-parse --git-common-dir`, then
   guard is missing.
 - **`--install` writes over nothing**: a `pre-push` that is not its own (no
   marker line) is kept beside it as `pre-push.kept` and runs after the
-  guard's refusals pass, with the same input; where `pre-push.kept` is taken,
+  guard's refusals pass, with the same input; the hook finds it beside
+  itself at run time, so a checkout moved to another folder keeps it (#2163);
+  where `pre-push.kept` is taken,
   it installs nothing and prints the line to add. **A hook is renamed only
   where it still does its work as `pre-push.kept`** (#1870, #1622 L1): a hook
   git runs that reads the name it runs under (`$0`, `BASH_SOURCE`,
@@ -1246,7 +1286,10 @@ checkout's common hooks folder (`git rev-parse --git-common-dir`, then
   `pre-push`. A second `--install` is a no-op; `--dry-run` writes nothing;
   `--root <dir>` names the checkout, else the working folder.
 - **`--status`** prints `push guard: installed in <folder>` (exit 0) or
-  `push guard: not installed: <why>` (exit 1).
+  `push guard: not installed: <why>` (exit 1); a hook an older install wrote,
+  whose absolute `kept=` line names a place the checkout has left, is exit 1
+  with the `--install` command that rewrites it, which the update to 0.8.4
+  runs once (#2163).
 - **`--uninstall`** (#1870, its undo) removes its own hook and puts
   `pre-push.kept` back as `pre-push`; a hook of yours that calls it by the
   added line is named for you to edit (no push passes that line once the
@@ -2118,7 +2161,8 @@ the conductor's own transcript:
 | the review check | `rational-trains/train/queue-reviews.mjs` (`checkReviews`, `reviewsRefusal`), `rational-trains/cloud-reviewer/lib/ladder.mjs` (`reviewsHold`, `reviewsLetMerge`) | into a train branch, the car's rounds on this machine and its last round: held at `start`, nothing merged, unless the ladder lets it merge (#1732, §6) |
 | the Done-when IDs check | `rational-trains/train/queue-done-ids.mjs` (`doneIdsRefusal`, `checkDoneIds`, `isTestPath`, `journalRows`, `ingestWith`), `rational-trains/train/done-ids.mjs` (`--car`, `carVerdict`) | into a train branch, after the review check: the car's newest `car:<n>:done_ids` and `car:<n>:done:<id>` rows of its train against the IDs its tests cite at its head (`git grep`, a test by its folder or file name, markdown never; an ID opening a quoted test name or after a comment's leading `protects:`, never one inside a fixture string, a string before that comment, a `protects:` inside a string or a line of a template literal or triple-quoted string that spans lines included: each test file is read whole at the head, its strings blanked and its comments kept, #1838); held at `start`, nothing merged, on an uncited `test` ID, a cited `no test:` one, an undeclared citation, a refused list, or rows read before the issue's last edit (`car:<n>:done_revision` not its `updatedAt` now, as the make-up lint reads it, #1838; an unread `updatedAt` holds too); a car with no IDs, or with no Done-when row from a station older than #1509, passes with one line; an unreadable journal holds; no row at all for the car, or rows read before its last edit, are read once more after the queue's own ingestion of the train (#1861: `ingest.mjs --refresh --train <T>` under the tick lock, as the go check runs it), and only a second miss holds, its line naming that command; the lane's `done-ids.mjs --car` never ingests; off under `RT_QUALITY_OFF=1`; a release into `main` is never checked. The lane runs `done-ids.mjs --car <car> --train <train>` before its PR (#1510, §5) |
 | the verifier | `rational-trains/lib/execution-identity.mjs` (`executionOf`, its host adapters, `recordAuthor`, `authorsOf`), `rational-trains/cloud-reviewer/verify-findings.mjs`, `rational-trains/cloud-reviewer/lib/ladder.mjs` (`verifierHold`, `couldBeSame`) | each verdict's verifier and model kept with it through the store, the rounds and the car report; a verdict an author could have given holds the merge, naming that session (#1574) |
-| the touches check | `rational-trains/train/release-queue.mjs` (`touchesCheck`, `--allow-overlap`) | a car's real files against the moving cars' PRs, branches or planned touches; holds an overlap |
+| the touches check | `rational-trains/train/release-queue.mjs` (`touchesCheck`, `--allow-overlap`), `rational-trains/train/queue-order.mjs` | a car's real files against the moving cars' PRs, branches or planned touches; holds an overlap with a car In Progress, releases first over a Ready one, and reads docs pages and baselines as info (#1873) |
+| the held car's lane | `rational-trains/train/queue-held.mjs`, `rational-trains/train/lease.mjs` (`queueLanes`) | a car the queue stopped frees its lane after one beat, one the tripwire holds at once (#2167), and takes one again through the cap (#1873) |
 | the merge's wait | `rational-trains/train/release-queue.mjs` (`waitForHead`) | after the push, waits up to 2 minutes for GitHub to show the PR at the pushed commit (#652), then reads the target again: moved since the tests, nothing is merged (#727) |
 | the wait on a candidate's CI | `rational-trains/train/queue-ci.mjs` (`treeTests`, `publishHead`) | with `RT_TEST_SOURCE=ci:<file>.json`, the candidate pushed to the PR's head branch, then the product's CI read on that SHA alone within its declared minutes; anything but passed stops the queue, the candidate kept and named ([Product seams](product-seams.md#the-queues-wait-on-a-candidates-ci-1194), #1194) |
 | reports kept fresh | `rational-trains/cloud-reviewer/car-report.mjs` (`freshThroughMerges`) | `--train` counts a report whose PR moved on only by git's own merges of the base |

@@ -19,7 +19,8 @@ const SYSTEM = path.resolve(path.dirname(SELF), '..', '..');
 const COPY = path.join('train', 'status', 'mcp-server.mjs');
 const SERVER = Object.freeze({ name: 'rational-trains-status', version: (() => { try { return fs.readFileSync(path.join(SYSTEM, 'VERSION'), 'utf8').trim(); } catch { return 'unknown'; } })() });
 const NO_CACHE = Object.freeze({ ttlMs: 0, cacheScope: 'private' });
-const INSTRUCTIONS = "Answers status questions about this product's trains ('what is train N doing?', a car, what waits, the manual tail, costs): call these tools rather than reading the issue tracker. One tool writes: say_to_conductor puts the owner's message to a running train's conductor into the inbox, as train/say.mjs does, and only once the person has confirmed it in the client's form; a code or a yes from the model is no confirmation. Every other tool is read-only: the snapshot (snapshot.json), named journal queries, and the to-do list where RT_TODO_LIST names it. Every answer names the snapshot's age, its writer (`snapshot.writer`: its role and release, `older` when a release older than this server's wrote it) and its sources, and a journal answer how old its copy is (`journal.synced_at`, `stale` past 15 minutes); refreshing the snapshot is `train/snapshot.mjs --now`, which this server never runs.";
+/** The metadata lib/instructions.mjs --tokens reads with TOOLS, the server unstarted: #2159 */
+export const INSTRUCTIONS = "Answers status questions about this product's trains ('what is train N doing?', a car, what waits, the manual tail, costs): call these tools rather than reading the issue tracker. One tool writes: say_to_conductor puts the owner's message to a running train's conductor into the inbox, as train/say.mjs does, and only once the person has confirmed it in the client's form; a code or a yes from the model is no confirmation. Every other tool is read-only: the snapshot (snapshot.json), named journal queries, and the to-do list where RT_TODO_LIST names it. Every answer names the snapshot's age, its writer (`snapshot.writer`: its role and release, `older` when a release older than this server's wrote it) and its sources, and a journal answer how old its copy is (`journal.synced_at`, `stale` past 15 minutes); refreshing the snapshot is `train/snapshot.mjs --now`, which this server never runs.";
 
 /** @typedef {Record<string, any>} Row */
 /** @typedef {{ name: string, description: string, inputSchema: Row, annotations: Row }} Tool */
@@ -834,7 +835,7 @@ export const SETTINGS_MOVED = 'the settings changed after this session read them
 /** These read the snapshot or load settings afresh; every other tool reads the journal through settings Node caches for the process (#1951). */
 const UNCACHED = new Set(['status', 'train', 'car', 'waiting', 'manual_tail', 'depot', 'telemetry', 'todo']);
 
-/** #2093: the copy's settingsHash, its bytes and never its time, so a rewrite of the same bytes is no change. @param {string} root @param {string} copy */
+/** #2093: the copy's settingsHash, its bytes and never its time, so a rewrite of the same bytes is no change: rational-trains.env and the product file, made, changed or removed (#2158). @param {string} root @param {string} copy */
 async function settingsStamp(root, copy) {
   const { settingsHash } = await import(new URL('../../lib/settings.mjs', pathToFileURL(copy)).href);
   if (typeof settingsHash !== 'function') throw new Refusal(`${copy} is older than this status server: update the product's copy`);
@@ -857,7 +858,7 @@ const copyTools = async (copy) => (await import(pathToFileURL(copy).href)).statu
 
 /**
  * #1853: a product with no copy at launch is looked at again on each call, and the copy rt-setup lays mid-session serves from then on.
- * Either copy's tools are built again once the settings file moves (#1951).
+ * Either copy's tools are built again once a settings file moves (#1951), the product file too (#2158).
  * @param {string} root @param {(copy: string) => Promise<unknown>} [loader] @param {NodeJS.ProcessEnv} [env] @returns {Tools}
  */
 function lateTools(root, loader = copyTools, env = process.env) {

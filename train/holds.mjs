@@ -68,6 +68,26 @@ function below(trains, version, { self = null, state = (t) => t.state } = {}) {
 /** A draft's version is provisional until it is formed. @template {Ordered} T @param {T[]} trains @param {T} c @param {{ state?: (t: T) => string }} [o] */
 export const previousTrain = (trains, c, { state } = {}) => (c.version ? below(trains, c.version, { self: c, ...(state ? { state } : {}) }) : null);
 
+/** The newest finished Ambulance but `self`. @template {Ordered & { kind?: string | null, state?: string | null }} T @param {T[]} trains @param {number | string} self @returns {T | null} */
+export const lastAmbulance = (trains, self) => trains.filter((t) => Number(t.number) !== Number(self) && t.kind === 'ambulance' && isFinished(t.state ?? null) && parse(t.version)).sort(byVersion).at(-1) ?? null;
+
+/**
+ * The train just before the last Ambulance is read too: its retrospective may have come later (`seen`).
+ * @template {Ordered & { state?: string | null }} T @param {T[]} trains @param {number | string} self @param {T | null} last @returns {T[]}
+ */
+export function retroTrains(trains, self, last) {
+  const ran = trains.filter((t) => Number(t.number) !== Number(self) && ['running', 'arrived', 'closed'].includes(t.state ?? ''));
+  if (!last) return ran;
+  const before = ran.filter((t) => parse(t.version) && compare(String(t.version), String(last.version)) < 0).sort(byVersion).at(-1);
+  return ran.filter((t) => t === before || (parse(t.version) && compare(String(t.version), String(last.version)) >= 0));
+}
+
+/** #2311: the Ambulance collection's bodies, from the journal's trains: the last finished Ambulance, the trains retroTrains reads beside it, and one only a title found. @param {number | string} self */
+export const ambulanceWant = (self) => (/** @type {(Ordered & { kind?: string | null, state?: string | null })[]} */ rows) => {
+  const last = lastAmbulance(rows, self);
+  return [...new Set([last, ...retroTrains(rows, self, last), ...rows.filter((r) => r.state == null)].filter((r) => r != null).map((r) => Number(r.number)))];
+};
+
 /** The station's ledger reading as the snapshot keeps it. @param {{ at?: string, answer?: any, error?: string } | null | undefined} kept @returns {Ledger} */
 export function ledgerOf(kept) {
   const none = { dev: null, prod: null };

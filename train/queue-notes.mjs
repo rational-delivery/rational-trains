@@ -62,6 +62,16 @@ export function carIssue(head, { pr = null, train = null } = {}) {
   throw held(`the car's issue could not be resolved (branch ${head.branch || '(none)'}${checkout}, title "${head.title.slice(0, 80)}"), so its note cannot be named: name the car in the branch (\`fix/<N>-…\`) or the title (\`#<N> …\`, \`… (#<N>)\`), then run the queue again; nothing was released`);
 }
 
+/** #1873: a train's car known before any refusal, null where carIssue would refuse; that refusal stays in its place. @param {{ branch: string, title: string, local: string }} head @param {{ pr: number, train: number | null }} o */
+export function knownCar(head, { pr, train }) {
+  if (!train) return null;
+  try {
+    return carIssue(head, { pr, train });
+  } catch {
+    return null;
+  }
+}
+
 const notePath =(side, issue, dirs = NOTE_DIRS) => `${dirs[side]}/${issue ?? '<issue>'}.md`;
 
 export const noteWhere = (copy = isCopy()) => `${notePath('product')} (#605)${copy ? '' : `, a system car's in ${notePath('system')} (#1747)`}`;

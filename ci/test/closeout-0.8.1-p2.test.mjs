@@ -146,10 +146,7 @@ test('[2191-c4e4ac] a standalone Factory Center keeps its deployment and to-do p
     assert.ok(running(), `the server runs on: ${out}`);
     assert.deepEqual([record('gamma-2191'), record('beta-2191')?.todo?.destination, await destination()], [null, place('second'), place('second')], 'a valid deployment and to-do change beside a refused direction: none adopted');
     fs.writeFileSync(product, 'RT_PRODUCT_DOC=none\n');
-    await quiet();
-    assert.equal(record('gamma-2191'), null, 'the product file alone is no settings change');
-    fs.writeFileSync(settings, `RT_DEPLOYMENT=gamma-2191\nRT_TODO_LIST="${place('third')}"\n# corrected\n`);
-    await until(() => record('gamma-2191')?.todo?.destination === place('third'), `the change adopted after the correction: ${out}`, 60_000);
+    await until(() => record('gamma-2191')?.todo?.destination === place('third'), `the change adopted once the product file, a settings file too (#2158), is corrected: ${out}`, 60_000);
     assert.equal(refusals(), 2);
   } finally {
     child.kill();

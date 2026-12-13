@@ -2,7 +2,7 @@
 // #1875: the queue's stop at the go, read into train_inputs, and the owner's wait the snapshot derives from it; #1981: a
 // parked merge's wait, from its journal step.
 import { authorityOf, MERGE_STEP } from '../authority.mjs';
-import { digestOf, GO_EDIT, goVerdict, ownersNow, planNow } from '../plan-digest.mjs';
+import { digestOf, foldedOf, GO_EDIT, goVerdict, ownersNow, planNow } from '../plan-digest.mjs';
 
 const STOP = 'queue_stop';
 const STOP_URL = 'queue_stop_url';
@@ -47,7 +47,7 @@ export function goCheckOf(mine, train, owners = ownersNow()) {
   const inputs = new Map([...mine].map(([k, v]) => [k, v.value]));
   if (!inputs.has(GO_EDIT)) return null;
   const v = goVerdict(inputs, { train, owners });
-  return { ok: v.ok, digest: digestOf(planNow(inputs)), text: v.text };
+  return { ok: v.ok, digest: digestOf(planNow(inputs)), text: v.text, retick: !foldedOf(inputs) };
 }
 
 /** The verdicts the owner alone clears; one the station's next tick clears is no wait. */
@@ -81,8 +81,19 @@ export function goWaitOf(t) {
     what: `waits for your go: ${why}${owner ? '' : ` (digest ${check.digest})`}`,
     since: at?.at ?? null,
     link: at?.url ?? null,
-    action: owner ? `a fresh go from one of RT_OWNERS (${owner[2]}): untick a box under Before the start and tick it again` : `tick \`Plan digest: ${check.digest}\` under Before the start, or untick and tick a box`,
+    action: actionOf(check, owner),
   };
+}
+
+/**
+ * What to tick; #2303: the Plan digest line alone where the edits cannot show a re-tick, which a snapshot written before
+ * the field can. @param {NonNullable<ReturnType<typeof goCheckOf>>} check @param {RegExpExecArray | null} owner
+ */
+function actionOf(check, owner) {
+  const digest = `tick \`Plan digest: ${check.digest}\` under Before the start`;
+  const fresh = owner ? `a fresh go from one of RT_OWNERS (${owner[2]}): ` : '';
+  if (check.retick === false) return `${fresh}${digest}; the train's edits cannot show a box ticked again`;
+  return owner ? `${fresh}untick a box under Before the start and tick it again` : `${digest}, or untick and tick a box`;
 }
 
 /**

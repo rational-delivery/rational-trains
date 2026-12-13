@@ -231,8 +231,8 @@ page, drifts from `lib/ladder.mjs`:
 | round | who reviews | when it runs | what blocks the merge | everything else |
 |---|---|---|---|---|
 | **1** | Sonnet, and whoever `RT_CAR_REVIEWERS` adds (Codex and Gemini among them) | always | verified real **P1 and P2**: fix them | P3 and "Known issues" lines: verify against the code, then into the train's ONE known-issues issue if they fail silently (#1159) |
-| **2, the last by default** | Sonnet alone | only after round 1's fixes | verified real **new P1**: fix it; a car with `**Review rounds:** 3` fixes a new P2 too. None found: **green light** | P2 of a two-round car: verify, then append to the known-issues issue; P3 as round 1 |
-| **3**, only with `**Review rounds:** 3` | Sonnet alone | only if round 2 found and fixed a P1 or P2, and the car's issue says `**Review rounds:** 3` with its reason (#1776) | verified real **P1 only** | **P2: verify, then append to the known-issues issue; P3 as round 1** |
+| **2, the last by default** | Sonnet alone | only after round 1's fixes | verified real **new P1**: fix it; a car with `**Review rounds:** 3` fixes a new P2 too, a two-round car one that is its own regression or in its subject, at its head with no new round (#2164). None found: **green light** | another P2 of a two-round car: verify, then append to the known-issues issue; P3 as round 1 |
+| **3**, only with `**Review rounds:** 3` | Sonnet alone | only if round 2 found and fixed a P1 or P2, and the car's issue says `**Review rounds:** 3` with its reason (#1776) | verified real **P1**, and a **P2 that is the car's own regression or in its subject**, fixed at its head with no new round (#2164) | **another P2: verify, then append to the known-issues issue; P3 as round 1** |
 | 4 | — | **never** | — | — |
 
 - "New" means not reported in an earlier round: something missed earlier, or a regression the fixes caused.
@@ -255,8 +255,21 @@ What enforces it:
   `withPrCheckout` (claude-pr.mjs for Sonnet and DeepSeek, codex-pr.mjs,
   gemini-direct.mjs) and `cloud-run.mjs start` read `rounds-<N>.json` and
   refuse a commit that would be a round past the car's last, before anything runs.
-  `known-issue.mjs` files a P2 only from the car's last round. A review of a
-  commit that already has its round is that round again, and runs.
+  `known-issue.mjs` files a P2 only from the car's last round, and only one
+  the verifier called `other` (#2164). A
+  review of a commit that already has its round is that round again, and runs.
+- **A last round's own P2 is fixed by the car** (#2164). The verifier gives a
+  real P2 its kind with the evidence, read from the car's issue and its whole
+  diff against the base, past 80,000 characters the diff of the files the
+  asked P2s name (`prompts/verify/p2-kind.txt`): `regression`, `in-subject`
+  or `other`, never `other` from a diff cut, not whole or not read, nor from
+  an issue or its comments not read (#2358), kept
+  on the finding as `p2Kind` beside its verifier, through the verdict store,
+  the saved rounds and the journal's copy of them. `reviewsHold` holds the
+  release on a last round's `regression` or `in-subject` P2 as on a last
+  round's P1, until a fix verified at the head (#1575), and on one with no
+  kind until `verify-findings.mjs` (`kindsToGive`) has a session give it one;
+  an `other` P2 holds nothing.
 - **A known issue in the system's own files goes to the system** (#122): with
   `RT_SYSTEM_REPO` set, `known-issue.mjs` appends an item whose place and
   title name only the system's files to the system repository's one open list,
@@ -1796,6 +1809,17 @@ this for good; that is a follow-up, not this car.
 **Cost** is reported in tokens. It is priced only from
 `~/.config/codex-rates.json`, the rule `codex-usage` follows: an invented rate
 that looks authoritative is worse than none.
+
+**The close-out's cost follows the cached-input price** (#2148). Most of a
+close-out review's input tokens are cache hits, and the share rises with the train's size:
+72% at 162K input, 90% at 1.2M, over the five stored `codex-train` runs of
+2026-10-13. The run sends one brief per PR over the same repository context.
+Moving Codex to a model with the same input price but half the cached price
+cut those runs by 14%. So a per-car cost comparison, measured on
+single-request runs that report no cache, never carries over to the close-out.
+The same holds for every close-out reviewer that sends many requests over a
+shared prefix (DeepSeek and Claude below), and for Codex's review of the
+release PR (`codex-train.mjs --release`, #2117), priced by the same `costOf`.
 
 ### DeepSeek beside Codex at the close-out (#987)
 

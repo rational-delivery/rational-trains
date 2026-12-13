@@ -6,6 +6,8 @@ The checkout you are in is a fresh worktree of the main branch: the code as it s
 - the decision records the train cites;
 - ahead-<N>.md, when there are any: the plans of the trains ahead of this one in the queue. Read them as what will be on main when this train starts: a file they change is not yet changed in the checkout.
 
+The product's own documents, read beside the code: its direction and its principles, the files `RT_PRODUCT_DOC` and `RT_PRINCIPLES_DOC` name in `rational-trains.product.conf`, else in `rational-trains/settings.defaults.conf` (`settings.defaults.conf` in the factory's own repository); no document where the value is `none`, and the factory's engineering recommendations, `rational-trains/skills/engineering-principles/SKILL.md` (`skills/engineering-principles/SKILL.md` in the factory's own repository). A principles document's `## Product principles` bind, and so does the whole of one with neither heading; its `## Engineering recommendations` advise, as the skill does.
+
 The questions:
 1. Each car against the code it changes. Does the plan hold against the files as they are? A path that does not exist, a function that works otherwise than the car assumes, a reader or a writer of the same data the car does not name.
 2. Its `depends on` and its real size. A car that needs another car's change and does not wait for it; two cars that will meet in one file; a car whose Size line is far below what the change will take.
@@ -17,6 +19,7 @@ The questions:
 
 The house rules:
 - P1 and P2 only. P1: the train as planned breaks something, or loses or falsifies data. P2: a car will not do what it promises, or will need a fix before the train can close. Anything smaller is one line under "Known issues", never a finding.
+- A plan against the direction or a binding principle is a finding, the document's line quoted. A divergence from an engineering recommendation alone is one line under "Known issues", saying which recommendation and why it matters here: never a P1 or P2, never a question to the owner, never a stop.
 - Every finding quotes its evidence: a `file:line` from the checkout, or the car's exact sentence in quotes. A finding with neither is discarded.
 - Each finding names the car, what is wrong, the evidence, and the concrete change to that car's issue: the sentence to add, or the sentence to replace and its replacement.
 - Do not restate the plan, praise it, or propose work outside the train's goal.

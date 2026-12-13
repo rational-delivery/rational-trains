@@ -5,6 +5,12 @@ import { failureOf } from '../cloud-reviewer/lib/ladder.mjs';
 import { closeoutOff, RELEASE_SOURCE } from '../cloud-reviewer/lib/train-run.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { readTrainReviews } from '../quality/train-reviews.mjs';
+import { checkRedChecks } from './queue-red-checks.mjs';
+
+export { checkRedChecks };
+
+/** @typedef {import('../lib/code-host/port.mjs').CodeHost} CodeHost */
+/** @typedef {import('./queue-red-checks.mjs').Clock} Clock */
 
 const CLEARED = ['false', 'design', 'test'];
 
@@ -84,20 +90,52 @@ async function checkCandidate({ check, pr, train, head, carHead, run, dryRun, pu
   }
 }
 
-const NO_HOLD = Object.freeze({ start: async (/** @type {string} */ _head) => {}, candidate: async (/** @type {{ head: string, carHead: string, run: Run, dryRun: boolean, publish: () => string }} */ _o) => {} });
+/** @typedef {{ head: string, carHead: string, run: Run, dryRun: boolean, publish: () => string }} Candidate */
+/** @typedef {typeof checkRedChecks} RedChecks */
+
+const NO_HOLD = Object.freeze({ start: async (/** @type {string} */ _head) => {}, candidate: async (/** @type {Candidate} */ _o) => {}, letThrough: () => '' });
 
 /**
- * A train's release PR into main (a train/… head) wants its train, and `check` holds it at its head, then at the merge
- * candidate the queue's own commits make; any other PR meets no hold.
- * @param {{ today: boolean, branch: string, train: number | null, pr: number, check?: Check | null, log: (line: string) => void }} o
+ * The red-check gate on the final candidate (#2155): one the queue made is published first, so the code host's checks
+ * run on it; a hold leaves it published, as the PR's head, nothing merged. `letThrough` is the release comment's
+ * sentence on the checks the owner's lines let through.
+ * @param {{ red: RedChecks, host: CodeHost, body?: () => string, pr: number, train: number, clock?: Clock, log: (line: string) => void }} o
  */
-export function releaseHoldOf({ today, branch, train, pr, check, log }) {
+function redGate({ red, host, body, pr, train, clock, log }) {
+  /** @type {string[]} */
+  const through = [];
+  const readBody = () => String(body?.() ?? '');
+  return {
+    candidate: async (/** @type {Candidate} */ { head, carHead, run, dryRun, publish }) => {
+      if (head !== carHead && !dryRun && !run.pushing) run.candidate = { sha: head, ref: publish() };
+      try {
+        through.push(...(await red({ pr, train, head, host, readBody, dryRun, clock, log })));
+      } catch (error) {
+        throw Object.assign(error instanceof Error ? error : new Error(String(error)), { step: 'start', merged: false });
+      }
+    },
+    letThrough: () => (through.length ? ` The owner's **Allowed red:** lines let through ${through.join('; ')} (#2155).` : ''),
+  };
+}
+
+/**
+ * A train's release PR into main (a train/… head) wants its train; `check` holds it at its head, then at the merge
+ * candidate the queue's own commits make, and `red` holds that candidate on its checks; any other PR meets no hold.
+ * `body` reads the train issue, where the owner's **Allowed red:** lines are.
+ * @param {{ today: boolean, branch: string, train: number | null, pr: number, check?: Check | null, red?: RedChecks | null, body?: () => string, host?: CodeHost, clock?: Clock, log: (line: string) => void }} o
+ */
+export function releaseHoldOf({ today, branch, train, pr, check, red, body, host, clock, log }) {
   if (!today || !isTrainBranch(branch)) return NO_HOLD;
   if (!(Number.isInteger(train) && Number(train) > 0)) throw stop(`a train's release PR into main is checked against its train: node ${systemPrefix()}train/release-queue.mjs --pr ${pr} --train ` + '<the train issue>');
-  if (!check) return NO_HOLD;
+  if (!check && !red) return NO_HOLD;
   const t = Number(train);
+  const gate = red && host ? redGate({ red, host, body, pr, train: t, clock, log }) : null;
   return {
-    start: (/** @type {string} */ head) => check({ pr, train: t, head, log }),
-    candidate: (/** @type {{ head: string, carHead: string, run: Run, dryRun: boolean, publish: () => string }} */ o) => checkCandidate({ ...o, check, pr, train: t, log }),
+    start: async (/** @type {string} */ head) => check?.({ pr, train: t, head, log }),
+    candidate: async (/** @type {Candidate} */ o) => {
+      if (check) await checkCandidate({ ...o, check, pr, train: t, log });
+      await gate?.candidate(o);
+    },
+    letThrough: () => gate?.letThrough() ?? '',
   };
 }

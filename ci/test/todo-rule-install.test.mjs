@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { directionPointer, loadInstructions, placesAt, TODO_POINTER, TODO_RULE_SINCE, todoRuleFiles, todoRuleFilesAt } from '../../lib/instructions.mjs';
+import { directionPointer, loadInstructions, placesAt, SESSIONS_POINTER, SESSIONS_RULE_SINCE, sessionsRuleFilesAt, TODO_POINTER, TODO_RULE_SINCE, todoRuleFiles, todoRuleFilesAt } from '../../lib/instructions.mjs';
 import { ENV_FILE, loadSettings, parseEnvFile } from '../../lib/settings.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { productFiles } from '../../train/setup/bootstrap.mjs';
@@ -36,7 +36,7 @@ function product({ agents = null, claude = null } = {}) {
 
 const readIn = (/** @type {string} */ root) => (/** @type {string} */ rel) => (fs.existsSync(path.join(root, rel)) ? fs.readFileSync(path.join(root, rel), 'utf8') : null);
 const write = (/** @type {string} */ root, /** @type {Record<string, string | null>} */ files) => {
-  for (const [rel, text] of Object.entries(files)) if (text != null) fs.writeFileSync(path.join(root, rel), text);
+  for (const [rel, text] of Object.entries(files)) if (text != null) fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }), fs.writeFileSync(path.join(root, rel), text);
 };
 
 /** An ordinary Claude session's start reaches the rule: CLAUDE.md, its imports, and the pointer's link. @param {string} root */
@@ -95,7 +95,7 @@ test('#1294 a CLAUDE.md that is a link to AGENTS.md gets the pointer alone, once
       else assert.deepEqual(migrateSettings({ root: p.root, from: '0.7.32', to: TODO_RULE_SINCE, env: { HOME: p.home } }).files, ['AGENTS.md']);
       const text = readIn(p.root)('CLAUDE.md') ?? '';
       assert.ok(fs.lstatSync(path.join(p.root, 'CLAUDE.md')).isSymbolicLink(), `${lay}: the link stays a link`);
-      assert.equal(text, `${OWN_AGENTS}\n${TODO_POINTER}\n${lay === 'bootstrap' ? `\n${directionPointer(placesAt(p.root))}\n` : ''}`, lay);
+      assert.equal(text, `${OWN_AGENTS}\n${TODO_POINTER}\n${lay === 'bootstrap' ? `\n${directionPointer(placesAt(p.root))}\n\n${SESSIONS_POINTER}\n` : ''}`, lay);
       assert.ok(loadInstructions(p.root).links.includes(RULE), `${lay}: a session's start links the rule`);
       assert.deepEqual(todoRuleFilesAt(p.root), {}, `${lay}: again, nothing`);
     } finally {
@@ -172,6 +172,78 @@ test('#1294 the update crossing its release installs the pointer once; a later u
     } finally {
       p.done();
     }
+  }
+});
+
+const SESSIONS = 'rational-trains/instructions/sessions.md';
+
+// protects: [2139-9918c2] the session rules unreachable by a product's session, its own lines lost, or a second pointer, by setup or the update
+test('[2139-9918c2] setup and the update crossing 0.8.4 lay the session rules\' pointer once, below every existing line', () => {
+  for (const [name, entry] of FIXTURES) {
+    for (const lay of ['bootstrap', 'update']) {
+      const p = product(entry);
+      try {
+        let before = null;
+        if (lay === 'bootstrap') write(p.root, productFiles(p.root, 'shop-app').add);
+        else {
+          write(p.root, todoRuleFiles(readIn(p.root)));
+          before = readIn(p.root)('AGENTS.md');
+          assert.deepEqual(migrateSettings({ root: p.root, from: '0.8.3', to: SESSIONS_RULE_SINCE, env: { HOME: p.home } }).files.filter((f) => f.endsWith('.md')), ['AGENTS.md'], `${name}, ${lay}`);
+          assert.equal(readIn(p.root)('AGENTS.md'), `${before}\n${SESSIONS_POINTER}\n`, `${name}: every line kept, the pointer below`);
+        }
+        const loaded = loadInstructions(p.root);
+        assert.ok(loaded.links.includes(SESSIONS), `${name}, ${lay}: a session's start links ${SESSIONS}`);
+        assert.equal(loaded.text.split(SESSIONS_POINTER).length - 1, 1, `${name}, ${lay}: the pointer once`);
+        if (entry.agents) assert.ok(readIn(p.root)('AGENTS.md')?.startsWith(entry.agents), `${name}, ${lay}: its own lines first`);
+        assert.deepEqual(sessionsRuleFilesAt(p.root), {}, `${name}, ${lay}: again, nothing`);
+        if (lay === 'update') assert.deepEqual(migrateSettings({ root: p.root, from: SESSIONS_RULE_SINCE, to: '0.8.5', env: { HOME: p.home } }).files, [], `${name}: a later update lays nothing`);
+      } finally {
+        p.done();
+      }
+    }
+  }
+});
+
+// protects: [2139-9918c2] the session rules' pointer written through a root link turned into a file, or left out of the update's files
+test('[2139-9918c2] the update lays the session rules\' pointer through either link, the link kept', () => {
+  for (const [name, link, own] of [['CLAUDE.md -> AGENTS.md', 'CLAUDE.md', 'AGENTS.md'], ['AGENTS.md -> CLAUDE.md', 'AGENTS.md', 'CLAUDE.md']]) {
+    const p = product({ [own === 'AGENTS.md' ? 'agents' : 'claude']: `${OWN_AGENTS}\n${TODO_POINTER}\n` });
+    try {
+      fs.symlinkSync(own, path.join(p.root, link));
+      assert.deepEqual(migrateSettings({ root: p.root, from: '0.8.3', to: SESSIONS_RULE_SINCE, env: { HOME: p.home } }).files.filter((f) => f.endsWith('.md')), [own], name);
+      assert.ok(fs.lstatSync(path.join(p.root, link)).isSymbolicLink(), `${name}: the link stays a link`);
+      assert.equal(readIn(p.root)(own), `${OWN_AGENTS}\n${TODO_POINTER}\n\n${SESSIONS_POINTER}\n`, name);
+      assert.ok(loadInstructions(p.root).links.includes(SESSIONS), `${name}: a session's start links the rule`);
+    } finally {
+      p.done();
+    }
+  }
+});
+
+// protects: [2139-9918c2] an update that writes the pointer through a root link into a file outside the checkout, which a discarded trial leaves changed
+test('[2139-9918c2] entry files linked outside the checkout are left as they are, and the update says so', () => {
+  const p = product();
+  try {
+    const shared = path.join(p.root, '..', 'shared.md');
+    fs.writeFileSync(shared, `${OWN_AGENTS}\n${TODO_POINTER}\n`);
+    for (const rel of ['AGENTS.md', 'CLAUDE.md']) fs.symlinkSync('../shared.md', path.join(p.root, rel));
+    const { files, steps } = migrateSettings({ root: p.root, from: '0.8.3', to: SESSIONS_RULE_SINCE, env: { HOME: p.home } });
+    assert.deepEqual(files.filter((f) => f.endsWith('.md')), []);
+    assert.deepEqual(steps.filter((l) => !l.startsWith('.claude/')), ["AGENTS.md: left as it is, since its link leaves the checkout (#2139)"]);
+    assert.equal(fs.readFileSync(shared, 'utf8'), `${OWN_AGENTS}\n${TODO_POINTER}\n`);
+  } finally {
+    p.done();
+  }
+});
+
+// protects: [2139-9918c2] a first copy of a release before 0.8.4 told to read a sessions.md its copy lacks
+test('[2139-9918c2] bootstrap lays the session rules\' pointer only for a release that has them', () => {
+  const p = product({ agents: OWN_AGENTS });
+  try {
+    assert.ok(!productFiles(p.root, 'shop-app', undefined, '0.8.3').add['AGENTS.md']?.includes(SESSIONS_POINTER), '0.8.3');
+    assert.ok(productFiles(p.root, 'shop-app', undefined, SESSIONS_RULE_SINCE).add['AGENTS.md']?.includes(SESSIONS_POINTER), SESSIONS_RULE_SINCE);
+  } finally {
+    p.done();
   }
 });
 

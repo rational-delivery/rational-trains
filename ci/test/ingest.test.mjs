@@ -55,10 +55,10 @@ function github(trains) {
       const t = trains.find((x) => x.number === Number(tails[1]));
       return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: (t?.tails ?? []).map((s) => ({ number: s.number, state: s.open ? 'OPEN' : 'CLOSED', body: s.body, updatedAt: s.updatedAt })) } } } } });
     }
-    // #2216: readAll's reads over REST, said once as the board's vehicles; any other call as before.
+    // #2216, #2311: readAll's reads, said once as the board's vehicles; any other call as before.
     const board = trains.map((t) => ({ number: t.number, title: `Autopilot train: #${t.number}`, body: t.body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }));
     const rest = restTrains({ board })(args);
-    if (rest == null || args.some((a) => String(a).includes('/items?q=has:'))) asked.push('trains');
+    if (rest == null || args.some((a) => String(a).includes('... on ProjectV2 { items('))) asked.push('trains');
     return rest ?? '{}';
   };
   return { gh, asked };

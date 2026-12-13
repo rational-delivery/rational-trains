@@ -180,7 +180,9 @@ its place. Nothing said so. Its title was "Autopilot **cart**: 🛒 Polish Rails
 vehicle the title search had already found. The two paths were one. So:
 
 - **The key is the board's "Train state"** (the filter `has:train-state`,
-  the owner's Queue view). It is set **at the forming**:
+  the owner's Queue view; since #2311 the signal's own key is the journal's
+  trains, and the board's field only with the journal off: "Discovery
+  without bodies" below). It is set **at the forming**:
   `signal.mjs --set-state <N> draft` (and `ready`) writes the line **and** the
   field, for any issue by number, found by a tick or not, and **puts the issue
   on the board first** when it is not there (`addToBoard`, by its node id;
@@ -226,11 +228,9 @@ read what the board held from the journal.
 
 - **The key is the journal's trains.** `journalIndex()` (`train/signal-journal.mjs`)
   reads `trains_latest`: every train `--set-state` recorded, its furthest
-  state, `state_at`, kind, short name and version. The signal reads those
-  trains by number in its one GraphQL request (`t<N>: issue(number: N)`): all
-  but `closed`, and the ten highest versions of the `closed` ones
-  (`CLOSED_READ`) for the previous-train check, so `whole` is false past
-  them. The title searches and the `blocks-trains` lookup stay; a `ready`
+  state, `state_at`, kind, short name and version. The signal reads the
+  trains it needs by number (#2311, below), and `whole` is false where the
+  closed title search's page is full. The title searches and the `blocks-trains` lookup stay; a `ready`
   vehicle only its title found is said loudly, the note naming the journal
   (`signal.mjs --set-state <N> ready` records it). Every tick's `foundBy` is
   `journal` or `title`.
@@ -268,6 +268,53 @@ read what the board held from the journal.
 - **The make-up and the gate read the cars' Status from the journal**, one
   read for all of them (`makeUpOf`, `settings.mjs`'s `liveIoOf`, which loads
   the journal's reader only then); the heartbeat primes its cars once a beat.
+
+### Discovery without bodies, bodies by number (#2311)
+
+From 2026-12-09 23:05 UTC every tick on board 4 said `signal unreadable`: the
+REST read of the board's items (#2216) carries each issue whole, and a train's
+body is 50 to 66 KB, so the list of every train ever broke mid-stream. The
+read is now two steps (`readAll`, `train/signal.mjs`):
+
+- **Discovery carries no body.** The trains, their state, kind and version
+  come from the journal's `trains_latest` (`discoverTrains`,
+  `train/signal-journal.mjs`), the rows `--set-state` writes at every move, in
+  one `SELECT` of this repository's rows (`DISCOVERY_SQL`), read from the write
+  store (`read(sql, { from: 'write' })`), never a mirror that lags a move. On a
+  SQLite-only journal it is the same one read of the `trains_latest` twin, the
+  `trains` table and its ranking, no view of views; 1,000 trains read in well
+  under `READ_BUDGET` (the test prints its time). With a board and the journal
+  off (`RT_QUALITY_OFF=1`) discovery is the board's items that carry a Train
+  state, metadata alone (`boardRows`). The title searches are metadata alone
+  too (GraphQL `search`, numbers and titles): the open ones whole, the closed
+  ones their newest 50.
+- **A body is read by number, only for the trains its caller needs**
+  (`want`): the signal's (`signalWant`) are every train not `arrived` or
+  `closed` whatever its issue's closure, every open one, each `ready` train's
+  previous train by the journal's states (the highest version below it, neither
+  `draft` nor `ready`), the highest finished one (guard A2), every train only a
+  title found, and the trains on their way at the tick before (`onTheWay`, read
+  from the state file first), so an arrival by hand of a train neither previous
+  nor last still gets its push and close-out. The grill's brief takes every
+  `draft`, `ready` and `running` train (`formedWant`), the Ambulance
+  collection the last finished Ambulance and every train `retroTrains` reads
+  (`ambulanceWant`), ingestion its road, every arrived train and a closed one
+  whose tail was owed (`ingestWant`); the make-up's vehicles read the signal's
+  set. A train's board fields are read by number for those trains alone
+  (`boardItems`, 50 to a query, no body).
+- **A body that disagrees with its journal row holds the start** (condition
+  `J`, said only when it fails): the candidate, its previous train by its line
+  and by the journal, or the last finished one, whose State line, Kind or
+  Version is not its row's, named field by field. A draft on both sides is
+  never asked: its version is provisional. `--set-state <N> <state>` records
+  the line (`--force` to move the journal back). A train with no row that only
+  its title found is read and said: `… the journal's trains did not find it:
+  only its title did`.
+- **A failed read names its call and its time** (`timedGh`): `gh api graphql
+  -f (repository) failed after 19.8 s: …`, a journal that cannot be read
+  `the journal's trains (trains_latest, its write store) could not be read
+  after 0.1 s: …`, and an answer that is no JSON its size. Each is `signal
+  unreadable`, never a start.
 
 ### Accepting a train's make-up (#1422)
 
@@ -615,9 +662,26 @@ a grant in `train_inputs`, written by the station's ingestion
 - **`go_edit`**: the edit that gave the go in force, `none` once a box is
   unticked (the grant is revoked), `unread` when the edits could not be read.
   The approving edit is read from the train body's edits (`userContentEdits`),
-  newest first, back to the last revision whose go was not complete: the
-  revision after it gave the go. A revision whose content was deleted proves
-  no go.
+  newest first by each revision's own time (GitHub's order only where a time
+  does not read, #2303), the pages read so far ordered together, and a stop
+  within a minute of the oldest revision read reading the next page first,
+  back to the last revision whose go was not complete:
+  the revision after it gave the go. A revision whose content was deleted proves
+  no go. A later edit that leaves the go complete and the `Plan digest:` line
+  as it was never renews the grant: a plan edit cannot pass for a fresh go.
+- **`go_folded`** (#2303): why the edits since the grant in force cannot show
+  a box unticked and ticked again, `none` (said only once it was something
+  else) where they can. It is set when a revision since the grant was written
+  again after its time (`updatedAt` later than `editedAt`: GitHub folds edits
+  seconds apart into one), when the grant's own edit reads at another time
+  than the grant recorded, its `editedAt` or a later `updatedAt` (a later
+  edit folded into it, under the same id),
+  or when the newest revision read is not the body read now. A newer time
+  alone proves no go: the grant stays, and the signal, the queue and the
+  status card ask for the `Plan digest:` line alone, never a re-tick that
+  would not count. The one renewal a rewritten edit proves is a `Plan digest:`
+  line naming a digest its grant never approved: that grant is recorded as
+  `<edit>@<its last write>`, beside the old one, which is never rewritten.
 - **`go_grant:<edit>`**: `digest <16 hex> at <the edit's time> by <its
   author>`, or `unestablished at … by …: <why>`.
 - **`go_plan:<edit>`**: the plan that edit approved, the covered inputs as
@@ -697,6 +761,30 @@ whoever ticked it, as before, for one release (#923), and each tick that
 checks a go, like the queue's check, says once that the setting is missing.
 The deployment step of the wizard proposes the login `gh` is signed in with.
 
+**The owner's word in chat** (#2302). A session that ticks the boxes on the
+owner's direct instruction in its own conversation does it with
+`train/go-record.mjs --train <T> --owner <login> --words "<their words>"
+[--authority]`: one edit ticks every go box (Authority only with
+`--authority`, where the words hand over the merges; a go already complete
+has one box unticked in an edit before, so this edit approves the plan anew)
+and writes
+`Go given in chat by <owner> at <time>: "<words>"` under the section's
+heading, and a comment says the same on the train. The station reads that line
+in the approving revision: the grant names the owner (checked against
+`RT_OWNERS` like any author) and `go_chat:<edit>` records the owner, the time,
+the edit's author as the recorder, the plan digest and the words, written once
+with the grant. Authority reads it the same way (`authority_chat:<edit>`),
+only from a line that says `Authority included`; any other line leaves
+Authority to its edit's author. A line from more than two hours before its
+edit, or ten minutes after, is stale and gives no go: the edit's author decides,
+as before. A tick by an owner with no line is read as ever.
+The line counts only in the edit that wrote it (#2361): the revision just
+before the approving one must be read and lack that same line (an older line
+replaced counts as written). A later re-tick under a line an earlier edit left,
+or a renewal that rewrites the grant's own revision (whose earlier body no
+revision shows), names its own editor, and is refused when that login is not in
+`RT_OWNERS`.
+
 ### A go just given is read into the journal first (#1855)
 
 The journal reads GitHub again only on a tick, so a go ticked between two
@@ -740,8 +828,10 @@ the car for the owner when it:
   (`RT_MIGRATIONS_DIR`);
 - changes the merge and review policy: `instructions/release.md`,
   `instructions/reviews.md`, `lib/reviewers.mjs`, the queue and its checks
-  (`train/release-queue.mjs`, `train/queue-*.mjs`), the tripwire itself and
-  its matcher (`lib/glob.mjs`), the go's grant (`train/plan-digest.mjs`,
+  (`train/release-queue.mjs`, `train/queue-*.mjs`), the tripwire itself
+  (`train/tripwire.mjs`, `train/tripwire-scope.mjs`), its matcher
+  (`lib/glob.mjs`) and the comparison that clears a cosmetic change
+  (`ci/static/comment-only.mjs`, `lib/strip-types.mjs`), the go's grant (`train/plan-digest.mjs`,
   `train/signal.mjs`, `train/ingest.mjs`) and Authority
   (`train/authority.mjs`), each under the system's folder
   (`rational-trains/` in a product's copy, the root here); and the product's
@@ -762,6 +852,33 @@ the car for the owner when it:
 A car none of these touch passes with one line, `== tripwire: nothing in the
 diff trips it`, and reads and writes no row.
 
+**What does not trip it** (#2167), each held to a check that keeps the trip
+where it cannot tell:
+
+- a changed test line each of whose skip markers, with its condition, the
+  same hunk removes as written (`skip: <condition>`, `.skipIf(<condition>)`;
+  a skip call such as `.skip(…)` with all its arguments, a condition or a
+  title), one removed marker excusing one added: its title or body changed,
+  not its skip; a changed condition is a new skip, and so is a second marker
+  beside an unchanged one (`{ skip: !db }` → `{ skip: !db, todo: true }`,
+  #2360);
+- a policy file in JavaScript whose change is comments alone, read by the
+  comment-only check's `compareFile` (`ci/static/comment-only.mjs`): its
+  tokens, its directives (`@ts-nocheck`, an ESLint suppression, …) and its
+  parsed program unchanged; or comments and the words of the messages its
+  Errors carry alone (`messageOnly`), every other node and directive
+  unchanged. espree comes from the product's app or the repository's root, as
+  the check finds it; where none is installed the file trips;
+- a workflow whose change is whole-line comments outside a block scalar alone:
+  a line of a `run: |` script is the script's, and so is a line while a
+  quote stands open (a stray quote keeps the comments after it), and trips.
+
+The paths a car's plan predicts are the same classifier's
+(`train/tripwire-scope.mjs`), read on its planned touches: a touch that is
+such a path, or a folder or glob holding one (`infra/**` holds a file the car
+has yet to write), and a skip in a test touch where the car's issue says its
+tests will skip.
+
 **The hold is a manual step** in the [journal](../glossary.md#journal)'s
 `manual_steps` (`<train>:m<k>`, kind `decision`, source `tripwire`), one of
 the train's steps that `manual-step.mjs --list` and its close-out show, titled
@@ -769,7 +886,13 @@ the train's steps that `manual-step.mjs --list` and its close-out show, titled
 key is the car and the content at its head of each file that tripped it. The
 queue's stop names each reason with its paths and the command that clears
 it, `node rational-trains/train/manual-step.mjs --train <T> --done <step>`,
-the owner's alone, never a conductor's or a lane's. The next run finds the
+the owner's alone, never a conductor's or a lane's, or the owner's word in a
+session's own chat (#2302), `--done <step> --key <trip key> --by <owner>
+--said "<their words>"`: `manualStep()` checks the step is a tripwire hold of
+that key and still open and the login one `RT_OWNERS` lists, writes the done
+row with `cleared in chat by <owner> at <time>: "<words>"` as its reason, and
+then comments it on the train; a refusal or a failed write leaves the step
+open. The next run finds the
 step: done, the car passes (`cleared by its step …`); open, it stays held and
 no second step opens; dropped, it stays held. A commit that changes a file it
 tripped on makes another key and another step, so a clearing covers what the
@@ -786,6 +909,54 @@ in the go of <time> by <login>`. A line written after the go is not in its
 plan: the car is held, and the line counts from a fresh go, which the moved
 digest asks for anyway. Any other value stops the car at the gate, as any
 refused line does.
+
+**The line approves the trips its plan predicted, and no other** (#2167). A
+car carrying the line has its predicted trips recorded beside it,
+`effective:<car>:tripwire_scope` (`kind:touch`, space-separated, `nothing`
+where it predicts no trip), by the station's ingestion, live and in the go's
+snapshot, so `planNow()` and the go's digest cover them. The queue lets
+through only the trips that scope holds; a workflow, a skip or a policy path
+it does not hold opens the step for the owner, the line notwithstanding. A
+go whose snapshot has no scope beside the line approves no trip (#2360): a
+go recorded before the scopes (0.8.3's grants) and one whose empty scopes
+were left out (0.8.4's writer before #2360) read alike, and their records
+are never rewritten. Once the station writes the scopes, such a go's check
+reads them as a move of its plan, so soft mode asks a fresh go, which records
+the scopes and approves them.
+
+The lint (`plan-lint.mjs`, the section **Tripwire**) lists each open car's
+predicted trips before the go: ✅ where the car carries the line, ⚠️ with the
+proposed line and its reason where it does not, which train-groom puts in the
+go question.
+
+**A break-in car's trip, and a car the go does not cover** (#2304). A car
+whose title opens `Break-in` always changes `rational-trains.product.conf`
+(its checks, `RT_INSTALL_INPUTS`, `RT_STATIC_BASELINES`), so the lint
+predicts that trip even where its touches leave the file out, and its ⚠️ says
+to add it there: the scope the go approves is read from the touches. Once a
+go is recorded, the lint reads it from the journal with the queue's own
+verdict (`expectedOf`, the mode and `RT_OWNERS` as the queue reads them):
+a car whose predicted trips that go does not approve, added after it (a
+close-out fix car changing the same file among them) or its line written
+since, takes nothing from another car's line. Under `RT_AUTOPILOT=soft` its
+⚠️ asks the owner for an approval of that car and its predicted trips alone,
+a fresh go (`go-record.mjs` for a word in chat, with its provenance) or the
+owner's clearing of its step (`manual-step.mjs --done … --key --by --said`);
+under `full` it is an ℹ️, since the queue passes a trip with no security
+change. A go the journal could not give is said once, never read as one that
+approved nothing.
+
+**A pass the queue journalled is judged again** (#2167). A done step of the
+key whose reason is the queue's own (`RT_AUTOPILOT=full: …`, `passed on
+#<car>'s **Tripwire:** expected line …`) is not a clearing: the next run
+judges the trip in the mode, against the go and the base of now, so a routine
+`full` pass never clears a trip that a moved base makes a security change.
+Where it fails now, a new step opens, naming the earlier pass. A step the
+owner marked done stands, as before.
+
+**A held car frees its lane at once**: the hold's error is marked
+`tripwire`, and the queue's lanes release the car's lease as the run stops
+([train-lanes.md](train-lanes.md) §2).
 
 **Who the owner is:** where `RT_OWNERS` is set, the stop names its logins;
 unset, it says that whoever clears the step stands for the owner, as a go
@@ -1703,13 +1874,14 @@ Train Guard until the owner noticed. Every tick with `--post` now makes it true.
 touches another field's options, Status above all. On a train it is the last
 signal computed while the train was the one named.
 
-**What it reads**, per tick: the board's items with a Train state (the filter
-`has:train-state`, the key) and any issue whose title has the word
+**What it reads**, per tick: the journal's trains, no body (the key, #2311;
+the board's items with a Train state with the journal off) and any issue whose title has the word
 `Autopilot`, any second word, with a State line (the fallback, for a vehicle
-not on the board yet or with its field unset, said loudly when it is `ready`:
+not in the journal yet, said loudly when it is `ready`:
 section 1, "What makes an issue a vehicle"): the open ones, and the
 50 closed ones updated last (#727, since a release closes its train issue),
-each with its board values, the `Train` among them (#904), the
+numbers and titles alone; then by number the bodies of the trains it needs
+("Discovery without bodies"), each with its board values, the `Train` among them (#904), the
 open `blocks-trains` issues, then only
 what the outcome needs: the comments of a train that is Done, the previous
 train's sub-issues, the issues a car depends on, and the gate.
@@ -4636,7 +4808,7 @@ the session waits at a prompt Claude shows at start, attach to it
 | `rational-trains/train/board-id.mjs` | the board the signal reads and sets (#1669): `boardId`, every deployment's own board by `RT_BOARD_NUMBER`, once per process (#470: no pinned board); `boardIdFor`, the rule `deployment.mjs --check` resolves it by too; `onBoard` and `ofThisRepo` (#1689), an issue's item on that board by the project's id and an issue of this repository, which the board readers keep to |
 | `rational-trains/train/signal-gate.mjs` | the signal's gate, condition 6, moved out of `signal.mjs` and re-exported by it (#1848): `runGate` (`gate.sh --check`, the weekly window off for a train that says so, #738, and `--account` for a train's own Claude account) and `gateOnce`, the gate asked once per reading (the weekly window and the account) |
 | `rational-trains/train/signal-board.mjs` | the board's writers, moved out of `signal.mjs` and re-exported by it (#212): the field ids (`FIELDS`), the lights, `addToBoard`, `readFields`, `setOption` and `ensureSignalField`, which refuses with no board |
-| `rational-trains/train/signal-journal.mjs` | the signal's journal (#212): the trains row each move writes (`journalState`); with no board the index of trains (`journalIndex`, `CLOSED_READ`), the one request that reads them by number (`journalTrains`), and the rows a tick writes for a State line ahead of its row (`journalLines`) |
+| `rational-trains/train/signal-journal.mjs` | the signal's journal (#212): the trains row each move writes (`journalState`); the index of trains (`journalIndex`), the discovery without bodies (#2311: `discoverTrains` from the write store, `boardRows` with the journal off, the metadata title searches), each reader's set (`signalWant`, `formedWant`), the reads by number (`issueByNumber`, `boardItems`), the journal hold (`disagreement`), a failed read's call and time (`timedGh`), and the rows a tick writes for a State line ahead of its row (`journalLines`) |
 | `rational-trains/train/signal-post.mjs` | what a tick writes, moved out of `signal.mjs` and re-exported by it (#1247): Train Guard's posting step (`unposted`, `postUnposted`), the signal's comment (`commentBody`, `upsertComment`), the idle notice (`idleNotice`, `nextSaved`), and a train's name as the signal says it (`label`, `byVersion`) |
 | `rational-trains/train/gate.sh` | the weekly window and `--check`; before a car, the train's own `**Weekly window:** ignored` line (#738); the line that says to read again in 5 minutes (#839); before a car, its settings and its train's models, `GATE: STOP` on a refused line (#989); before a car, the lane's lease, last, and every verdict's `gate_runs` row after its line (#946); a window the plan does not have, `none on this plan`, holds no car (#2197) |
 | `rational-trains/train/lease.mjs` | the lane lease on Cloud Storage: take (create if absent), renew, release, take over an expired one, each on the generation read, as a string; `show` and `break` by hand; the heartbeat's renewals and releases, the car's end (#946) |

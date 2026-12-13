@@ -1,5 +1,5 @@
 import { harnessOf, planMarks } from '../../quality/reviews.mjs';
-import { couldBeSame, failureOf, knownIssueLines, placeOf, readableOf, reviewHappened, saysNone } from './ladder.mjs';
+import { couldBeSame, failureOf, knownIssueLines, P2_KINDS, placeOf, readableOf, reviewHappened, saysNone } from './ladder.mjs';
 import { BILLING, KEY_OF_NAME, LETTERS, REPORT_ORDER } from '../../lib/reviewers.mjs';
 import { carriedBy, provenanceOf } from '../../lib/provenance.mjs';
 import { sameText } from './scrub.mjs';
@@ -19,12 +19,12 @@ export const REVIEWERS = REPORT_ORDER;
 
 export const keyOf = (model) => KEY_OF_NAME[model];
 
-// "S1=real:fixed in abc1234" -> ["S1", { verdict, note }]. xD1/xS1: dropped and stray critical claims, xK1: a
-// "Known issues" line. Letters: S Sonnet, C Codex, G Gemini, D DeepSeek, A its agentic run, T Gemini toolless, K Kimi.
+// "S1=real:fixed in abc1234" -> ["S1", { verdict, note }]; "S1=real@regression:…" adds a P2's kind (#2164). xD1/xS1: dropped and
+// stray critical claims, xK1: a "Known issues" line. Letters: S Sonnet, C Codex, G Gemini, D DeepSeek, A its agentic run, T Gemini toolless, K Kimi.
 export function parseVerdict(arg) {
-  const m = String(arg).match(new RegExp(`^((?:R\\d+)?[${LETTERS}][DSK]?\\d+)=(\\w+)(?::(.*))?$`));
-  if (!m || ![...VERDICTS, FIXED].includes(m[2])) throw new Error(`a verdict is <S1|C1|G1|T1|D1|A1|K1|SD1|GS1|SK1|R1G1...>=<${[...VERDICTS, FIXED].join('|')}>[:note], not "${arg}"`);
-  return [m[1], { verdict: m[2], note: (m[3] ?? '').trim() }];
+  const m = String(arg).match(new RegExp(`^((?:R\\d+)?[${LETTERS}][DSK]?\\d+)=(\\w+)(?:@(${P2_KINDS.join('|')}))?(?::(.*))?$`));
+  if (!m || ![...VERDICTS, FIXED].includes(m[2]) || (m[3] && m[2] !== 'real')) throw new Error(`a verdict is <S1|C1|G1|T1|D1|A1|K1|SD1|GS1|SK1|R1G1...>=<${[...VERDICTS, FIXED].join('|')}>[@<${P2_KINDS.join('|')}>, a real P2's kind][:note], not "${arg}"`);
+  return [m[1], { verdict: m[2], note: (m[4] ?? '').trim(), ...(m[3] ? { p2Kind: m[3] } : {}) }];
 }
 
 export function findingsOf(results, prefix = '') {
@@ -75,10 +75,10 @@ export function applyVerdicts(rows, stored = {}, given = []) {
   for (const r of rows) {
     r.verdict = store[r.id]?.verdict ?? 'pending';
     r.note = store[r.id]?.note ?? '';
-    if (store[r.id]?.by) r.by = store[r.id].by;
-    else delete r.by;
-    if (store[r.id]?.fixed) r.fixed = store[r.id].fixed;
-    else delete r.fixed;
+    for (const field of ['by', 'p2Kind', 'fixed']) {
+      if (store[r.id]?.[field]) r[field] = store[r.id][field];
+      else delete r[field];
+    }
   }
   return store;
 }

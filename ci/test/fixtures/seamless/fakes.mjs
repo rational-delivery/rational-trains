@@ -31,6 +31,13 @@ const API = /** @type {const} */ ([
 /** #1046: the signal reads an empty board, so the health check's dry run reads it; over REST (#2216). @param {string} url */
 const board = (url) => (url.startsWith('search/issues?') ? JSON.stringify(a.includes('--slurp') ? [{ total_count: 0, incomplete_results: false, items: [] }] : { total_count: 0, incomplete_results: false, items: [] }) : /^users\/[^/]+$/.test(url) ? JSON.stringify({ type: 'User' }) : /projectsV2\/\d+\/(fields|items)\?|labels=blocks-trains|\/sub_issues\?/.test(url) ? '[[]]' : null);
 
+/** #2311: the title searches and the board's items, metadata alone, empty. */
+const EMPTY = [
+  ['search(query:', '{"data":{"search":{"issueCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]}}}'],
+  ['on ProjectV2 { items(', '{"data":{"node":{"items":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}'],
+];
+const metadata = () => EMPTY.find(([q]) => a.some((x) => x.includes(q)))?.[1] ?? null;
+
 function release() {
   const all = path.join(hub, `${opt('--repo')}.releases`);
   const releases = path.join(all, String(a[2]));
@@ -69,7 +76,7 @@ function gh() {
     const m = pattern.exec(route);
     if (m) done(answer(m));
   }
-  const empty = a[0] === 'api' ? board(a.find((x, i) => i > 0 && !x.startsWith('-')) ?? '') : null;
+  const empty = a[0] === 'api' ? (board(a.find((x, i) => i > 0 && !x.startsWith('-')) ?? '') ?? metadata()) : null;
   if (empty != null) done(empty);
   if (a[0] === 'release') release();
   if (a[0] === 'label' && a[1] === 'list') done('[]\n');

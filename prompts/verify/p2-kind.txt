@@ -1,0 +1,13 @@
+A P2 you judge real also takes its kind, in "kind", and the evidence for that kind, in "evidence" (#2164):
+- regression: the car's own change caused it; the evidence is the line of the diff below that brought it in.
+- in-subject: it lies in the car's own subject, the files and the behaviour its issue below names, though its diff did not cause it; the evidence quotes the issue's words.
+- other: neither; the evidence says why.
+A P1, a P3, a fix to check and any verdict but real take no kind. In the car's last review round a regression or in-subject P2 is fixed by the car before it merges, and another P2 goes to the train's known-issues issue: judge the kind from the diff and the issue, never from what the fix would cost.
+
+The car's issue:
+
+{{subject}}
+
+The car's diff against {{base}}:
+
+{{diff}}

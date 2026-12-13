@@ -1,9 +1,11 @@
 ---
 name: factory
-description: Open the Factory Center, the local page in the browser with this deployment's trains, their cars and stages, what waits for a person, the to-do list and the quality figures, read from the status MCP and updated by itself. It gives this project's link on the hub, the one server for every project of this machine, and starts the hub when none answers. Use when the owner writes "factory", "/factory", "Factory Center", "открой фабрику", "центр фабрики", "покажи поезда в браузере", "open the factory", "show the trains in the browser", or asks where to watch a train besides `tw`. It only reads.
+description: Open the Factory Center, the local page with this deployment's trains, their cars and stages, what waits for a person, the to-do list and the quality figures; it starts the hub when none answers. Use when the owner writes "factory", "/factory", "Factory Center", "открой фабрику", "центр фабрики", "покажи поезда в браузере", "open the factory", "show the trains in the browser", or asks where to watch a train besides `tw`. It only reads.
 ---
 
 # The Factory Center
+
+The page opens in the browser, read from the status MCP and updated by itself; this skill gives this project's link on the hub, the one server for every project of this machine.
 
 **Needs:** a checkout whose root holds `rational-trains/` (or is the system's own repository, whose root is the system) and `node`. When one is missing, say which in one sentence and stop, before any tool runs into a stack trace (#1445). When the root holds no `rational-trains/` and is not the system's own repository, Rational Trains is not installed here: say so in one sentence, name `/rational-trains:rt-setup` as what installs it, and stop.
 

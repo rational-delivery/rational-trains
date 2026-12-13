@@ -8,30 +8,35 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+import { config } from '../lib/config.mjs';
 import { readJson } from '../lib/files.mjs';
+import { guarded, readIssue } from '../lib/issue-guard.mjs';
 import { authorsOf, EXPLICIT } from '../lib/execution-identity.mjs';
 import { prompt } from '../lib/prompts.mjs';
 import { isModelName } from '../lib/settings.mjs';
 import { ghText } from '../quality/gh.mjs';
+import { collaboratorsOf } from '../train/night-hazards.mjs';
 import { issueOfBranch, issueOfTitle } from '../train/release-queue.mjs';
 import { lastRoundOf } from '../train/settings.mjs';
 import { buildCar, reviewFiles, saveEarlierRounds } from './car-report.mjs';
 import { childEnv, runClaude, TOOLS } from './claude-pr.mjs';
-import { couldBeSame, fixesToVerify } from './lib/ladder.mjs';
+import { couldBeSame, fixesToVerify, kindsToGive, P2_KINDS } from './lib/ladder.mjs';
 import { isMain, runMain } from './lib/main.mjs';
-import { FIXED, keyOf, VERDICTS } from './lib/report-findings.mjs';
+import { fileOf, FIXED, keyOf, placed, VERDICTS } from './lib/report-findings.mjs';
 import { cachedRounds, roundsOrRefuse } from './lib/round-loader.mjs';
+import { scrub } from './lib/scrub.mjs';
 import { recordRounds, roundsInJournal } from './lib/rounds-import.mjs';
 import { carIssueOf } from '../lib/car-issue.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TIMEOUT_MS = 30 * 60_000;
 
-/** Each finding and known-issue line the report shows, by the id car-report takes, that waits for a verdict or was judged by an author; and each of `fixes` (#1575), marked `fix`. */
-export function toJudge(car, head, authors, { saved = [], fixes = [] } = {}) {
-  const judged = (x) => (x.verdict ?? 'pending') === 'pending' || !x.by?.session || authors.some((a) => couldBeSame(a, x.by));
+/** Each finding and known-issue line the report shows, by the id car-report takes, that waits for a verdict or was judged by an author, or is one of `kinds` (#2164); and each of `fixes` (#1575), marked `fix`. */
+export function toJudge(car, head, authors, { saved = [], fixes = [], kinds = [] } = {}) {
+  const judged = (x) => (x.verdict ?? 'pending') === 'pending' || !x.by?.session || authors.some((a) => couldBeSame(a, x.by)) || kinds.includes(x.slotId ?? x.id);
   const open = (x) => judged(x) || fixes.includes(x.id);
-  const now = [...car.rows, ...car.known].filter((r) => car.now[keyOf(r.model)]?.ran).map((r) => ({ ...r, bare: r.id }));
+  const at = saved.findIndex((x) => x.head === head) + 1;
+  const now = [...car.rows, ...car.known].filter((r) => car.now[keyOf(r.model)]?.ran).map((r) => ({ ...r, bare: r.id, ...(at ? { slotId: `R${at}${r.id}` } : {}) }));
   const late = car.late.flatMap((l) => [...l.rows, ...l.known]).map((r) => ({ ...r, bare: r.id.replace(/^R\d+/, '') }));
   const earlier = car.rounds
     .filter((r) => r.head !== head)
@@ -78,12 +83,39 @@ function verdictList(text) {
   throw new Error(`the verifier's answer gives no list: its last fenced block: ${block.why}; its outermost [ … ]: ${outer || 'none'}`);
 }
 
-/** car-report's --verdict arguments from the session's answer: an id not asked about, or a verdict it does not take, is left out; a fix's `real` changes nothing. */
-export function answerOf(text, ids, fixes = []) {
+const oneLine = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
+
+/** car-report's --verdict arguments from the session's answer: an id not asked about, or a verdict it does not take, is left out; a fix's `real` changes nothing; a real P2 of `p2s` takes its kind and evidence (#2164). */
+export function answerOf(text, ids, fixes = [], { p2s = [], kinds = P2_KINDS } = {}) {
   const list = verdictList(String(text ?? ''));
   return list
     .filter((v) => ids.includes(v?.id) && (fixes.includes(v.id) ? v.verdict === FIXED : VERDICTS.includes(v?.verdict)))
-    .map((v) => `${v.id}=${v.verdict}${v.note ? `:${String(v.note).replace(/\s+/g, ' ').trim().slice(0, 300)}` : ''}`);
+    .map((v) => {
+      const kind = v.verdict === 'real' && p2s.includes(v.id) && kinds.includes(v.kind) ? v.kind : null;
+      const note = [oneLine(v.note).slice(0, 300), kind && oneLine(v.evidence) ? `${kind}: ${oneLine(v.evidence).slice(0, 300)}` : ''].filter(Boolean).join(' · ');
+      return `${v.id}=${v.verdict}${kind ? `@${kind}` : ''}${note ? `:${note}` : ''}`;
+    });
+}
+
+const DIFF_MAX = 80_000;
+const HELD = 'no kind is "other" in this run, so a P2 you cannot place takes no kind and stays held for a later run.';
+/** The files the asked P2s name, whose diff the verifier reads past DIFF_MAX. @param {any[]} items */
+const asked = (items) => [...new Set(items.filter((x) => x.severity === 'P2' && !x.fix && placed(x.where)).map((x) => fileOf(x.where)))];
+
+/**
+ * #2164: the prompt's part that asks a real P2's kind, with the car's issue and its diff, and the kinds this run takes: never
+ * `other` from a diff cut or not whole, or an issue not read (#2358), which would let an own regression past it go to the known-issues issue. Empty where no P2 is asked.
+ * @param {any[]} items @param {(files: string[]) => { subject: string, base: string, diff: string, read: boolean, issueRead?: boolean }} read
+ */
+export function kindsPart(items, read) {
+  if (!items.some((x) => x.severity === 'P2' && !x.fix)) return { text: '', kinds: P2_KINDS };
+  const { subject, base, diff, read: whole, issueRead = true } = read(asked(items));
+  const cut = diff.length > DIFF_MAX;
+  const shown = cut ? `${diff.slice(0, DIFF_MAX)}\n… (cut at ${DIFF_MAX} characters)` : diff;
+  const gaps = [...(whole && !cut ? [] : ['this diff is not whole']), ...(issueRead ? [] : ["the car's issue was not read"])];
+  const kinds = gaps.length ? P2_KINDS.filter((k) => k !== 'other') : P2_KINDS;
+  const note = gaps.length ? `\n\n${gaps.join(' and ').replace(/^t/, 'T')}: ${HELD}` : '';
+  return { text: prompt('verify/p2-kind', { subject: scrub(subject), base, diff: `${scrub(shown)}${note}` }), kinds };
 }
 
 /** Why this checkout cannot stand for the PR's head, which the verifier is told it reads; null when it can. */
@@ -121,7 +153,33 @@ export function authorsOfPr(pr, view, read = authorsOf) {
   return authors;
 }
 
-const gitOut = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const gitOut = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 }).trim();
+
+/**
+ * #2164: the car's issue, each part fenced as data by issue-guard, and its whole diff against the PR's base; past DIFF_MAX the
+ * diff of `files` where it names any, `read` false as not whole (#2358). `issueRead` false where the issue or its comments failed.
+ */
+function subjectOf(view, files, git = gitOut, gh = (/** @type {string[]} */ args) => ghText(args)) {
+  const base = `origin/${view.baseRefName}`;
+  const issue = Number(issueOfBranch(view.headRefName) ?? issueOfTitle(view.title));
+  const said = (what, e) => `(${what} could not be read: ${String(e instanceof Error ? e.message : e).split('\n')[0].slice(0, 200)})`;
+  let subject;
+  let issueRead = true;
+  try {
+    const repo = config().repo;
+    subject = guarded({ repo, number: issue, ...readIssue(gh, repo, issue), collaborators: collaboratorsOf(gh, repo) });
+  } catch (e) {
+    subject = said(`car #${issue}'s issue`, e);
+    issueRead = false;
+  }
+  try {
+    const whole = git('diff', `${base}...HEAD`);
+    const fits = whole.length <= DIFF_MAX;
+    return { subject, base, diff: fits || !files.length ? whole : git('diff', `${base}...HEAD`, '--', ...files), read: fits, issueRead };
+  } catch (e) {
+    return { subject, base, diff: said('the diff', e), read: false, issueRead };
+  }
+}
 export function assertCheckout(head, git = gitOut) {
   const refused = checkoutRefusal({ head, at: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain') });
   if (refused) throw new Error(refused);
@@ -142,8 +200,8 @@ export function sessionOut(run) {
 export const sessionArgs = (session, model) => ['-p', '--session-id', session, '--model', model, '--effort', 'high', '--safe-mode', '--restricted', '--tools', TOOLS.join(','), '--strict-mcp-config', '--no-session-persistence', '--output-format', 'json'];
 
 /** The verdicts that still name what the session judged, once the report is rebuilt; the rest said on `say`. */
-export function verdictsOf(out, items, after, say = (line) => process.stderr.write(line)) {
-  const answered = answerOf(out.result, items.map((x) => x.id), items.filter((x) => x.fix).map((x) => x.id));
+export function verdictsOf(out, items, after, { say = (line) => process.stderr.write(line), kinds = P2_KINDS } = {}) {
+  const answered = answerOf(out.result, items.map((x) => x.id), items.filter((x) => x.fix).map((x) => x.id), { p2s: items.filter((x) => x.severity === 'P2' && !x.fix).map((x) => x.id), kinds });
   const verdicts = stillJudged(answered, items, after);
   if (verdicts.length < answered.length) say(`== verify-findings: ${answered.length - verdicts.length} verdict(s) left out: their id names another finding now\n`);
   return verdicts;
@@ -155,7 +213,8 @@ export const reportArgs = ({ pr, head, verdicts, post }) => [path.join(HERE, 'ca
 function itemsOf({ pr, view, authors, last }) {
   const car = buildCar({ pr, view });
   const saved = cachedRounds(pr);
-  return toJudge(car, view.headRefOid, authors, { saved, fixes: fixesToVerify({ rounds: saved, head: view.headRefOid, lastRound: last }) });
+  const at = { rounds: saved, head: view.headRefOid, lastRound: last };
+  return toJudge(car, view.headRefOid, authors, { saved, fixes: fixesToVerify(at), kinds: kindsToGive(at) });
 }
 
 /**
@@ -178,11 +237,12 @@ async function main() {
   const items = await judgeable(car);
   if (!items.length) return void process.stdout.write(`verify-findings: PR #${pr} has nothing to judge\n`);
   const files = reviewFiles(pr);
-  const text = prompt('verify/findings', { pr: String(pr), head: view.headRefOid.slice(0, 7), findings: items.map((x) => entryOf(x, files, view.headRefOid)).join('\n\n') });
+  const part = kindsPart(items, (paths) => subjectOf(view, paths));
+  const text = prompt('verify/findings', { pr: String(pr), head: view.headRefOid.slice(0, 7), findings: items.map((x) => entryOf(x, files, view.headRefOid)).join('\n\n'), kinds: part.text });
   const session = randomUUID();
   process.stderr.write(`== verify-findings: ${items.length} to judge (${items.map((x) => x.id).join(', ')}) by a fresh session, claude-code:${session}\n`);
   const out = sessionOut(await runClaude(text, { reviewer: 'sonnet', cwd: process.cwd(), args: sessionArgs(session, asked), env: childEnv('sonnet'), timeoutMs: TIMEOUT_MS }));
-  const verdicts = verdictsOf(out, items, itemsOf(car));
+  const verdicts = verdictsOf(out, items, itemsOf(car), { kinds: part.kinds });
   const model = modelOfRun(out, asked);
   process.stderr.write(`== verify-findings: claude-code:${session} on ${model} judged ${verdicts.length} of ${items.length}\n`);
   const env = { ...process.env, [EXPLICIT]: `claude-code:${session}`, RT_EXECUTION_MODEL: model };

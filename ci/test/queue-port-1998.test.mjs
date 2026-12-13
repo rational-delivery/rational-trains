@@ -147,7 +147,7 @@ test("[1998-8e4a7b] the touches check reads the other cars' pull requests and th
   const sh = (cmd, args) => (cmd === 'gh' && /\/sub_issues/.test(args[1]) ? '[5, 6, 9]' : assert.fail(`the runner was asked ${cmd} ${args.join(' ')}`));
   const status = { 5: 'In Progress', 6: 'Ready for Deployment' };
   const check = (files, on = host) => touchesCheck({ pr: 9, issue: 9, train: 7, target: null, files, sh, readStatusImpl: (n) => ({ status: status[n] ?? 'Todo' }), host: on, hot: [], release: { list: [] } });
-  assert.throws(() => check(['train/old-a.mjs', 'train/b.mjs']), { message: /^the touches check holds PR #9: it shares files with #5 \(In Progress, PR #50\): train\/old-a\.mjs; #6 \(Ready for Deployment, PR #60\): train\/b\.mjs\. / });
+  assert.throws(() => check(['train/old-a.mjs', 'train/b.mjs']), { message: /^the touches check holds PR #9: it shares files with #5 \(In Progress, PR #50\): train\/old-a\.mjs, a car still in progress\. / });
   assert.deepEqual(host.calls, [['openPrs'], ['files', 50], ['files', 60]]);
   assert.deepEqual(check(['train/c.mjs']).overlaps, []);
   assert.throws(() => check(['train/c.mjs'], fakeHost({ fail: { openPrs: 'error' } })), { message: "the touches check could not read train #7's cars (openPrs failed): nothing was released; run the queue again" });

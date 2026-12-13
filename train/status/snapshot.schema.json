@@ -447,7 +447,7 @@
           "description": "The recorded go against the plan's inputs now (train/plan-digest.mjs goVerdict, the queue's own check, #1875), its digest the plan's now; null for a train with no go recorded. Absent in a snapshot written before it.",
           "required": ["ok", "digest", "text"],
           "additionalProperties": false,
-          "properties": { "ok": { "type": "boolean" }, "digest": { "type": "string" }, "text": { "type": "string" } }
+          "properties": { "ok": { "type": "boolean" }, "digest": { "type": "string" }, "text": { "type": "string" }, "retick": { "type": "boolean", "description": "#2303: false where the train's edits since the go cannot show a box ticked again (train_inputs go_folded), so the way back is the Plan digest line alone. Absent in a snapshot written before it." } }
         },
         "ride": {
           "type": "object",

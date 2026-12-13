@@ -51,7 +51,7 @@ const T1043 = (title = 'Autopilot cart: 🛒 Polish Rails 0.5.18.1 (#1036–#104
 const NOT_A_VEHICLE = issue(408, 'Autopilot: an ⓘ on every card', 'What it shows, how it is worked out.', { board: 'off' });
 
 /**
- * A stand-in GitHub for readAll over REST (#2216): searches answer by title as `in:title` does, their words in `asked()`.
+ * A stand-in GitHub for readAll (#2216, #2311): searches answer by title as `in:title` does, their words in `asked()`.
  * @param {any[]} issues
  * @param {{ issueCount?: number }} [o]
  */
@@ -63,14 +63,18 @@ function world(issues, { issueCount } = {}) {
   /** @param {any} i */
   const titled = (i) => i.title.toLowerCase().includes(TITLE_WORD.toLowerCase());
   const rest = restTrains({ board: issues.filter(keyed), items: issues.filter((i) => i.projectItems.nodes.length), open: issues.filter((i) => i.state === 'OPEN' && titled(i)), closed: issues.filter((i) => i.state === 'CLOSED' && titled(i)), issues, count: { open: issueCount }, asked: urls });
+  /** @type {string[]} */
+  const searches = [];
   /** @param {string[]} args */
   const gh = (args) => {
+    const q = /search\(query: ("(?:[^"\\]|\\.)*")/.exec(String(args.find((a) => a.startsWith('query=')) ?? ''))?.[1];
+    if (q) searches.push(JSON.parse(q));
     const answer = rest(args);
     if (answer != null) return answer;
     if (String(args.find((a) => a.startsWith('query=')) ?? '').includes('nodes { number state body')) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: [] } } } } });
     throw new Error(`unexpected gh ${args.join(' ').slice(0, 120)}`);
   };
-  const asked = () => urls.filter((u) => u.startsWith('search/issues?')).map((u) => new URLSearchParams(u.split('?')[1]).get('q'));
+  const asked = () => searches;
   return { gh, asked };
 }
 

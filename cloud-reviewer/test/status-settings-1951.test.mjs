@@ -112,6 +112,27 @@ test('[1951-b347eb] on each launch path, a journal call after rational-trains.en
   }
 });
 
+const team = (/** @type {string} */ dir, /** @type {string | null} */ dataset) => (dataset ? fs.writeFileSync(path.join(dir, 'rational-trains.product.conf'), `RT_DATASET=${dataset}\n`) : fs.rmSync(path.join(dir, 'rational-trains.product.conf')));
+
+// protects: [2158-c9d0fc] journal tools answering from cached settings after the product file, which may now set the repository, the project, the dataset and the cloud mode, was made, changed or removed
+test('[2158-c9d0fc] on each launch path, a journal call after rational-trains.product.conf was made, changed or removed says to open a new session, and the snapshot tools still answer', { timeout: 300_000 }, async (t) => {
+  snapshot();
+  const cases = { made: [null, 'team_one'], changed: ['team_one', 'team_two'], removed: ['team_one', null] };
+  for (const [what, [before, after]] of Object.entries(cases)) {
+    const paths = {
+      'the copy launched as the server': (/** @type {string} */ product) => (layCopy(product), serve(t, path.join(product, SERVER), product)),
+      "the plugin's server handing over to a copy already there": (/** @type {string} */ product) => (layCopy(product), serve(t, pluginServer(), product)),
+      "the plugin's server loading a copy laid after its launch": (/** @type {string} */ product) => ((ask) => (layCopy(product), ask))(serve(t, pluginServer(), product)),
+    };
+    for (const [launch, start] of Object.entries(paths)) {
+      const product = checkout();
+      if (before) team(product, before);
+      const got = await afterChange(start(product), () => team(product, after));
+      assert.deepEqual(got, { journal: SETTINGS_MOVED, status: 'answered' }, `${what}, ${launch}`);
+    }
+  }
+});
+
 // protects: [1951-b347eb] a server launched with its copy kept reading the unnamed deployment's snapshot after the wizard named it
 test("[1951-b347eb] a server launched with the copy there reads the named deployment's snapshot once rational-trains.env names it", { timeout: 120_000 }, async (t) => {
   snapshot();

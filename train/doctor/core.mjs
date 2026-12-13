@@ -3,11 +3,13 @@ import path from 'node:path';
 
 import { signedIn } from '../../lib/claude-login.mjs';
 import { runtimeVerdict } from '../../lib/runtime.mjs';
-import { API_KEY, claudeAccess, ENV_FILE } from '../../lib/settings.mjs';
+import { API_KEY, claudeAccess, ENV_FILE, overridesOf, PRODUCT_FILE } from '../../lib/settings.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 import { folderVerdict, sleepVerdict } from '../deployment.mjs';
 import { PUSH_ON, pushesOffWhy } from '../push-verdict.mjs';
 import { subscriptionAt } from '../setup/claude-accounts.mjs';
+import { accountSettings, CLAUDE_SETTINGS, factoryRules, FACTORY, knowsFactory, missingRules } from '../setup/claude-settings.mjs';
+import { sessionListing } from '../setup/plugin-settings.mjs';
 import { masked, readScheduleLine } from '../watch/schedule-line.mjs';
 import { defaultAccount } from '../usage.mjs';
 
@@ -50,7 +52,7 @@ export const INSTALL = Object.freeze({
  * @property {() => { lines: string[], status: number }} checkSettings
  * @property {boolean} [fresh]  --fresh: a probe asks again whatever its cache holds (#2099)
  * @typedef {'core' | 'code-host' | 'product'} Source
- * @typedef {{ id: string, label: string, required: boolean, platforms: string[], setup?: boolean, source?: Source, run: (io: Io) => Result | null }} Check  run: null prints nothing
+ * @typedef {{ id: string, label: string, required: boolean, platforms: string[], setup?: boolean, source?: Source, run: (io: Io) => Result | Result[] | null }} Check  run: null prints nothing, a list a row each
  */
 
 /** @param {string} found @returns {Result} */
@@ -154,6 +156,43 @@ function permissionCheck(io) {
   return ok(`auto mode not switched off, no bypassPermissions default, ${read} settings file${read === 1 ? '' : 's'} read`);
 }
 
+/** @param {Io} io @param {string} file @returns {Record<string, any> | null} null: none there, or not JSON */
+const jsonAt = (io, file) => {
+  try {
+    return JSON.parse(io.read(file) ?? 'null');
+  } catch {
+    return null;
+  }
+};
+
+/** #2156: the product's settings hold each of the factory's allow rules; the system's own root has none to hold. @param {Io} io @returns {Result | null} */
+function allowCheck(io) {
+  if (!io.root || path.resolve(io.root) === path.resolve(io.system)) return null;
+  const [all, missing] = [factoryRules(), missingRules(jsonAt(io, path.join(io.root, CLAUDE_SETTINGS)))];
+  if (!missing.length) return ok(`${all.length} rules in ${CLAUDE_SETTINGS}`);
+  return warn(`${CLAUDE_SETTINGS} lacks ${missing.length} of the factory's ${all.length} allow rules (${missing[0]}${missing.length > 1 ? ', …' : ''}), so those commands wait on a prompt or on auto mode`, `node ${systemPrefix()}train/setup/wizard.mjs --only machine-install writes them, then commit ${CLAUDE_SETTINGS}; an update adds them too`);
+}
+
+/** #2156: each conductor account's own settings name the factory in auto mode's lines, a row for each one that does not. @param {Io} io @returns {Result | Result[] | null} */
+function autoModeCheck(io) {
+  if (!io.accounts().length) return null;
+  const read = io.accounts().map((a) => ({ name: a.name, file: tilde(accountSettings(a.dir), io.home), knows: knowsFactory(jsonAt(io, accountSettings(a.dir))) }));
+  const lacking = read.filter((a) => !a.knows);
+  if (!lacking.length) return ok(read.map((a) => a.file).join(', '));
+  return lacking.map((a) => warn(`${a.file} (${a.name}) has no autoMode.environment line naming ${FACTORY}, so auto mode refuses the trains' releases and reviews as unsanctioned`, `add the lines \`node ${systemPrefix()}train/setup/claude-settings.mjs --auto-mode\` prints to "autoMode": { "environment": [...] } in ${a.file}, after "$defaults", or in a session of that account: /permissions, its Auto mode tab; your own step, which no session takes`));
+}
+
+/** #2159: each account's session in this checkout lists a skill once, by the plugin's listing rule; a row for each account that does not. @param {Io} io @returns {Result | Result[] | null} */
+function listingCheck(io) {
+  if (!io.root) return null;
+  const accounts = io.accounts().length ? io.accounts() : [{ name: 'main', dir: path.join(io.home, '.claude') }];
+  const read = accounts.map((a) => ({ ...a, ...sessionListing({ account: a.dir, root: /** @type {string} */ (io.root), system: io.system, read: io.read, list: io.list }) }));
+  const twice = read.filter((a) => a.twice.length);
+  if (!twice.length) return ok(`${read.map((a) => `${a.name}: ${a.names.length}`).join(', ')} skills, each listed once${read.some((a) => a.plugin) ? ` beside ${read[0].key}` : ''}`);
+  // nosemgrep: javascript.lang.security.html-in-template-string -- a terminal line of the doctor, never HTML: <name> is the placeholder the operator fills in
+  return twice.map((a) => warn(`${tilde(a.dir, io.home)} (${a.name}) lists ${a.twice.join(', ')} twice here, a copy or a pointer beside ${a.prefix}:<name>, so every session pays for each description twice`, `node ${systemPrefix()}lib/skills.mjs --sync writes the overrides into ${CLAUDE_SETTINGS} where it turns the plugin on; where ${tilde(accountSettings(a.dir), io.home)} turns it on, put "skillOverrides": { "<name>": "off", "${a.prefix}:<name>": "on" } there for each`));
+}
+
 /** checkSettings run once: its own lines say what each item needs, and it prints no value. @param {Io} io @returns {Result} */
 function settingsCheck(io) {
   const { lines, status } = io.checkSettings();
@@ -186,6 +225,19 @@ function pushCheck(io) {
   return why ? warn(why, PUSH_ON) : ok('WATCHDOG_NOTIFY_CMD set, NTFY_TOPIC in notify.env');
 }
 
+/** #2158: a warn for each team key this machine overrides, the key, both values and where it is set; nothing where the settings are not read. @param {Io} io @returns {Result | Result[] | null} */
+function overrideCheck(io) {
+  const s = io.settings();
+  if (!s) return null;
+  const over = overridesOf(s);
+  if (!over.length) return ok(`none: every team key ${PRODUCT_FILE} sets stands`);
+  return over.map((o) => {
+    const where = o.file ? path.basename(o.file) : 'the environment';
+    const fix = o.file ? `take ${o.variable} out of ${where} to run on the team's value, or change the team's value in ${PRODUCT_FILE} by a pull request` : `unset ${o.variable} in your shell to run on the team's value`;
+    return warn(`${o.variable} is ${JSON.stringify(o.value)} from ${where}, over the team's ${JSON.stringify(o.team)} in ${PRODUCT_FILE}`, fix);
+  });
+}
+
 /** #2127: the dispatchers' schedule lines, read as every reader reads them; a line none can read is named, its values masked. @param {Io} io @returns {Result} */
 function scheduleCheck(io) {
   const r = io.platform === 'darwin' ? io.run(process.execPath, [path.join(io.system, 'train', 'dispatch.mjs'), '--schedule']) : io.run(io.env.DISPATCH_CRONTAB || 'crontab', ['-l']);
@@ -212,8 +264,12 @@ export const CORE = Object.freeze([
   tool('flock', ['linux']),
   { id: 'claude.login', label: 'Claude Code signed in', required: true, setup: true, platforms: ['any'], run: loginCheck },
   { id: 'claude.permissions', label: "Claude Code's permission mode", required: true, platforms: ['any'], run: permissionCheck },
+  { id: 'claude.allow', label: "the factory's allow rules", required: false, platforms: ['any'], run: allowCheck },
+  { id: 'claude.auto-mode', label: "auto mode's lines for the factory", required: false, platforms: ['any'], run: autoModeCheck },
+  { id: 'skills.listed-once', label: "each skill listed once in this checkout's sessions", required: false, platforms: ['any'], run: listingCheck },
   { id: 'settings', label: 'the settings', required: true, setup: true, platforms: ['any'], run: settingsCheck },
   { id: 'push', label: 'the push channel', required: false, platforms: ['any'], run: pushCheck },
+  { id: 'settings.overrides', label: "the team's keys this machine overrides", required: false, platforms: ['any'], run: overrideCheck },
   { id: 'schedule.lines', label: "the dispatcher's schedule lines read", required: false, platforms: ['any'], run: scheduleCheck },
   { id: 'macos.folder', label: "macOS: the checkout's folder", required: true, platforms: ['darwin'], run: folderCheck },
   { id: 'macos.sleep', label: 'macOS: sleep on AC', required: false, platforms: ['darwin'], run: sleepCheck },

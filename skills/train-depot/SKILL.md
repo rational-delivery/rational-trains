@@ -1,9 +1,11 @@
 ---
 name: train-depot
-description: The "depot inspection": find every autopilot train that has arrived (released) but still has manual steps open, such as migrations, Supabase function deploys, a service deploy, PostHog or GitHub settings, or the owner's decisions. List them as one ordered work list for manual handling, after closing each close-out whose every step is done. Use when the owner writes "осмотр в депо", "осмотр депо", "депо", "что осталось руками по поездам", "ручные хвосты", "manual tail", or "depot inspection". It is read-only but for that one write (`close-out-close.mjs --all`) unless the owner asks for a step to be done, and then only in manual mode.
+description: The "depot inspection": every autopilot train that has arrived (released) with manual steps still open, as one ordered work list for manual handling. Use when the owner writes "осмотр в депо", "осмотр депо", "депо", "что осталось руками по поездам", "ручные хвосты", "manual tail", or "depot inspection". It is read-only but for closing each close-out whose every step is done, unless the owner asks for a step to be done, and then only in manual mode.
 ---
 
 # Depot inspection (осмотр в депо)
+
+The manual steps are such as migrations, Supabase function deploys, a service deploy, PostHog or GitHub settings, or the owner's decisions. It lists them after closing each close-out whose every step is done, its one write (`close-out-close.mjs --all`).
 
 **Needs:** a checkout whose root holds `rational-trains/`, `rational-trains.env` (the deployment's names) in this checkout or in the primary checkout (a linked worktree with none of its own reads the primary's), `gh` signed in (for the close-out's writes and a sheet's text), and, where the product has migrations (`RT_MIGRATIONS_DIR`), the migration ledger's token. When one is missing, say which in one sentence and stop, before any tool runs into a stack trace (#1445). When the root holds no `rational-trains/` and is not the system's own repository, Rational Trains is not installed here: say so in one sentence, name `/rational-trains:rt-setup` as what installs it, and stop.
 

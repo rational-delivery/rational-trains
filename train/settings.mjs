@@ -4,6 +4,8 @@
 // A car's settings live on the car, a train's models on the train: the issue's line wins over the configuration, read
 // whole and held to one allowlist, since it reaches a command line; a refused value STOPS, never a default.
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { ghJson, ghText } from '../quality/gh.mjs';
@@ -16,7 +18,7 @@ import { config } from '../lib/config.mjs';
 import { prompt } from '../lib/prompts.mjs';
 import { planRow, thisRepo } from '../lib/issue-refs.mjs';
 import { CAR_DEFAULT, CAR_KEYS, carReviewers, GATING_REVIEWER } from '../lib/reviewers.mjs';
-import { ACCOUNT_NAME, ConfigError, EFFORTS, isEffort, isModelName, loadSettings } from '../lib/settings.mjs';
+import { ACCOUNT_NAME, ConfigError, EFFORTS, isEffort, isModelName, loadSettings, overridesOf, PRODUCT_FILE } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 
 // Any other effort the CLI ignores with a warning and runs at its default, which nobody reads in a detached pane.
@@ -132,9 +134,9 @@ const systemLevel = () => loadSettings({ env: {}, root: null, localDir: null });
 
 /** No variable forces a subagent's effort: it inherits the conductor's unless the Agent call passes `effort`. */
 const SYSTEM = systemLevel();
-/** A ConfigError when the system's file has none: a default is written there and nowhere else. @param {string} key */
+/** A ConfigError when the system's file has none: a default is written there and nowhere else, never the product file's (#2158). @param {string} key */
 export function systemDefault(key) {
-  const value = SYSTEM.get(key);
+  const value = SYSTEM.atLevel(key, 'system');
   if (value == null) throw new ConfigError(`${systemPrefix()}settings.defaults.conf has no ${SYSTEM.entry(key).variable}: its default is written there, and nowhere else (#1441)`);
   return value;
 }
@@ -143,6 +145,15 @@ export const ROLES = Object.freeze(
     Object.keys(ROLE_ENV).map((role) => [role, systemDefault(role)]),
   ),
 );
+
+/** @param {{ level: string, file: string | null }} o */
+const whereSet = (o) => (o.file ? path.basename(o.file) : 'the environment');
+
+/**
+ * #2158: one line for each team key this machine overrides, for the dispatcher's start comment; '' with none. #2357: the
+ * comment is public, so it names the key, the file by its name alone and the machine, never a value (a token, a local path).
+ */
+const overrideLines = (settings, machine = os.hostname()) => overridesOf(settings).map((o) => `\n\n**Overridden on ${machine}** (#2158): \`${o.variable}\` is set from ${whereSet(o)}, over the team's value in \`${PRODUCT_FILE}\`; \`node ${systemPrefix()}lib/settings.mjs --show\` on that machine prints both.`).join('');
 
 /** Synchronous and loads nothing: a dynamic import here deadlocked a top-level await (exit 13). A refused value throws. */
 export function configuredRoles({ env = process.env, localDir = undefined, settings = settingsOf(env, localDir) } = {}) {
@@ -155,8 +166,12 @@ export function configuredRoles({ env = process.env, localDir = undefined, setti
     roles[role] = found?.value ?? ROLES[role];
     levels[role] = found?.level ?? 'system';
   }
-  return { ...roles, levels };
+  const overridden = overrideLines(settings);
+  return { ...roles, levels, ...(overridden ? { overridden } : {}) };
 }
+
+/** #2158: the start comment's lines for the team's keys the roles' machine overrides; '' with none. @param {{ overridden?: string }} roles */
+export const overriddenSaid = (roles) => roles.overridden ?? '';
 
 /** A ConfigError for a refused value, or for one no level has. */
 export function reservesOf(settings = settingsOf()) {

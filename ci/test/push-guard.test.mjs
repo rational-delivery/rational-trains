@@ -239,7 +239,7 @@ test('#1503 --install, --status, and the hook that was there before', () => {
 test('#1503 the hook script: /bin/sh, and a guard gone missing', () => {
   const { work, hooks } = checkout({ install: false });
   const kept = path.join(hooks, 'pre-push.kept');
-  const script = hookScript({ node: '/nowhere/node', installed: path.join(box, 'gone', 'push-guard.mjs'), relative: 'rational-trains/train/push-guard.mjs', kept });
+  const script = hookScript({ node: '/nowhere/node', installed: path.join(box, 'gone', 'push-guard.mjs'), relative: 'rational-trains/train/push-guard.mjs' });
   assert.ok(script.startsWith(`#!/bin/sh\n${MARKER}`));
   for (const bashism of [/\[\[/, /\bfunction\b/, /\blocal\b/, /\$'/, /==/, /\bsource\b/, /<<</, /\$\{[^}]*(?:\/\/|:[0-9])/, /\breadlink\b|\brealpath\b|\bsed\b|\bawk\b/]) assert.doesNotMatch(script, bashism);
   for (const sh of ['sh', 'dash']) {
@@ -254,8 +254,8 @@ test('#1503 the hook script: /bin/sh, and a guard gone missing', () => {
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stderr, /push guard: missing \(.*gone\/push-guard\.mjs is gone\): this push goes unchecked/);
   assert.match(r.stderr, /kept hook ran/);
-  assert.throws(() => hookScript({ node: '/n', installed: '/i', relative: 'a b/$x', kept: '/k' }), /not a plain path/);
-  assert.throws(() => hookScript({ node: "/it's", installed: '/i', relative: 'a', kept: '/k' }), /has a quote in it/);
+  assert.throws(() => hookScript({ node: '/n', installed: '/i', relative: 'a b/$x' }), /not a plain path/);
+  assert.throws(() => hookScript({ node: "/it's", installed: '/i', relative: 'a' }), /has a quote in it/);
 });
 
 // protects: the hook's entry, in process: a refusal stops before the kept hook, a rewrite goes on to it, and it gets git's input and its exit counts
@@ -294,4 +294,51 @@ test('#1672 pre-push in process: refused, rewritten, another repository, and the
   assert.deepEqual([outside.status, outside.stdout], [1, `push guard: not installed: ${box} is not a git checkout\n`]);
   const cli = spawnSync(process.execPath, [GUARD, '--status'], { cwd: work, encoding: 'utf8', env: ENV });
   assert.deepEqual([cli.status, cli.stdout], [1, `push guard: not installed: no pre-push in ${path.join(work, '.git', 'hooks')}\n`]);
+});
+
+/** A checkout of the guard with a hook of its own kept, its push checked by both. */
+function guardedWithKept() {
+  const c = checkout({ install: false });
+  write(path.join(c.hooks, 'pre-push'), '#!/bin/sh\necho "kept hook ran: $1" >&2\n');
+  assert.equal(guard(c.work, '--install').status, 0);
+  return c;
+}
+const moveTo = (work, name) => {
+  const to = path.join(box, name);
+  fs.renameSync(work, to);
+  return { work: to, hooks: path.join(to, '.git', 'hooks') };
+};
+
+// protects: [2163-dea913] a checkout moved to another folder still runs its kept pre-push hook after the guard's refusals pass
+test('[2163-dea913] a moved checkout runs its kept pre-push hook, and a refused push still never reaches it', () => {
+  const moved = moveTo(guardedWithKept().work, `moved-${n}`);
+  g(moved.work, 'switch', '-q', '-c', 'feat/9-m');
+  g(moved.work, 'commit', '-q', '--allow-empty', '-m', 'm');
+  const r = push(moved.work, 'origin', 'feat/9-m');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /kept hook ran: origin/);
+  g(moved.work, 'switch', '-q', 'main');
+  g(moved.work, 'commit', '-q', '--allow-empty', '-m', 'to main');
+  const refused = push(moved.work, 'origin', 'main');
+  refusedWith(refused, /push refused: main/);
+  assert.doesNotMatch(refused.stderr, /kept hook ran/);
+  assert.equal(guard(moved.work, '--status').stdout, `push guard: installed in ${moved.hooks}\n`);
+});
+
+// protects: [2163-eb6012] --status names an older install's absolute kept= line the checkout has left, and the --install that mends it
+test('[2163-eb6012] --status names a stale absolute kept= line and the command that mends it, which keeps pre-push.kept', () => {
+  const c = guardedWithKept();
+  const hook = path.join(c.hooks, 'pre-push');
+  const old = fs.readFileSync(hook, 'utf8').replace(/^kept=.*$/m, `kept='${c.hooks}/pre-push.kept'`);
+  write(hook, old);
+  assert.equal(guard(c.work, '--status').stdout, `push guard: installed in ${c.hooks}\n`, 'an older hook still in its place runs its kept hook');
+  const moved = moveTo(c.work, `stale-${n}`);
+  const st = guard(moved.work, '--status');
+  assert.deepEqual([st.status, st.stdout], [1, `push guard: installed in ${moved.hooks}, but its pre-push runs the kept hook at ${c.hooks}/pre-push.kept, a place this checkout has left: node ${GUARD} --install --root ${moved.work} rewrites it\n`]);
+  assert.equal(guard(moved.work, '--install', '--root', moved.work).stdout, `push guard: installed in ${moved.hooks}\n`);
+  assert.equal(guard(moved.work, '--status').status, 0);
+  assert.equal(fs.readFileSync(path.join(moved.hooks, 'pre-push.kept'), 'utf8'), '#!/bin/sh\necho "kept hook ran: $1" >&2\n');
+  g(moved.work, 'switch', '-q', '-c', 'feat/10-k');
+  g(moved.work, 'commit', '-q', '--allow-empty', '-m', 'k');
+  assert.match(push(moved.work, 'origin', 'feat/10-k').stderr, /kept hook ran: origin/);
 });

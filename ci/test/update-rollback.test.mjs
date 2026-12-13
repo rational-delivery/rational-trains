@@ -11,10 +11,13 @@ import { stateDir, tickLock } from '../../lib/files.mjs';
 import { tryHold } from '../../lib/lock.mjs';
 import { PENDING_NAMES } from '../../lib/settings.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
-import { contextOf, keepRolledBack, ledgerFile, NAME_BRIDGE, readLedger, restoreOwned, writeLedger } from '../../lib/update-migrations.mjs';
+import { contextOf, keepRolledBack, ledgerFile, LEVELS_BRIDGE, NAME_BRIDGE, namesIn, readLedger, restoreOwned, writeLedger } from '../../lib/update-migrations.mjs';
 import { activate, readActivation } from '../../train/activate.mjs';
 import { PAUSED } from '../../train/dispatch-pause.mjs';
-import { catalog, CLAUDE_SETTINGS, VERSIONS_ITEM } from '../../train/setup/plugin-settings.mjs';
+import { compareVersions } from '../../ci/copy-refresh.mjs';
+import { copyUpdateCheck } from '../../train/copy-update.mjs';
+import { factoryRules, sameSettings } from '../../train/setup/claude-settings.mjs';
+import { catalog, CLAUDE_SETTINGS, pluginEntries, ruledIn, skillsIn, VERSIONS_ITEM, withoutPlugin, writeClaudeSettings } from '../../train/setup/plugin-settings.mjs';
 import { ROLLBACK_FLOOR, whereItStands } from '../../train/update-changes.mjs';
 import { migrateMachine } from '../../train/update-migrate.mjs';
 import { runCommand, settingsStep, trialFolder } from '../../train/update-trial.mjs';
@@ -446,13 +449,13 @@ for (const [version, levels, list] of [[WAS, 'LOCAL', []], [NAME_BRIDGE, 'LOCAL_
   git(NAMES, 'commit', '-qm', version);
   git(NAMES, 'tag', '-a', `v${version}`, '-m', version);
 }
-/** A bare origin whose main holds the copy at `version`, its product file `conf` more. @param {string} version @param {string} conf */
-const seedAt = (version, conf) => {
+/** A bare origin whose main holds the copy at `version`, its product file `conf` more. @param {string} version @param {string} conf @param {string} [system] */
+const seedAt = (version, conf, system = NAMES) => {
   const at = fs.mkdtempSync(path.join(dir, `names-seed-${version}-`));
   fs.cpSync(BLANK, at, { recursive: true });
   fs.appendFileSync(path.join(at, 'rational-trains.product.conf'), conf);
   git(at, 'init', '-q', '-b', 'main');
-  const laid = spawnSync(process.execPath, [path.join(systemRoot(), 'ci/copy-refresh.mjs'), '--root', at, '--to', `v${version}`, '--source', SOURCE, '--from', NAMES], { encoding: 'utf8' });
+  const laid = spawnSync(process.execPath, [path.join(systemRoot(), 'ci/copy-refresh.mjs'), '--root', at, '--to', `v${version}`, '--source', SOURCE, '--from', system], { encoding: 'utf8' });
   assert.equal(laid.status, 0, laid.stderr);
   git(at, 'add', '-A');
   git(at, 'commit', '-qm', `the copy at ${version}`);
@@ -498,9 +501,109 @@ test(`#1501 a ${NAME_BRIDGE} install rolled back to ${WAS} while the ${WAS} → 
   assert.ok(r.out.some((l) => l.startsWith(`the rollback's bridge (${NAME_BRIDGE}): RT_SYSTEM_NAME out of rational-trains.product.conf`)), r.text);
 });
 
+/** #2158: the release before LEVELS_BRIDGE, whose loader reads these team keys at the local and system levels alone. */
+const BEFORE = '0.8.3';
+const OPENED = [['RT_TODO_LIST', 'LOCAL', 'git origin rt/todo TODO.md'], ['DISPATCH_CONDUCTOR_MODEL', 'LOCAL_SYSTEM', 'claude-team-1'], ['GATE_RESERVE_PCT', 'LOCAL_SYSTEM', '15']];
+const LEVELS = copySystem(path.join(dir, 'levels'), { tests: false });
+const LEVELS_TEXT = String(read(path.join(LEVELS, 'lib/settings.mjs')));
+git(LEVELS, 'init', '-q', '-b', 'main');
+for (const [version, list] of [[BEFORE, []], [LEVELS_BRIDGE, [{ version: LEVELS_BRIDGE, settings: { renamed: [], removed: [], opened: OPENED.map(([n]) => n) }, machine: [] }]]]) {
+  const before = OPENED.reduce((t, [name, levels]) => t.replace(new RegExp(`(variable: '${name}', scope: 'team', levels: )\\w+`), `$1${levels}`), LEVELS_TEXT);
+  fs.writeFileSync(path.join(LEVELS, 'lib/settings.mjs'), version === BEFORE ? before : LEVELS_TEXT);
+  edit(path.join(LEVELS, 'lib/update-migrations.mjs'), (t) => t.replace(/^export const MIGRATIONS = .*$/m, `export const MIGRATIONS = Object.freeze(${JSON.stringify(list)});`));
+  fs.writeFileSync(path.join(LEVELS, 'VERSION'), `${version}\n`);
+  fs.writeFileSync(path.join(LEVELS, 'CHANGELOG.md'), `# Changelog\n\n## ${version} — 2026-12-10\n\n- **Release ${version}** (#2158).\n`);
+  git(LEVELS, 'add', '-A');
+  git(LEVELS, 'commit', '-qm', version);
+  git(LEVELS, 'tag', '-a', `v${version}`, '-m', version);
+}
+const TEAM_CONF = OPENED.map(([name, , value]) => `${name}='${value}'\n`).join('');
+const OWN_MODEL = '# this machine runs this deployment\nRT_PRIMARY_FOLLOWS_MAIN=yes\nRT_GCP_PROJECT=none\nDISPATCH_CONDUCTOR_MODEL=claude-mine-1\n';
+/** Each opened key as the dispatcher worktree's own copy reads it. @param {ReturnType<typeof product>} p */
+const teamRead = (p) => OPENED.map(([name]) => runCommand(process.execPath, [path.join(p.wt, SYSTEM_FOLDER, 'lib/settings.mjs'), name], { env: { HOME: p.home, RT_PRODUCT_ROOT: p.wt } }).stdout.trim());
+const teamConf = (p) => git(p.origin, 'show', 'main:rational-trains.product.conf').split('\n').filter((l) => OPENED.some(([name]) => l.startsWith(`${name}=`)));
+
+// protects: [2158-c9d0fc] a rollback whose older loader refuses the team's keys the product file now sets, or that loses their values or this machine's override, or an update back that moves them
+test(`[2158-c9d0fc] ${LEVELS_BRIDGE} rolled back to ${BEFORE} and updated again: the team's lines leave the product file in the PR, their values come into rational-trains.env past this machine's override, and the update back moves none`, async () => {
+  const p = product({ seed: seedAt(LEVELS_BRIDGE, TEAM_CONF, LEVELS), envText: OWN_MODEL });
+  assert.deepEqual(teamRead(p), ['git origin rt/todo TODO.md', 'claude-mine-1', '15'], 'the team keys from the product file, the model from this machine');
+  const down = await go(p, github(p, LEVELS), { yes: true, to: `v${BEFORE}`, from: LEVELS });
+  assert.equal(down.code, 0, down.text);
+  const kept = `${OWN_MODEL}GATE_RESERVE_PCT=15\nRT_TODO_LIST='git origin rt/todo TODO.md'\n`;
+  assert.deepEqual([teamConf(p), read(p.files.env), teamRead(p), leftOf(down)], [[], kept, ['git origin rt/todo TODO.md', 'claude-mine-1', '15'], ['  nothing']], down.text);
+  assert.ok(down.out.includes(`the rollback's bridge (${LEVELS_BRIDGE}): RT_TODO_LIST, DISPATCH_CONDUCTOR_MODEL, GATE_RESERVE_PCT out of rational-trains.product.conf, whose lines the release's loader refuses; the PR carries that`), down.text);
+  assert.ok(down.out.includes(`  the rollback's bridge (${LEVELS_BRIDGE}): GATE_RESERVE_PCT=15, RT_TODO_LIST=git origin rt/todo TODO.md into ${p.files.env}, where the release's loader reads them`), down.text);
+  git(p.repo, 'pull', '-q', '--ff-only', 'origin', 'main');
+  const up = await go(p, github(p, LEVELS), { yes: true, to: `v${LEVELS_BRIDGE}`, from: LEVELS });
+  assert.equal(up.code, 0, up.text);
+  assert.deepEqual([teamConf(p), read(p.files.env), teamRead(p), leftOf(up)], [[], kept, ['git origin rt/todo TODO.md', 'claude-mine-1', '15'], ['  nothing']], up.text);
+});
+
+// protects: [2158-c9d0fc] a rollback that reads a local override its file unset again (C1 of #2325) as set, and loses the team's value
+test('[2158-c9d0fc] the bridge keeps the team value where a local file set the key and unset it again, and leaves an override that stands', () => {
+  const values = { GATE_RESERVE_PCT: '35' };
+  assert.equal(namesIn('GATE_RESERVE_PCT=50\nGATE_RESERVE_PCT=\n', 'rational-trains.env', [], values)?.text, 'GATE_RESERVE_PCT=50\nGATE_RESERVE_PCT=\nGATE_RESERVE_PCT=35\n');
+  assert.equal(namesIn('', 'rational-trains.env', [{ file: 'dispatch.env', text: 'GATE_RESERVE_PCT=\nGATE_RESERVE_PCT=50\n' }], values), null, 'the last line stands, an override');
+});
+
 // protects: a rollback's trial or candidate refused on its own skew, the plugin still on the release it leaves
 test('#953 a rollback reads the plugin ahead of its copy as its own skew; an update still blocks on it', () => {
   const after = new Map([[VERSIONS_ITEM, `the plugin is ${N1} and this product's copy ${N}: update the copy`]]);
   assert.deepEqual([settingsStep(new Map(), after, { down: true }).ok, settingsStep(new Map(), after).ok], [true, false]);
   assert.match(settingsStep(new Map(), after, { down: true }).lines[0], /the plugin ahead of the new copy until the rollback merges$/);
+});
+
+/** The older release's settings rule, as its queue reads the PR: the plugin's entries its whole change (0.8.3's pluginChangeAlone). @param {(cmd: string, args: string[]) => string} sh */
+function olderQueue(sh) {
+  const base = sh('git', ['merge-base', 'HEAD', 'origin/main']).trim();
+  if (!sh('git', ['diff', '--name-only', `${base}..HEAD`]).split('\n').includes(CLAUDE_SETTINGS)) return;
+  const [now, was] = ['HEAD', base].map((rev) => JSON.parse(sh('git', ['show', `${rev}:${CLAUDE_SETTINGS}`])));
+  const skills = [...new Set([...ruledIn(now, CAT), ...ruledIn(was, CAT)])];
+  if (!sameSettings(withoutPlugin(now, skills, CAT), withoutPlugin(was, skills, CAT))) throw new Error(`this PR changes 1 file(s) outside the copy: ${CLAUDE_SETTINGS}`);
+}
+
+// protects: a rollback under none whose PR the older release's queue refuses for the rules its update added, or that leaves them on main
+test("#2156 under none N → N+1 adds the factory's rules through the queue; --to vN takes them out first in a PR of their own, then the rollback's carries the pin alone: the settings as before the update", async () => {
+  const at = fs.mkdtempSync(path.join(dir, 'none-seed-'));
+  git(dir, 'clone', '-q', ORIGIN, at);
+  fs.appendFileSync(path.join(at, 'rational-trains.product.conf'), 'RT_COPY_UPDATE_RELEASE=none\n');
+  writeClaudeSettings(at, { skillOverrides: pluginEntries(SOURCE, skillsIn(SYSTEM), CAT, N).skillOverrides, ...JSON.parse(String(read(path.join(at, CLAUDE_SETTINGS)))) });
+  git(at, 'commit', '-qam', 'under none');
+  git(dir, 'init', '-q', '--bare', '-b', 'main', `${at}.git`);
+  git(at, 'push', '-q', `${at}.git`, 'main');
+  const p = product({ seed: `${at}.git` });
+  const settings = () => git(p.origin, 'show', `main:${CLAUDE_SETTINGS}`);
+  const before = settings();
+  /** @type {string[]} */
+  const seen = [];
+  const queue = (/** @type {ReturnType<typeof github>} */ g) => async (/** @type {{ worktree: string, pr: string }} */ o) => {
+    const sh = (/** @type {string} */ cmd, /** @type {string[]} */ args) => execFileSync(cmd, args, { cwd: o.worktree, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    sh('git', ['fetch', '-q', 'origin', 'main']);
+    const copyAt = (/** @type {string} */ rev) => sh('git', ['show', `${rev}:${SYSTEM_FOLDER}/VERSION`]).trim();
+    try {
+      if (compareVersions(copyAt('HEAD'), copyAt('origin/main')) < 0) seen.push((olderQueue(sh), 'the older queue'));
+      else seen.push(copyUpdateCheck({ sh, target: 'main', head: 'HEAD', release: { version: null }, none: true, copy: () => `${SYSTEM_FOLDER}/` })?.allowOut ? 'the rules out' : 'a copy update');
+    } catch (error) {
+      seen.push(`refused: ${String(/** @type {Error} */ (error).message).slice(0, 200)}`);
+      return { status: 1 };
+    }
+    g.gh(['pr', 'merge', o.pr]);
+    return { status: 0 };
+  };
+  const machine = machineRun([]);
+  const run = (/** @type {string} */ cmd, /** @type {string[]} */ args, /** @type {any} */ o) => (String(args[0]).endsWith('train/update-release.mjs') && args.includes('--lower') ? { status: 0, stdout: `${JSON.stringify({ files: [], lines: ['nothing to lower'] })}\n`, stderr: '' } : machine(cmd, args, o));
+  const gUp = github(p);
+  const up = await go(p, gUp, { yes: true, to: `v${N1}`, run, queue: queue(gUp), tests: () => ({ status: 0 }) });
+  assert.equal(up.code, 0, `${up.text}\n${seen.join('\n')}`);
+  assert.deepEqual(JSON.parse(settings()).permissions.allow, factoryRules(), 'the update adds them, and its queue takes them as the copy\'s');
+  git(p.repo, 'pull', '-q', '--ff-only', 'origin', 'main');
+  const gDown = github(p);
+  const down = await go(p, gDown, { yes: true, to: `v${N}`, run, queue: queue(gDown), tests: () => ({ status: 0 }) });
+  assert.equal(down.code, 0, `${down.text}\n${seen.join('\n')}`);
+  assert.deepEqual(seen, ['a copy update', 'the rules out', 'the older queue']);
+  assert.equal(gDown.title, `Rational Trains ${N1} → ${N} (rollback)`);
+  assert.equal(settings(), before, "byte for byte as before the update: the rehearsal's settings parity");
+  assert.equal(git(p.origin, 'show', `main:${SYSTEM_FOLDER}/VERSION`), N);
+  assert.deepEqual(leftOf(down), ['  nothing'], down.text);
+  assert.ok(down.out.some((l) => /^ {2}PR #7: the factory's \d+ allow rule\(s\) the update to 0\.9\.1 added taken out, released through the queue ahead of the rollback$/.test(l)), down.text);
 });

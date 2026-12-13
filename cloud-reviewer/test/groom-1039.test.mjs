@@ -215,6 +215,17 @@ test('#1039 the train-groom skill cites what exists', () => {
   assert.ok(read(`${systemPrefix()}skills/train-polish/SKILL.md`).includes('train-groom'), 'the sibling skill points at it');
 });
 
+// protects: [2142-d0a10b] a forming default dropped from the groom skill, so the forming session goes back to keeping it in its own memory
+test('[2142-d0a10b] the four forming defaults are in the groom skill, each in the step that reads it', () => {
+  const skill = read(`${systemPrefix()}skills/train-groom/SKILL.md`);
+  const step1 = skill.slice(skill.indexOf('## 1. The cars'), skill.indexOf('## 2. The version'));
+  assert.match(step1, /about \*\*10 cars\*\*[\s\S]*\*\*15–20 cars\*\*[\s\S]*never trimmed to fit the usage window/);
+  assert.match(step1, /\*\*A car that adds a metric adds its weekly-report line\*\*[\s\S]*report\/queries\.sql[\s\S]*not measured/);
+  assert.match(step1, /\*\*No "N runs under load" in a Done-when\*\*[\s\S]*deterministic test/);
+  assert.match(step1, /\*\*One new feature flag per train, two at most\*\*[\s\S]*settings\.mjs --car/);
+  assert.match(skill.slice(skill.indexOf('## 7. Show the owner')), /the\s+train's size against step 1's default, and a second feature flag/);
+});
+
 // protects: [2141-2fd204] the two skills disagreeing on who ticks a go box, or the groom skill reporting a changed plan ready ungrilled
 test('[2141-2fd204] who ticks the go boxes, and a grill after every change to a plan, the same in both skills and trains.md', () => {
   const groom = read(`${systemPrefix()}skills/train-groom/SKILL.md`);

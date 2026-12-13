@@ -235,7 +235,7 @@ test('#212: an unreadable journal throws before any gh call, and the script exit
   assert.equal(r.status, 1, r.stderr);
   const out = JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '');
   assert.deepEqual([out.outcome, out.signal], ['error', null]);
-  assert.match(out.line, /^signal unreadable: the journal could not be read/);
+  assert.match(out.line, /^signal unreadable: the journal's trains \(trains_latest, its write store\) could not be read after \d+\.\d s: the journal could not be read/);
 });
 
 // protects: rt#212: with no board the trains row is the index, so a move it did not record fails, and the tick repairs it

@@ -396,7 +396,7 @@ test('the chain only moves forward, and a beat reads the clocks when it writes',
     const order = [];
     const board = { ...BOARD, gh: () => (order.push('board'), JSON.stringify([822])) };
     const s = await beat(849, { ...board, dir, now: () => (order.push('now'), at(100)), clock: () => (order.push('clock'), { wallMs: t0 + 100 * MIN, monoMs: 607_000, bootId: null }) });
-    assert.deepEqual(order, ['board', 'now', 'clock']);
+    assert.deepEqual(order, ['board', 'board', 'now', 'clock'], "the board and the cars' open PRs (#2157) are read before the clocks");
     assert.equal(s.line, '0 of 1 done; in progress: #822');
     const hb = JSON.parse(fs.readFileSync(heartbeatFile(849, dir), 'utf8'));
     assert.deepEqual([hb.at, hb.clock.wallMs], [at(100).toISOString(), t0 + 100 * MIN]);

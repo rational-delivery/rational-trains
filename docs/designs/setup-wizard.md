@@ -1373,6 +1373,50 @@ stand-in `io` for Linux and macOS: no test runs `dispatch.sh --install`,
 guard's are `ci/test/setup-push-guard-1870.test.mjs`, on throwaway
 repositories with the real guard and git, the rest stood in.
 
+### What a session may do: two layers (#2156)
+
+A session of the trains meets two gates before a command runs, and the
+system can fill only the first.
+
+1. **The product's narrow allow rules**, `permissions.allow` in its committed
+   `.claude/settings.json`, which Claude Code applies once the folder is
+   trusted, before auto mode's classifier. The list is
+   `train/setup/templates/claude-allow.json`: each rule one factory script
+   under the copy, its arguments fixed or one trailing ` *`
+   (`Bash(node rational-trains/train/heartbeat.mjs *)`), the shape auto mode
+   keeps; a broad one (`Bash(*)`, `Bash(node:*)`, a wildcarded path, a package
+   manager's run, `Agent`, `Monitor`) fails `claude-settings.mjs`'s check and
+   its test. They are read-only commands and reports; a release, a merge or
+   the reaper's `--apply` stays the classifier's to judge, and so does any
+   script that runs a command its arguments name (`wait-for.mjs --launch`),
+   which no rule with a trailing ` *` may name. Bootstrap's first
+   commit lays them (every other rule and key kept, none into a file git
+   ignores); this step writes any still missing before the wizard's files go
+   to `main`, the commit offered with them; an update forward to 0.8.4 or
+   later adds the ones missing, and the queue takes that change as the
+   copy's, beside the plugin's entries or with no plugin on. A rollback takes out
+   what its last update added, read from that update's own commit (the
+   rules, and whether the file, `permissions` and `allow` were there before
+   it), and keeps every other rule: under `version` its PR carries that;
+   under `none` the older release's queue takes no such change, so the
+   rollback first sends the removal alone in a PR of its own through the
+   current release's queue, which takes exactly that removal and nothing
+   else, then the rollback's own PR follows.
+2. **Auto mode's lines**, `autoMode.environment` in each conductor account's
+   own `settings.json` (`~/.claude/settings.json`, or each folder
+   `RT_CLAUDE_ACCOUNTS` names). Claude Code never reads `autoMode` from a
+   product's settings, so a repository cannot widen what the classifier
+   allows, and no session changes a machine-wide setting. The lines are
+   `train/setup/templates/auto-mode-environment.txt`: what the deployment
+   runs, who authorises a release and how, that sending a PR's code to the
+   configured reviewers is part of every train. This step prints them, with
+   each account's settings file that lacks them, after `"$defaults"`, or the
+   Auto mode tab of `/permissions` in a session of that account; it reads
+   those files and writes none. `node rational-trains/train/setup/claude-settings.mjs --auto-mode`
+   prints the block again, and the doctor warns once for each account
+   without a line naming the factory, and once when the product's settings
+   lack one of its rules.
+
 ## The check
 
 `steps/90-check.mjs` runs `checkDeployment(defaultIo({ root }))` from
@@ -1472,7 +1516,7 @@ repository is refused (#673).
 | bootstrap | `bootstrap.mjs --root <clone> --yes labels` (`--from`, `--to` passed on) | exit 0; another exit is ❌ with its last line, its whole output said under it and kept in the report under its exit and time, past a later run that passes (#1813) |
 | merge | the install branch pushed, merged into `main` fast-forward, `main` pushed | each git step exit 0 |
 | wizard | `wizard.mjs --plan --json`, then `--answers <file> --json`: the deployment's name (the repository's), the journal (`local`, or `cloud` with the project), telemetry yes, the push no, the checkout following main yes (`RT_PRIMARY_FOLLOWS_MAIN`, so the session hook moves it after an update and the update leaves no pull line, #1032), each only where the plan asks it. A cloud repository needs the journal question open, or, on a `--resume` after it was answered, the plan's machine step reading gcloud signed in with a project and its cloud step reading `mode: cloud` (#1097); else ❌ "cloud mode is not offered" | every step before `cloud` and `machine-install` has no ❌ |
-| conf | `rational-trains.product.conf`, `CHANGELOG.md` and `.claude/settings.json` committed alone (when the wizard changed them: its plugin step registers the plugin by default on a checkout too, #1062), then `main` pushed: the dispatcher's worktree is `origin/main`, whose trains need the wizard's facts, `RT_VERSION_LINE` among them (#366); then the wizard runs again with the same answers, since `machine-install` offers the dispatcher only once they are there (#592) | each git step exit 0, and the second run's report |
+| conf | `rational-trains.product.conf`, `CHANGELOG.md` and `.claude/settings.json` committed alone (when the wizard changed them: its plugin step registers the plugin by default on a checkout too, #1062), then `main` pushed: the dispatcher's worktree is `origin/main`, whose trains need the wizard's facts, `RT_VERSION_LINE` among them (#366); then the wizard runs again with the same answers, since `machine-install` offers the dispatcher only once they are there (#592). On a clone whose copy is older than the version under test, where that run's `machine-install` still offers to commit files as the wizard's own (`product-commit`, as an older release's wizard does when it lays its own words in `AGENTS.md` over those the candidate's bootstrap laid, #2371), those files are committed alone and `main` pushed too, and the wizard runs once more; the version under test's own offer is left for the machine rung to find | each git step exit 0, and the last run's report |
 | machine | first, the `terminal` and `person` commands of `cloud` and `machine-install` and their ❌ lines (Claude Code's folder trust among them), printed for your terminal and written to the report: exit 3, "waiting for your terminal". On `--resume`, the read-back: `dispatch.sh --status`, and the check's "This machine" items ("Google Cloud" too for the cloud one) | installed, and each item ✅ or ➖; a command you skipped is its item's ❌ |
 | check | `deployment.mjs --check` | no ❌ |
 | proof | `wizard.mjs --only proof`, its `yes` commands on your yes (`--yes proof`, or y on a terminal): `proof.file`, then `proof.ready` once you ticked the go boxes, whose Authority box hands the merges to the conductor (#601) | "proved: the train has arrived" |

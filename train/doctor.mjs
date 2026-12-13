@@ -129,17 +129,18 @@ const applies = (check, io) => check.platforms.some((p) => p === 'any' || p === 
 export function runChecks(io, checks = CHECKS) {
   const list = io.platform ? checks.filter((c) => applies(c, io)) : checks.filter((c) => c.id === 'platform');
   const rows = list.flatMap((c) => {
-    /** @type {import('./doctor/core.mjs').Result | null} */
+    /** @type {import('./doctor/core.mjs').Result | import('./doctor/core.mjs').Result[] | null} */
     let r;
     try {
       r = c.run(io);
     } catch (error) {
       r = { level: 'fail', found: `the check failed: ${String(/** @type {Error} */ (error)?.message ?? error)}`, fix: 'report this line as a bug of the doctor' };
     }
-    if (!r) return [];
-    const required = (r.required ?? c.required) && !(io.beforeSetup && c.setup);
-    const level = r.level === 'fail' && !required ? 'warn' : r.level;
-    return [{ id: c.id, label: c.label, level, required, found: scrub(r.found), fix: level === 'ok' ? null : scrub(r.fix ?? '') || null, source: c.source ?? 'core' }];
+    return (Array.isArray(r) ? r : r ? [r] : []).map((x) => {
+      const required = (x.required ?? c.required) && !(io.beforeSetup && c.setup);
+      const level = x.level === 'fail' && !required ? 'warn' : x.level;
+      return { id: c.id, label: c.label, level, required, found: scrub(x.found), fix: level === 'ok' ? null : scrub(x.fix ?? '') || null, source: c.source ?? 'core' };
+    });
   });
   return { checks: rows, status: rows.some((r) => r.level === 'fail') ? 1 : 0 };
 }

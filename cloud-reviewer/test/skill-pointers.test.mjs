@@ -11,7 +11,7 @@ import { TAG, tagOf } from '../../train/dispatch-cron.mjs';
 import { MARK } from '../../train/deployment.mjs';
 import { pointerLines } from '../../train/setup/steps/60-machine-install.mjs';
 import { configFolders, dispatcherSystems, MARKER, pointerDescription, pointerStep, writePointers } from '../../lib/skill-pointers.mjs';
-import { frontMatter } from '../../lib/skills.mjs';
+import { descriptionBudget, frontMatter, POINTER_LABEL } from '../../lib/skills.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 
 const dirs = [];
@@ -64,7 +64,7 @@ test('#425 the pointer carries the source\'s front matter and one command per de
   const r = writePointers({ env: m.env, schedule: m.schedule });
   const groom = fs.readFileSync(pointerOf(m.home, 'train-groom'), 'utf8');
   const source = frontMatter(fs.readFileSync(path.join(product.system, 'skills/train-groom/SKILL.md'), 'utf8'));
-  assert.deepEqual(frontMatter(groom), { ...source, description: pointerDescription(source?.description ?? '', 'example-owner/product, example-owner/system') });
+  assert.deepEqual(frontMatter(groom), { ...source, description: pointerDescription(source?.description ?? '', descriptionBudget()) });
   assert.ok(groom.includes(MARKER));
   assert.match(groom, /ask which product's repository is meant/);
   assert.ok(groom.includes(`- example-owner/product: \`git -C ${product.checkout} fetch -q origin && git -C ${product.checkout} show origin/main:rational-trains/skills/train-groom/SKILL.md\``), groom);
@@ -94,8 +94,38 @@ test('#520 two deployments of one repository: the pointer names it once and asks
   assert.equal(text.split('- example-owner/twin:').length, 2, text);
   assert.doesNotMatch(text, /ask which product's repository is meant/);
   assert.match(text, /4\. Only in a session with neither: read it from example-owner\/twin's `origin\/main`/);
-  assert.match(frontMatter(text)?.description ?? '', /else example-owner\/twin's origin\/main\)$/);
+  assert.equal(frontMatter(text)?.description, '(pointer) What rt-setup does, in one line.', '#2159: the repositories are the body\'s');
   assert.match(r.lines.at(-1) ?? '', /: 1 skill\(s\) of example-owner\/twin in 1 folder/);
+});
+
+// protects: [2159-069e02] a pointer's description over RT_SKILL_DESCRIPTION_BYTES as written, cut inside a character, or pushed over by the repositories it reads
+test('[2159-069e02] each pointer description written fits the budget as UTF-8: whole at the limit, cut on a character past it, whatever the deployments', () => {
+  const budget = descriptionBudget();
+  const room = budget - Buffer.byteLength(POINTER_LABEL);
+  const fits = 'a'.repeat(room);
+  assert.equal(pointerDescription(fits, budget), `${POINTER_LABEL}${fits}`, 'at the limit, whole');
+  for (const pad of [1, 2, 3, 4]) {
+    const text = `${'a'.repeat(room - pad)}${'Ж'.repeat(40)}`;
+    const cut = pointerDescription(text, budget);
+    assert.ok(Buffer.byteLength(cut, 'utf8') <= budget && cut.endsWith('…'), `${pad}: ${Buffer.byteLength(cut, 'utf8')} bytes`);
+    assert.ok(text.startsWith(cut.slice(POINTER_LABEL.length, -1)), `${pad}: whole characters of the source`);
+  }
+
+  const m = machine();
+  const alpha = m.deployment('alpha', 'rational-trains/');
+  const beta = m.deployment('beta-with-a-long-repository-name', '', 'beta');
+  skill(alpha.system, 'train-long', `Ведёт поезд: ${'Ж'.repeat(400)}`);
+  skill(beta.system, 'train-long', 'The second by repository, never listed.');
+  skill(beta.system, 'train-fit', 'x'.repeat(room));
+  writePointers({ env: m.env, schedule: m.schedule });
+  for (const name of ['train-long', 'train-fit']) {
+    const text = fs.readFileSync(pointerOf(m.home, name)).toString('utf8');
+    const description = frontMatter(text)?.description ?? '';
+    assert.ok(Buffer.byteLength(description, 'utf8') <= budget, `${name}: ${Buffer.byteLength(description, 'utf8')} bytes`);
+    assert.doesNotMatch(description, /\uFFFD|example-owner/, name);
+    assert.ok(text.includes('example-owner/beta-with-a-long-repository-name'), `${name}: the body names the repository`);
+  }
+  assert.equal(frontMatter(fs.readFileSync(pointerOf(m.home, 'train-fit'), 'utf8'))?.description, `${POINTER_LABEL}${'x'.repeat(room)}`);
 });
 
 // protects: a second product's session running the first product's skill, unmarked in a menu that cuts the description's end

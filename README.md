@@ -52,6 +52,11 @@ missing.
    /plugin install rational-trains@rational-delivery
    ```
 
+   Then read the last line of the install's summary: "Plugin is now active."
+   means you can go on; "Run /reload-plugins to apply." means type
+   `/reload-plugins` first. Claude Desktop may install at user scope with no
+   dialog and need no reload; the setup then pins your project.
+
 3. **Start the setup**: say *"install Rational Trains here"*, or run
    `/rational-trains:rt-setup`. It first puts the system's copy into your
    repository on a branch of its own and offers its pull request; once that is

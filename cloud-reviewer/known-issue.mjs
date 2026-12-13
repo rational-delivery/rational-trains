@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { scrubPosted } from './codex-train.mjs';
 import { inlineCode } from './lib/comment.mjs';
 import { ladderNumbers } from './car-report.mjs';
-import { MAX_ROUNDS, roundLabel } from './lib/ladder.mjs';
+import { MAX_ROUNDS, p2KindOf, roundLabel } from './lib/ladder.mjs';
 import { lastRoundOf } from '../train/settings.mjs';
 import { reviewsDir } from './lib/pr-checkout.mjs';
 import { cachedRounds, roundsOrRefuse } from './lib/round-loader.mjs';
@@ -41,7 +41,7 @@ export function findItem(id, { rounds = [], store = {} }) {
   const s = store[id];
   if (m && s) {
     const kind = kindOfId(bare);
-    return { id: String(id), bare: String(id), model: NAME_OF_LETTER[bare[0]] ?? '?', kind, severity: kind === 'known' ? 'P3' : s.severity ?? '?', title: s.title, where: s.where, verdict: s.verdict, note: s.note ?? '', ...place, head: s.head };
+    return { id: String(id), bare: String(id), model: NAME_OF_LETTER[bare[0]] ?? '?', kind, severity: kind === 'known' ? 'P3' : s.severity ?? '?', title: s.title, where: s.where, verdict: s.verdict, note: s.note ?? '', ...(s.p2Kind ? { p2Kind: s.p2Kind } : {}), ...place, head: s.head };
   }
   return null;
 }
@@ -58,7 +58,15 @@ export function refusal(id, item, last = MAX_ROUNDS) {
     if (sev === 'P0' || sev === 'P1' || sev === '?') return `${id}: a ${sev === '?' ? 'finding with no severity' : sev} is fixed, not filed as a known issue`;
     if (sev === 'P2' && (item.round == null || item.round < Math.min(last, MAX_ROUNDS))) return `${id}: a P2 ${item.round ? `in round ${item.round}` : 'outside the ladder (a late review)'} is fixed (or, after the merge, a follow-up issue), not filed as a known issue; only the last round's P2s are (round ${Math.min(last, MAX_ROUNDS)} of this car)`;
   }
-  return null;
+  return ownP2(id, item);
+}
+
+/** #2164: a last round's P2 is filed only once a verifier called it `other`; the car's own is fixed by the car. */
+function ownP2(id, item) {
+  const kind = item.kind !== 'known' && item.severity === 'P2' ? p2KindOf(item) : 'other';
+  if (kind === 'other') return null;
+  if (kind === 'unknown') return `${id}: a last round's P2 with no kind recorded is not filed until a session that did not write the car gives it one (verify-findings.mjs, #2164)`;
+  return `${id}: a last round's P2 that is the car's ${kind === 'regression' ? 'own regression' : 'subject'} is fixed by the car at its head, not filed as a known issue (#2164)`;
 }
 
 // What the item is, not how it was typed: SK1 and R1SK1 of one round are one key.

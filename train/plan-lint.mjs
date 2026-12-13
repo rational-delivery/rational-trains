@@ -15,6 +15,7 @@ import { tailItems } from './manual-tail.mjs';
 import { readJournal } from './render.mjs';
 import { inTouch, issueOfBranch, issueOfTitle, RELEASE_FILES } from './release-queue.mjs';
 import { scan } from './night-hazards.mjs';
+import { docsPages } from './queue-order.mjs';
 import { upsertComment } from './signal-post.mjs';
 import { compare, full, next, NO_LINE, parse, trainLine } from './versions.mjs';
 import { trainLabel, trainSideProblem } from './touches.mjs';
@@ -33,6 +34,12 @@ import { boardOn } from '../quality/board.mjs';
 import { primeStatuses, readStatus } from '../quality/statuses.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { checksOff } from '../lib/seams/checks.mjs';
+import { carLines } from './settings.mjs';
+import { KINDS, predictTrips, scopeValue, uncovered } from './tripwire-scope.mjs';
+import { expectedOf } from './tripwire.mjs';
+import { CARS, GO_EDIT, GRANT, ownersNow, PLAN } from './plan-digest.mjs';
+import { trainInputs } from './lease.mjs';
+import { loadSettings, PRODUCT_FILE } from '../lib/settings.mjs';
 
 const RT = systemPrefix();
 
@@ -267,6 +274,57 @@ function nightItems(f, open) {
   return out;
 }
 
+/** train-groom, step 1: the break-in car's title opens with the words. */
+const BREAK_IN = /^\s*break-in\b/i;
+const SECURITY = 'a gate dropped from RT_GATES, RT_OWNERS, RT_AUTOPILOT or RT_TRIPWIRE_PATHS changed, a workflow widened or cut';
+
+/** #2304: a break-in car always changes the product file, so its touches must hold it for the go's scope to. */
+function lacksProductFile(f, c, touches, where) {
+  if (!BREAK_IN.test(f.cars?.[c]?.title ?? '')) return false;
+  return uncovered([{ kind: 'policy', path: PRODUCT_FILE }], { scope: scopeValue(predictTrips({ touches, ...where })) }).length > 0;
+}
+
+/**
+ * #2304: once a go is recorded, a car whose predicted trips it does not approve (added after it, or its line written
+ * since) asks the owner for its own approval in soft mode; another car's line never covers it, and full mode asks none.
+ */
+function approvalItems(f, c, trips, scope) {
+  const inputs = f.go?.inputs ? new Map(Object.entries(f.go.inputs)) : null;
+  // `none`, `unread` or an unestablished grant is no go yet: the lint before the go proposes the line alone.
+  if (!/^digest /.test(String(inputs?.get(`${GRANT}${inputs.get(GO_EDIT)}`) ?? ''))) return [];
+  const verdict = expectedOf(c, inputs, f.owners ?? null, trips);
+  if (verdict.ok) return [];
+  let approved = [];
+  try {
+    approved = String(JSON.parse(String(inputs.get(`${PLAN}${inputs.get(GO_EDIT)}`)))?.[CARS] ?? '').split(' ');
+  } catch {
+    // An unreadable plan approved no car.
+  }
+  const why = `${approved.includes(String(c)) ? '' : 'added after the go: '}${verdict.said}`;
+  if (f.autopilot === 'full') return [item('info', `#${c}: ${why}. Under RT_AUTOPILOT=full the queue passes its trips with no security change and journals them, so no approval is asked; a security change (${SECURITY}) still waits for the owner`)];
+  return [item('warn', `#${c}: ${why}. Ask the owner for an approval of #${c} and its predicted trips (${scope}) alone: a fresh go once its line is written (a box unticked and ticked again, or their word in chat recorded with \`${RT}train/go-record.mjs\`), or their clearing of its tripwire step (\`${RT}train/manual-step.mjs --done <step> --key <key> --by <owner> --said "<their words>"\`); without it the queue holds #${c} for the owner`)];
+}
+
+/** #2167: each open car's trips its touches and issue predict, and the **Tripwire:** expected line the go question proposes for them. */
+export function tripwireItems(f, open, where = {}) {
+  const items = open.flatMap((c) => {
+    const body = f.cars?.[c]?.body ?? '';
+    const touches = f.plan.touches[c] ?? [];
+    const lacks = lacksProductFile(f, c, touches, where);
+    const trips = predictTrips({ touches: lacks ? [...touches, PRODUCT_FILE] : touches, body, ...where });
+    if (!trips.length) return [];
+    const scope = scopeValue(trips).split(' ').map((t) => `\`${t}\``).join(', ');
+    const kinds = [...new Set(trips.map((t) => KINDS[t.kind]))].join(', ');
+    const add = lacks ? `; it is a break-in car, which always changes \`${PRODUCT_FILE}\` (its checks, \`RT_INSTALL_INPUTS\`, \`RT_STATIC_BASELINES\`): add it to its touches, the scope the go approves` : '';
+    const own = carLines(body, c).set.tripwire === 'expected';
+    const first = own && !lacks
+      ? item('ok', `#${c}: its **Tripwire:** expected line covers the trips its plan predicts (${scope}); the go approves those alone`)
+      : item('warn', `#${c}: its plan predicts trips (${scope})${add}: ${own ? 'its' : 'propose'} \`**Tripwire:** expected\` on #${c}, its reason "it changes ${kinds}", and put it in the go question; without it the queue holds the car for the owner mid-run (train-groom, step 7)`);
+    return [first, ...approvalItems(f, c, trips, scope)];
+  });
+  return items.length && f.go?.unread ? [...items, item('info', `the go's grant could not be read (${clip(f.go.unread, 120)}): whether it approves each predicted trip is not checked`)] : items;
+}
+
 function versionItem(f) {
   const h = f.head;
   const said = h.version;
@@ -485,6 +543,22 @@ function conflictItems(f, reach, open, named) {
   return out;
 }
 
+/** #1873: two cars that could run at once and both name one docs page; one both touches name is the error above. */
+export function docsPageItems(f, reach, open) {
+  const touches = (c) => f.plan.touches[c] ?? [];
+  const pages = new Map(open.map((c) => [c, docsPages(f.cars?.[c]?.body ?? '', touches(c))]));
+  const out = [];
+  for (let i = 0; i < open.length; i++) {
+    for (let j = i + 1; j < open.length; j++) {
+      const [a, b] = [open[i], open[j]];
+      if (reach(a, b) || reach(b, a)) continue;
+      const shared = pages.get(a).filter((p) => pages.get(b).includes(p) && !(touches(a).includes(p) && touches(b).includes(p)));
+      if (shared.length) out.push(item('warn', `${shared.map((p) => `\`${p}\``).join(', ')}: #${a} and #${b} both name ${shared.length === 1 ? 'it' : 'them'} and could run at once: chain them or split the page; the queue releases either first, and a conflict there stops the second at its merge`));
+    }
+  }
+  return out;
+}
+
 /** Only an error makes the make-up not ready; `now` decides whether the size and ID findings refuse. @param {Record<string, any>} f @param {{ now?: Date, board?: boolean, cap?: number, split?: number, idsEnforced?: string | null }} [o] */
 export function lintMakeUp(f, { now = new Date(), board = boardOn(), cap = carMaxCodeLines(), split = carSplitCodeLines(), idsEnforced = IDS_ENFORCED } = {}) {
   const files = f.files ?? [];
@@ -503,7 +577,7 @@ export function lintMakeUp(f, { now = new Date(), board = boardOn(), cap = carMa
   const open = order.filter((c) => f.cars?.[c]?.open !== false);
   const reach = reachOf(order, f.plan.depends);
   const named = namer(files);
-  const conflicts = conflictItems(f, reach, open, named);
+  const conflicts = [...conflictItems(f, reach, open, named), ...docsPageItems(f, reach, open)];
   const lanes = { said: f.lanes ?? null, width: null, cars: [], critical: [] };
   const sections = [
     { name: 'The train', items: trainItems(f) },
@@ -513,6 +587,7 @@ export function lintMakeUp(f, { now = new Date(), board = boardOn(), cap = carMa
     { name: 'Conflicts', items: conflicts },
     { name: 'Lanes', items: laneItems(f, open, reach, named, lanes) },
     { name: 'Night hazards', items: nightItems(f, open) },
+    { name: 'Tripwire', items: tripwireItems(f, open) },
     { name: 'Before the go', items: goItems(f) },
     { name: 'The manual tail', items: tailItems({ manual: placeholder(f.head.manual) ? null : f.head.manual, steps: f.manualSteps, unread: f.manualStepsUnread }) },
   ];
@@ -584,6 +659,34 @@ export async function journalDoneIds(n, { queryImpl = query, token = gcloudToken
   }
 }
 
+/**
+ * #2304: the train's go as the journal holds it, with the mode and owners the queue's tripwire reads it in; a part that
+ * cannot be read is said, never a go that approved nothing.
+ * @param {number} n @param {{ read?: typeof trainInputs, get?: (key: string) => string | null }} [o]
+ */
+export async function journalGo(n, { read = trainInputs, get = (key) => loadSettings().get(key) } = {}) {
+  const out = {};
+  try {
+    out.go = { inputs: Object.fromEntries(await read(Number(n))) };
+  } catch (error) {
+    out.go = { unread: String(error?.message ?? error).split('\n')[0].slice(0, 160) };
+  }
+  try {
+    out.autopilot = get('autopilot') === 'full' ? 'full' : 'soft';
+    out.owners = ownersNow(get);
+  } catch (error) {
+    out.go = { unread: `the settings could not be read (${String(error?.message ?? error).split('\n')[0].slice(0, 120)})` };
+  }
+  return out;
+}
+
+/** journalGo's parts onto the facts by name; a part it did not read leaves the facts' own. @param {Record<string, any>} facts @param {Awaited<ReturnType<typeof journalGo>>} read */
+function takeGo(facts, read) {
+  facts.go = read.go;
+  if (read.autopilot !== undefined) facts.autopilot = read.autopilot;
+  if (read.owners !== undefined) facts.owners = read.owners;
+}
+
 const git = (args) => {
   const r = spawnSync('git', ['-C', REPO_ROOT, ...args], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 120_000 });
   return { status: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? '', error: r.error?.message };
@@ -626,6 +729,7 @@ if (isMain(import.meta.url)) {
       facts.doneIds = ids.doneIds;
       facts.doneIdsUnread = ids.doneIdsUnread;
     }
+    if ((standIn == null || a.journal) && facts.go === undefined) takeGo(facts, await journalGo(facts.train ?? Number(a.train)));
     facts.checksOff ??= checksOff();
     if (standIn == null) facts.labels = trainLabels(Number(a.train));
     if (standIn == null) facts.grill = grillOf(ghText, config().repo, Number(a.train));

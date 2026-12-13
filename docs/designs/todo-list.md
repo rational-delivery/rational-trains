@@ -162,6 +162,42 @@ A change the list already holds (the same tick with the same evidence, the
 same edit, the same item) is done, exit 0, nothing pushed. With `none` every
 command prints the change and writes nothing.
 
+## The two strengths of the principles (#2326)
+
+The owner's decision of 2026-12-10: engineering principles are
+recommendations for agents, written as prose, never a gate. A principles
+document therefore has two sections, named by their exact headings:
+- **`## Product principles`** bind, as every line did before: an item or a
+  car that goes against one is a **contradiction**, one question to the
+  owner;
+- **`## Engineering recommendations`** advise: an item that goes against one
+  is a **recommendation**, printed with a note for the operator in place of
+  the question. The divergence is explained in the item or the car's plan and
+  noted to the operator; it never stops the to-do step, the forming or a car.
+
+A document with neither heading is the legacy shape and binds whole, its
+report exactly as before; any other section of a sectioned document binds.
+`--show` says the strength of each verdict of a sectioned document
+(`contradiction (binding)`, `recommendation (advisory)`, `touches
+(advisory)`), its JSON a `strength` on each and a `strengths` map on the
+document, and the document's line the strengths it found, under
+`RT_TODO_LIST=none` too. `docs/product.md` keeps one strength.
+
+The general recommendations ship with the factory as the
+[`engineering-principles` skill](../../skills/engineering-principles/SKILL.md):
+`train-groom` and the planning session read it with the document, and the
+independent grill and its verifier are sent to both documents and the skill
+by their prompts, where a divergence from a recommendation alone is one line
+under Known issues, never a P1 or P2 and never a question to the owner. No
+check fails a car, a merge or a start on a recommendation.
+
+The wizard's draft carries both headings, the second pointing at the skill,
+and `AGENTS.md`'s pointer says both strengths in its one line. The update
+that crosses 0.8.4 rewrites that marked line, the one naming #1578, in these
+words, and nothing else: no other line of `AGENTS.md`, and neither document,
+a missing one included; a second run changes nothing, and a copy update's
+check takes the line as the update's own.
+
 ## The archive of done items (#1297)
 
 The rule (#1294) keeps done items out of the list's body, as #529 has done

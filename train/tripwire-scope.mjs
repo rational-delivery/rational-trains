@@ -1,0 +1,90 @@
+// @ts-check
+// What the tripwire trips on (#1980), and the trips a car's plan predicts, which the go approves as its scope (#2167).
+import { globRe } from '../lib/glob.mjs';
+import { loadSettings, NONE, PRODUCT_FILE, testGlobList } from '../lib/settings.mjs';
+import { systemPrefix } from '../lib/system-root.mjs';
+import { migrationsDir } from '../quality/migration-ledger.mjs';
+import { isTestPath } from './queue-done-ids.mjs';
+
+/** @typedef {{ kind: keyof typeof KINDS, path: string, line?: number }} Trip */
+
+/** #2193: the system's defaults, whose RT_AUTOPILOT a base without the product's own sets the mode by. */
+export const DEFAULTS = 'settings.defaults.conf';
+/** What decides a merge: the queue and its checks, the tripwire and its matcher, the go's grant, Authority, the review policy; from the system's root. */
+const POLICY = Object.freeze(['instructions/release.md', 'instructions/reviews.md', 'lib/reviewers.mjs', 'lib/glob.mjs', 'train/release-queue.mjs', 'train/queue-*.mjs', 'train/tripwire.mjs', 'train/tripwire-scope.mjs', 'ci/static/comment-only.mjs', 'lib/strip-types.mjs', 'train/plan-digest.mjs', 'train/authority.mjs', 'train/signal.mjs', 'train/ingest.mjs', DEFAULTS]);
+export const KINDS = Object.freeze({ workflow: 'a CI workflow', migration: 'a migration', policy: 'the merge and review policy', product: "the product's own paths (RT_TRIPWIRE_PATHS)", skip: 'a skip marker added to a test' });
+export const SKIP = /\.(?:skip|skipIf|skipif|todo|fixme)\b(?:\s*\(|\.\w)|\bx(?:it|describe|test)\s*\(|\b(?:skip|todo)\s*:|\bmark\.skip\b/;
+const WORKFLOWS = '.github/workflows/';
+/** #2167: an issue that says its tests will skip, in a marker or in words. */
+const SAYS_SKIP = /\bskip(?:s|ped|ping)?\b|\btodo\s*:/i;
+
+/** RT_TRIPWIRE_PATHS's globs; none where it is unset or `none`. @param {string | null} [value] */
+export const productPaths = (value = loadSettings().get('tripwirePaths')) => (value == null || value === NONE ? [] : (testGlobList(value) ?? []));
+
+/** @typedef {{ prefix?: string, migrations?: string | null, extra?: string[] }} Where */
+
+/** @param {Where} o */
+const placesOf = ({ prefix = systemPrefix(), migrations = migrationsDir(), extra = productPaths() } = {}) => ({ dir: migrations?.replace(/\/+$/, '') || null, policy: [PRODUCT_FILE, ...POLICY.map((p) => `${prefix}${p}`)], extra });
+
+/**
+ * The kind a changed path trips, its path from the product's root; null for one that trips nothing.
+ * @param {Where} [o] @returns {(file: string) => Trip['kind'] | null}
+ */
+export function pathTrips(o = {}) {
+  const { dir, policy, extra } = placesOf(o);
+  // #2060: the product file sets RT_TRIPWIRE_PATHS and the queue reads the car's own, so it is policy at the product's root in either layout.
+  const [mine, product] = [policy.map(globRe), extra.map(globRe)];
+  const matches = (/** @type {string} */ file, /** @type {RegExp[]} */ res) => res.some((re) => re.test(file));
+  return (file) => (file.startsWith(WORKFLOWS) ? 'workflow' : dir && (file === dir || file.startsWith(`${dir}/`)) ? 'migration' : matches(file, mine) ? 'policy' : matches(file, product) ? 'product' : null);
+}
+
+const isGlob = (/** @type {string} */ t) => /[*?]/.test(t);
+
+/**
+ * A planned touch holds `file` as the queue's `inTouch` reads it: a name or a one-part glob at any depth, a folder, a
+ * path and what lies under it, a glob and what lies under its match.
+ * @param {string} touch @param {string} file
+ */
+function touchHolds(touch, file) {
+  const trimmed = touch.replace(/\/+$/, '');
+  const bare = !trimmed.includes('/');
+  const name = file.slice(file.lastIndexOf('/') + 1);
+  if (isGlob(touch)) return bare ? globRe(trimmed).test(name) : [trimmed, `${trimmed}/**`].some((g) => globRe(g).test(file));
+  if (touch.endsWith('/')) return file.startsWith(touch);
+  return bare ? name === touch : file === touch || file.startsWith(`${touch}/`);
+}
+
+/**
+ * #2167: the trips a car's planned touches and its issue predict, each with the touch that holds it: a touch that is
+ * such a path, or a folder or glob holding one; a skip in a test touch where the issue says its tests will skip.
+ * @param {{ touches: string[], body?: string | null } & Where} o @returns {Trip[]}
+ */
+export function predictTrips({ touches, body = '', ...where }) {
+  const kindOf = pathTrips(where);
+  const { dir, policy, extra } = placesOf(where);
+  const places = /** @type {[Trip['kind'], string][]} */ ([['workflow', `${WORKFLOWS}x`], ...(dir ? [['migration', `${dir}/x`]] : []), ...policy.map((p) => ['policy', p]), ...extra.map((p) => ['product', p])]);
+  const said = SAYS_SKIP.test(String(body ?? ''));
+  return touches.flatMap((touch) => {
+    const kinds = new Set([kindOf(touch), ...places.filter(([, p]) => touchHolds(touch, p)).map(([k]) => k)]);
+    if (said && isTestPath(touch.endsWith('/') ? `${touch}x.test.mjs` : touch)) kinds.add('skip');
+    return [...kinds].filter((k) => k != null).map((kind) => /** @type {Trip} */ ({ kind, path: touch }));
+  });
+}
+
+/** #2360: a scope that predicts no trip, a value the go's plan keeps, where `none` is a row cleared. */
+const NO_TRIPS = 'nothing';
+
+/** The row's value: `kind:touch`, sorted, space-separated; `nothing` for no trip. @param {Trip[]} trips */
+export const scopeValue = (trips) => [...new Set(trips.map((t) => `${t.kind}:${t.path}`))].sort().join(' ') || NO_TRIPS;
+
+/** @param {string | null | undefined} value @returns {Trip[]} */
+const scopeOf = (value) => (!value || value === NONE || value === NO_TRIPS ? [] : value.split(' ').map((e) => /** @type {Trip} */ ({ kind: /** @type {Trip['kind']} */ (e.slice(0, e.indexOf(':'))), path: e.slice(e.indexOf(':') + 1) })));
+
+/**
+ * #2167: the trips no approved prediction holds; a missing scope approves none (#2360).
+ * @param {Trip[]} trips @param {{ scope: string | null | undefined }} approved
+ */
+export function uncovered(trips, { scope }) {
+  const by = scopeOf(scope);
+  return trips.filter((t) => !by.some((e) => e.kind === t.kind && touchHolds(e.path, t.path)));
+}

@@ -121,9 +121,11 @@ export function relinkRound(round) {
 }
 
 // #1574: the verifier travels with its verdict, through every copy of the finding; #1598: so does its key.
-export const savedFinding = ({ id, model, focus, kind, severity, title, where, verdict, note, by, fixed, also, key, anchor }) => ({ id, model, focus: focus ?? focusOfModel(model), kind, severity, title, where, verdict: verdict ?? 'pending', note: note ?? '', ...verifierOf({ by }), ...(fixed ? { fixed } : {}), also: also ?? [], ...(key ? { key } : {}), ...(anchor ? { anchor } : {}) });
+export const savedFinding = ({ id, model, focus, kind, severity, title, where, verdict, note, by, p2Kind, fixed, also, key, anchor }) => ({ id, model, focus: focus ?? focusOfModel(model), kind, severity, title, where, verdict: verdict ?? 'pending', note: note ?? '', ...verifierOf({ by }), ...kindOf({ p2Kind }), ...(fixed ? { fixed } : {}), also: also ?? [], ...(key ? { key } : {}), ...(anchor ? { anchor } : {}) });
 /** @param {any} x */
 export const verifierOf = (x) => (x?.by ? { by: x.by } : {});
+/** #2164: a real P2's kind travels with its verdict, as its verifier does. @param {any} x */
+export const kindOf = (x) => (x?.p2Kind ? { p2Kind: x.p2Kind } : {});
 
 /**
  * #1575: each `fixed` given for an earlier round's real finding records the fix, the head, verifier and time, beside its
@@ -151,6 +153,7 @@ export function headRefusal(read, head) {
   if (read && read !== head) throw new Error(`these verdicts were given at ${read.slice(0, 7)}, and the PR's head is ${head.slice(0, 7)} now: nothing recorded; verify again at the new head (verify-findings.mjs)`);
 }
 
+export const verdictText = (f) => `${f.verdict ?? 'pending'}${f.p2Kind ? ` (${f.p2Kind})` : ''}`;
 export const fixedText = (f) => (f.fixed?.head ? ` · fixed at \`${String(f.fixed.head).slice(0, 7)}\`${f.fixed.by?.session ? `, verified by ${executionText(f.fixed.by)}` : ''}` : '');
 /** Each round names the car's authors as they are now, those its rounds carry where this host has none (#1720); true when one changed. @param {any[]} rounds @param {any[] | null} authors */
 export function keepAuthors(rounds, authors) {
@@ -159,17 +162,19 @@ export function keepAuthors(rounds, authors) {
   for (const r of moved) r.authors = now;
   return moved.length > 0;
 }
-const sameVerifier = (a, b) => (a?.by?.id ?? null) === (b?.by?.id ?? null) && (a?.by?.model ?? null) === (b?.by?.model ?? null);
+const sameJudgment = (a, b) => (a?.by?.id ?? null) === (b?.by?.id ?? null) && (a?.by?.model ?? null) === (b?.by?.model ?? null) && (a?.p2Kind ?? null) === (b?.p2Kind ?? null);
 /**
  * A verdict given now, or one that differs, takes the fix proof of the one before with it: a re-judged P1, real again
  * included, is released only by a fix verified after it (#1605). A judgment loaded unchanged keeps its proof.
  * @param {any} f @param {any} s @param {boolean} [given]
  */
 export function judgedAs(f, s, given = false) {
-  if (given || f.verdict !== s.verdict || (f.note ?? '') !== (s.note ?? '') || !sameVerifier(f, s)) delete f.fixed;
+  if (given || f.verdict !== s.verdict || (f.note ?? '') !== (s.note ?? '') || !sameJudgment(f, s)) delete f.fixed;
   Object.assign(f, { verdict: s.verdict, note: s.note ?? '' });
   if (s.by) f.by = s.by;
   else delete f.by;
+  if (s.p2Kind) f.p2Kind = s.p2Kind;
+  else delete f.p2Kind;
   return f;
 }
 
@@ -183,7 +188,7 @@ export function refreshRounds(rounds, store) {
       // A verdict given by the R<n> id wins: it was given for this round.
       const s = [store?.[`R${index + 1}${f.id}`], store?.[f.id]].find(same);
       if (!s) continue;
-      if (s.verdict !== f.verdict || (s.note ?? '') !== (f.note ?? '') || !sameVerifier(s, f)) {
+      if (s.verdict !== f.verdict || (s.note ?? '') !== (f.note ?? '') || !sameJudgment(s, f)) {
         judgedAs(f, s);
         changed = true;
         moved = true;

@@ -17,24 +17,27 @@ import { tableProblems } from '../lib/seams/validate.mjs';
 import { ghJson } from '../quality/gh.mjs';
 
 const CI = 'ci:';
-const MINUTES = 30;
+export const MINUTES = 30;
 const POLL_MS = 30_000;
 const PAGES = 10;
 const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-// The worst first: a failed required check fails, then one still running waits, then one never reported.
-const WORST = Object.freeze(['failed', 'pending', 'missing', 'passed']);
-const VERDICTS = Object.freeze({ passed: ['PASSED', 0], failed: ['FAILED', 1], pending: ['PENDING', null], missing: ['MISSING', null] });
+// The worst first: a failed required check fails, then one never run holds, then one still running waits, then one never reported.
+const WORST = Object.freeze(['failed', 'not run', 'pending', 'missing', 'passed']);
+const VERDICTS = Object.freeze({ passed: ['PASSED', 0], failed: ['FAILED', 1], 'not run': ['NOT RUN', null], pending: ['PENDING', null], missing: ['MISSING', null] });
 const STATUS = Object.freeze({ success: 'passed', pending: 'pending' });
 const UNREAD = Object.freeze({});
 const USAGE = 'usage: node rational-trains/ci/ci-status.mjs --sha <full commit id> [--wait] [--branch <name>]';
+const SELF_HOSTED = 'self-hosted';
 
-/** @typedef {'passed' | 'failed' | 'pending'} Seen */
+/** @typedef {'passed' | 'failed' | 'pending' | 'not run'} Seen */
 /**
- * `workflow` its producer, `run` its check suite, `attempt` its workflow run's attempt (Actions alone), `job` its check run (#1823).
- * @typedef {{ name: string, sha: string, state: Seen, conclusion: string, url: string, workflow?: string, run?: number, attempt?: number | null, job?: number }} HostCheck
+ * `workflow` its producer, `run` its check suite, `attempt` its workflow run's attempt (Actions alone), `job` its check run (#1823);
+ * `noRunner`, on a queued job, why the host proved no online runner can take it (#2155).
+ * @typedef {{ name: string, sha: string, state: Seen, conclusion: string, url: string, workflow?: string, run?: number, attempt?: number | null, job?: number, noRunner?: string }} HostCheck
  */
-/** @typedef {{ name: string, required: boolean, state: Seen | 'missing', conclusion: string, url: string }} Check */
-/** @typedef {{ source: 'ci', sha: string, state: 'passed' | 'failed' | 'pending' | 'missing', reason: string, checks: Check[] }} CiResult */
+/** @typedef {{ name: string, online: boolean, labels: string[] }} Runner */
+/** @typedef {{ name: string, required: boolean, state: Seen | 'missing', conclusion: string, url: string, noRunner?: string }} Check */
+/** @typedef {{ source: 'ci', sha: string, state: Seen | 'missing', reason: string, checks: Check[] }} CiResult */
 /** @typedef {{ kind: 'ci', checks: readonly string[], timeoutMinutes: number, host: string }} CiSource */
 /** @typedef {CiSource | { kind: 'cloud' }} TestSource */
 /** @typedef {(sha: string) => HostCheck[] | Promise<HostCheck[]>} Host */
@@ -59,7 +62,7 @@ export function testSource(value, root = REPO_ROOT) {
 }
 
 /** Every page of one list the host pages by 100, at most PAGES. @param {(args: string[]) => any} gh @param {string} url @param {string} key @returns {any[]} */
-function pagesOf(gh, url, key) {
+export function pagesOf(gh, url, key) {
   const pages = [];
   for (let page = 1; page <= PAGES; page += 1) {
     const body = gh(['api', `${url}${url.includes('?') ? '&' : '?'}per_page=100&page=${page}`]);
@@ -70,8 +73,62 @@ function pagesOf(gh, url, key) {
   return pages;
 }
 
-/** @param {{ status?: string, conclusion?: string | null }} run @returns {Seen} */
-const runState = (run) => (run.status !== 'completed' ? 'pending' : run.conclusion === 'success' ? 'passed' : 'failed');
+/** A cancelled run was not run, never a red test (#2155). @param {{ status?: string, conclusion?: string | null }} run @returns {Seen} */
+const runState = (run) => (run.status !== 'completed' ? 'pending' : run.conclusion === 'success' ? 'passed' : run.conclusion === 'cancelled' ? 'not run' : 'failed');
+
+/**
+ * Why no runner can take a queued job, or null where one may: only a job that asks for a self-hosted pool, read against
+ * the whole of the runners it could take (`inventory` null where that whole is not known), proves it (#2155).
+ * @param {string[]} labels @param {Runner[] | null} inventory @returns {string | null}
+ */
+export function noRunnerOf(labels, inventory) {
+  const wanted = labels.map((l) => l.toLowerCase());
+  if (!inventory || !wanted.includes(SELF_HOSTED)) return null;
+  const carries = (/** @type {Runner} */ r) => wanted.every((l) => r.labels.some((x) => x.toLowerCase() === l));
+  if (inventory.some((r) => r.online && carries(r))) return null;
+  const listed = inventory.map((r) => `${r.name} ${r.online ? 'online' : 'offline'} (${r.labels.join(', ')})`).join('; ');
+  return `queued, and no online runner carries ${labels.join(', ')}; the runners: ${listed || 'none'}`;
+}
+
+/**
+ * The repository's self-hosted runners when they are every runner its jobs could take: an owner that is a user has no
+ * organisation's or enterprise's runners, and every page is read; else null.
+ * @param {(args: string[]) => any} gh @param {string} repo @returns {Runner[] | null}
+ */
+function inventoryOf(gh, repo) {
+  try {
+    if (gh(['api', `repos/${repo}`])?.owner?.type !== 'User') return null;
+    const pages = pagesOf(gh, `repos/${repo}/actions/runners`, 'runners');
+    const runners = pages.flatMap((p) => p?.runners ?? []);
+    if (!(runners.length >= Number(pages[0]?.total_count))) return null;
+    return runners.map((r) => ({ name: String(r.name), online: r.status === 'online', labels: (r.labels ?? []).map((/** @type {{ name: unknown }} */ l) => String(l.name)) }));
+  } catch {
+    return null;
+  }
+}
+
+/** The labels a job asks for; none where they cannot be read. @param {(args: string[]) => any} gh @param {string} repo @param {number | undefined} job @returns {string[]} */
+function labelsOf(gh, repo, job) {
+  try {
+    return (gh(['api', `repos/${repo}/actions/jobs/${job}`])?.labels ?? []).map(String);
+  } catch {
+    return [];
+  }
+}
+
+/** Each queued Actions job of a self-hosted pool that no online runner can take says so; the inventory is read once, and only then. @param {HostCheck[]} runs @param {(args: string[]) => any} gh @param {string} repo */
+function markRunnerless(runs, gh, repo) {
+  /** @type {Runner[] | null | undefined} */
+  let inventory;
+  for (const c of runs.filter((r) => r.state === 'pending' && r.conclusion === 'queued' && r.workflow?.startsWith('workflow:'))) {
+    const labels = labelsOf(gh, repo, c.job);
+    if (!labels.some((l) => l.toLowerCase() === SELF_HOSTED)) continue;
+    if (inventory === undefined) inventory = inventoryOf(gh, repo);
+    const why = noRunnerOf(labels, inventory);
+    if (why) c.noRunner = why;
+  }
+  return runs;
+}
 
 /**
  * GitHub's combined status and every check run of one commit, each with its run, attempt and job, through gh's own login:
@@ -89,7 +146,7 @@ export function github(sha, { gh = ghJson, repo = config().repo } = {}) {
     const attempt = !flow ? null : flow.run_attempt > 1 ? (attempts.get(r.id) ?? 0) : 1;
     return { name: r.name, sha: r.head_sha, state: runState(r), conclusion: r.conclusion ?? r.status, url: r.html_url ?? r.details_url ?? '', workflow: flow ? `workflow:${flow.workflow_id}` : `app:${r.app?.slug ?? ''}`, run: Number(r.check_suite?.id) || 0, attempt, job: Number(r.id) || 0 };
   }));
-  return [...statuses, ...runs];
+  return [...statuses, ...markRunnerless(runs, gh, repo)];
 }
 
 /** A run, then its attempt; a check run of no workflow by itself, since a re-requested one is a new check run. @param {HostCheck} c */
@@ -129,7 +186,7 @@ export function normalise(found, sha, required) {
     const all = own.filter((c) => c.name === name);
     const state = worst(all.map((c) => c.state));
     const shown = all.find((c) => c.state === state);
-    return { name, required: true, state, conclusion: shown?.conclusion ?? 'not reported', url: shown?.url ?? '' };
+    return { name, required: true, state, conclusion: shown?.conclusion ?? 'not reported', url: shown?.url ?? '', ...(shown?.noRunner ? { noRunner: shown.noRunner } : {}) };
   };
   const others = own.filter((c) => !required.includes(c.name)).map(({ name, state, conclusion, url }) => ({ name, required: false, state, conclusion, url }));
   const checks = [...required.map(of), ...others];
@@ -155,9 +212,12 @@ export function ciChecks(source, host = HOSTS[source.host]) {
   });
 }
 
+/** The required checks a wait was for whose runner is not there. @param {CiResult} result */
+const runnerless = (result) => result.checks.filter((c) => c.required && c.noRunner).map((c) => `${c.name} ${c.noRunner}`);
+
 /**
- * The same reader, read again until a required check fails or every one passes, or `minutes` pass: one still pending or
- * not reported then reads missing, never passed.
+ * The same reader, read again until a required check fails or was not run or every one passes, or `minutes` pass: one
+ * still pending or not reported then reads missing, never passed, and says when it waited for a runner that is not there.
  * @param {Reader} reader @param {number} minutes @param {{ now?: () => number, sleep?: (ms: number) => Promise<unknown>, pollMs?: number }} [clock]
  * @returns {Readonly<Reader>}
  */
@@ -167,8 +227,9 @@ export function patient(reader, minutes, { now = Date.now, sleep = delay, pollMs
       const until = now() + minutes * 60_000;
       for (;;) {
         const result = await reader.read(sha);
-        if (result.state === 'passed' || result.state === 'failed') return result;
-        if (now() >= until) return { ...result, state: /** @type {const} */ ('missing'), reason: `not settled after ${minutes} min, ${result.reason}` };
+        if (['passed', 'failed', 'not run'].includes(result.state)) return result;
+        const absent = runnerless(result);
+        if (now() >= until) return { ...result, state: /** @type {const} */ ('missing'), reason: `not settled after ${minutes} min${absent.length ? `, waiting for a runner that is not there (${absent.join('; ')})` : ''}, ${result.reason}` };
         await sleep(Math.min(pollMs, until - now()));
       }
     },

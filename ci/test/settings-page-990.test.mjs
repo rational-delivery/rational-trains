@@ -67,9 +67,9 @@ test('#990 a stale page fails --check, and the page follows the registry and the
     edit(`${systemPrefix()}settings.defaults.conf`, "RT_NIGHTLY_CRON='0 3 * * *'", "RT_NIGHTLY_CRON='30 4 * * *'");
     edit(`${systemPrefix()}settings.defaults.conf`, 'RT_GCP_REGION=europe-central2', 'RT_GCP_REGION=europe-west9');
     const changed = renderPage({ root: dir });
-    assert.match(changed, /\| `GATE_RESERVE_PCT` \| env, local, system \| `17` \(system\) \|/);
+    assert.match(changed, /\| `GATE_RESERVE_PCT` \| env, local, project, system \| `17` \(system\) \|/);
     assert.match(changed, /\| `RT_NIGHTLY_CRON` \| env, local, project, system \| `30 4 \* \* \*` \(system\) \|/);
-    assert.match(changed, /\| `RT_GCP_REGION` \| env, local, system \| `europe-west9` \(system\) \|/);
+    assert.match(changed, /\| `RT_GCP_REGION` \| env, local, project, system \| `europe-west9` \(system\) \|/);
     assert.match(changed, /Cloud Run job `gemini-reviewer` \(`<RT_GCP_REGION>`\)/);
     edit(`${systemPrefix()}cloud-reviewer/deploy.sh`, 'gcloud run jobs deploy gemini-reviewer', 'gcloud run jobs replace gemini-reviewer');
     assert.throws(() => renderPage({ root: dir }), /deploy\.sh's job name is no longer where the page reads it/);
@@ -79,7 +79,7 @@ test('#990 a stale page fails --check, and the page follows the registry and the
   const registry = REGISTRY.map((e) => (e.variable === 'RT_SONNET_TIMEOUT_SECONDS' ? { ...e, what: 'a changed description' } : e));
   const other = renderPage({ registry });
   assert.notEqual(other, read(PAGE));
-  assert.match(other, /\| `RT_SONNET_TIMEOUT_SECONDS` \| env, local, system \| `1800` \(system\) \| a changed description \|/);
+  assert.match(other, /\| `RT_SONNET_TIMEOUT_SECONDS` \| env, local, project, system \| `1800` \(system\) \| a changed description \|/);
 });
 
 test('#990 every key is on the page with its levels, value and readers, and each reader exists', () => {
@@ -87,7 +87,7 @@ test('#990 every key is on the page with its levels, value and readers, and each
   for (const e of REGISTRY) {
     const row = page.split('\n').find((l) => l.startsWith(`| \`${e.variable}\``));
     assert.ok(row, `${e.variable} is not on the page`);
-    assert.ok(row.includes(` ${['env', ...e.levels].join(', ')} `), `${e.variable}: its levels`);
+    assert.ok(row.includes(` ${[...(e.noOverride ? [] : ['env']), ...e.levels].join(', ')} `), `${e.variable}: its levels`);
     if (e.secret) assert.match(row, /none: a secret is never committed/, `${e.variable}: a secret shows no value`);
     for (const r of e.readers.filter((x) => /^rational-trains\/\S+$/.test(x))) {
       const shown = `${systemPrefix().slice(0, -1) || '.'}/${r.slice(SYSTEM_FOLDER.length + 1)}`;

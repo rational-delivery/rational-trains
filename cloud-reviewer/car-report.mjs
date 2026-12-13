@@ -37,7 +37,7 @@ import { BILLING, billingNote, byBilling, DUE_IN_ROUND_ONE, GATING, NAMES, NEVER
 import { carList, DEPLOYMENT_LIST, requestOf, requestedBy, roundOneLine, withRequested } from './lib/report-reviewers.mjs';
 import { cacheDir, readJson } from '../lib/files.mjs';
 import { applyVerdicts, authorOverwrite, byFinding, byFindingLines, fileOf, findingsOf, keyOf, knownOf, lineOf, modelStats, parseVerdict, placed, REVIEWERS, totalsOf, unposted, WINDOW, withContext } from './lib/report-findings.mjs';
-import { earlierHeads, fillRounds, fixedText, focusOfModel, inCommitOrder, judgedAs, keepAuthors, keepLate, pendingEarlier, placesOf, recountRound, refreshRounds, refuseForeignPost, relinkRound, roundPlaces, roundsBesideHead, sameText, savedFinding, savedItem, headRefusal, storeOfRounds, takeFixes, verifierOf, verifiersLine, withAbsent, withFocus } from './lib/report-rounds.mjs';
+import { earlierHeads, fillRounds, fixedText, focusOfModel, inCommitOrder, judgedAs, keepAuthors, keepLate, pendingEarlier, placesOf, recountRound, refreshRounds, refuseForeignPost, relinkRound, roundPlaces, roundsBesideHead, sameText, savedFinding, savedItem, headRefusal, storeOfRounds, takeFixes, verdictText, verifierOf, kindOf, verifiersLine, withAbsent, withFocus } from './lib/report-rounds.mjs';
 import { authorsOf, executionOf } from '../lib/execution-identity.mjs';
 import { importCommand, recordRounds, roundsInJournal, roundsWritten } from './lib/rounds-import.mjs';
 import { identityLine, keyRounds, notLink, ofModel, recordStatus, writersOf } from './lib/finding-key.mjs';
@@ -216,7 +216,7 @@ export function renderCar({ pr, head, tests, sonnet = null, codex = null, gemini
   ];
   const label = (r) => (r.kind === 'dropped' ? ` (the gate could not check it: ${cellCode(scrubPosted(r.reason ?? ''))})` : r.kind === 'stray' ? ' (a critical tag outside a finding)' : '');
   const list = live.length
-    ? ['| # | model | sev | finding | where | verdict |', '|---|---|---|---|---|---|', ...live.map((r) => `| ${r.id}${r.also.length ? ` = ${r.also.join(', ')}` : ''} | ${r.model} | ${r.severity} | ${cellCode(scrubPosted(r.title))}${label(r)}${locked?.mark(fileOf(r.where ?? ''), keyOf(r.model)) ?? ''} | ${cellCode(scrubPosted(r.where))} | ${r.verdict}${r.note ? `: ${cellText(scrubPosted(r.note))}` : ''} |`)]
+    ? ['| # | model | sev | finding | where | verdict |', '|---|---|---|---|---|---|', ...live.map((r) => `| ${r.id}${r.also.length ? ` = ${r.also.join(', ')}` : ''} | ${r.model} | ${r.severity} | ${cellCode(scrubPosted(r.title))}${label(r)}${locked?.mark(fileOf(r.where ?? ''), keyOf(r.model)) ?? ''} | ${cellCode(scrubPosted(r.where))} | ${verdictText(r)}${r.note ? `: ${cellText(scrubPosted(r.note))}` : ''} |`)]
     : ['No findings kept by either model.'];
   const names = shown.map((r) => r.model).join(' / ');
   // A round's stats name their failure; the totals only where no round of it happened.
@@ -243,7 +243,7 @@ export function renderCar({ pr, head, tests, sonnet = null, codex = null, gemini
         '',
         '| # | round | model | sev | finding | where | verdict |',
         '|---|---|---|---|---|---|---|',
-        ...earlierRows.map((f) => `| ${f.id} | ${ladderCell(f.round, last)} | ${f.model} | ${f.severity} | ${cellCode(scrubPosted(f.title))}${f.kind === 'dropped' ? ' (the gate could not check it)' : f.kind === 'stray' ? ' (a critical tag outside a finding)' : ''}${locked?.mark(fileOf(f.where ?? ''), keyOf(f.model)) ?? ''} | ${cellCode(scrubPosted(f.where))} | ${f.verdict ?? 'pending'}${f.note ? `: ${cellText(scrubPosted(f.note))}` : ''}${fixedText(f)} |`),
+        ...earlierRows.map((f) => `| ${f.id} | ${ladderCell(f.round, last)} | ${f.model} | ${f.severity} | ${cellCode(scrubPosted(f.title))}${f.kind === 'dropped' ? ' (the gate could not check it)' : f.kind === 'stray' ? ' (a critical tag outside a finding)' : ''}${locked?.mark(fileOf(f.where ?? ''), keyOf(f.model)) ?? ''} | ${cellCode(scrubPosted(f.where))} | ${verdictText(f)}${f.note ? `: ${cellText(scrubPosted(f.note))}` : ''}${fixedText(f)} |`),
       ]
     : [];
   const history = prior.length
@@ -286,7 +286,7 @@ export function renderCar({ pr, head, tests, sonnet = null, codex = null, gemini
       return [
         '',
         `**${modelOfKey(l.key ?? 'gemini')}, landed late, ${lateFor(ladderNumbers(earlier)[l.index], l.round.head)}:** ${inlineCode(scrubPosted((l.result ?? l.gemini)?.gate ?? ''))} · ${judged.length} to judge`,
-        ...(judged.length ? ['', '| # | sev | finding | where | verdict |', '|---|---|---|---|---|', ...judged.map((r) => `| ${r.id} | ${r.severity} | ${cellCode(scrubPosted(r.title))}${r.kind === 'known' ? ' (a "Known issues" line)' : label(r)} | ${cellCode(scrubPosted(r.where))} | ${r.verdict}${r.note ? `: ${cellText(scrubPosted(r.note))}` : ''} |`)] : []),
+        ...(judged.length ? ['', '| # | sev | finding | where | verdict |', '|---|---|---|---|---|', ...judged.map((r) => `| ${r.id} | ${r.severity} | ${cellCode(scrubPosted(r.title))}${r.kind === 'known' ? ' (a "Known issues" line)' : label(r)} | ${cellCode(scrubPosted(r.where))} | ${verdictText(r)}${r.note ? `: ${cellText(scrubPosted(r.note))}` : ''} |`)] : []),
       ];
     }),
     ...earlierTable,
@@ -469,7 +469,7 @@ export function buildCar({ pr, view, a = /** @type {{ tests?: string, gemini?: s
           const was = judged.find((f) => sameText(f.title, r.title) && sameText(f.where, r.where));
           const s = stored[r.id];
           const own = s && s.title === r.title && s.where === r.where && s.head === r.head;
-          if (was && !own) stored[r.id] = carried[r.id] = { verdict: was.verdict, note: was.note ?? '', ...verifierOf(was), title: r.title, where: r.where, head: r.head, severity: r.severity };
+          if (was && !own) stored[r.id] = carried[r.id] = { verdict: was.verdict, note: was.note ?? '', ...verifierOf(was), ...kindOf(was), title: r.title, where: r.where, head: r.head, severity: r.severity };
         }
         const others = (list) => list && list.filter((f) => f.model !== model);
         Object.assign(round, { findings: others(round.findings), known: others(round.known), ...(round.places ? { places: others(round.places) } : {}) });

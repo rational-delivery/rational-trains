@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { boundaryProblems, HOSTED, sideOf } from '../../lib/boundary.mjs';
-import { checkSkills, filesUnder, frontMatter, hostPathOf, listingLines, PRODUCT_SKILLS, skillOf, skillProblems, SKILLS_HOST, SKILLS_SOURCE, sourcePathOf, syncSkills } from '../../lib/skills.mjs';
+import { checkSkills, descriptionBudget, filesUnder, frontMatter, hostPathOf, listedBytes, listingLines, POINTER_LABEL, PRODUCT_SKILLS, skillOf, skillProblems, SKILLS_HOST, SKILLS_SOURCE, sourcePathOf, syncSkills } from '../../lib/skills.mjs';
 import { linksOf, namedInstructions } from '../../lib/instructions.mjs';
 import { boundaryFor } from '../../cloud-reviewer/lib/prompt.mjs';
 import { SKILL_FILES } from '../../cloud-reviewer/lib/deepseek.mjs';
@@ -16,7 +16,7 @@ const root = productRoot();
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 const CLI = path.join(systemRoot(), 'lib/skills.mjs');
 const asProduct = (file) => `${SYSTEM_FOLDER}/${file.slice(systemPrefix().length)}`;
-const SKILLS = ['factory', 'market-evaluation', 'report-pdf', 'rt-setup', 'train-depot', 'train-grill', 'train-groom', 'train-polish', 'train-review', 'train-weekly-report'];
+const SKILLS = ['engineering-principles', 'factory', 'market-evaluation', 'report-pdf', 'rt-setup', 'train-depot', 'train-grill', 'train-groom', 'train-polish', 'train-review', 'train-weekly-report'];
 
 function scratch(tree) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-1423-'));
@@ -90,6 +90,42 @@ test('#1423 train-depot is in the repository, repository-relative, and names its
   assert.doesNotMatch(skill, /node rational-trains\/quality\/train-marks\.mjs\s*(#|\n)|gh issue list|--search/, '#837: no board read and no issue search');
   for (const file of ['rational-trains/train/snapshot.mjs', 'rational-trains/train/status/mcp-server.mjs', 'rational-trains/quality/migration-ledger.mjs']) assert.ok(skill.includes(file) && fs.existsSync(path.join(systemRoot(), path.relative(SYSTEM_FOLDER, file))), file);
   assert.match(skill, /Never apply a migration, deploy a function or service, or write to production in auto mode/);
+});
+
+const WHEN_NOT = {
+  'engineering-principles': 'Advice, never a gate',
+  factory: 'It only reads.',
+  'market-evaluation': "it runs only on the owner's yes",
+  'report-pdf': "it never edits the Discussion's text",
+  'rt-setup': 'It never asks for, reads aloud or writes a key.',
+  'train-depot': 'only in manual mode',
+  'train-grill': 'It never ticks a go box.',
+  'train-groom': "The go is the owner's.",
+  'train-polish': 'It never stops, holds or delays a train.',
+  'train-review': "Sonnet's review gates the release queue; the others' do not.",
+  'train-weekly-report': 'It never starts, holds or changes a train.',
+};
+
+// protects: [2159-069e02] a description over RT_SKILL_DESCRIPTION_BYTES listed at every start, a source with no room for the pointer's label, or a trimmed one losing the sentence that says when not to use it
+test('[2159-069e02] every skill description fits RT_SKILL_DESCRIPTION_BYTES with the pointer label and keeps its when-not sentence; one byte over fails the check', () => {
+  const budget = descriptionBudget();
+  assert.equal(budget, 600, 'settings.defaults.conf');
+  for (const skill of SKILLS) {
+    const description = frontMatter(read(`${SKILLS_SOURCE}${skill}/SKILL.md`))?.description ?? '';
+    assert.ok(listedBytes(description) <= budget, `${skill}: ${listedBytes(description)} bytes`);
+    assert.ok(description.includes(WHEN_NOT[skill]), `${skill}: ${WHEN_NOT[skill]}`);
+  }
+  const room = budget - Buffer.byteLength(POINTER_LABEL);
+  const tree = (description) => Object.fromEntries([`${systemPrefix()}skills/train-a/SKILL.md`, '.claude/skills/train-a/SKILL.md'].map((f) => [f, `---\nname: train-a\ndescription: ${description}\n---\n`]));
+  const problems = (description) => ((t) => skillProblems(Object.keys(t), (f) => t[f], { budget }))(tree(description));
+  assert.deepEqual(problems('x'.repeat(room)), [], 'at the limit');
+  assert.deepEqual(problems(`${'x'.repeat(room - 1)}é`), [`${systemPrefix()}skills/train-a/SKILL.md: its description is ${budget + 1} bytes with the pointer's label, over RT_SKILL_DESCRIPTION_BYTES (${budget}): every session lists it at its start, so move its detail into the skill's body`], 'one byte over, by a two-byte character');
+  const s = scratch(tree('x'.repeat(room + 1)));
+  try {
+    assert.equal(checkSkills(s.dir).length, 1, 'the check reads the setting itself');
+  } finally {
+    s.done();
+  }
 });
 
 test('#1423 the check: a copy and its source out of step', () => {

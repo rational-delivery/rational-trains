@@ -20,7 +20,7 @@ import { activations, standInActivation } from '../../ci/test/fixtures/activatio
 import { stateDir } from '../../lib/files.mjs';
 import { writeUi } from '../../train/watch/ui-settings.mjs';
 import { questionIn, STATE_FILE } from '../../train/question-wait.mjs';
-import { OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
+import { loadSettings, OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
 
 const root = productRoot();
 const DISPATCH = path.join(systemRoot(), 'train/dispatch.sh');
@@ -1094,6 +1094,26 @@ test('#832 the roles: written once, each changed only by a value the CLI takes',
   assert.deepEqual(roles({ DISPATCH_CONDUCTOR_MODEL: '', DISPATCH_CONDUCTOR_EFFORT: '' }), { ...ROLES, levels: SYSTEM }, 'an empty variable is unset');
   for (const [name, bad] of [['DISPATCH_CONDUCTOR_EFFORT', 'bogus'], ['DISPATCH_CONDUCTOR_EFFORT', 'High'], ['DISPATCH_CONDUCTOR_MODEL', '--dangerously-skip-permissions'], ['DISPATCH_CONDUCTOR_MODEL', 'opus 5'], ['DISPATCH_SUBAGENT_MODEL', 'sonnet;rm -rf ~'], ['DISPATCH_SUBAGENT_MODEL', '-m']]) {
     assert.throws(() => roles({ [name]: bad }), (e) => e.name === 'ConfigError' && e.message.includes(`(${name}) is not`) && e.message.includes(`, from ${name} in the environment`), `${name}=${bad}: refused, never the default`);
+  }
+});
+
+// protects: [2158-c9d0fc] a conductor started on this machine's model over the team's, with nothing on the train issue saying so
+test("[2158-c9d0fc] the start comment names each team key this machine overrides, the file and the machine, never a value; none where it overrides none", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-team-'));
+  const w = world();
+  try {
+    fs.writeFileSync(path.join(dir, 'rational-trains.product.conf'), 'DISPATCH_CONDUCTOR_MODEL=claude-team-1\nDISPATCH_DEVELOPER_EFFORT=high\n');
+    fs.writeFileSync(path.join(dir, 'dispatch.env'), 'DISPATCH_CONDUCTOR_MODEL=claude-mine-1\nDISPATCH_DEVELOPER_EFFORT=high\n');
+    const roles = configuredRoles({ settings: loadSettings({ env: {}, root: null, localDir: dir, repoRoot: dir }) });
+    Object.defineProperty(w.c, 'roles', { value: roles });
+    w.tick();
+    const said = w.comments[0][1];
+    assert.ok(said.includes(`From: the conductor's model local, its effort system, the subagents' model system, the developers' effort local.\n\n**Overridden on ${os.hostname()}** (#2158): \`DISPATCH_CONDUCTOR_MODEL\` is set from dispatch.env, over the team's value in \`rational-trains.product.conf\`; \`node ${systemPrefix()}lib/settings.mjs --show\` on that machine prints both.\n\n`), said);
+    assert.ok(!said.includes('claude-team-1'), "the team's value is not on the public issue (#2357)");
+    assert.equal(said.split('**Overridden on').length, 2, 'the same value in both is no override');
+  } finally {
+    w.done();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

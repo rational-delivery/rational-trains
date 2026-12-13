@@ -43,6 +43,13 @@ back, and a local file is a draft, never the source.
      not added as it is: the conflict is one question to the owner, never a
      silent pass. A document `--show` reports missing or unreadable is said
      so in the session's report; nothing is assumed in its place.
+   - **The principles in two strengths** (#2326): a principles document's
+     `## Product principles` bind, as above (a `contradiction`); its
+     `## Engineering recommendations` advise, as the `engineering-principles`
+     skill does: an item against one is a `recommendation`, added with the
+     divergence explained in it and noted to the operator in the report,
+     never a question and never a stop. A document with neither heading
+     binds whole, as before. `--show` prints each verdict's strength.
 3. **Only then write what is left** (`--add`):
    - what waits on the owner (a decision, with the recommended option; a step
      only they can do);

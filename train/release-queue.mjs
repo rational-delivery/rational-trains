@@ -30,7 +30,7 @@ import { checkDoneIds } from './queue-done-ids.mjs';
 import { checkLockedTests } from './queue-locked-tests.mjs';
 import { startHolds } from './queue-holds.mjs';
 import { checkTripwire } from './tripwire.mjs';
-import { carIssue, carNoteRefusal, issueOfBranch, issueOfTitle, noteWhere, prAtHead } from './queue-notes.mjs';
+import { carIssue, carNoteRefusal, issueOfBranch, issueOfTitle, knownCar, noteWhere, prAtHead } from './queue-notes.mjs';
 import { trainCarried } from './queue-history.mjs';
 import { backToEntry, leaveAsFound } from './queue-back.mjs';
 import { HEAD_POLL_MS, HEAD_WAIT_MS, publishHead, treeTests, valueOf, waitForHead } from './queue-ci.mjs';
@@ -41,7 +41,9 @@ import { recordStop, stopComment, stopHint } from './queue-stop.mjs';
 import { teed } from './command-result.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { checkGo, goHold, refreshCommand } from './plan-digest.mjs';
-import { checkReleaseReview, isTrainBranch, releaseHoldOf } from './queue-release-review.mjs';
+import { checkRedChecks, checkReleaseReview, isTrainBranch, releaseHoldOf } from './queue-release-review.mjs';
+import { holdingOf, orderOverlaps } from './queue-order.mjs';
+import { lanesOf, queueLanes } from './lease.mjs';
 
 export { cloudRunCache, stopHint, waitForHead };
 export { issueOfBranch, issueOfPr, issueOfTitle, PR_HEAD_FIELDS } from './queue-notes.mjs';
@@ -305,7 +307,7 @@ const isHot = (item, hot) => hot.includes(item) || (!item.includes('/') && hot.s
 
 export const namedOverlap = (m, hot = hotFiles()) => `#${m.car} (${m.status}, ${m.source}): ${m.shared.map((f) => (isHot(f, hot) ? `${f} (hot)` : f)).join(', ')}`;
 
-/** `held` are the overlaps not named in `allow`; `unmatched` touches name no file of the repository and hold nothing. */
+/** `held` are the overlaps not named in `allow` that share more than info (#1873); `unmatched` touches name no file of the repository and hold nothing. */
 export function startCheck({ train, car, allow = [], sh, readStatusImpl = readStatus, body = null, files = null }) {
   const text = body ?? sh('gh', ['issue', 'view', String(train), '--json', 'body', '--jq', '.body']);
   const touches = (plannedTouches(text)[car] ?? []).filter((t) => !RELEASE_FILES.includes(t));
@@ -322,10 +324,10 @@ export function startCheck({ train, car, allow = [], sh, readStatusImpl = readSt
       return { ...m, shared: [...new Set(shared)] };
     })
     .filter((m) => m.shared.length);
-  return { touches, unmatched, overlaps, allowed: overlaps.filter((m) => allow.includes(m.car)), held: overlaps.filter((m) => !allow.includes(m.car)) };
+  return { touches, unmatched, overlaps, allowed: overlaps.filter((m) => allow.includes(m.car)), held: overlaps.filter((m) => !allow.includes(m.car) && holdingOf(m.shared).length) };
 }
 
-/** Throws, step "start", nothing merged, when an overlap is not allowed or the train cannot be read. */
+/** Throws, step "start", nothing merged, when a car in progress holds it or the train cannot be read (#1873: queue-order.mjs). */
 export function touchesCheck({ pr, issue, train, target, files, allow = [], sh, readStatusImpl = readStatus, hot = hotFiles(), log = () => {}, release = releaseFiles(), host }) {
   const ours = files.filter((f) => !release.list.includes(f));
   let found;
@@ -336,15 +338,7 @@ export function touchesCheck({ pr, issue, train, target, files, allow = [], sh, 
   } catch (error) {
     throw Object.assign(new Error(`the touches check could not read train #${train}'s cars (${String(error?.message ?? error).split('\n')[0].slice(0, 160)}): nothing was released; run the queue again`), { step: 'start' });
   }
-  const named = (m) => namedOverlap(m, hot);
-  const held = found.filter((m) => !allow.includes(m.car));
-  const allowed = found.filter((m) => allow.includes(m.car));
-  for (const m of allowed) log(`== touches: shares files with ${named(m)}; allowed by --allow-overlap, released first`);
-  if (held.length) {
-    throw Object.assign(new Error(`the touches check holds PR #${pr}: it shares files with ${held.map(named).join('; ')}. Pick the order: --allow-overlap ${held.map((m) => m.car).join(',')} releases this car first, and the other brings it in at its own release (train-lanes.md §2)`), { step: 'start', overlaps: held });
-  }
-  log(`== touches: ${ours.length} file(s), no overlap with a car in progress${allowed.length ? ' but the allowed one(s)' : ''}`);
-  return { overlaps: found, allowed };
+  return orderOverlaps({ pr, found, allow, named: (m) => namedOverlap(m, hot), log, count: ours.length });
 }
 
 /** The car's touches as the train's plan names them (#2087). @param {(cmd: string, args: string[]) => string} sh @param {number | null} train @param {number} car @returns {string[]} */
@@ -542,7 +536,7 @@ export function interruptedState({ sh, exists = (f) => fs.existsSync(f), pause =
 
 /** A dry run puts the branch back where it found it; `reset --keep` refuses rather than overwrite a change. */
 export async function releaseCar(opts) {
-  const run = { carHead: null, made: null, pushing: false };
+  const run = { carHead: null, made: null, pushing: false, car: null };
   const log = opts.log ?? ((l) => process.stdout.write(`${l}\n`));
   try {
     return await releaseSteps({ ...opts, run });
@@ -551,11 +545,13 @@ export async function releaseCar(opts) {
     if (!opts.dryRun && run.carHead && !run.pushing) backToEntry({ sh: opts.sh, run, log });
     if (run.candidate && error?.merged === false) error.candidate = run.candidate;
     if (!opts.dryRun) await recordStop({ pr: opts.pr, error, recordImpl: opts.recordImpl });
+    await lanesOf(opts.lanes).stop({ train: opts.train, car: run.car, pr: opts.pr, log, dryRun: opts.dryRun, error });
     throw error;
   } finally {
     if (opts.dryRun && run.carHead) leaveAsFound({ sh: opts.sh, carHead: run.carHead, log, release: opts.release });
   }
 }
+
 
 /** The tests a car skips: its held candidate unchanged on an unmoved target (#1981), else an earlier green run (#1780). */
 const skipOf = async (authority, o, earlier) => (await authority?.tested(o)) ?? earlier();
@@ -571,7 +567,7 @@ async function beforeMerge({ dryRun, authority, pr, target, head, testedTarget, 
   return held ? { pr, version, head, files, held, train, overlapsAllowed, testsSkipped: skipped } : null;
 }
 
-async function releaseSteps({ pr, target = 'main', train = null, dryRun = false, allowOverlap = [], sh, readFile = (f) => fs.readFileSync(f, 'utf8'), writeFile = (f, t) => fs.writeFileSync(f, t), log = (l) => process.stdout.write(`${l}\n`), releaseDate = releaseDay, readStatusImpl = readStatus, sleep, clock, headWaitMs = HEAD_WAIT_MS, headPollMs = HEAD_POLL_MS, run = { carHead: null, made: null, pushing: false }, release = releaseFiles(), localTests = !config().cloud, lastRun = null, recordImpl, reviews = null, releaseReview, doneIds, lockedTests, tripwire, go, authority, tag = tagRelease, publish = null, mainStartImpl = mainStart, crapHeldImpl = crapHeld, testSourceImpl, ciClock, host = githubHost({ sh }) }) {
+async function releaseSteps({ pr, target = 'main', train = null, dryRun = false, allowOverlap = [], sh, readFile = (f) => fs.readFileSync(f, 'utf8'), writeFile = (f, t) => fs.writeFileSync(f, t), log = (l) => process.stdout.write(`${l}\n`), releaseDate = releaseDay, readStatusImpl = readStatus, sleep, clock, headWaitMs = HEAD_WAIT_MS, headPollMs = HEAD_POLL_MS, run = { carHead: null, made: null, pushing: false, car: null }, release = releaseFiles(), localTests = !config().cloud, lastRun = null, recordImpl, reviews = null, releaseReview, redChecks, doneIds, lockedTests, tripwire, go, authority, tag = tagRelease, publish = null, mainStartImpl = mainStart, crapHeldImpl = crapHeld, testSourceImpl, ciClock, host = githubHost({ sh }), lanes }) {
   const step = async (name, fn) => {
     log(`== ${name}`);
     try {
@@ -590,7 +586,7 @@ async function releaseSteps({ pr, target = 'main', train = null, dryRun = false,
   if (dirtyAtStart) throw Object.assign(new Error(`the worktree has uncommitted changes: commit or move them first\n${dirtyAtStart}`), { step: 'start' });
   const carHead = (run.carHead = sh('git', ['rev-parse', 'HEAD']).trim());
   const prHead = prAtHead({ pr, sh, carHead, host });
-  const releaseHold = releaseHoldOf({ today, branch: prHead.branch, train, pr, check: releaseReview, log });
+  const releaseHold = releaseHoldOf({ today, branch: prHead.branch, train, pr, check: releaseReview, red: redChecks, body: () => sh('gh', ['issue', 'view', String(train), '--json', 'body', '--jq', '.body']), host, clock: ciClock, log });
   const { copyUpdate = null, carVersion = null } = today ? mainStartImpl({ sh, target, head: carHead, release, readFile, log }) : {};
   const versioned = today && !copyUpdate;
   await goHold({ target, train, go, log });
@@ -599,6 +595,7 @@ async function releaseSteps({ pr, target = 'main', train = null, dryRun = false,
   let touches = null;
   if (!today) {
     if (!train) throw Object.assign(new Error(`a car into ${target} is checked against its train's other cars: give --train <the train issue> (#704)`), { step: 'start' });
+    run.car = knownCar(prHead, { pr, train });
     sh('git', ['fetch', 'origin', target]);
     const base = sh('git', ['merge-base', carHead, `origin/${target}`]).trim();
     const status = sh('git', ['diff', '--name-status', `${base}..${carHead}`]).split('\n').filter(Boolean).map((l) => l.split('\t'));
@@ -607,7 +604,8 @@ async function releaseSteps({ pr, target = 'main', train = null, dryRun = false,
     const carried = trainCarried({ sh, changed, release, base, head: carHead, planned: () => carPlanned(sh, train, carIssue(prHead, { pr, train })) });
     if (release.manifest && versionOf(base) !== versionOf(carHead)) carried.push(`${release.manifest} (its version)`);
     if (carried.length) throw Object.assign(new Error(`a car into ${target} carries no version and no notes, but this one changes ${carried.join(', ')}: put its note in ${noteWhere()}`), { step: 'start' });
-    const issue = carIssue(prHead, { pr, train });
+    const issue = (run.car = carIssue(prHead, { pr, train }));
+    await lanesOf(lanes).start({ train, car: issue, log, dryRun });
     // Before anything is merged or tested: a hold costs nothing. A rename touches both of its paths.
     const files = [...new Set(status.flatMap(([, ...paths]) => paths))];
     await startHolds({ reviews, doneIds, lockedTests, tripwire, pr, issue, train, head: carHead, base, files, sh, log, dryRun });
@@ -808,7 +806,7 @@ async function releaseSteps({ pr, target = 'main', train = null, dryRun = false,
   const note = announcement({ pr, version, targetBranch: target, targetSha, tipSha: tip, files });
   // Said in so many words, so the session reading this is not left looking for one to send.
   log(note ?? `== no announcement to send: PR #${pr} is a car merged into ${target}, and the train's status comment carries it; only a release into main is announced (#779)`);
-  return { pr, version, head, targetSha, files, announcement: note, train, overlapsAllowed: touches?.allowed ?? [], testsSkipped: skipped, copyUpdate };
+  return { pr, version, head, targetSha, files, announcement: note, train, overlapsAllowed: touches?.allowed ?? [], testsSkipped: skipped, copyUpdate, letThrough: releaseHold.letThrough() };
 }
 
 export const retitle = (title, version) => (/^v\d+\.\d+\.\d+(\.\d+)? /.test(title) ? title.replace(/^v\d+\.\d+\.\d+(\.\d+)? /, `v${written(version)} `) : `v${written(version)} ${title}`);
@@ -947,13 +945,13 @@ if (isMain(import.meta.url)) {
   if (before?.gone) process.stdout.write(`== a stale lock note from PR #${before.pr} (pid ${before.pid}, since ${before.since}) is replaced: that run ended without removing it\n`);
   fs.writeFileSync(`${LOCK}.json`, JSON.stringify({ pr: Number(a.pr), cwd: process.cwd(), since: new Date().toISOString(), pid: process.pid }));
   try {
-    const r = await releaseCar({ pr: Number(a.pr), target: a.target, train: a.train ? Number(a.train) : null, dryRun: a['dry-run'], allowOverlap: parseCars(a['allow-overlap']), reviews: checkReviews, doneIds: checkDoneIds, lockedTests: checkLockedTests, tripwire: checkTripwire, releaseReview: checkReleaseReview, go: (o) => checkGo({ ...o, refresh: () => realSh(...refreshCommand(o.train)) }), authority: a.train ? authorityHold({ train: Number(a.train) }) : null, publish: publishReleases, sh: realSh, lastRun: carLastRun });
+    const r = await releaseCar({ pr: Number(a.pr), target: a.target, train: a.train ? Number(a.train) : null, dryRun: a['dry-run'], allowOverlap: parseCars(a['allow-overlap']), reviews: checkReviews, doneIds: checkDoneIds, lockedTests: checkLockedTests, tripwire: checkTripwire, releaseReview: checkReleaseReview, redChecks: checkRedChecks, go: (o) => checkGo({ ...o, refresh: () => realSh(...refreshCommand(o.train)) }), authority: a.train ? authorityHold({ train: Number(a.train) }) : null, publish: publishReleases, lanes: queueLanes(), sh: realSh, lastRun: carLastRun });
     if (r.held) process.exitCode = 3;
     // A comment that does not post only warns.
     if (!r.dryRun && a.train) {
       const over = r.overlapsAllowed.length ? ` Released first over its overlap with ${r.overlapsAllowed.map((m) => `#${m.car} (${m.shared.join(', ')})`).join('; ')} (\`--allow-overlap\`): that car brings it in at its own release.` : '';
       try {
-        realSh('gh', ['issue', 'comment', a.train, '--body', r.held ? heldComment(r.pr, r.held) :`**Released through the queue (#614):** PR #${r.pr}${r.version ? `, v${written(r.version)}` : ''}, ${a.target} at \`${r.targetSha.slice(0, 8)}\`.${over}${r.testsSkipped ? ` The cloud run was not repeated (#1780), ${r.testsSkipped.line}.` : ''}`]);
+        realSh('gh', ['issue', 'comment', a.train, '--body', r.held ? heldComment(r.pr, r.held) :`**Released through the queue (#614):** PR #${r.pr}${r.version ? `, v${written(r.version)}` : ''}, ${a.target} at \`${r.targetSha.slice(0, 8)}\`.${over}${r.testsSkipped ? ` The cloud run was not repeated (#1780), ${r.testsSkipped.line}.` : ''}${r.letThrough ?? ''}`]);
       } catch {
         process.stderr.write(`== ${r.held ? 'held' : 'released'}, but the train issue #${a.train} was not told\n`);
       }

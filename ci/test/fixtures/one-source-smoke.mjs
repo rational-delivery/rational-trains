@@ -34,8 +34,9 @@ export function host({ train, cars, bodies, edits }) {
       return repository({ issue: { createdAt: born, author: { login: 'owner' }, body, userContentEdits: { pageInfo: { hasNextPage: from + first < edits.length, endCursor: String(from + first) }, nodes } } });
     }
     if (/issue\(number: \d+\) \{ subIssues/.test(q)) return repository({ issue: { subIssues: { nodes: cars.map((n) => ({ number: n, state: 'OPEN', body: bodies[n] ?? '' })) } } });
-    // #2216: readAll over REST.
-    return restTrains({ board: [{ number: train, title: `Autopilot train: #${train}`, body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args) ?? '{}';
+    // #2216, #2311: readAll's reads; the train is open, so its title finds it where the journal keeps no row of it.
+    const issue = { number: train, title: `Autopilot train: #${train}`, body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } };
+    return restTrains({ board: [issue], open: [issue] })(args) ?? '{}';
   };
   return { gh: onceEach(/** @type {any} */ (gh)), issue: { body, roster: planRoster(body), cars, subIssues: cars.map((n) => ({ number: n, title: null, open: true })) } };
 }

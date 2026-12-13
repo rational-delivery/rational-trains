@@ -10,7 +10,17 @@ import { DEFAULT_SOURCE, localScope } from '../bootstrap.mjs';
 import { catalog, changeLines, CLAUDE_SETTINGS, copyRelease, merged, OWN_REPOSITORY, pinnedSource, pluginEntries, readClaudeSettings, registered, skillsIn, teammateInstall, teammateSteps, unruled, writeClaudeSettings } from '../plugin-settings.mjs';
 import { AGAIN, NO_PRODUCT } from './40-product.mjs';
 
-/** @typedef {{ refused?: string, own?: boolean, on?: boolean, ruled?: boolean, repo?: string, local?: string | null }} Facts */
+/** @typedef {{ refused?: string, own?: boolean, on?: boolean, ruled?: boolean, repo?: string, local?: string | null, user?: boolean }} Facts */
+
+/** #2306: Desktop's /plugin installs at user scope, with no dialog. @param {import('../wizard.mjs').Io} io @param {ReturnType<typeof catalog>} cat */
+const userScope = (io, cat) => {
+  try {
+    const file = path.join(io.env?.CLAUDE_CONFIG_DIR || path.join(io.home, '.claude'), 'settings.json');
+    return JSON.parse(fs.readFileSync(file, 'utf8'))?.enabledPlugins?.[cat.key] === true;
+  } catch {
+    return false;
+  }
+};
 
 /** git's rule that ignores the file, as `check-ignore -v` names it; null: not ignored, or git could not say. @param {import('../wizard.mjs').Io} io @param {string} file */
 const ignoreRule = (io, file) => {
@@ -31,7 +41,7 @@ function detect(io) {
     const cat = catalog();
     const copy = path.join(io.root, COPY_FILE);
     const repo = (fs.existsSync(copy) && /^source (\S+)$/m.exec(fs.readFileSync(copy, 'utf8'))?.[1]) || DEFAULT_SOURCE;
-    return { on: registered(value, cat), ruled: !unruled(value, skillsIn(systemRoot()), cat).length, repo, local: localScope(io.root) };
+    return { on: registered(value, cat), ruled: !unruled(value, skillsIn(systemRoot()), cat).length, repo, local: localScope(io.root), user: !registered(value, cat) && userScope(io, cat) };
   } catch (error) {
     return { refused: `${String(/** @type {Error} */ (error).message)}, ${AGAIN}` };
   }
@@ -88,6 +98,7 @@ function apply(f, answers, io) {
     const read = readClaudeSettings(io.root);
     if (!registered(read, cat) || unruled(read, skillsIn(systemRoot()), cat).length) return say(`${CLAUDE_SETTINGS} was written, but the plugin does not read back as registered: ${AGAIN}`, MARK.bad), done();
     const [add, install] = teammateSteps(cat, String(pinnedSource(read, cat)));
+    if (f.user) say(`Claude Desktop installed the plugin for your user; the project entry is added so this repository pins v${copyRelease(path.join(io.root, SYSTEM_DIR))}`, MARK.ok);
     say(`read back: the plugin is registered; once ${CLAUDE_SETTINGS} is on main, which the machine-install step offers to commit and push, each teammate runs \`${add.join(' ')}\`, then \`${install.join(' ')}\`, in the trusted folder, with ${access(String(f.repo))}`, MARK.ok);
     const who = `your teammates, each once ${CLAUDE_SETTINGS} is on main, in the product's folder trusted in Claude Code, with ${access(String(f.repo))}`;
     return {

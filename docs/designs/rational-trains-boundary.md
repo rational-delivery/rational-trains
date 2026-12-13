@@ -208,16 +208,23 @@ included, has the skills without running anything.
   `AGENTS.md` files alone.
 - **What a skill costs a session:** Claude Code lists each skill's name and
   description at every start; the body loads only when it runs.
-  `node rational-trains/lib/skills.mjs --listing` prints that cost.
+  `node rational-trains/lib/skills.mjs --listing` prints that cost, and
+  `node rational-trains/lib/instructions.mjs --tokens` the whole start with
+  it (#2159). A description is held to `RT_SKILL_DESCRIPTION_BYTES` (600
+  UTF-8 bytes, room for the pointer's `(pointer) ` label included): the check
+  refuses a source over it, so a description keeps its trigger words and the
+  sentence that says when not to use the skill, and the rest goes into the
+  body.
 - **A pointer per skill in the operator's Claude folders** (#425): a session
   lists the skills of the folder it starts in, so a checkout behind `main`
   lists old ones or none. `node rational-trains/lib/skills.mjs --pointers
   [--dry-run]` writes `<folder>/skills/<name>/SKILL.md` into `~/.claude` and
   each `RT_CLAUDE_ACCOUNTS` folder: the source's name, its description led
-  by `(pointer)` and ending with the repositories whose `origin/main` it
-  reads (#660: the slash menu cuts a description's end, and in a product's
-  own checkout the tracked copy is listed too, under the same name, #598),
-  and a body that runs **the session's own product's skill, never another
+  by `(pointer)` (#660: the slash menu cuts a description's end, and in a
+  product's own checkout the tracked copy is listed too, under the same name,
+  #598) and cut on a character to `RT_SKILL_DESCRIPTION_BYTES` where another
+  deployment's is longer (#2159; the repositories it reads are the body's
+  steps), and a body that runs **the session's own product's skill, never another
   product's** (#660): first from `origin/main` of the dispatcher's checkout
   whose repository is the session's own (one command per repository that
   ships it, from the crontab), else the repository's own copy

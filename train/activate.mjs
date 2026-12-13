@@ -22,12 +22,12 @@ import { COPIED, copyDir, withEntry } from '../lib/session-hook-install.mjs';
 import { ENV_FILE, isNewer, ownVersion, PENDING_NAMES, primaryCheckout, PRODUCT_FILE, readIfThere } from '../lib/settings.mjs';
 import { configFolders } from '../lib/skill-pointers.mjs';
 import { productRoot, systemRoot } from '../lib/system-root.mjs';
-import { keepMigrated, keepRolledBack, ledgerFile, NAME_BRIDGE, nameOut, readLedger, restoreOwned } from '../lib/update-migrations.mjs';
+import { keepMigrated, keepRolledBack, ledgerFile, namesOut, readLedger, restoreOwned, rollbackBridges } from '../lib/update-migrations.mjs';
 import { placesOf } from './dispatch-cron.mjs';
 import { isHealthHold, PAUSED } from './dispatch-pause.mjs';
 import { hubFiles, hubRecord, hubUnits, relaunchHub, restoreHubUnits, retireLegacy, watchdogFiles } from './machine.mjs';
 import { digestOf, REFRESH_UNKILLED } from './update-migrate.mjs';
-import { checkMarks, LOCAL_SETTINGS, markLine, MIGRATE, nameLocally, runCommand, settingsStep, smokeStep } from './update-trial.mjs';
+import { checkMarks, keepLocally, LOCAL_SETTINGS, markLine, MIGRATE, runCommand, settingsStep, smokeStep } from './update-trial.mjs';
 
 const USAGE = 'node train/activate.mjs --tick [--deployment <name>] | --check [--tag v<version>]   (--check activates, as a tick does: it is no dry run)';
 const CANDIDATE = 'candidate';
@@ -350,17 +350,20 @@ function restoreDown(x) {
   x.step = 'restore';
   const above = String(x.target.version);
   const envFile = path.join(primaryCheckout(x.wt) ?? x.wt, ENV_FILE);
-  const bridge = compareVersions(above, NAME_BRIDGE) < 0;
-  x.restored = [x.ledger, ...(bridge ? [envFile] : []), ...readLedger(x.ledger).history.filter((r) => compareVersions(r.entry, above) > 0).map((r) => r.file)];
+  const bridges = rollbackBridges(String(x.installed.version), above);
+  x.restored = [x.ledger, ...(bridges.length ? [envFile] : []), ...readLedger(x.ledger).history.filter((r) => compareVersions(r.entry, above) > 0).map((r) => r.file)];
   saveOnce(x, snapshot(x.restored));
   const r = restoreOwned({ ledger: x.ledger, update: null, above });
   if (!r.ok) throw new Error(String(r.why));
   x.lines.push(...r.lines.map((l) => `the rollback's restore: ${l}`));
   x.did.push(`the settings newer than ${above}: ${r.restored.length} record(s) restored${r.left.length ? `, ${r.left.length} left` : ''}`);
   x.left.push(...r.left.map((l) => `${l}: put it back by hand, its record is in ${x.ledger}`));
-  // #1415 G1: after the restore, so a line it puts back is never written twice; the installed release's product file names it.
-  const named = bridge ? nameLocally({ value: nameOut(readIfThere(path.join(x.wt, PRODUCT_FILE)) ?? '', PRODUCT_FILE).value, read: envFile, write: envFile, deployment: x.deployment, env: x.env }) : null;
-  if (named) x.did.push(`the rollback's bridge (${NAME_BRIDGE}): ${named}`);
+  // #1415 G1, #2158: after the restore, so a line it puts back is never written twice; the installed release's product file names them.
+  const conf = readIfThere(path.join(x.wt, PRODUCT_FILE)) ?? '';
+  for (const b of bridges) {
+    const kept = keepLocally({ values: namesOut(conf, PRODUCT_FILE, b.names).values, read: envFile, write: envFile, deployment: x.deployment, env: x.env });
+    if (kept) x.did.push(`the rollback's bridge (${b.version}): ${kept}`);
+  }
 }
 
 /** Only the installed release whose machine step passed, never the fetched one. @param {Pass} x @param {string} at @returns {Good | null} */

@@ -21,6 +21,7 @@ helpers in #1999, with no change in behaviour.
 | `openPrs()` | the open pull requests, each with its number, title and head branch | `gh pr list --state open --limit 200 --json number,title,headRefName` |
 | `files(pr)` | every path the pull request changes, a rename's old path too | `gh api --paginate repos/{owner}/{repo}/pulls/<pr>/files?per_page=100 --jq …` |
 | `checks(sha)` | the checks at a commit, as `ci/ci-status.mjs`'s GitHub host reads them | that host's own calls |
+| `registration(pr, sha)` | whether every producer of checks that applies to the pull request has registered at its head `sha` (#2155): `none`, `complete`, `incomplete` or `unknown`, with each registered run | `gh pr view <pr> --json headRefOid,headRefName,baseRefName`, then once per commit the files, the workflow files at `sha` (one GraphQL read) and `actions/workflows`, and at every read `actions/runs?head_sha=<sha>` |
 | `releases(repo)` | the releases' tags, each draft or published | `gh release list --repo <repo> --json tagName,isDraft --limit 1000` |
 | `setTitle(pr, title)` | nothing | `gh pr edit <pr> --title <title>` |
 | `merge(pr, head)` | nothing; a merge commit only while the head is exactly `head` | `gh pr merge <pr> --merge --match-head-commit <head>` |
@@ -77,11 +78,72 @@ and their `merged` mark. The `sh` seam stays: the queue's tests hand it in as
 before, and the train's body, its sub-issues and the queue's comments on the
 train stay the tracker's `gh issue` and `gh api` calls.
 
+## The red-check hold (#2155)
+
+`macos-smoke` was red on the release PRs of trains 0.7.37 to 0.8.0, and the
+queue merged them: it read only the checks `RT_TEST_SOURCE` names. Now
+`train/queue-red-checks.mjs`, beside #2117's review hold in
+`train/queue-release-review.mjs`, reads every check on a train's release PR
+into `main` at its merge candidate, after the queue's own commits and their
+push, through `checks(sha)` and `registration(pr, sha)`:
+
+- **What stands**: the checks of the candidate's commit, through
+  `ci-status.mjs`'s `current()`: a later run or attempt of a workflow replaces
+  the earlier, and each matrix job of one attempt counts.
+- **Each check's outcome**: success, skipped and neutral pass; a failure holds,
+  named with its URL and the commit; `cancelled` is **not run**
+  (`ci-status.mjs` no longer counts it as failed, and `wait-for.mjs` ends on it
+  with exit 5); a check still queued or running is waited for.
+- **Registration**: an empty list of checks is no evidence. On GitHub a
+  workflow whose filters skip a commit records no run, so the adapter
+  (`lib/code-host/github/workflows.mjs`) reads the commit's workflow files,
+  skips the disabled ones, and decides from each `on:` whether GitHub starts it
+  for the pull request (its `pull_request` branches, paths and types against
+  the PR's base and files; its `push` branches against the PR's branch). One it
+  starts and that has no run yet is `incomplete`; one whose `on:` it cannot
+  read, a `push` filtered by paths, or a path filter over more files than
+  GitHub reads (300) is `unknown`; with no workflow left to come, `none` or
+  `complete`. A run not finished, with no job of its own still running that no
+  line allows, is still starting jobs: an allowed job never stands for the jobs
+  after it. The registration is read before the checks, so a run it calls done
+  has its last jobs in the same reading.
+- **A run with no check** (#2359): each registered run carries its latest
+  attempt and, once done, that attempt's conclusion (`run_attempt` and
+  `conclusion` of `actions/runs`). A done run whose conclusion is not success,
+  skipped or neutral, with no check of the reading at both its run and its
+  attempt, failed before any job (an invalid workflow file's
+  `startup_failure`, or a rerun that started none after a green attempt): it
+  holds as `<workflow> failed with no job: <conclusion>`, or `not run` for
+  `cancelled`. A host that gives no conclusion leaves its runs to their
+  checks, and checks that cannot be read say nothing of any run.
+- **A runner that is not there**: a queued job of a self-hosted pool (its labels
+  name `self-hosted`) whose labels no online runner carries reads `noRunner`,
+  only where the runner list is every runner the job could take (the
+  repository's own, under an owner that is a user, every page read). A hosted
+  job, or a list that is not the whole, stays pending to the limit.
+- **The wait**: up to 30 minutes (`ci-status.mjs`'s `MINUTES`), polled every
+  30 seconds; a failed or unrun check holds at once. At the limit what has not
+  settled holds: a queued job with no runner as **not run**, the rest as still
+  running or not registered. A dry run reads once.
+- **The owner's line**: `**Allowed red:** <check name>: <why>` on the train
+  issue, one line per check, its name exactly as `checks` gives it; a run with
+  no check is named by its workflow's name exactly as `registration` gives it,
+  and goes through as red or not run, said as a workflow with no job, while
+  that line lets none of the workflow's reported jobs through. Such a
+  check is not waited for, though its run is; at the limit a run whose every
+  registered check the lines name goes through as not finished. The queue says
+  each in its output and in its release comment as red, not run, not settled or
+  not finished, and says once, then ignores, a line whose check is green or not
+  there.
+
 ## The fake host and the contract test
 
 `lib/code-host/fake.mjs`, `fakeHost(world)`: pull requests, checks and
 releases in memory, with `fail` to make an operation time out or fail, and
-`calls` to read what was asked. `ci/test/code-host-port.test.mjs` runs one
+`calls` to read what was asked. A check keeps its workflow, run, attempt and
+job, its conclusion and URL as given; `registrations` and `runners` are the
+world's word on what registered and which runners are online, and `world` is
+the host's own copy, which a test changes between two reads (#2155). `ci/test/code-host-port.test.mjs` runs one
 contract on both it and the GitHub implementation (the latter on a simulated
 `gh`), and records the GitHub implementation's argv against the queue's
 calls of today. `ci/test/queue-helpers-port-1999.test.mjs` runs the

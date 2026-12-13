@@ -4,60 +4,139 @@ import path from 'node:path';
 import { ofRepo, TRAIN_STATES as STATES, trainStateRow } from '../quality/journal.mjs';
 import { querySync } from '../quality/journal-sync.mjs';
 import { record } from '../quality/record.mjs';
-import { primeStatuses } from '../quality/statuses.mjs';
 import { config } from '../lib/config.mjs';
 import { bqIso } from '../lib/time.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { ofThisRepo } from './board-id.mjs';
 import { firstLine } from './command-result.mjs';
+import { byVersion, previousTrain } from './holds.mjs';
 import { label } from './signal-post.mjs';
 import { compare, parse } from './versions.mjs';
 
-/** The closed trains read for the previous-train check, the highest versions first. */
-const CLOSED_READ = 10;
+/** One read of `trains_latest`, its twin on SQLite: no view of views (#2311). */
+export const DISCOVERY_SQL = () => `SELECT train_issue, state, state_at, kind, short_name, version FROM \`{{project}}.{{dataset}}.trains_latest\` WHERE ${ofRepo()}`;
 
-/** With no board, the index of trains: throws when the journal cannot be read, never an empty index. */
-export function journalIndex({ read = querySync } = {}) {
-  return read(`SELECT train_issue, state, state_at, kind, short_name, version FROM \`{{project}}.{{dataset}}.trains_latest\` WHERE ${ofRepo()}`);
+/** The index of trains: throws when the journal cannot be read, never an empty index. @param {{ read?: typeof querySync, from?: 'read' | 'write' }} [o] */
+export function journalIndex({ read = querySync, from = 'read' } = {}) {
+  return from === 'write' ? read(DISCOVERY_SQL(), { from }) : read(DISCOVERY_SQL());
 }
 
-const newestFirst = (a, b) => (parse(a.version) && parse(b.version) ? compare(b.version, a.version) : parse(a.version) ? -1 : parse(b.version) ? 1 : 0) || String(bqIso(b.state_at) ?? '').localeCompare(String(bqIso(a.state_at) ?? ''));
+const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
+/** The status gh puts on its second line is kept. */
+const oneLine = (error) => String(error?.message ?? error).replace(/\s+/g, ' ').trim().slice(0, 300);
+
+/**
+ * #2311: the trains as the journal's write store has them, no body: the discovery every reader selects its bodies from.
+ * @param {{ read?: typeof querySync, clock?: () => number }} [o]
+ */
+export function discoverTrains({ read = querySync, clock = Date.now } = {}) {
+  const t0 = clock();
+  let index;
+  try {
+    index = journalIndex({ read, from: 'write' });
+  } catch (error) {
+    throw new Error(`the journal's trains (trains_latest, its write store) could not be read after ${seconds(clock() - t0)}: ${oneLine(error)}`);
+  }
+  const rows = index.map((r) => ({ number: Number(r.train_issue), state: STATES.includes(r.state) ? r.state : null, kind: r.kind ?? null, version: r.version && parse(String(r.version)) ? String(r.version) : null, shortName: r.short_name ?? null, stateAt: bqIso(r.state_at) ?? null })).filter((r) => Number.isInteger(r.number) && r.number > 0);
+  return { rows, ms: clock() - t0, journal: index.journal ?? null };
+}
+
+/** #2311: a failed GitHub read names its call and how long it ran. @param {(args: string[], ...rest: any[]) => string} gh */
+export function timedGh(gh, clock = Date.now) {
+  return (/** @type {string[]} */ args, /** @type {any[]} */ ...rest) => {
+    const t0 = clock();
+    try {
+      return gh(args, ...rest);
+    } catch (error) {
+      throw new Error(`${callOf(args)} failed after ${seconds(clock() - t0)}: ${oneLine(error)}`);
+    }
+  };
+}
+
+/** @param {string[]} args */
+function callOf(args) {
+  const q = args.find((a) => String(a).startsWith('query='));
+  const root = q ? /^query\s*(?:\([^)]*\))?\s*\{\s*(\w+)/.exec(q.slice(6))?.[1] : null;
+  return `gh ${args.filter((a) => !String(a).startsWith('query=')).join(' ').slice(0, 160)}${root ? ` (${root})` : ''}`;
+}
+
+/** An answer that is no JSON names its call and its size. @param {string} text @param {string} what */
+function answerOf(text, what) {
+  try {
+    return JSON.parse(text || 'null');
+  } catch {
+    throw new Error(`GitHub answered ${what} with ${Math.round(String(text).length / 1024)} KB that is not JSON`);
+  }
+}
 
 /** #2216: every page of a REST read, as gh's `--slurp` gives them; a page that fails throws, never drops a train. */
 export function restPages(gh, url) {
-  const pages = JSON.parse(gh(['api', '--paginate', '--slurp', url]) || 'null');
+  const pages = answerOf(gh(['api', '--paginate', '--slurp', url]), url.split('?')[0]);
   if (!Array.isArray(pages)) throw new Error(`GitHub answered ${url.split('?')[0]} with no pages`);
   return pages;
 }
 
 /** #2216: a REST issue in the shape `trainOf` reads, with its board item when one was read; its sub-issues are read apart. */
-export function restIssue(r, item = null) {
+function restIssue(r, item = null) {
   const repo = r.repository?.full_name ?? String(r.repository_url ?? '').match(/\/repos\/([^/]+\/[^/]+)$/)?.[1];
   return { number: Number(r.number), title: r.title ?? '', state: String(r.state ?? '').toUpperCase(), body: r.body ?? '', id: r.node_id, ...(repo ? { repository: { nameWithOwner: repo } } : {}), projectItems: { nodes: item ? [item] : [] }, subIssues: { nodes: [] } };
 }
 
-/** #2216: one title search, every page; a page GitHub marks incomplete, or a count the pages did not reach (the 1,000-result cap among them), is unreadable. */
-function searchAll(gh, q, order = '') {
-  const pages = restPages(gh, `search/issues?q=${encodeURIComponent(q)}${order}&per_page=100`);
-  const items = pages.flatMap((p) => p?.items ?? []);
-  const count = Number(pages[0]?.total_count);
-  const incomplete = pages.some((p) => p?.incomplete_results === true);
-  if (incomplete || !Number.isFinite(count) || new Set(items.map((i) => i.number)).size < count) throw new Error(`the search ${q} was read only in part (${items.length} of ${Number.isFinite(count) ? count : 'no count'}${incomplete ? ', its results incomplete' : ''}): a train may be past it`);
-  return items.filter((i) => !i.pull_request).map((i) => restIssue(i));
+/** GitHub's search answers 1,000 results at most. */
+const SEARCH_PAGES = 10;
+
+/** #2311: one page of a title search, numbers and titles only: no body crosses the wire. */
+function searchPage(gh, q, first, after = null) {
+  const query = `query { search(query: ${JSON.stringify(q)}, type: ISSUE, first: ${first}${after ? `, after: ${JSON.stringify(after)}` : ''}) { issueCount pageInfo { hasNextPage endCursor } nodes { ... on Issue { number title state repository { nameWithOwner } } } } }`;
+  const s = answerOf(gh(['api', 'graphql', '-f', `query=${query}`]), `the search ${q}`)?.data?.search;
+  if (!Array.isArray(s?.nodes)) throw new Error(`the search ${q} was not answered: a train may be past it`);
+  return { count: Number(s.issueCount), next: s.pageInfo?.hasNextPage ? s.pageInfo.endCursor : null, nodes: s.nodes.filter((n) => n?.number).map((n) => ({ number: Number(n.number), title: n.title ?? '', state: String(n.state ?? '').toUpperCase(), ...(n.repository?.nameWithOwner ? { repository: { nameWithOwner: n.repository.nameWithOwner } } : {}) })) };
+}
+
+/** A count the pages did not reach (the 1,000-result cap among them) is unreadable. */
+function searchAll(gh, q) {
+  const nodes = [];
+  let page = { count: NaN, next: null, nodes: [] };
+  for (let i = 0, after = null; i < SEARCH_PAGES; i++, after = page.next) {
+    page = searchPage(gh, q, 100, after);
+    nodes.push(...page.nodes);
+    if (!page.next) break;
+  }
+  const count = Number.isFinite(page.count) ? page.count : NaN;
+  if (!Number.isFinite(count) || new Set(nodes.map((n) => n.number)).size < count) throw new Error(`the search ${q} was read only in part (${nodes.length} of ${Number.isFinite(count) ? count : 'no count'}): a train may be past it`);
+  return nodes;
 }
 
 /**
- * #2216: the open title search whole; the closed one its newest `size` alone, one page and never paginated, as before:
- * an old closed train is never read by its title. `full`: that page was full, so a train may be past it.
+ * #2311: the open title search whole and the closed one's newest `size`, metadata alone; a body is read by number,
+ * only for a train discovery did not key. `full`: the closed page was full, so a train may be past it.
  */
-export function titleSearches(gh, title, size) {
+function titleSearches(gh, title, size) {
   const open = searchAll(gh, `repo:${config().repo} is:issue is:open in:title "${title}"`);
-  const q = `repo:${config().repo} is:issue is:closed in:title "${title}" sort:updated-desc`;
-  const page = JSON.parse(gh(['api', `search/issues?q=${encodeURIComponent(q)}&sort=updated&order=desc&per_page=${size}`]) || 'null');
-  if (!Array.isArray(page?.items) || page.incomplete_results === true) throw new Error(`the search ${q} was read only in part${page?.incomplete_results ? ' (its results incomplete)' : ''}: a train may be past it`);
-  const closed = page.items.filter((i) => !i.pull_request).map((i) => restIssue(i));
-  return { open, closed, full: page.items.length >= size };
+  const closed = searchPage(gh, `repo:${config().repo} is:issue is:closed in:title "${title}" sort:updated-desc`, size).nodes;
+  return { open, closed, full: closed.length >= size };
 }
+
+const finished = (r) => r.state === 'arrived' || r.state === 'closed';
+
+/**
+ * #2311: the signal's bodies: every open train and every one not finished whatever its issue's closure, each ready one's
+ * previous train by the journal's states, the highest finished (guard A2), every train only a title found, and `keep`
+ * (the saved state's `onTheWay`).
+ * @param {{ onTheWay?: unknown } | null} [saved] @returns {(rows: { number: number, state: string | null, version: string | null, open?: boolean }[]) => number[]}
+ */
+export const signalWant = (saved = null) => (rows) => {
+  const out = new Set((Array.isArray(saved?.onTheWay) ? saved.onTheWay : []).map(Number).filter(Number.isInteger));
+  // A finished train whose version discovery does not know may be anyone's previous train.
+  for (const r of rows) if (!finished(r) || r.open === true || !r.version) out.add(r.number);
+  for (const c of rows.filter((r) => r.state === 'ready')) out.add(previousTrain(rows, c)?.number);
+  out.add(rows.filter((r) => finished(r) && r.version).sort(byVersion).at(-1)?.number);
+  out.delete(undefined);
+  return [...out];
+};
+
+/** #2311: the grill's brief and the make-up's vehicles: every draft, ready and running train, and an open one only a title found. */
+export const formedWant = (rows) => rows.filter((r) => ['draft', 'ready', 'running'].includes(r.state ?? '') || (r.state == null && r.open !== false)).map((r) => r.number);
 
 /** #2216: the open issues labelled `blocks-trains`; a pull request with the label is no blocker. */
 export const restBlockers = (gh) =>
@@ -66,27 +145,95 @@ export const restBlockers = (gh) =>
     .filter((i) => i?.number && !i.pull_request)
     .map((i) => ({ number: i.number }));
 
-/** Over REST (#2216): the index's trains by number, the title searches and the blockers; `named` keeps what the title alone found. */
-export function journalTrains({ gh, read, title, size, named }) {
-  const index = journalIndex({ read });
-  const rows = new Map(index.map((r) => [Number(r.train_issue), r]).filter(([n]) => Number.isInteger(n) && n > 0));
-  const closed = [...rows.values()].filter((r) => r.state === 'closed').sort(newestFirst);
-  const wanted = [...[...rows.values()].filter((r) => r.state !== 'closed'), ...closed.slice(0, CLOSED_READ)].map((r) => Number(r.train_issue));
-  const searched = titleSearches(gh, title, size);
-  const blockers = restBlockers(gh);
-  const titledAll = [...searched.open, ...searched.closed];
-  const byNumber = new Map(titledAll.map((n) => [n.number, n]));
-  const found = new Map();
-  for (const n of wanted) {
-    // An index train no search brought is read by its number; a pull request of that number is none.
-    const r = byNumber.has(n) ? null : JSON.parse(gh(['api', `repos/${config().repo}/issues/${n}`]));
-    const node = byNumber.get(n) ?? (r && !r.pull_request ? restIssue(r) : null);
-    if (node?.number && ofThisRepo(node)) found.set(node.number, node);
+export const VALUES = 'fieldValues(first: 50) { nodes { ... on ProjectV2ItemFieldSingleSelectValue { name updatedAt field { ... on ProjectV2FieldCommon { id name } } } ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { id name } } } } }';
+
+/** GitHub caps a page at 100 items; past these pages the board is read only in part. */
+const BOARD_PAGES = 50;
+
+/** One page of the board's items, no body. */
+function boardPage(gh, board, after) {
+  const q = `query { node(id: ${JSON.stringify(board)}) { ... on ProjectV2 { items(first: 100${after ? `, after: ${JSON.stringify(after)}` : ''}) { pageInfo { hasNextPage endCursor } nodes { id content { ... on Issue { number state repository { nameWithOwner } } } ${VALUES} } } } } }`;
+  const items = answerOf(gh(['api', 'graphql', '-f', `query=${q}`]), "the board's items")?.data?.node?.items;
+  if (!Array.isArray(items?.nodes)) throw new Error("the board's items were not answered");
+  return items;
+}
+
+/** An item's row, or null: one with no Train state is no train, and another repository's issue never stands for this one's of its number. */
+function boardRow(i, board, valuesOf) {
+  if (!i?.content?.number || !ofThisRepo(i.content)) return null;
+  const v = valuesOf({ ...i, project: { id: board } });
+  const version = String(v.Version ?? '').trim().replace(/^v/i, '');
+  return v['Train state'] == null ? null : { number: Number(i.content.number), state: STATES.includes(v['Train state']) ? v['Train state'] : null, kind: null, version: parse(version) ? version : null, open: i.content.state === 'OPEN' };
+}
+
+/** #2311: with the journal off, the board's items that carry a Train state, their state and Version alone (`valuesOf`, the signal's boardOf): no body. */
+function boardRows(gh, board, valuesOf) {
+  const rows = [];
+  let after = null;
+  for (let page = 0; page < BOARD_PAGES; page++) {
+    const items = boardPage(gh, board, after);
+    rows.push(...items.nodes.map((i) => boardRow(i, board, valuesOf)).filter((r) => r != null));
+    if (!items.pageInfo?.hasNextPage) return rows;
+    after = items.pageInfo.endCursor;
   }
-  const titled = titledAll.filter((n) => !found.has(n.number) && named(n));
-  for (const n of titled) found.set(n.number, n);
-  primeStatuses([...found.keys()], { read });
-  return { rows, found, byTitle: new Set(titled.map((n) => n.number)), cut: null, whole: closed.length <= CLOSED_READ && !searched.full, blockers, journal: index.journal };
+  throw new Error(`the board's items were read only in part (${BOARD_PAGES * 100} of more): a train may be past them`);
+}
+
+/**
+ * #2311: the trains without a body, the journal's (the board's with the journal off), each open one marked by the
+ * title search, and those only a title found. `full`: the closed title page was full.
+ */
+export function discovery(gh, { board, read, journal, valuesOf, title, size }) {
+  const found = journal ? discoverTrains({ read }) : { rows: boardRows(gh, board, valuesOf), journal: null };
+  const rows = new Map(found.rows.map((r) => /** @type {[number, any]} */ ([r.number, r])));
+  const { open, closed, full } = titleSearches(gh, title, size);
+  for (const n of open) if (rows.has(n.number)) rows.get(n.number).open = true;
+  const titled = new Map([...open, ...closed].filter((n) => !rows.has(n.number) && ofThisRepo(n)).map((n) => /** @type {[number, any]} */ ([n.number, { number: n.number, state: null, kind: null, version: null, open: n.state === 'OPEN' }])));
+  return { found, rows, titled, full };
+}
+
+/** #2311: the bodies `want` picks, by number; one only a title found is placed by its body (`place`), and whatever its place needs is read too. */
+export function bodiesOf(gh, want, { rows, titled }, place) {
+  const issues = new Map();
+  const read = (/** @type {number[]} */ numbers) => numbers.forEach((n) => issues.has(n) || issues.set(n, issueByNumber(gh, n, { lost: !rows.has(n) && !titled.has(n) })));
+  read(want([...rows.values(), ...titled.values()]));
+  read(want([...rows.values(), ...[...titled.values()].map((r) => (issues.get(r.number) ? { ...r, ...place(issues.get(r.number).body) } : r))]));
+  return issues;
+}
+
+/** #2311: the board items of the trains read, by number and without a body, 50 to a query. */
+export function boardItems(gh, numbers) {
+  const out = new Map();
+  for (let i = 0; i < numbers.length; i += 50) {
+    const part = numbers.slice(i, i + 50);
+    const q = `query { repository(owner: "${config().repoOwner}", name: "${config().repoName}") { ${part.map((n) => `i${n}: issue(number: ${n}) { projectItems(first: 10) { nodes { id project { id number } ${VALUES} } } }`).join(' ')} } }`;
+    const repo = answerOf(gh(['api', 'graphql', '-f', `query=${q}`]), 'the board items by number')?.data?.repository;
+    if (!repo) throw new Error(`the board items of ${part.map((n) => `#${n}`).join(', ')} were not answered`);
+    for (const n of part) out.set(n, repo[`i${n}`]?.projectItems ?? { nodes: [] });
+  }
+  return out;
+}
+
+/** #2311: one train's issue by number over REST, its body with it; a pull request of that number is none. `lost`: one discovery no longer finds (a saved on-the-way train), read if it can be. */
+function issueByNumber(gh, n, { lost = false } = {}) {
+  try {
+    const r = answerOf(gh(['api', `repos/${config().repo}/issues/${Number(n)}`]), `#${n}`);
+    return r?.number && !r.pull_request ? restIssue(r) : null;
+  } catch (error) {
+    if (lost) return null;
+    throw error;
+  }
+}
+
+/** #2311: the journal's row, and the body's head, that do not agree; a draft's version is provisional, so a draft on both sides is never asked. @returns {string[]} */
+export function disagreement(t) {
+  const row = t.row;
+  if (!row || (row.state === 'draft' && t.state === 'draft')) return [];
+  const out = [];
+  if (t.stateFrom === 'line' && row.state && row.state !== t.state) out.push(`its State line says ${t.state}, the journal ${row.state}`);
+  if (row.kind && t.kind && row.kind !== t.kind) out.push(`its Kind is ${t.kind}, the journal's ${row.kind}`);
+  if (row.version && t.version && parse(row.version) && parse(t.version) && compare(row.version, t.version) !== 0) out.push(`its Version is ${t.version}, the journal's ${row.version}`);
+  return out;
 }
 
 /** Never rejects, so no caller has to guard it. */
@@ -177,18 +324,20 @@ export const staleNote = (index) => staleText(index?.journal);
 /** @param {{ stale?: boolean, synced_at?: string | null, why?: string | null } | null | undefined} journal */
 const staleText = (journal) => (journal?.stale ? `the journal's trains were read from a stale local copy (${journal.why ?? `synced ${journal.synced_at ?? 'never'}`}): a train's state may be behind` : null);
 
-/** With no board, a train whose State line is ahead of its journal row, or has none, gets one row from its line. */
+/** Where the journal is the index (#2311: a board's too), a train whose State line is ahead of its journal row, or has none, gets one row from its line. */
 export function journalLines(trains, arrivals, { post, write }) {
   const warnings = [];
   const rows = [];
-  const ahead = (t) => t.boardState == null || STATES.indexOf(t.state) > STATES.indexOf(t.boardState);
-  for (const t of trains.filter((x) => x.stateFrom === 'line' && ahead(x) && !arrivals.includes(x.number))) {
+  // A train with no row has none, whatever the board says: its line is what records it.
+  const was = (t) => t.row?.state ?? null;
+  const ahead = (t) => was(t) == null || STATES.indexOf(t.state) > STATES.indexOf(was(t));
+  for (const t of trains.filter((x) => x.index === 'journal' && x.stateFrom === 'line' && ahead(x) && !arrivals.includes(x.number))) {
     if (!post) {
-      warnings.push(`${label(t)}: its State line says ${t.state}, but the journal's trains say ${t.boardState ?? 'nothing'} (--post records its line)`);
+      warnings.push(`${label(t)}: its State line says ${t.state}, but the journal's trains say ${was(t) ?? 'nothing'} (--post records its line)`);
       continue;
     }
-    rows.push(journalState(t.number, t.state, { ...t, state: t.boardState }, { write }));
-    warnings.push(`${label(t)}: the journal's trains said ${t.boardState ?? 'nothing'}; a row from its line, ${t.state}, is written`);
+    rows.push(journalState(t.number, t.state, { ...t, state: was(t) }, { write }));
+    warnings.push(`${label(t)}: the journal's trains said ${was(t) ?? 'nothing'}; a row from its line, ${t.state}, is written`);
   }
   return { warnings, rows };
 }

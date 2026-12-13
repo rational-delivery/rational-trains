@@ -183,6 +183,31 @@ test("[1823-3d495c] the wait reads the PR head's checks through the ci-status ho
   assert.ok(timeouts.every((ms) => ms > 0 && ms <= 5000), String(timeouts));
 });
 
+// protects: [2155-da2361] a cancelled check read through the shared reader reported as failed, or as a success, by the wait
+test('[2155-da2361] a cancelled check, as the shared reader reads it, ends the wait as not run with its reason and exit 5, never as failed', async () => {
+  const SHA = 'c'.repeat(40);
+  const base = 'api repos/{owner}/{repo}';
+  /** @type {Record<string, unknown>} */
+  const answers = {
+    'pr view 7 --json headRefOid': { headRefOid: SHA },
+    [`${base}/commits/${SHA}/status?per_page=100&page=1`]: { sha: SHA, total_count: 0, statuses: [] },
+    [`${base}/actions/runs?head_sha=${SHA}&per_page=100&page=1`]: { total_count: 1, workflow_runs: [{ id: 5, run_attempt: 1, check_suite_id: 50, workflow_id: 500 }] },
+    [`${base}/commits/${SHA}/check-runs?filter=all&per_page=100&page=1`]: { total_count: 1, check_runs: [{ id: 11, name: 'macos (24)', head_sha: SHA, status: 'completed', conclusion: 'cancelled', check_suite: { id: 50 } }] },
+  };
+  const text = (/** @type {string[]} */ args) => JSON.stringify(answers[args.join(' ')] ?? assert.fail(`unexpected call: ${args.join(' ')}`));
+  const found = checksOf({ pr: 7 }, 5000, /** @type {any} */ (text));
+  assert.deepEqual(found.map((c) => [c.name, c.state, c.conclusion]), [['macos (24)', 'not run', 'cancelled']]);
+  assert.equal(checkState(found, 'macos (24)'), 'not run (cancelled)');
+  assert.equal(checkState([...found, job('failed', 'failure', { name: 'macos (24)', job: 12 })], 'macos (24)'), 'failed', 'a failed entry beside it still fails');
+  const target = /** @type {const} */ ({ kind: 'pr', pr: 7, check: 'macos (24)' });
+  const printed = /** @type {string[]} */ ([]);
+  const exit = await main(['--pr', '7', '--check', 'macos (24)', '--timeout', '1m'], { env: { ...process.env, RT_WAIT_CEILING_MIN: '20' }, print: (l) => printed.push(l), wait: (t, o) => waitFor(t, { ...o, everyMs: 10, checks: (x, left) => checksOf(x, left, /** @type {any} */ (text)) }) });
+  assert.deepEqual([exit, printed.length], [EXIT.notRun, 1]);
+  assert.ok(![EXIT.event, EXIT.failed, EXIT.missing, EXIT.unknown, EXIT.timeout].includes(EXIT.notRun));
+  assert.match(printed[0], /^wait-for: check "macos \(24\)" on PR #7: not run \(cancelled\) after \d+s$/);
+  assert.equal((await waitFor(target, { timeoutMs: 200, everyMs: 10, checks: () => [job('pending', 'queued', { name: 'macos (24)' })] })).exit, EXIT.timeout, 'a queued one is waited for');
+});
+
 // protects: a check read after the deadline is the deadline's, and each read is given only the time left (PR #1612's C2)
 test('#1587 --pr --check: a slow read past the timeout times out', async () => {
   const lefts = [];

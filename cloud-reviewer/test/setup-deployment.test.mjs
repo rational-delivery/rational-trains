@@ -684,3 +684,26 @@ test('#1979 the deployment step proposes the person gh is signed in as for RT_OW
     done();
   }
 });
+
+// protects: [2158-c9d0fc] a second operator's fresh machine that copies the team's facts into its own file, or loses them, where the product file holds them
+test("[2158-c9d0fc] a fresh machine of a deployment whose product file holds its project, dataset, board and to-do list reads them from there and writes none of them here; another answer is this machine's override", async () => {
+  const { root, done } = scratch();
+  try {
+    const team = { RT_GCP_PROJECT: 'team-project-1', RT_DATASET: 'team_journal', RT_BOARD_NUMBER: '12', RT_TODO_LIST: 'git origin rt/todo TODO.md' };
+    fs.writeFileSync(path.join(root, PRODUCT_FILE), Object.entries(team).map(([k, v]) => `${k}='${v}'\n`).join(''));
+    const first = await wizard(root, { machine: GCLOUD });
+    assert.equal(first.status, 0, first.text);
+    assert.deepEqual(Object.keys(team).filter((k) => k in envOf(root)), [], first.text);
+    assert.deepEqual(Object.fromEntries(Object.keys(team).map((k) => [k, productOf(root)[k]])), team, 'the product file keeps them as they were');
+    const s = loadSettings({ env: {}, root, localDir: null, repoRoot: root, probes: { metadata: () => null, gcloud: () => null, gitRemote: () => null } });
+    assert.deepEqual(Object.keys(team).map((k) => [s.get(k), s.resolve(k)?.level]), Object.values(team).map((v) => [v, 'project']));
+    assert.match(first.text, /the records: Google Cloud, the project team-project-1, the BigQuery dataset team_journal;/);
+    assert.match(first.text, /the team's facts, kept in rational-trains\.product\.conf for every operator: RT_GCP_PROJECT, RT_DATASET, RT_BOARD_NUMBER, RT_TODO_LIST; nothing written for them into rational-trains\.env/);
+    assert.match(first.text, /✅ read back: shop-app, Google Cloud on/);
+    const mine = await wizard(root, { machine: GCLOUD, answers: { 'deployment.RT_DATASET': 'my_journal' } });
+    assert.equal(mine.status, 0, mine.text);
+    assert.deepEqual([envOf(root).RT_DATASET, productOf(root).RT_DATASET], ['my_journal', 'team_journal'], "another answer is this machine's own line, the team's stays");
+  } finally {
+    done();
+  }
+});

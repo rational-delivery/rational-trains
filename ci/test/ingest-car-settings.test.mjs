@@ -36,7 +36,7 @@ function github(tails) {
     }
     // #2216: readAll's reads over REST, said once as the board's vehicles; any other call as before.
     const rest = restTrains({ board: [{ number: 1900, title: 'Autopilot train: #1900', body: TRAIN, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args);
-    if (rest == null || args.some((a) => String(a).includes('/items?q=has:'))) asked.push('trains');
+    if (rest == null || args.some((a) => String(a).includes('... on ProjectV2 { items('))) asked.push('trains');
     return rest ?? '{}';
   };
   return { gh, asked };

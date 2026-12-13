@@ -229,12 +229,11 @@ test('#1873 a first train: condition 2 passes with no earlier train, and only th
   try {
     const at = { gate: () => ({ go: true, text: 'GO' }), dir, now: new Date('2026-10-29T12:00:00Z') };
     assert.equal(tick({ gh: fakeGh({ issues: () => [lone] }, []), ...at }).outcome, 'green');
-    assert.throws(() => tick({ gh: () => JSON.stringify({ data: {} }), ...at }), /GitHub answered users\/\S+\/projectsV2\/\d+\/fields with no pages/);
-    // #2216: over REST every page is read, so a search short of its count is unreadable, never a train past it.
+    assert.throws(() => tick({ gh: () => JSON.stringify({ data: {} }), ...at }), /the board's items were not answered/);
+    // #2216: every page is read, so a search short of its count is unreadable, never a train past it.
     const base = fakeGh({ issues: () => [lone] }, []);
     const searched = (o) => (args, input) => restTrains({ board: [lone], ...o })(args) ?? base(args, input);
     assert.throws(() => tick({ gh: searched({ count: { open: 60 } }), ...at }), /is:open in:title "Autopilot" was read only in part \(0 of 60\)/);
-    assert.throws(() => tick({ gh: searched({ incomplete: { closed: true } }), ...at }), /is:closed in:title "Autopilot" sort:updated-desc was read only in part \(its results incomplete\)/);
     // The closed search is its newest 50 alone, as before: a full page is read in part.
     const closed = Array.from({ length: 50 }, (_, i) => ({ number: 5000 + i, title: 'Autopilot train: an old one', state: 'CLOSED', body: 'no State line' }));
     assert.match(tick({ gh: searched({ closed }), ...at }).line, /2\. no earlier train was found.*; the closed trains or the board were read only in part/);

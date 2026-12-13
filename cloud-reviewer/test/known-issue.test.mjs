@@ -21,7 +21,7 @@ const rounds = [
   {
     head: H2,
     sonnet: { ran: true, gate: 'PASS' },
-    findings: [{ id: 'S1', model: 'Sonnet', kind: 'kept', severity: 'P2', title: 'a round-3 P2', where: 'c.js:3', verdict: 'real', note: 'read c.js:3' }],
+    findings: [{ id: 'S1', model: 'Sonnet', kind: 'kept', severity: 'P2', title: 'a round-3 P2', where: 'c.js:3', verdict: 'real', p2Kind: 'other', note: 'read c.js:3' }],
     known: [{ id: 'SK1', model: 'Sonnet', kind: 'known', severity: 'P3', title: 'a hallucinated helper', where: '(no place named)', verdict: 'false', note: 'no such helper' }],
   },
 ];
@@ -41,7 +41,7 @@ test('only a verified real item may be filed', () => {
   assert.match(refusal('SK1', findItem('SK1', { rounds, store })), /verdict is "false", not "real"/);
   assert.match(refusal('S9', null), /no such item/);
   assert.match(refusal('GK1', { verdict: 'pending' }), /--verdict GK1=real/);
-  const kept = (severity, round) => ({ kind: 'kept', severity, round, verdict: 'real' });
+  const kept = (severity, round) => ({ kind: 'kept', severity, round, verdict: 'real', p2Kind: 'other' });
   assert.match(refusal('S1', kept('P1', 3)), /a P1 is fixed/);
   assert.match(refusal('S1', kept('?', 2)), /no severity/);
   assert.match(refusal('S1', kept('P2', 1)), /a P2 in round 1 is fixed/);

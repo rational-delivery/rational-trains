@@ -781,7 +781,15 @@ turned on and never measured.
   never typed twice; it installs nothing. With `docker` or `podman` and
   `RT_LOCAL_RUNNER=host` it names `RT_LOCAL_RUNNER=image`; with `image` and an
   engine it reads ✅ in the runner image. In cloud mode it is not this
-  deployment's (➖).
+  deployment's (➖). For a JavaScript app (#2304) `analysers.mjs` also prints
+  the collectors the app itself installs: one line adding each package an
+  adapter's `FROM_APP` names that the app lacks, at the version the system's
+  own `package.json` runs it at, so they are known to work together, by the
+  lockfile the app keeps or else its workspace's at the root (npm's by
+  `--workspace <app>`, so the root's lockfile moves with it), and the
+  config each needs that the app has none of (`eslint.config.*`,
+  `knip.config.mjs`, `.dependency-cruiser.cjs`, `.jscpd.json`), for the
+  break-in car to commit before its survey.
 
 ## The adapter: what a tool's car writes
 

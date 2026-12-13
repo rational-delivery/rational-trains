@@ -18,8 +18,10 @@ with its home.
   `rational-trains/instructions/<concern>.md`, read on demand by the role that
   needs it (the conductor's start, the `train-*` skills, the train templates).
   The concerns: `trains`, `reviews`, `release`, `roadmap`, `cloud-tests`,
-  `migrations`, and since #1294 `todo`, which the root `AGENTS.md`'s pointer
-  makes every session read.
+  `migrations`, since #1294 `todo`, and since #2139 `sessions`, which the root
+  `AGENTS.md`'s pointers make every session read. `sessions` holds the
+  worktree recipe that was `always` before, so a deployment installed from the
+  plugin alone has it too.
 - **`doctrine`**: the product doctrine, the page `CLAUDE.md` imports beside
   `AGENTS.md` (the first product's is `docs/designs/product-doctrine.md`; the check reads its
   name from that import, #1612): what anyone touching `apps/` keeps (the app's
@@ -31,16 +33,16 @@ with its home.
 `rational-trains/cloud-reviewer/test/rules-inventory-1423.test.mjs`) holds the
 list both ways. Each line's rule is found in its home, and a deleted one in no
 file a session or a role reads. Each rule of `CLAUDE.md`, `AGENTS.md` and the
-seven instruction files (every H2 and H3 heading, and every bolded block: a
+eight instruction files (every H2 and H3 heading, and every bolded block: a
 paragraph or list item with bold in it, named by its first bold span) has a
 line naming that file as its home. A line's key is `§ <heading>`,
 `**<bold>**`, or `"<phrase>"` for a rule written without bold, quoted from the
 file. So a rule moved, removed or added needs its line changed in the same
 change, and a rule copied into a second file fails there. The product
 doctrine is a home, never a source: the product's own rules are not this
-list's. `--list` prints every rule of the nine files. In the system's own
+list's. `--list` prints every rule of the ten files. In the system's own
 repository, which holds no product's `CLAUDE.md`, the rule files are the
-seven instruction files alone, and a line homed `always` or `doctrine` is left
+eight instruction files alone, and a line homed `always` or `doctrine` is left
 to a product's check (#1978).
 
 **Before and after the move**, by
@@ -70,6 +72,18 @@ rational-trains/lib/skills.mjs --listing`): the repository's six come to
 copy was listed in every session already; they are new to every other
 checkout, which had no `train-depot` at all.
 
+**The start measured whole** (#2159): `--tokens` counts, beside each set's
+files, an ordinary session's `sessions.md` (once, even where an import
+loads it), the skills' descriptions as this checkout's sessions list them (a
+skill listed twice counts twice, and the doctor's `skills.listed-once` names
+the fix), the session hook's output, and the enabled plugin's MCP metadata:
+its server instructions and tool names eager, its tools' descriptions and
+schemas deferred and apart, read from the server's module without starting
+it; a plugin no settings scope turns on is said disabled, a server that does
+not load unavailable. Each description is held to `RT_SKILL_DESCRIPTION_BYTES`
+(600 with the pointer's `(pointer) ` label), which took the ten skills'
+listing from 9,223 bytes to 5,669.
+
 Skills added since carry no rule of their own, so they have no line below:
 [`market-evaluation`](../skills/market-evaluation/SKILL.md) (#1844), the
 synthetic market panel that `train-groom` offers once for a standard train
@@ -93,18 +107,19 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | "Polish and hotfixes never hold the next train" | deleted | said in full by conductor-rules.md's **Polish never holds a train** (`instructions/release.md`) |
 | "a polish or hotfix session ends with the" | instructions/trains.md | the `train-polish` skill |
 | "A train is formed with the" | instructions/trains.md | the `train-groom` skill, and the owner's go asked for, ticked by the owner or on their direct instruction alone (#2141) |
-| "The train skills are named `train-<name>`" | instructions/trains.md | #1040; the pointer skills `factory`, `rt-setup`, `market-evaluation`, `report-pdf` are not (#1841) |
+| "The train skills are named `train-<name>`" | instructions/trains.md | #1040; the pointer skills `factory`, `rt-setup`, `market-evaluation`, `report-pdf` are not (#1841), nor `engineering-principles` (#2326) |
 | "A reviewer never reads this file" | always | extended by #1443 to the instruction files, which the harnesses remove too (`NOT_FOR_REVIEWERS`) |
-| § Working in this repo: every task gets a worktree | always | |
-| **Do every task in its own git worktree** | always | with the two-line recipe |
-| **Two env files, one copy.** | always | every worktree needs both, whatever its task |
+| § Working in this repo: every task gets a worktree | instructions/sessions.md | #2139: the recipe moved for any deployment, which the plugin alone never gave it; a product takes its own copy out of `AGENTS.md` (the release's manual tail) |
+| **Do every task in its own git worktree** | instructions/sessions.md | #2139: with the two-line recipe |
+| **Two env files, one copy.** | instructions/sessions.md | #2139: every worktree needs both, whatever its task |
 | "A train's car (#605) starts from `origin/train/0.5.<x>` instead" | instructions/trains.md | |
-| "Directory `<RT_WORKTREE_PREFIX><issue>`, branch `feat/<issue>-<slug>`" | always | |
-| **dev** | always | the first bold of "A blank page, 17 test files failing to collect …": a fresh worktree lacks `.env` or `node_modules` |
-| "`git checkout main` fails in a worktree" | always | |
+| "Directory `<RT_WORKTREE_PREFIX><issue>`, branch `feat/<issue>-<slug>`" | instructions/sessions.md | #2139 |
+| **dev** | always | the first bold of "A blank page, 17 test files failing to collect …": a fresh worktree lacks `.env` or `node_modules`; the product's own symptom, which #2139 left in place |
+| "`git checkout main` fails in a worktree" | instructions/sessions.md | #2139 |
 | **Dev server:** | doctrine | the app's dev server and its port |
-| **Never stash or discard changes you did not make** | always | |
+| **Never stash or discard changes you did not make** | instructions/sessions.md | #2139 |
 | "the to-do rule, before it ends or writes the to-do list" | always | #1294: the pointer setup and the update put below the file's own lines, so every session reads `instructions/todo.md` |
+| "the session rules, before its first change" | always | #2139: the pointer setup and the update crossing 0.8.4 put below the file's own lines, and a rollback below 0.8.4 takes out, so every session reads `instructions/sessions.md` |
 | "The product's direction is" | always | #1578: the pointer the deployment step and the update crossing 0.7.40 put below the file's own lines, naming `RT_PRODUCT_DOC` and `RT_PRINCIPLES_DOC` |
 | "After the merge: `gh pr merge` without `--delete-branch`" | instructions/release.md | a merge is the release's step; in a train the queue does it |
 | § Documentation | always | |
@@ -175,6 +190,7 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | **A car moved out of a riding train** | instructions/trains.md | #1329: its row stays, marked `↪️ moved to #N`, and its sub-issue is detached; the roster, the order and the lint leave it out |
 | **When a train has started, the owner is given the command to watch it** | instructions/trains.md | #111: the deployment's own `train-watch` line, in the start comment and its push |
 | **These checks are code, and the conductor calls them** | instructions/trains.md | #1581: the gate before every car, read from the journal, and a car starts on its `GATE: GO` alone |
+| **The order of two Ready cars at the queue is the conductor's, never a question to the owner** | instructions/trains.md | #1873 (#2203 for the rest of the Authority): the plain queue command, the second car bringing the first in; only a car In Progress holds; a car held at the queue frees its lane after a beat |
 | **A car never force-pushes** | instructions/trains.md | #1503: the push guard and the car identity's hook refuse it; a refused push is a refused command |
 | **A car that changes what a person sees proves it with a screenshot** | instructions/trains.md | #1507: `car-proof.mjs` on the last head, before the last car report |
 | **A car's Done-when IDs are held by its tests** | instructions/trains.md | #1510: each `[<car>-<key>]` in the test that holds its item, `done-ids.mjs` before the PR |
@@ -182,7 +198,11 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | **A lane starts by the train's executor** | instructions/trains.md | #1736: an Agent call for `claude`, `lane-exec.mjs` for `codex` |
 | **The lane watch** | instructions/trains.md | #1585: `lane-watch.mjs` every beat, one line per self-matching wait, wait on nothing or silent lane; the conductor reads them at every beat |
 | **Every wait ends: by its event, by its timeout, or by the ceiling** | instructions/trains.md | #1587: `wait-for.mjs` with `--timeout`, a background step under `lane-run.mjs`, never a hand-written loop |
+| **A blocked car may leave a stub, and the train goes on** | instructions/trains.md | #2143, the owner's rule of 2026-10-04 (the audit #2131): a stub car keeps the contract later cars need with a neutral value, `STUB(#N)` and a shape test, `Refs #N`; the cars it serves depend on it, not on #N; a plan change (#2141, a fresh go only in `soft`, #2193); #N retried after the last runnable car and never Done until complete, else a follow-up outside the train; no release into `main` over a stub without the owner naming it. The template's Rules point here |
 | **A push that needs the owner is urgent** | instructions/trains.md | #1545: `notify.sh --urgent`, its first words `⛔ BLOCK` or `⏳ DECIDE` |
+| **Times and ids in a train's comments are read, never written from memory** | instructions/trains.md | #2140 (the audit #2131): `date -u`, the board, `gh api` or `git` at the moment of writing; train #698's comments carried remembered ones |
+| **Never edit a script while it runs** | instructions/trains.md | #2140: bash reads a script as it goes (#421); a change to a running train's bash scripts waits for the run to end, or goes into a copy; a script read whole first, as `dispatch.sh`'s `main`, is safe |
+| **A check is shown to fail once before it is trusted** | instructions/trains.md | #2140: #983's channel rule made general; in the same block, a probe reads the content type and the body, not only the status code |
 
 ## `rational-trains/instructions/release.md`
 
@@ -200,6 +220,8 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | **Every merge into `main` takes the product's next version, with one exception** | instructions/release.md | #599: a copy update under `RT_COPY_UPDATE_RELEASE=none` whose every path is the copy's |
 | **A setting a deployment needs to work as intended ships as an update migration, never as a manual tail** | instructions/release.md | #923: the entry writes it where it is unset |
 | **Expand, then contract** | instructions/release.md | #923: a release only expands; the contract ships no earlier than the next |
+| **Two Ready cars that share a file merge in the order the conductor runs them** | instructions/release.md | #1873: no flag; a conflict stops the second at its bring-in with the file named; docs pages and the static-analysis baselines are `info`; a stopped car's lane is freed after a beat and taken again through the cap |
+| **A red check holds a train's release into main** | instructions/release.md | #2155: every check on the merge candidate, read through the code host and waited for until registered and settled; a failed, not run (cancelled, or queued with no runner) or unsettled one holds unless the owner's `**Allowed red:** <check name>: <why>` line names it |
 
 ## `rational-trains/instructions/migrations.md`
 
@@ -243,7 +265,10 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | **The verifier is never the car's developer** | instructions/reviews.md | #1574: the lane records itself as the author and fixes; a fresh session judges with `verify-findings.mjs` |
 | **A finding on a locked test goes back to the test's author** | instructions/reviews.md | #1741: the lane flags it, never mends it |
 | **A last round's real P1 is released only when verified fixed at the PR's head** | instructions/reviews.md | #1575: a later commit alone releases nothing |
+| **A last round's real P2 that is the car's own regression, or in its subject, is fixed by the car at its head, with no new round** | instructions/reviews.md | #2164: the verifier gives each real P2 its kind (`regression`, `in-subject`, `other`) with its evidence; the own kinds hold the release until verified fixed at the head, `other` goes to the known-issues issue, none recorded holds until one is given; the exception to #2203's fix car |
 | **The queue merges on the journal's evidence, never on the PR's text** | instructions/reviews.md | #1508: a real finding's outcome is its note in the journal |
+| **No gate beside the ladder** | instructions/reviews.md | #2157: a reviewer anyone adds is a round-1 reviewer in `RT_CAR_REVIEWERS` or the car's `**Reviewers:**` line, held by the ladder; no session's own review loop |
+| **A car's fix loop is counted and stopped** | instructions/reviews.md | #2157: `RT_CAR_FIX_PUSHES_MAX` (3) pushes after the last counted round, from the forge's push records; past it `⛔ loop` in the beat, the lane driver hands the car back blocked (no PR: one manual step), the station pushes the stop |
 
 ## `rational-trains/instructions/todo.md`
 
@@ -258,6 +283,7 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | **overlap** | instructions/todo.md | merged into the item, never a second line |
 | **contradiction** | instructions/todo.md | one question to the owner |
 | **against the direction or the principles** | instructions/todo.md | #1578: `--show` reads `RT_PRODUCT_DOC` and `RT_PRINCIPLES_DOC` beside the list; a conflict is one question to the owner, a document missing or unreadable is said so |
+| **The principles in two strengths** | instructions/todo.md | #2326: `## Product principles` bind (`contradiction`, one question to the owner), `## Engineering recommendations` advise (`recommendation`, explained in the item or the car's plan and noted to the operator, never a stop, never a gate); neither heading: wholly binding; `train-groom` and `train-grill` read both |
 | **Only then write what is left** | instructions/todo.md | the owner's, a session's (and its mode), where the results are recorded |
 | **Every item says why, and whose** | instructions/todo.md | with **One item per thing** |
 | **Tick a step right after it is done and verified** | instructions/todo.md | the owner's own steps too, and the reconcile at the end of every turn that changed something |
@@ -266,6 +292,14 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | **The sections** | instructions/todo.md | the writer's `--init`; "add to the to-do list" means Candidates for cars, which `train-groom` reads first |
 | **The snapshot at the list's top** | instructions/todo.md | `--show` says behind; the code-dependent items re-checked |
 | **A session that does not read this file** | instructions/todo.md | its items stay open until a session that reads it ticks them from their source |
+
+## `rational-trains/instructions/sessions.md`
+
+| rule | home | note |
+|---|---|---|
+| § A git write runs alone | instructions/sessions.md | #2139: its own serialized invocation, named paths, never `git add -A`; a lane keeps its literal `git -C` contract, any other session checks its directory first and reads HEAD and the branch after |
+| § A long body is written from a file | instructions/sessions.md | #2139: the forge's file or stream input, never `$(…)` or a body-valued argument; generated before it is submitted, and checked against the body just read |
+| § A SHA is read, never typed | instructions/sessions.md | #2139: from `git rev-parse` or `gh` in the same step; it links the instances `train-groom`, `train-polish` and `todo.md` already said |
 
 ## `docs/designs/conductor-rules.md`
 

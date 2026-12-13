@@ -165,7 +165,8 @@ test('the journal made unreadable: signal.mjs --json exits 1, outcome error, no 
   try {
     const sig = await node(['rational-trains/train/signal.mjs', '--json']);
     const out = JSON.parse(sig.out.trim().split('\n').at(-1) ?? '');
-    assert.deepEqual([sig.code, out.outcome, out.signal, out.line], [1, 'error', null, 'signal unreadable: the journal could not be read: unable to open database file'], sig.out + sig.err);
+    assert.deepEqual([sig.code, out.outcome, out.signal], [1, 'error', null], sig.out + sig.err);
+    assert.match(out.line, /^signal unreadable: the journal's trains \(trains_latest, its write store\) could not be read after \d+\.\d s: the journal could not be read: unable to open database file$/);
   } finally {
     fs.chmodSync(journal, 0o644);
   }

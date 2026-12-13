@@ -2,15 +2,18 @@
 // @ts-check
 // node rational-trains/train/manual-step.mjs --train N --list | --sync | --add "<step>" [--blocks next-train] [--owner <whose>]
 //   | --done <step> [--why <note>] | --drop <step> --why <text>; <step> is `1060:7.2`, `940:m1`, or `7.2`, `m1`.
+//   --done <step> --key <trip key> --by <owner> --said "<their words>" [--at <ISO time>]: a tripwire hold cleared on the owner's word in chat (#2302).
 // Steps are manual_steps rows, never a box read for its state; the close-out is rendered only after a write.
 import { parseArgs } from 'node:util';
 
+import { identity, notOwner } from '../lib/code-host/github/owners.mjs';
+import { config } from '../lib/config.mjs';
 import { ghText } from '../quality/gh.mjs';
 import { gcloudToken, manualStepRow } from '../quality/journal.mjs';
 import { record } from '../quality/record.mjs';
 import { changedMeanwhile, ingestSteps, openSteps, placeOf, readCloseOuts, readJournal, writeCloseOut } from './render.mjs';
 import { closeIfDone } from './close-out-close.mjs';
-import { autopilotNow } from './plan-digest.mjs';
+import { autopilotNow, ownersNow } from './plan-digest.mjs';
 import { kindNote, kindOf, outsideKinds } from './step-kind.mjs';
 import { moveStatus } from '../quality/statuses.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
@@ -53,6 +56,39 @@ const AUTOPILOT_SAID = Object.freeze({
 /** @param {'soft' | 'full'} [mode] */
 const autopilotLine = (mode = autopilotNow()) => `== ${AUTOPILOT_SAID[mode]}`;
 
+/** @typedef {{ key: string, owner: string, words: string, at: string }} ChatClear */
+
+/**
+ * #2302: the word that clears a tripwire hold in chat, for the step's own trip key alone and from an owner; throws on any other.
+ * @param {Step} s @param {ChatClear} chat @param {string[] | null} owners
+ */
+function chatWhy(s, chat, owners) {
+  const key = /^Tripwire ([0-9a-f]+):/.exec(String(s.title ?? ''))?.[1];
+  if (!key) throw new Error(`${s.stepId} is no tripwire hold: a word in chat clears only those`);
+  if (!chat.key) throw new Error(`--key: the trip key ${key} that ${s.stepId}'s title names, so the word clears that content alone`);
+  if (key !== chat.key) throw new Error(`${s.stepId} holds trip key ${key}, not ${chat.key}: what tripped changed, and the owner's word is asked for it afresh`);
+  if (s.status !== 'open') throw new Error(`${s.stepId} is ${s.status}: nothing to clear`);
+  const who = identity(chat.owner);
+  if (!who) throw new Error(`--by: "${chat.owner}" is no login`);
+  const refused = notOwner(who, owners);
+  if (refused) throw new Error(`${refused} is not one of RT_OWNERS (${owners?.join(', ')}): only an owner's word clears a tripwire`);
+  const words = String(chat.words ?? '').replace(/\s+/g, ' ').trim();
+  if (!words) throw new Error("--said: the owner's words, quoted, are the clearing");
+  const when = new Date(chat.at);
+  if (!Number.isFinite(when.getTime())) throw new Error(`--at: "${chat.at}" is no time`);
+  return `cleared in chat by ${who} at ${when.toISOString()}: "${words}"`;
+}
+
+/**
+ * A done or dropped step's reason: `why`, or the owner's word in chat on a tripwire's done step (#2302).
+ * @param {{ s: Step, action: string, why: string | null, chat: ChatClear | null | undefined, owners: string[] | null | undefined }} o
+ */
+function clearingWhy({ s, action, why, chat, owners }) {
+  if (!chat) return why;
+  if (action !== 'done') throw new Error("the owner's word in chat clears a step with --done alone");
+  return chatWhy(s, chat, owners === undefined ? ownersNow() : owners);
+}
+
 /** @param {Step[]} steps */
 function stepTable(steps) {
   const cell = (/** @type {unknown} */ v) => String(v ?? '—').replace(/\|/g, '\\|').replace(/\n/g, ' ');
@@ -63,9 +99,9 @@ function stepTable(steps) {
 
 /**
  * Never throws; `lines` is what it prints.
- * @param {{ train: number, action: 'list' | 'sync' | 'add' | 'done' | 'drop', step?: string | null, title?: string | null, why?: string | null, blocks?: string | null, owner?: string | null, gh?: typeof ghText, token?: string | null, tokenImpl?: () => string, queryImpl?: any, recordImpl?: (tables: Record<string, Record<string, any>[]>, opts?: any) => Promise<{ ok: boolean, error?: string }>, moveImpl?: import('./close-out-close.mjs').Move, setStateImpl?: import('./close-out-close.mjs').SetState, now?: string, autopilot?: 'soft' | 'full' }} o
+ * @param {{ train: number, action: 'list' | 'sync' | 'add' | 'done' | 'drop', step?: string | null, title?: string | null, why?: string | null, blocks?: string | null, owner?: string | null, chat?: ChatClear | null, owners?: string[] | null, gh?: typeof ghText, token?: string | null, tokenImpl?: () => string, queryImpl?: any, recordImpl?: (tables: Record<string, Record<string, any>[]>, opts?: any) => Promise<{ ok: boolean, error?: string }>, moveImpl?: import('./close-out-close.mjs').Move, setStateImpl?: import('./close-out-close.mjs').SetState, now?: string, autopilot?: 'soft' | 'full' }} o
  */
-export async function manualStep({ train, action, step = null, title = null, why = null, blocks = null, owner = null, gh = ghText, token = null, tokenImpl = gcloudToken, queryImpl, recordImpl = record, moveImpl = moveStatus, setStateImpl, now = new Date().toISOString(), autopilot }) {
+export async function manualStep({ train, action, step = null, title = null, why = null, blocks = null, owner = null, chat, owners, gh = ghText, token = null, tokenImpl = gcloudToken, queryImpl, recordImpl = record, moveImpl = moveStatus, setStateImpl, now = new Date().toISOString(), autopilot }) {
   /** @type {string[]} */
   const lines = [];
   try {
@@ -90,6 +126,7 @@ export async function manualStep({ train, action, step = null, title = null, why
       const s = findStep(steps, String(step));
       if (!s) throw new Error(`#${train} has no step "${step}" (or more than one matches): --list shows them`);
       if (action === 'drop' && !why) throw new Error('--drop needs --why: a dropped step says why');
+      why = clearingWhy({ s, action, why, chat, owners });
       const status = action === 'done' ? 'done' : 'dropped';
       rows.push(manualStepRow({ train, step: s.stepId, status, issue: s.issue, ordinal: s.ordinal, title: s.title, why, blocks: s.blocks, owner: s.owner, ts: now, kind: s.kind, source: 'manual-step', recordedAt: now }));
       steps = steps.map((x) => (x.stepId === s.stepId ? { ...x, status, why, ts: now, recordedAt: now } : x));
@@ -98,6 +135,7 @@ export async function manualStep({ train, action, step = null, title = null, why
     if (rows.length) {
       const wrote = await recordImpl({ manual_steps: rows }, { token: auth });
       if (!wrote.ok) throw new Error(`the step was not written (${wrote.error})`);
+      lines.push(...said(gh, { train, chat, why, step: rows[0].step_id }));
     }
     const closeOut = readCloseOuts({ train, gh }).get(Number(train)) ?? null;
     if (closeOut) {
@@ -133,10 +171,25 @@ export async function manualStep({ train, action, step = null, title = null, why
   }
 }
 
-const USAGE = `usage: manual-step.mjs --train N (--list | --sync | --add "<the step>" [--blocks next-train] [--owner <whose>] | --done <step> [--why <note>] | --drop <step> --why <text>)\n`;
+/**
+ * The chat clearing said on the train; the step's row is the record, so a comment not posted is a warning.
+ * @param {typeof ghText} gh @param {{ train: number, chat: ChatClear | null | undefined, why: string | null, step: string }} o
+ */
+function said(gh, { train, chat, why, step }) {
+  if (!chat) return [];
+  const text = `Tripwire ${chat.key}: ${why} (step ${step}; recorded by a session on the owner's direct instruction in its own conversation, #2302).`;
+  try {
+    gh(['issue', 'comment', String(train), '--repo', config().repo, '--body-file', '-'], text);
+    return [`== #${train}: ${text}`];
+  } catch (error) {
+    return [`!! the clearing is recorded, but not said on #${train} (${String(/** @type {any} */ (error)?.message ?? error).split('\n')[0].slice(0, 160)})`];
+  }
+}
+
+const USAGE = `usage: manual-step.mjs --train N (--list | --sync | --add "<the step>" [--blocks next-train] [--owner <whose>] | --done <step> [--why <note>] | --done <step> --key <trip key> --by <owner> --said "<their words>" [--at <time>] | --drop <step> --why <text>)\n`;
 
 if (isMain(import.meta.url)) {
-  const { values: a } = parseArgs({ options: { train: { type: 'string' }, list: { type: 'boolean', default: false }, sync: { type: 'boolean', default: false }, add: { type: 'string' }, done: { type: 'string' }, drop: { type: 'string' }, why: { type: 'string' }, blocks: { type: 'string' }, owner: { type: 'string' } } });
+  const { values: a } = parseArgs({ options: { train: { type: 'string' }, list: { type: 'boolean', default: false }, sync: { type: 'boolean', default: false }, add: { type: 'string' }, done: { type: 'string' }, drop: { type: 'string' }, why: { type: 'string' }, blocks: { type: 'string' }, owner: { type: 'string' }, key: { type: 'string' }, by: { type: 'string' }, said: { type: 'string' }, at: { type: 'string' } } });
   const train = Number(a.train);
   const actions = /** @type {const} */ (['list', 'sync', 'add', 'done', 'drop']).filter((k) => (k === 'list' || k === 'sync' ? a[k] : a[k] != null));
   if (!Number.isInteger(train) || train <= 0 || actions.length !== 1) {
@@ -144,7 +197,8 @@ if (isMain(import.meta.url)) {
     process.exit(2);
   }
   const action = actions[0];
-  const r = await manualStep({ train, action, step: action === 'done' ? a.done : action === 'drop' ? a.drop : null, title: a.add ?? null, why: a.why ?? null, blocks: a.blocks === 'next-train' ? 'next train' : a.blocks ?? null, owner: a.owner ?? null });
+  const chat = a.said != null || a.by != null || a.key != null ? { key: String(a.key ?? ''), owner: String(a.by ?? ''), words: String(a.said ?? ''), at: a.at ?? new Date().toISOString() } : null;
+  const r = await manualStep({ train, action, step: action === 'done' ? a.done : action === 'drop' ? a.drop : null, title: a.add ?? null, why: a.why ?? null, blocks: a.blocks === 'next-train' ? 'next train' : a.blocks ?? null, owner: a.owner ?? null, chat });
   for (const l of r.lines) console.log(l);
   process.exitCode = r.ok ? 0 : 1;
 }

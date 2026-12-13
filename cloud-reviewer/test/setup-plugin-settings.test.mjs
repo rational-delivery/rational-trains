@@ -10,7 +10,8 @@ import { pluginSettingsAlone } from '../../train/copy-update.mjs';
 import { tagOf } from '../../train/dispatch-cron.mjs';
 import { wizardChangesOff } from '../../train/deployment.mjs';
 import { pluginRemoval } from '../../train/uninstall.mjs';
-import { catalog, CLAUDE_SETTINGS, copyRelease, listed, OWN_REPOSITORY, pluginVerdict, readClaudeSettings, skillsIn, twice } from '../../train/setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS, copyRelease, listed, LOCAL_SETTINGS, OWN_REPOSITORY, pluginVerdict, readClaudeSettings, sessionListing, skillsIn, twice } from '../../train/setup/plugin-settings.mjs';
+import { MARKER } from '../../lib/skill-pointers.mjs';
 import { main as bootstrap } from '../../train/setup/bootstrap.mjs';
 import { KEPT_ANSWERS, main as wizard } from '../../train/setup/wizard.mjs';
 import { loadSettings, stateFolder } from '../../lib/settings.mjs';
@@ -61,7 +62,7 @@ test('#763 #838 the dry run prints the exact change, pinned; the run merges, eve
   const diff = dry.lines.map((l) => l.text.trim()).filter((t) => /^[+-] /.test(t));
   assert.deepEqual(diff.slice(0, 2), [
     `+ enabledPlugins.${cat.key}: true`,
-    '+ skillOverrides.factory: "off"',
+    '+ skillOverrides.engineering-principles: "off"',
   ]);
   assert.ok(diff.includes(`+ extraKnownMarketplaces.${cat.marketplace}: {"source":{"source":"github","repo":"example-owner/example-system","ref":"v${copyRelease()}"}}`), diff.join('\n'));
   assert.equal(diff.length, 2 + 2 * SKILLS.length);
@@ -155,6 +156,28 @@ test("#763 beside a second deployment's pointers, each skill is listed once in e
   assert.deepEqual(twice(listed({ project: copies(other), personal: pointers, plugin: [], prefix: cat.plugin })), []);
   const alone = pointerPlan({ env: { ...process.env, HOME: home, RT_CLAUDE_ACCOUNTS: '' }, schedule: `${lines[0]}\n` });
   assert.equal(alone.texts.size, 0, 'no pointer where the plugin serves every deployment');
+});
+
+// protects: [2159-82da80] a shared pointer a plugin-free deployment keeps read as a duplicate, a duplicate no override hides passing as one listing, or the local file's word lost
+test('[2159-82da80] what a session lists, read from the files: plugin-only, plugin-free and mixed once each; a plugin on in the account alone lists every skill twice', () => {
+  const account = tmp();
+  const view = (/** @type {string} */ root) => sessionListing({ account, root, system: systemRoot() });
+  const shop = product();
+  register(shop);
+  const plain = product(null);
+
+  assert.deepEqual([view(shop).plugin, view(shop).twice, view(shop).names], [true, [], SKILLS.map((n) => `${cat.plugin}:${n}`)], 'plugin-only');
+  assert.deepEqual([view(plain).plugin, view(plain).twice, view(plain).names], [false, [], SKILLS], 'plugin-free: the copies');
+  for (const n of SKILLS) fs.mkdirSync(path.join(account, 'skills', n), { recursive: true }), fs.writeFileSync(path.join(account, 'skills', n, 'SKILL.md'), `---\nname: ${n}\ndescription: (pointer) x\n---\n${MARKER}\n`);
+  assert.deepEqual([view(plain).twice, view(plain).names], [[], SKILLS], "plugin-free: a pointer over the copy of its name, listed once");
+  assert.deepEqual([view(shop).twice, view(shop).names.length], [[], SKILLS.length], 'mixed: the shared pointer kept, hidden by the overrides');
+
+  fs.writeFileSync(path.join(account, 'settings.json'), JSON.stringify({ enabledPlugins: { [cat.key]: true } }));
+  assert.deepEqual(view(plain).twice, SKILLS, 'on in the account alone: the pointer and the plugin, each skill twice');
+  fs.writeFileSync(path.join(account, 'settings.json'), JSON.stringify({ enabledPlugins: { [cat.key]: true }, skillOverrides: Object.fromEntries(SKILLS.flatMap((n) => [[n, 'off'], [`${cat.plugin}:${n}`, 'on']])) }));
+  assert.deepEqual(view(plain).twice, [], "the account's own overrides hide them");
+  fs.writeFileSync(path.join(shop, LOCAL_SETTINGS), JSON.stringify({ enabledPlugins: { [cat.key]: false } }));
+  assert.equal(view(shop).plugin, false, 'the local file has the last word');
 });
 
 // protects: the uninstall takes out the plugin's entries and nothing of the product's

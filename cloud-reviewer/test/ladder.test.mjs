@@ -67,7 +67,7 @@ test('round 3 is the last, and round 4 is refused naming the rule', () => {
   assert.deepEqual(ladderStep(2), { round: 2, refused: false, note: null });
   assert.deepEqual(ladderStep(3), { round: 3, refused: false, note: LAST_ROUND_NOTE });
   assert.equal(ladderStep(4).refused, true);
-  assert.match(LAST_ROUND_NOTE, /only a verified real P1 blocks; P2 goes to the known-issues issue, P3 only if it fails silently/);
+  assert.match(LAST_ROUND_NOTE, /a verified real P1 blocks, and a P2 that is the car's own regression or in its subject \(#2164\); another P2 goes to the known-issues issue, P3 only if it fails silently/);
   const why = round4Refusal(625, ['/c/sonnet-625/pr-625/result.json']);
   assert.match(why, /there is no round 4 \(#600\)/);
   assert.match(why, /result\.json/);
@@ -109,12 +109,12 @@ test('two rounds by default, three only by the car issue\'s line (#1776)', () =>
   const two = [sonnetRound(H('1')), sonnetRound(H('2'))];
   assert.match(startRefusal({ pr: 7, head: H('3'), rounds: two, last: 2 }), /no round 3 .* 3333333 would be one: 2 rounds/);
   assert.equal(startRefusal({ pr: 7, head: H('3'), rounds: two, last: 3 }), null);
-  const p = (severity) => [sonnetRound(H('1'), [{ kind: 'kept', verdict: 'real', severity: 'P1' }]), sonnetRound(H('2'), [{ kind: 'kept', verdict: 'real', severity }])];
-  assert.equal(readyToDeploy({ rounds: p('P2'), testsPassed: true, head: H('2'), lastRound: 2 }), true);
+  const p = (severity) => [sonnetRound(H('1'), [{ kind: 'kept', verdict: 'real', severity: 'P1' }]), sonnetRound(H('2'), [{ kind: 'kept', verdict: 'real', severity, p2Kind: 'other' }])];
+  assert.equal(readyToDeploy({ rounds: p('P2'), testsPassed: true, head: H('2'), lastRound: 2 }), true, "a two-round car's round-2 P2 of another subject");
   assert.equal(readyToDeploy({ rounds: p('P2'), testsPassed: true, head: H('2'), lastRound: 3 }), false);
   assert.equal(readyToDeploy({ rounds: p('P1'), testsPassed: true, head: H('2'), lastRound: 2 }), false);
-  assert.equal(refusal('S1', { kind: 'kept', severity: 'P2', round: 2, verdict: 'real' }, 2), null, "a two-round car's round-2 P2 is a known issue");
-  assert.match(refusal('S1', { kind: 'kept', severity: 'P2', round: 2, verdict: 'real' }, 3), /only the last round's P2s are \(round 3 of this car\)/);
+  assert.equal(refusal('S1', { kind: 'kept', severity: 'P2', round: 2, verdict: 'real', p2Kind: 'other' }, 2), null, "a two-round car's round-2 P2 of another subject is a known issue");
+  assert.match(refusal('S1', { kind: 'kept', severity: 'P2', round: 2, verdict: 'real', p2Kind: 'other' }, 3), /only the last round's P2s are \(round 3 of this car\)/);
   assert.equal(CAR_LINES.reviewRounds, 'Review rounds');
   assert.deepEqual(carLines('**Review rounds:** 3\n\nThe reason: money code.', 9).set, { reviewRounds: 3 });
   for (const said of ['4', '1', 'three', '3 rounds']) assert.equal(carLines(`**Review rounds:** ${said}`, 9).refused[0]?.key, 'reviewRounds', said);
@@ -125,7 +125,7 @@ test('two rounds by default, three only by the car issue\'s line (#1776)', () =>
 });
 
 test('reviewsHold: why the reviews do not let a car merge, by the ladder (#1732)', () => {
-  const real = (severity, id = 'S1') => ({ id, kind: 'kept', severity, verdict: 'real' });
+  const real = (severity, id = 'S1') => ({ id, kind: 'kept', severity, verdict: 'real', ...(severity === 'P2' ? { p2Kind: 'other' } : {}) });
   assert.match(reviewsHold({ rounds: [] }), /^no counted round/);
   assert.match(reviewsHold({ rounds: [{ head: H('1'), gemini: { ran: true, gate: 'PASS' }, findings: [] }] }), /^no counted round/);
   assert.equal(reviewsHold({ rounds: 'not rounds' }), "no counted round: no gating review (Sonnet's) happened on any of its commits");
@@ -137,7 +137,7 @@ test('reviewsHold: why the reviews do not let a car merge, by the ladder (#1732)
   const two = (severity) => [sonnetRound(H('1'), [real('P1')]), sonnetRound(H('2'), [real(severity, 'S2')])];
   assert.equal(reviewsHold({ rounds: two('P1'), head: H('2'), lastRound: 2 }), 'round 2, the last, has a verified real P1 not yet fixed: R2S2');
   assert.match(reviewsHold({ rounds: two('P1'), head: H('3'), lastRound: 2 }), /^round 2, the last, has a verified real P1 not verified fixed at 3333333: R2S2;/, 'a head that moved is no fix');
-  assert.equal(reviewsHold({ rounds: two('P2'), head: H('2'), lastRound: 2 }), null, "a two-round car's round-2 P2 is a known issue");
+  assert.equal(reviewsHold({ rounds: two('P2'), head: H('2'), lastRound: 2 }), null, "a two-round car's round-2 P2 of another subject is a known issue");
   assert.match(reviewsHold({ rounds: two('P2'), head: H('2'), lastRound: 3 }), /^round 2 has a verified real blocking finding: R2S2/);
   assert.equal(reviewsLetMerge({ rounds: [sonnetRound(H('1'))], head: H('1') }), true);
   assert.equal(reviewsLetMerge({ rounds: two('P2'), head: H('2'), lastRound: 3 }), false);

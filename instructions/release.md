@@ -198,6 +198,43 @@ The reasons are the product's Release Process page
   <id>=…`), a verified real blocking finding (fix it; its fix is the next
   round's, or, in the last round, no round follows). Then run the queue again
   ([Train lanes §6](/docs/designs/train-lanes.md#6-what-the-conductor-keeps)).
+- **Two Ready cars that share a file merge in the order the conductor runs
+  them** (#1873): the queue releases the car it runs first, says so (`==
+  touches: shares <files> with #N (Ready): released first`), and the other
+  brings it in at its own release, where a conflict in the shared file stops
+  it at `bring origin/<target> in` with the file named, for its lane to
+  resolve by a merge, never a rebase. No flag is needed and none is printed:
+  only a car still In Progress holds a release, and `--allow-overlap <car>`
+  stays for that case. Docs pages (`docs/**`, a `*.md` outside the folders
+  read as code) and the static-analysis baselines are `info`, never a hold.
+  A car the queue stopped, nothing merged, is marked held: the first
+  heartbeat after one beat frees its lane, and it takes a lane again through
+  the train's cap (its fix's gate, or the queue's next run) before a fix or
+  that run starts.
+- **A red check holds a train's release into main** (#2155): the queue reads
+  every check on the release PR's merge candidate through the code host, not
+  only the CI that `RT_TEST_SOURCE` names, once the candidate is published (one
+  the queue made is pushed to the PR first). It waits up to 30 minutes for the
+  checks of every workflow that applies to the PR to register and settle: an
+  empty list is no evidence, so it waits until the code host shows which
+  workflows apply (on GitHub, the commit's workflow files read against the PR's
+  base and files). A failed check holds the merge, named with its URL and the
+  commit; a cancelled one, or one queued while no online runner of the
+  self-hosted pool it asks for carries its labels, holds as **not run**; one
+  still running at the limit, or a workflow not yet registered, holds; skipped
+  and neutral pass, and so does a run a later attempt replaced. A finished
+  run whose latest attempt failed or was cancelled before it reported a check
+  (an invalid workflow file's `startup_failure`) holds as a red check, or as
+  not run, under its workflow's name (#2359). A train never
+  merges into `main` over such a check unless the owner's line on the train
+  issue names it: `**Allowed red:** <check name>: <why>`, one line per check,
+  the name exactly as the code host reports it (a matrix job is `macos (24)`,
+  never its workflow's `macos-smoke`); only a run with no check is named by
+  its workflow, and that line lets none of its jobs through. The queue says each check a line lets
+  through in its output and in its release comment, as red, not run or not
+  settled, and says once, then ignores, a line whose check is green or not
+  there. A session never writes that line: it is the owner's
+  ([The code-host port](/docs/designs/code-host-port.md#the-red-check-hold-2155)).
 - After the merge: `gh pr merge` without `--delete-branch` (it fails from a
   worktree), confirm `MERGED`, `git worktree remove ../<prefix><n> &&
   git worktree prune` (`<prefix>` the deployment's worktree prefix,

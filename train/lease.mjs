@@ -20,6 +20,7 @@ import { record } from '../quality/record.mjs';
 import { utcMinute } from '../lib/time.mjs';
 import { gcloudToken, storageCalls } from '../lib/gcloud.mjs';
 import { googleCloudOff, isDeployment, loadSettings } from '../lib/settings.mjs';
+import { clearHeld, heldMark, markHeld } from './queue-held.mjs';
 
 const PREFIX = 'lanes/';
 const ADMISSION = 'admission/';
@@ -517,15 +518,21 @@ export async function release({ store, lane, train, car, deployment = deployment
   return releaseObject(laneObject({ store, lane, train, car, deployment }));
 }
 
+/** #1873: at the generation the beat read, so a renewal since (its fix, its next queue run) is never deleted. @param {Store} store @param {string} name @param {string} generation @param {Lease} lease */
+async function releaseRead(store, name, generation, lease) {
+  const gone = await store.remove(name, generation);
+  return { outcome: gone.ok ? /** @type {const} */ ('released') : gone.status === 404 ? /** @type {const} */ ('gone') : /** @type {const} */ ('lost'), lease };
+}
+
 /**
  * A Done car's lease given back, and the beat's line for it. A parked car's (#1981) only as the beat read it: the lane
  * taken again since, for a fix, is kept.
- * @param {{ store: Store, lane: string, lease: Lease, deployment: string | null, waiting: boolean }} o
+ * @param {{ store: Store, lane: string, lease: Lease, generation: string, deployment: string | null, waiting: string | null }} o
  */
-async function giveBack({ store, lane, lease, deployment, waiting }) {
+async function giveBack({ store, lane, lease, generation, deployment, waiting }) {
   const o = laneObject({ store, lane, train: lease.train, car: lease.car, deployment });
-  const r = await (waiting ? releaseObject({ ...o, ours: (/** @type {Lease} */ held) => o.ours(held) && held.lease_id === lease.lease_id }) : releaseObject(o));
-  const said = waiting ? "waits for the owner's merge" : 'is Done';
+  const r = await (waiting ? releaseRead(store, o.name, generation, lease) : releaseObject(o));
+  const said = waiting ?? 'is Done';
   return { r, line: `lane ${lane}: ${r.outcome === 'released' ? `released (car #${lease.car} ${said})` : `car #${lease.car} ${said}, and its lease was ${r.outcome.replace('_', ' ')}`}` };
 }
 
@@ -581,9 +588,9 @@ const goneOf = (r) => ('gone' in r && r.gone) || [];
  * (#1981, `parkedOf`: each car and when it parked, read only with a lease to judge; unread, none) is released as a Done
  * car's, never renewed.
  * @param {{ store: Store, train: number, statuses: Record<string, string> | null, ttlMs?: number, now?: () => number, deployment?: string | null, cap?: () => Promise<number | null>,
- *   parkedOf?: () => Promise<Map<number, string | null>>, fresh?: ((cars: number[]) => Promise<Record<string, string>>) | null }} o
+ *   parkedOf?: () => Promise<Map<number, string | null>>, heldOf?: () => Promise<Map<number, string>>, fresh?: ((cars: number[]) => Promise<Record<string, string>>) | null }} o
  */
-export async function syncLeases({ store, train, statuses: read, ttlMs = undefined, now = Date.now, deployment = deploymentOf(), cap = undefined, parkedOf = async () => new Map(), fresh = null }) {
+export async function syncLeases({ store, train, statuses: read, ttlMs = undefined, now = Date.now, deployment = deploymentOf(), cap = undefined, parkedOf = async () => new Map(), heldOf = async () => new Map(), fresh = null }) {
   // The TTL is read lane by lane, inside its own try: a refused configuration never costs a Done car's release.
   const lines = [];
   /** @type {Lease[]} */
@@ -593,17 +600,20 @@ export async function syncLeases({ store, train, statuses: read, ttlMs = undefin
   const mine = (await leases({ store })).filter((l) => l.deployment === deployment && l.lease && l.lease.train === Number(train));
   const statuses = await confirmDone(mine, read, fresh);
   const parked = mine.length ? await parkedOf().catch(() => new Map()) : new Map();
-  // A lane taken after its car parked is a fix's, and is renewed as any other.
-  const waits = (/** @type {Lease} */ lease) => parked.has(lease.car) && statuses?.[String(lease.car)] !== 'Done' && !(Date.parse(lease.taken_at) > Date.parse(String(parked.get(lease.car))));
+  const queued = await heldOf().catch(() => new Map());
+  // #2362: each hold on its own; a lease taken after one hold (#1981, #1873) is a fix's against it alone.
+  const holds = (/** @type {Map<number, string | null>} */ map, /** @type {Lease} */ lease) => map.has(lease.car) && !(Date.parse(lease.taken_at) > Date.parse(String(map.get(lease.car))));
+  const waits = (/** @type {Lease} */ lease) => statuses?.[String(lease.car)] !== 'Done' && (holds(parked, lease) || holds(queued, lease));
+  const waiting = (/** @type {Lease} */ lease) => (!waits(lease) ? null : holds(parked, lease) ? "waits for the owner's merge" : 'is held at the release queue');
   const isDone = (/** @type {Lease} */ lease) => (statuses != null && statuses[String(lease.car)] === 'Done') || waits(lease);
   // The cars this beat renews: one's admission never deletes another's expired lease before its own turn (#1581).
   const keep = new Set(mine.filter((l) => l.lease && !isDone(l.lease)).map((l) => `${l.lane}#${l.lease?.car}`));
-  for (const { lane, lease } of mine) {
+  for (const { lane, lease, generation } of mine) {
     if (!lease) continue;
     // A failure on one lane is its own line, and never loses what was done to another.
     try {
       if (isDone(lease)) {
-        const { r, line } = await giveBack({ store, lane, lease, deployment, waiting: waits(lease) });
+        const { r, line } = await giveBack({ store, lane, lease, generation, deployment, waiting: waiting(lease) });
         if (r.outcome === 'released') released.push(lease);
         lines.push(line);
       } else {
@@ -658,13 +668,14 @@ async function recordLease(rows, { write = record } = {}) {
 const defaultStore = storeOf;
 
 /**
- * `parked`: the cars whose merge waits for the owner (#1981); one not read frees no lane, and fails nothing.
+ * `parked`: the cars whose merge waits for the owner (#1981); `held`: the cars held at the queue past a beat (#1873); one
+ * not read frees no lane, and fails nothing.
  * @param {{ train: number, statuses: Record<string, string> | null, store?: Store | null, write?: typeof recordLease, now?: () => number, cap?: () => Promise<number | null>, parked?: () => Promise<Map<number, string | null>>,
- *   fresh?: ((cars: number[]) => Promise<Record<string, string>>) | null }} o
+ *   held?: () => Promise<Map<number, string>>, fresh?: ((cars: number[]) => Promise<Record<string, string>>) | null }} o
  */
-export async function heartbeatLeases({ train, statuses, store = defaultStore(), write = recordLease, now = Date.now, cap = () => laneCap(Number(train)), parked = async () => new Map(), fresh = null }) {
+export async function heartbeatLeases({ train, statuses, store = defaultStore(), write = recordLease, now = Date.now, cap = () => laneCap(Number(train)), parked = async () => new Map(), held = async () => new Map(), fresh = null }) {
   if (!store) return [];
-  const { lines, released, expired: left } = await syncLeases({ store, train, statuses, now, cap, parkedOf: parked, fresh });
+  const { lines, released, expired: left } = await syncLeases({ store, train, statuses, now, cap, parkedOf: parked, heldOf: held, fresh });
   if (released.length) await write(released.map((lease) => leaseEventRow({ stage: 'lease_released', lease, source: 'heartbeat' })));
   if (left.length) await write(left.map(({ lease, car }) => leaseEventRow({ stage: 'lease_expired', lease, detail: expiredDetail(train, car), source: 'heartbeat' })));
   return lines;
@@ -688,6 +699,95 @@ export async function carEndLeases({ train, car, store, write = recordLease, rea
   }
 }
 
+const firstOf = (/** @type {unknown} */ error) => String(/** @type {any} */ (error)?.message ?? error).split('\n')[0].slice(0, 160);
+
+const NO_LANES = Object.freeze({ start: async (/** @type {any} */ _o) => {}, stop: async (/** @type {any} */ _o) => {} });
+/** @param {ReturnType<typeof queueLanes> | null | undefined} lanes */
+export const lanesOf = (lanes) => lanes ?? NO_LANES;
+
+const startStop = (/** @type {string} */ text) => Object.assign(new Error(text), { step: 'start' });
+
+/**
+ * A refusal throws, step "start".
+ * @param {{ store: Store, lane: string, train: number, car: number, cap: (train: number) => Promise<number | null>, now: () => number, deployment: string | null, write: typeof recordLease }} o
+ * @returns {Promise<{ r: Won, lane: string }>}
+ */
+async function readmit({ store, lane: marked, train, car, cap, now, deployment, write }) {
+  let r;
+  let lane = marked;
+  try {
+    const limit = await cap(train);
+    const once = (/** @type {string} */ k) => admit({ store, lane: k, train, car, cap: limit, now, holder: holderName('release queue'), deployment });
+    r = await once(lane);
+    // Its lane given to another car meanwhile: a lane of its own, counted against the same cap.
+    if (r.outcome === 'held') r = await once((lane = `q${car}`));
+  } catch (error) {
+    throw startStop(`lanes: car #${car} was held at the queue, and its lane ${lane} could not be taken again (${firstOf(error)}): run the queue again`);
+  }
+  if (r.gone?.length) await write(r.gone.map((lease) => leaseEventRow({ stage: 'lease_expired', lease, detail: expiredDetail(train, car), source: 'release queue' })));
+  if (r.outcome === 'full') throw startStop(`lanes: car #${car} was held at the queue and its lane freed; ${fullReason({ train, cap: r.cap, held: r.held }).replace(/^lanes: /, '').replace('run the gate again', 'run the queue again')}`);
+  if (r.outcome === 'busy' || r.outcome === 'held') throw startStop(`lanes: car #${car} was held at the queue, and lane ${lane} is ${r.outcome === 'busy' ? 'being admitted by another gate' : `held by car #${r.lease?.car ?? '?'}`}: run the queue again in a minute`);
+  return { r, lane };
+}
+
+/**
+ * #2167: a car the tripwire holds waits for the owner, never for a fix: its lane is freed now, not after a beat; the mark
+ * stays, so its next queue run takes a lane again through the cap. A lease not freed is the beat's, as any held car's.
+ * @param {{ store: Store, train: number, car: number, deployment: string | null, write: typeof recordLease, log: (line: string) => void }} o
+ */
+async function freedAtOnce({ store, train, car, deployment, write, log }) {
+  const done = await releaseCar({ store, train, car, deployment }).catch((error) => (log(`== lease: car #${car} is held by the tripwire, and its lane was not freed now (${firstOf(error)}): the heartbeat frees it after one beat (#1873)`), null));
+  if (!done) return;
+  const freed = done.filter((d) => d.outcome === 'released' && d.lease);
+  if (freed.length) await write(freed.map((d) => leaseEventRow({ stage: 'lease_released', lease: /** @type {Lease} */ (d.lease), detail: `as car #${car} is held by the tripwire for the owner`, source: 'release queue' })));
+  const lanes = freed.map((d) => `lane ${d.lane}`).join(', ');
+  log(`== lease: car #${car} is held by the tripwire for the owner: ${lanes ? `${lanes} freed now` : 'it held no lane'}, its touches still hold an overlapping car, and its next queue run takes a lane again through the lane cap (#2167)`);
+}
+
+/**
+ * #1873: `stop` never throws; a refused `start` keeps the mark.
+ * @param {{ store?: Store | null, cap?: (train: number) => Promise<number | null>, dir?: string, now?: () => number, write?: typeof recordLease, deployment?: () => string | null }} [o]
+ */
+export function queueLanes({ store: given = undefined, cap = (train) => laneCap(train), dir = undefined, now = Date.now, write = recordLease, deployment = () => deploymentOf() } = {}) {
+  /** @type {Store | null | undefined} */
+  let made = given;
+  const storeNow = () => (made === undefined ? (made = defaultStore()) : made);
+  /** @type {Map<number, string>} */
+  const kept = new Map();
+  return {
+    /** @param {{ train: number, car: number, log: (line: string) => void, dryRun?: boolean }} o */
+    async start({ train, car, log, dryRun = false }) {
+      const store = dryRun ? null : storeNow();
+      const mark = store ? heldMark({ train, car, dir }) : null;
+      if (!store || !mark) return;
+      if (!mark.lane) return void clearHeld({ train, car, dir });
+      const { r, lane } = await readmit({ store, lane: mark.lane, train, car, cap, now, deployment: deployment(), write });
+      clearHeld({ train, car, dir });
+      if (r.outcome === 'renewed') kept.set(car, mark.since);
+      else await write([leaseEventRow({ stage: 'lease_taken', lease: r.lease, ts: r.lease.taken_at, detail: 'taken again for its queue run (#1873)', source: 'release queue' })]);
+      log(`== lease: lane ${lane} ${r.outcome === 'renewed' ? 'still' : 'taken again'} for car #${car}, through the lane cap, before its queue run (#1873)`);
+    },
+    /** @param {{ train: number, car: number | null, pr: number, log: (line: string) => void, dryRun?: boolean, error?: any }} o */
+    async stop({ train, car, pr, log, dryRun = false, error: stopped = null }) {
+      if (dryRun || stopped?.merged || !car) return;
+      try {
+        const store = storeNow();
+        if (!store) return;
+        const own = (await leases({ store })).find((l) => l.deployment === deployment() && ours(l.lease, { train, car }));
+        const was = heldMark({ train, car, dir });
+        // A lease this run only renewed keeps the hold's first time, so a retry never postpones the lane's release.
+        const since = kept.get(car) ?? was?.since ?? new Date(now()).toISOString();
+        const lane = own?.lane ?? was?.lane ?? null;
+        markHeld({ train, car, lane, pr, dir, since });
+        if (stopped?.tripwire) return void (await freedAtOnce({ store, train, car, deployment: deployment(), write, log }));
+        log(`== lease: car #${car} is held at the queue: the heartbeat frees ${lane ? `lane ${lane}` : 'its lane'} after one beat, and the gate's lease or its next queue run takes it again through the lane cap (#1873)`);
+      } catch (error) {
+        log(`== lease: car #${car}'s hold was not marked (${firstOf(error)}): its lane stays held until it is Done`);
+      }
+    },
+  };
+}
+
 /** @param {string} line */
 const say = (line) => process.stdout.write(`lease: ${line}\n`);
 
@@ -708,6 +808,22 @@ async function gateTake({ store, lane, train, car, cap, ttlMs, now, deployment, 
   else if (r.outcome === 'busy') say(`WAIT: lanes: another gate is admitting a car of train #${train}; run the gate again in a minute`);
   else return r;
   return null;
+}
+
+/** #1873: a fix's lane taken, the car's queue hold is over. Never throws. @param {{ store: Store, lane: string, train: number, car: number, deployment: string | null }} o */
+async function heldCleared({ store, lane, train, car, deployment }) {
+  try {
+    const mark = clearHeld({ train, car });
+    if (!mark) return;
+    say(`car #${car} was held at the release queue: its fix starts on this lane, and the old hold frees it no more (#1873)`);
+    if (!mark.lane || mark.lane === lane) return;
+    const old = await release({ store, lane: mark.lane, train, car, deployment });
+    if (old.outcome !== 'released' || !old.lease) return;
+    say(`lane ${mark.lane}: released, car #${car} goes on in lane ${lane}`);
+    await recordLease([leaseEventRow({ stage: 'lease_released', lease: old.lease, detail: `its fix took lane ${lane}`, source: 'lease' })]);
+  } catch (error) {
+    say(`car #${car}'s queue hold was not cleared (${firstOf(error)}): a beat may free a lease it renewed, and the gate takes the lane again`);
+  }
 }
 
 /** @param {string[]} argv @param {{ store?: Store, now?: () => number }} [o] */
@@ -749,6 +865,7 @@ export async function main(argv, { store, now = Date.now } = {}) {
         say(`lane ${a.lane} is held by ${r.generation ? describe(r.lease, now()) : `another claimant: the race was lost ${ATTEMPTS} times in a row`}`);
         return 2;
       }
+      await heldCleared({ store: s, lane: /** @type {string} */ (a.lane), train, car, deployment });
       const words = { taken: 'taken', renewed: 'renewed (this car already held it)', taken_over: 'taken over from an expired lease' }[r.outcome];
       if (r.outcome === 'taken_over') say(`lane ${a.lane}: the lease of ${describe(r.previous ?? null, now())}`);
       say(`lane ${a.lane} ${words} for car #${car} of train #${train} until ${utc(r.lease.expires_at)} (generation ${r.generation})`);

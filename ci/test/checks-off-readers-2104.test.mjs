@@ -28,6 +28,9 @@ function fixture(t) {
       const cp = require('node:child_process');
       cp.execFileSync = (command, args) => {
         if (command === 'gh' && args[0] === 'project' && args[1] === 'view') return 'PVT_fixture2104';
+        // #2311: the title searches and the board's items, metadata alone, empty.
+        if (command === 'gh' && args[1] === 'graphql' && args.some((a) => a.includes('search(query:'))) return '{"data":{"search":{"issueCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]}}}';
+        if (command === 'gh' && args[1] === 'graphql' && args.some((a) => a.includes('on ProjectV2 { items('))) return '{"data":{"node":{"items":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}';
         if (command === 'gh' && args[0] === 'api' && args[1] === 'graphql') return JSON.stringify(workerData.board);
         // #2216: readAll over REST, an empty board.
         const url = command === 'gh' && args[0] === 'api' ? args.find((a, i) => i > 0 && !a.startsWith('-')) || '' : '';

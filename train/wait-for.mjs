@@ -2,7 +2,7 @@
 // @ts-check
 // node rational-trains/train/wait-for.mjs (--pid <n> [--result <record> --run-id <id>] | --file <path> [--grows] | --line <text> --in <log> | --pr <n> --check <name> [--repo <owner/name>]) (--timeout <duration> [--every <duration>] [--train <T>] | --train <T> --answered)
 // node rational-trains/train/wait-for.mjs --launch <record> -- <command> [args]
-// Exit 0 its event, 2 the check ended failing, 3 nothing to wait on, 124 its timeout or RT_WAIT_CEILING_MIN, 64 usage, 1 an error;
+// Exit 0 its event, 2 the check ended failing, 5 the check was not run, 3 nothing to wait on, 124 its timeout or RT_WAIT_CEILING_MIN, 64 usage, 1 an error;
 // with --result, the run's recorded status, or 4 when its record is missing, incomplete or another run's (#2198).
 // With --train, the wait is kept in the deployment's waits.json until its event, nothing to wait on or --answered (#2106).
 import { spawn, spawnSync } from 'node:child_process';
@@ -21,9 +21,10 @@ import { loadSettings, parseRemote } from '../lib/settings.mjs';
 import { durationOf, pollUntil, running, TIMED_OUT } from '../lib/supervise.mjs';
 import { ghText } from '../quality/gh.mjs';
 
-export const EXIT = Object.freeze({ event: 0, error: 1, failed: 2, missing: 3, unknown: 4, usage: 64, timeout: TIMED_OUT });
+export const EXIT = Object.freeze({ event: 0, error: 1, failed: 2, missing: 3, unknown: 4, notRun: 5, usage: 64, timeout: TIMED_OUT });
 const EVERY_MS = Object.freeze({ pid: 2000, file: 2000, line: 2000, pr: 30_000 });
 const PASSED = new Set(['neutral', 'skipped']);
+const NOT_RUN = 'not run';
 
 /** @typedef {{ kind: 'pid', pid: number, result?: string, runId?: string } | { kind: 'file', file: string, grows: boolean } | { kind: 'line', text: string, log: string } | { kind: 'pr', pr: number, check: string, repo?: string }} Target */
 /** @typedef {import('../ci/ci-status.mjs').HostCheck} HostCheck */
@@ -34,16 +35,26 @@ const whatOf = (t) => (t.kind === 'pid' ? `pid ${t.pid}${t.runId ? ` (run ${t.ru
 /** @param {number} ms */
 const spoken = (ms) => (ms < 60_000 ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60_000)}m${Math.round((ms % 60_000) / 1000)}s`);
 
-/** A run's end: true passed, false failed, null still running; NEUTRAL and SKIPPED pass. @param {HostCheck} c @returns {boolean | null} */
-const endOf = (c) => (c.state === 'pending' ? null : c.state === 'passed' || PASSED.has(c.conclusion));
+/** A run's end, null while it runs; NEUTRAL and SKIPPED pass. @param {HostCheck} c @returns {'passed' | 'failed' | 'not run' | null} */
+const endOf = (c) => (c.state === 'pending' ? null : c.state === NOT_RUN ? NOT_RUN : c.state === 'passed' || PASSED.has(c.conclusion) ? 'passed' : 'failed');
 
-/** The named check's end, or null while it has not reported or one of its runs that stand still runs. @param {HostCheck[] | null} checks @param {string} name @returns {'passed' | 'failed' | null} */
+/**
+ * The named check's end, or null while it has not reported or one of its runs that stand still runs; one not run says
+ * why, as the shared reader gives it (#2155).
+ * @param {HostCheck[] | null} checks @param {string} name @returns {string | null}
+ */
 export function checkState(checks, name) {
   const runs = current((checks ?? []).filter((c) => c.name === name));
   if (!runs.length) return null;
   const ends = runs.map(endOf);
-  return ends.includes(null) ? null : ends.every(Boolean) ? 'passed' : 'failed';
+  if (ends.includes(null)) return null;
+  if (ends.includes('failed')) return 'failed';
+  const unrun = runs.filter((c) => endOf(c) === NOT_RUN).map((c) => c.conclusion);
+  return unrun.length ? `${NOT_RUN} (${[...new Set(unrun)].join(', ')})` : 'passed';
 }
+
+/** @param {unknown} end */
+const exitOf = (end) => (end === 'failed' ? EXIT.failed : String(end).startsWith(NOT_RUN) ? EXIT.notRun : EXIT.event);
 
 const OUT_OF_TIME = Symbol('out of time');
 
@@ -71,7 +82,7 @@ export function checksOf({ pr, repo }, leftMs, text = ghText) {
 /**
  * The check's end; a PR the first read cannot read is nothing to wait on, a later failed read is waited past.
  * @param {{ pr: number, repo?: string, check: string }} t @param {typeof checksOf} checks
- * @returns {(leftMs: number) => 'passed' | 'failed' | { unreadable: string } | null}
+ * @returns {(leftMs: number) => string | { unreadable: string } | null}
  */
 function checkOn(t, checks) {
   let read = false;
@@ -195,7 +206,7 @@ export async function waitFor(t, { timeoutMs, everyMs = EVERY_MS[t.kind], capped
   const r = await pollUntil(probe, { timeoutMs, everyMs });
   if (typeof r.value === 'object' && r.value) return { exit: EXIT.missing, line: `wait-for: nothing to wait on: ${r.value.unreadable}` };
   if (r.timedOut) return { exit: EXIT.timeout, line: `wait-for: timed out after ${spoken(r.ms)}${capped ? ' (RT_WAIT_CEILING_MIN)' : ''} waiting for ${what}` };
-  return { exit: r.value === 'failed' ? EXIT.failed : EXIT.event, line: `wait-for: ${what}: ${String(r.value)} after ${spoken(r.ms)}` };
+  return { exit: exitOf(r.value), line: `wait-for: ${what}: ${String(r.value)} after ${spoken(r.ms)}` };
 }
 
 /** @typedef {{ stdout: NodeJS.WritableStream, stderr: NodeJS.WritableStream }} Streams */
@@ -325,7 +336,7 @@ async function keep({ target, train, exit, started, now = new Date(), dir }) {
       const was = waits[key];
       waits[key] = { id: was?.id ?? crypto.randomUUID(), what: whatOf(target), since: was?.since ?? started.toISOString(), last: now.toISOString(), timeouts: (Number(was?.timeouts) || 0) + 1, train };
     });
-  } else if (exit === EXIT.event || exit === EXIT.failed || exit === EXIT.missing) {
+  } else if (exit === EXIT.event || exit === EXIT.failed || exit === EXIT.notRun || exit === EXIT.missing) {
     await amend(dir, ({ waits, ended }) => {
       delete waits[key];
       ended[key] = now.toISOString();

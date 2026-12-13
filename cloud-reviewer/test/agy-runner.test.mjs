@@ -250,7 +250,7 @@ test("the recorded review passes the quote gate with agy's reads and forbidden t
 
 test('[2095-57c2eb] RT_AGY_BIN, RT_AGY_VERSION, RT_AGY_MODEL and RT_AGY_EFFORT are settings with their checks, and the settings page lists them', () => {
   const entry = (variable) => REGISTRY.find((e) => e.variable === variable);
-  assert.deepEqual(['RT_AGY_BIN', 'RT_AGY_VERSION', 'RT_AGY_MODEL', 'RT_AGY_EFFORT'].map((v) => entry(v)?.levels), [['local'], ['system'], ['local', 'system'], ['local', 'system']]);
+  assert.deepEqual(['RT_AGY_BIN', 'RT_AGY_VERSION', 'RT_AGY_MODEL', 'RT_AGY_EFFORT'].map((v) => entry(v)?.levels), [['local'], ['system'], ['local', 'project', 'system'], ['local', 'project', 'system']]);
   const s = loadSettings({ env: {}, root: null, localDir: null, probes: { metadata: () => null, gcloud: () => null, gitRemote: () => null } });
   assert.deepEqual(['RT_AGY_BIN', 'RT_AGY_VERSION', 'RT_AGY_MODEL', 'RT_AGY_EFFORT'].map((v) => s.get(v)), [null, VERSION, 'gemini-4-neon', 'high']);
   const checks = {

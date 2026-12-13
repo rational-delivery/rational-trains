@@ -25,6 +25,7 @@ import { releaseFiles } from '../../release-files.mjs';
 import { PROOF_SHORT, WHATS_NEW_PENDING } from '../../plan-lint.mjs';
 import { goTicked } from '../../signal.mjs';
 import { goVerdict } from '../../plan-digest.mjs';
+import { GO_SECTION, goLink } from '../../go-record.mjs';
 import { qualityOff } from '../../../quality/record.mjs';
 import { next, trainLine, written } from '../../versions.mjs';
 import { AGAIN } from './40-product.mjs';
@@ -37,7 +38,6 @@ export const TEMPLATE = '.github/ISSUE_TEMPLATE/autopilot-train.md';
 const SELF = fileURLToPath(import.meta.url);
 const WAIT = '⏳';
 const GOAL = `Prove this installation of Rational Trains with one small real car, the page \`${PAGE}\`, built, tested, reviewed and merged like any car.`;
-const TICK = "Read the train's issue and tick its go boxes yourself; then run this step again.";
 const WIZARD = `node ${systemPrefix()}train/setup/wizard.mjs`;
 const Q = (/** @type {string} */ view) => `\`{{project}}.{{dataset}}.${view}\``;
 const FACTORY = '`/rational-trains:factory` in Claude Code, the Factory Center in your browser';
@@ -271,6 +271,18 @@ function boardPage(io, owner, n) {
   return `\`gh project view ${n} --owner ${owner} --web\``;
 }
 
+/** #2302: the go asked by a link to the train's go section, naming the train's issue. @param {import('../wizard.mjs').Io} io @param {number} train */
+export function tickAt(io, train) {
+  let at = `issue ${train}`;
+  try {
+    const s = io.settings();
+    at = goLink(`${s.get('repoOwner')}/${s.get('repoName')}`, train);
+  } catch {
+    // unread settings: the issue's number alone
+  }
+  return `Read the train's issue and tick its go boxes yourself, in its "${GO_SECTION}" section: ${at} (issue ${train} is the train, not its car); then run this step again.`;
+}
+
 /** #1181: how to watch the train, at its filing and on every reading until it arrives. @param {import('../wizard.mjs').Io} io @param {number} train @returns {Line[]} */
 function watchIt(io, train) {
   const lines = [{ mark: '', text: `Watch it: \`tw\` in a terminal, every train on this machine in one dashboard, or ${FACTORY}; both only read` }];
@@ -420,7 +432,7 @@ export function proofStep({ read, check = async (root) => failedItems(await chec
         say('', startNow(now()));
         commands.push(...start);
       }
-    } else if (!go) lines.push(settled(io, system, now()), { mark: WAIT, text: `the go: yours, and not given yet, as ${live === null ? "the schedule last read it (the train's issue could not be read now)" : "the train's issue reads now"}. ${TICK}` });
+    } else if (!go) lines.push(settled(io, system, now()), { mark: WAIT, text: `the go: yours, and not given yet, as ${live === null ? "the schedule last read it (the train's issue could not be read now)" : "the train's issue reads now"}. ${tickAt(io, train)}` });
     else if (again) say(MARK.bad, `the train: still a draft in the trains' records after it was marked ready, so the schedule does not start it: \`${WIZARD} --only proof --yes proof.ready\` marks it again`);
     else {
       say(MARK.ok, 'the go: every box ticked');
@@ -461,7 +473,7 @@ export function proofStep({ read, check = async (root) => failedItems(await chec
       if (got.train) lines.push({ mark: MARK.ok, text: `the train filed, issue ${got.train}, the car its one sub-issue, no box ticked` });
       if (got.error) lines.push({ mark: MARK.bad, text: got.error });
       if (got.lint) lines.push({ mark: got.lint.ok ? MARK.ok : MARK.bad, text: `the train's make-up check: ${got.lint.line}` }, ...(got.lint.warnings ?? []).map((/** @type {string} */ w) => ({ mark: MARK.warn, text: warningLine(w) })));
-      if (got.lint?.ok) lines.push(settled(io, systemIn(io.root), now()), { mark: WAIT, text: TICK });
+      if (got.lint?.ok) lines.push(settled(io, systemIn(io.root), now()), { mark: WAIT, text: tickAt(io, got.train) });
       const ended = got.train && got.lint?.ok && !got.error;
       if (ended) lines.push(...checkedOnce(facts, io, got.train));
       if (got.train) lines.push(...watchIt(io, got.train));

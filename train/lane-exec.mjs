@@ -19,7 +19,7 @@ import { isCopy } from '../ci/static/ratchet.mjs';
 import { isRunning, reviewFiles } from '../cloud-reviewer/car-report.mjs';
 import { CODEX_MODEL, limitOf, planLogin, pricedOrNull, readEvents, readRates, SHELL_POLICY } from '../cloud-reviewer/codex-train.mjs';
 import { sandboxVerdict } from '../cloud-reviewer/lib/codex-sandbox.mjs';
-import { blockersOf, countsOnLadder, DEFAULT_ROUNDS, earnsNext, fixesToVerify } from '../cloud-reviewer/lib/ladder.mjs';
+import { blockersOf, countsOnLadder, DEFAULT_ROUNDS, earnsNext, fixesToVerify, fixPushes, loopLine, loopPast } from '../cloud-reviewer/lib/ladder.mjs';
 import { isMain, runMain } from '../cloud-reviewer/lib/main.mjs';
 import { linksOutOfCheckout } from '../cloud-reviewer/lib/pr-checkout.mjs';
 import { cachedRounds } from '../cloud-reviewer/lib/round-loader.mjs';
@@ -32,18 +32,22 @@ import { guarded, readIssue } from '../lib/issue-guard.mjs';
 import { NONE, productFact } from '../lib/product.mjs';
 import { prompt } from '../lib/prompts.mjs';
 import { reviewsDir } from '../lib/reviewers.mjs';
-import { primaryCheckout, REPO_ROOT } from '../lib/settings.mjs';
+import { loadSettings, primaryCheckout, REPO_ROOT } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { ghText } from '../quality/gh.mjs';
+import { gcloudToken } from '../quality/journal.mjs';
 import { record } from '../quality/record.mjs';
+import { branchPushes } from '../quality/reviews.mjs';
 import { worktreePrefix } from '../quality/sessions.mjs';
 import { findSecrets } from './brief-check.mjs';
 import { evidenceLine, evidenceOf } from './command-result.mjs';
 import { carVerdict } from './done-ids.mjs';
 import { collaboratorsOf } from './night-hazards.mjs';
+import { manualStep } from './manual-step.mjs';
 import { noteRefusal, sideOfLabels } from './queue-notes.mjs';
 import { checkReviews } from './queue-reviews.mjs';
 import { releaseFiles } from './release-files.mjs';
+import { readJournal } from './render.mjs';
 import { armOf, carLines, DEFAULT_REVIEWERS, inheritedOf, refusalText, resolve } from './settings.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -503,7 +507,8 @@ export const withoutSecrets = (env) => Object.fromEntries(Object.entries(env).fi
  *   review: (o: { car: number, pr: number, round: number, reviewers: string[], effort: string | null, worktree: string, log: string }) => Promise<unknown>,
  *   report: (o: { car: number, pr: number, worktree: string, log: string }) => Promise<unknown>, verify: (o: { car: number, pr: number, model: string, worktree: string, log: string }) => Promise<unknown>,
  *   rounds: (pr: number) => any[], holds: typeof checkReviews, handBack: (args: string[], worktree: string) => string, stillOut: (pr: number, key: string) => boolean, gh: (args: string[]) => string,
- *   lockedTest: (o: { car: number, train: number, base: string, model: string | null, worktree: string, log: string }) => Promise<{ files: string[], block: string | null }> }} Steps
+ *   lockedTest: (o: { car: number, train: number, base: string, model: string | null, worktree: string, log: string }) => Promise<{ files: string[], block: string | null }>,
+ *   stop: (o: { train: number, car: number, block: string }) => Promise<string> }} Steps
  */
 
 /** The install runs the tree's own scripts: on a kept worktree the executor's, so given no credential. @param {string} worktree @param {NodeJS.ProcessEnv} env @param {string | null} [command] */
@@ -533,6 +538,35 @@ export async function runSuite({ car, worktree, env, log }, { run = runEnded } =
   return { ok, exit: end.code, tail: text.split('\n').slice(-40).join('\n'), tests: ok ? '' : failingTests(text), evidence };
 }
 
+/** A branch's newest PR in any state, so a closed PR's rounds still count its pushes (#2157); null when there is none or the forge cannot say. @param {(args: string[]) => string} gh @param {string} branch */
+function latestPr(gh, branch) {
+  try {
+    const [p] = JSON.parse(gh(['pr', 'list', '--repo', config().repo, '--head', branch, '--state', 'all', '--json', 'number', '--limit', '1']));
+    return p ? Number(p.number) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** @param {number} car */
+const loopTitle = (car) => `Loop stop: car #${car},`;
+
+/**
+ * #2157: a loop stop with no PR to hand back is one open manual step of the train, which the station pushes once; a
+ * resume or a repeated check finds it open and adds none.
+ * @param {{ train: number, car: number, block: string, read?: () => Promise<{ stepId: string, status: string, title: string | null }[]>, add?: typeof manualStep }} o
+ */
+export async function loopStep({ train, car, block, read = async () => (await readJournal([train], { token: gcloudToken(), from: 'write' })).steps.get(Number(train)) ?? [], add = manualStep }) {
+  try {
+    const open = (await read()).find((s) => s.status === 'open' && String(s.title ?? '').startsWith(loopTitle(car)));
+    if (open) return `== ${open.stepId} open already: ${open.title}`;
+    const r = await add({ train, action: 'add', title: `${loopTitle(car)} ${block}; the car is stopped and the owner decides its next step` });
+    return r.lines[0] ?? `== car #${car}'s loop stop was not recorded`;
+  } catch (error) {
+    return `== car #${car}'s loop stop was not recorded (${firstLine(error)})`;
+  }
+}
+
 /** @type {Steps} */
 const STEPS = {
   worktree: makeWorktree,
@@ -559,11 +593,12 @@ const STEPS = {
     const code = await node('train/locked-tests.mjs', ['write', '--car', String(car), '--train', String(train), '--base', base, ...(model ? ['--model', model] : []), '--out', out], { car, cwd: worktree, log });
     return lockOf(code, readOr(out));
   },
+  stop: (o) => loopStep(o),
 };
 
-/** @typedef {{ turn: number, fix: object[], failed: Record<string, string>, retried: boolean, refused: string[], turns: number[], started: string[], pr: number | null, head: string, outside: ReturnType<typeof outsideOf> }} Ride */
-/** @typedef {{ t: Turn, repo: string, target: string, train: number, review: { reviewers: string[], effort: string | null, lastRound: number, model: string }, steps: Steps, env: NodeJS.ProcessEnv }} Car */
-/** @typedef {{ status: 'ready' | 'blocked', block: string | null }} End */
+/** @typedef {{ turn: number, fix: object[], failed: Record<string, string>, retried: boolean, refused: string[], turns: number[], started: string[], pr: number | null, head: string, outside: ReturnType<typeof outsideOf>, closed?: number | null }} Ride */
+/** @typedef {{ t: Turn, repo: string, target: string, train: number, review: { reviewers: string[], effort: string | null, lastRound: number, model: string }, steps: Steps, env: NodeJS.ProcessEnv, loopMax: number }} Car */
+/** @typedef {{ status: 'ready' | 'blocked', block: string | null, loop?: string }} End */
 
 /** A refused check is one more turn with its reason, then a block. @param {Ride} ride @param {string} why @returns {End | null} */
 function again(ride, why) {
@@ -670,7 +705,7 @@ export async function boarded(a, { said, execution, billing, env, repo, steps, i
   const lock = armOf(car, marks) === 'locked' ? await steps.lockedTest({ car, train: Number(a.train), base: a.base, model: t.model, worktree, log: laneFile(worktree, 0, 'locked-test.log') }) : { files: [], block: null };
   if (lock.block) return lock.block;
   t.locked = lock.files;
-  return { t, repo, target: a.base.replace(/^origin\//, ''), train: Number(a.train), steps, env, review: reviewOf(/** @type {Record<string, { value: any }>} */ (settings), model) };
+  return { t, repo, target: a.base.replace(/^origin\//, ''), train: Number(a.train), steps, env, review: reviewOf(/** @type {Record<string, { value: any }>} */ (settings), model), loopMax: Number(loadSettings({ env }).get('carFixPushesMax')) };
 }
 
 /** A resumed car's PR that no --pr named, so a first turn that blocks still hands it back (#1775); null when the forge cannot say. @param {Car} c */
@@ -695,6 +730,24 @@ function handedBack(c, ride, end) {
   return c.steps.handBack([...handBackArgs({ car: c.t.car, pr, ...end, refused: ride.refused, running }), '--head', ride.head, '--branch', String(c.t.branch)], c.t.worktree);
 }
 
+/**
+ * #2157: before every developer turn, a resume's first included, the car's known pushes after its last counted round
+ * past RT_CAR_FIX_PUSHES_MAX end it blocked, with no turn and no push; an unknown count goes on.
+ * @param {Car} c @param {Ride} ride @returns {End | null}
+ */
+function loopEnd(c, ride) {
+  const { gh } = c.steps;
+  const branch = c.t.branch;
+  if (!ride.pr && ride.closed === undefined) ride.closed = branch ? latestPr(gh, branch) : null;
+  const pr = ride.pr ?? ride.closed;
+  const rounds = pr ? c.steps.rounds(pr) : [];
+  if (!rounds.some(countsOnLadder)) return null;
+  const count = fixPushes({ rounds, pushes: branch ? branchPushes({ repo: config().repo, branch, gh }) : null });
+  if (!loopPast(count, c.loopMax)) return null;
+  const line = loopLine(Number(count.count));
+  return { status: 'blocked', block: `${line} (RT_CAR_FIX_PUSHES_MAX ${c.loopMax}): its fixes stop, never a round of the lane's own (#2157)`, loop: line };
+}
+
 /** Steps 5 to 8 around each turn, at most `most` turns, then the hand-back once the car has a PR. @param {Car} c @param {number} most @param {Parameters<typeof oneTurn>[1]} [deps] */
 async function ridden(c, most, deps) {
   const ride = rideOf(c);
@@ -702,13 +755,14 @@ async function ridden(c, most, deps) {
   let end = null;
   while (!end && ride.turn <= most) {
     try {
-      end = await cycle(c, ride, deps);
+      end = loopEnd(c, ride) ?? (await cycle(c, ride, deps));
     } catch (error) {
       end = { status: 'blocked', block: `the driver's step failed: ${firstLine(error)}` };
     }
   }
   end ??= { status: 'blocked', block: `not Ready in ${most} turns` };
-  return { ...end, execution: c.t.execution, pr: ride.pr, head: ride.head, turns: ride.turns, handBack: ride.pr ? handedBack(c, ride, end) : null };
+  const handBack = ride.pr ? handedBack(c, ride, end) : end.loop ? await c.steps.stop({ train: c.train, car: c.t.car, block: end.loop }) : null;
+  return { ...end, execution: c.t.execution, pr: ride.pr, head: ride.head, turns: ride.turns, handBack };
 }
 
 /** The car to Ready or blocked (#1747), and its hand-back once it has a PR. @param {Record<string, any>} a @param {Parameters<typeof boarded>[1]} o @param {Parameters<typeof oneTurn>[1]} [deps] */

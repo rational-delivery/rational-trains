@@ -20,7 +20,7 @@ const H2 = '2'.repeat(40);
 const H3 = '3'.repeat(40);
 const sonnetAt = (head, o = {}) => ({ kind: 'claude-review', model: 'claude-sonnet-5-5', effort: 'high', head, gate: 'PASS (no findings)', kept: [], dropped: [], stray: [], changedRead: 9, readable: 25, seconds: 60, costUsd: 0.2, ...o });
 const saved = (head, sonnet, findings = []) => ({ head, sonnet: { ran: true, gate: 'PASS', kept: findings.length, real: 0, false: 0, design: 0, pending: 0, realCritical: 0, both: 0, ...sonnet }, findings });
-const realP2 = { id: 'S1', model: 'Sonnet', kind: 'kept', severity: 'P2', title: 't', where: 'a.js:1', verdict: 'real', note: '', also: [] };
+const realP2 = { id: 'S1', model: 'Sonnet', kind: 'kept', severity: 'P2', title: 't', where: 'a.js:1', verdict: 'real', p2Kind: 'other', note: '', also: [] };
 const row = (body, name) => body.split('\n').find((l) => l.startsWith(`| ${name} |`));
 
 // protects: the share rule itself, its boundary, the file count, and an unmeasured count read as thin

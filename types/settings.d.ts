@@ -28,8 +28,14 @@ export interface Entry {
   fromEnvironment?: boolean;
   /** only rational-trains.env, never ~/.config/rt-train/ (every deployment reads those) */
   checkoutOnly?: boolean;
-  /** a team's key (#2193): its product file or the system's defaults set it; the environment's value is refused */
-  team?: boolean;
+  /**
+   * whose it is (#2158): team, it changes how a train or a review behaves, or it is a fact of the deployment every operator
+   * shares, so the product file may set it and a local or environment value over that one is said; machine, a secret, a path,
+   * a login, this machine's capacity or a personal override
+   */
+  scope: 'team' | 'machine';
+  /** a team's key no machine overrides (#2193): its product file or the system's defaults set it; the environment's value is refused */
+  noOverride?: boolean;
   /** its old name, still read as it with a notice; both set to different values are refused (#560) */
   was?: string;
 }

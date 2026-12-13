@@ -181,7 +181,36 @@ export function withMidTerm(body) {
   return lines.join('\n');
 }
 
-const docLines = (text) => blanked(text).split('\n').map((l) => l.replace(/^\s*(?:[-*+]|\d+\.)\s+/, '').trim()).filter((l) => l && !l.startsWith('#'));
+const ADVISORY = 'Engineering recommendations';
+const STRENGTHS = Object.freeze({ 'Product principles': 'binding', [ADVISORY]: 'advisory' });
+const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
+
+/** Each line with the heading of level one or two it falls under; a heading inside a fenced block is an example, never a section. */
+function underHeadings(text) {
+  let fenced = false;
+  let under = '';
+  return blanked(text ?? '').split('\n').map((raw) => {
+    if (/^\s*(?:```|~~~)/.test(raw)) fenced = !fenced;
+    const heading = fenced ? null : HEADING.exec(raw);
+    if (heading && heading[1].length <= 2) under = heading[2];
+    return { raw, under, section: heading && heading[1].length === 2 ? heading[2] : null };
+  });
+}
+
+/** #2326: the strength of each section a principles document names by its exact heading; null for one with neither, legacy and wholly binding. */
+const strengthsOf = (d) => {
+  const named = d.name === 'principles' ? underHeadings(d.text).flatMap((l) => (l.section && Object.hasOwn(STRENGTHS, l.section) ? [l.section] : [])) : [];
+  return named.length ? Object.fromEntries(named.map((h) => [h, STRENGTHS[h]])) : null;
+};
+
+/** A document's lines without their list marks and headings, each with its strength, null in a legacy document. */
+function docLines(d) {
+  const sectioned = strengthsOf(d) != null;
+  return underHeadings(d.text).flatMap(({ raw, under }) => {
+    const line = raw.replace(/^\s*(?:[-*+]|\d+\.)\s+/, '').trim();
+    return line && !line.startsWith('#') ? [{ line, strength: sectioned ? (under === ADVISORY ? 'advisory' : 'binding') : null }] : [];
+  });
+}
 
 const wordsIn = (text, want) => ((got) => [...want].filter((w) => got.has(w)))(words(text));
 /** The part that says the most of the words; empty where it says fewer than two. */
@@ -208,15 +237,23 @@ function affirms(candidate, want) {
   }));
 }
 
-/** #1578: a candidate against the direction's and the principles' lines: each it touches, a contradiction where the line forbids what the candidate does. */
+/**
+ * #1578: a candidate against the direction's and the principles' lines: each it touches, a contradiction where the line forbids
+ * what the candidate does. #2326: under a principles document's Engineering recommendations that is a recommendation, a note
+ * for the operator and never a question; a sectioned document's every verdict says its strength.
+ */
 export function againstDirection(docs, candidate) {
   const want = words(candidate);
-  const hits = docs.filter((d) => d.state === 'read').flatMap((d) => docLines(d.text).map((line) => ({ d, line, score: likeness(want, words(line)) })));
-  return hits.filter((x) => x.score >= 0.6).map(({ d, line }) => {
+  const hits = docs.filter((d) => d.state === 'read').flatMap((d) => docLines(d).map(({ line, strength }) => ({ d, line, strength, score: likeness(want, words(line)) })));
+  return hits.filter((x) => x.score >= 0.6).map(({ d, line, strength }) => {
     const forbidden = forbids(line, want);
     const against = forbidden.length > 0 && affirms(candidate, new Set(forbidden)).length > 0;
     const said = plain(line).slice(0, 160);
-    return { doc: d.path, says: d.says, line: said, verdict: against ? 'contradiction' : 'touches', ...(against ? { question: `"${plain(candidate)}" goes against ${d.says} (${d.path}): "${said}". Drop or change the item, or change ${d.says}?` } : {}) };
+    const of = { doc: d.path, says: d.says, line: said };
+    const tag = strength ? { strength } : {};
+    if (!against) return { ...of, verdict: 'touches', ...tag };
+    if (strength === 'advisory') return { ...of, verdict: 'recommendation', ...tag, note: `"${plain(candidate)}" diverges from an engineering recommendation (${d.path}): "${said}". Explain the divergence in the car's plan and note it to the operator.` };
+    return { ...of, verdict: 'contradiction', ...tag, question: `"${plain(candidate)}" goes against ${d.says} (${d.path}): "${said}". Drop or change the item, or change ${d.says}?` };
   });
 }
 
@@ -385,10 +422,16 @@ function said(change) {
   return change.kind === 'edit' ? `edit "${change.match}" (${change.expect}) to: ${change.text}` : 'start the list';
 }
 
-const docView = ({ name, variable, path: at, state, why, headings }) => ({ name, variable, path: at, state, why, headings });
+const docView = (d) => {
+  const { name, variable, path: at, state, why, headings } = d;
+  const strengths = state === 'read' ? strengthsOf(d) : null;
+  return { name, variable, path: at, state, why, headings, ...(strengths ? { strengths } : {}) };
+};
 function directionLines(docs, items) {
-  const doc = (d) => `- ${d.says}: ${d.path ?? 'none'}, ${d.state}${d.state === 'read' ? `: ${d.headings.map((h) => h.text).join(' · ') || 'no heading'}` : `: ${d.why}`}`;
-  const checks = items.flatMap((c) => againstDirection(docs, c).map((x) => (x.verdict === 'contradiction' ? `- contradiction: ${c} → ${x.says} (${x.doc}) "${x.line}"; one question to the owner: ${x.question}` : `- touches: ${c} → ${x.says} (${x.doc}) "${x.line}"`)));
+  const strengths = (d) => ((s) => (s ? `; strengths: ${Object.entries(s).map(([h, v]) => `${h} ${v}`).join(', ')}` : ''))(strengthsOf(d));
+  const doc = (d) => `- ${d.says}: ${d.path ?? 'none'}, ${d.state}${d.state === 'read' ? `: ${d.headings.map((h) => h.text).join(' · ') || 'no heading'}${strengths(d)}` : `: ${d.why}`}`;
+  const asked = (x) => (x.question ? `; one question to the owner: ${x.question}` : x.note ? `; a note to the operator, never a stop: ${x.note}` : '');
+  const checks = items.flatMap((c) => againstDirection(docs, c).map((x) => `- ${x.verdict}${x.strength ? ` (${x.strength})` : ''}: ${c} → ${x.says} (${x.doc}) "${x.line}"${asked(x)}`));
   return ['Direction:', ...docs.map(doc), ...(checks.length ? ['Against the direction and the principles:', ...checks] : [])];
 }
 

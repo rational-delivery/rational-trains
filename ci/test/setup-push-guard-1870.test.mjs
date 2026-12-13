@@ -327,3 +327,26 @@ test('#1870 G3 0.7.46 machine push-guard: an update installs the guard once in t
   assert.ok(r.lines.includes(`0.7.46 machine push-guard: push guard: --dry-run, nothing written: would install in ${dry.hooks}`), r.lines.join('\n'));
   assert.deepEqual(listing(dry.hooks), before);
 });
+
+// protects: an installation past 0.7.46 whose checkout moved, its hook still reading the kept hook at the old place (#2163)
+test('#2163 0.8.4 machine push-guard: an update from 0.8.3, 0.7.46 recorded, rewrites a moved checkout\'s hook and keeps pre-push.kept', () => {
+  const GUARDS = MIGRATIONS.filter((e) => e.machine.includes('push-guard'));
+  assert.deepEqual(GUARDS.map((e) => e.version), ['0.7.46', '0.8.4']);
+  const p = product();
+  const theirs = '#!/bin/sh\necho "kept hook ran" >&2\n';
+  write(path.join(p.hooks, 'pre-push'), theirs);
+  const quiet = () => ok('done\n');
+  assert.ok(migrateMachine({ from: '0.7.45', to: '0.7.46', env: envOf(p), run: quiet, list: GUARDS }).lines.some((l) => l.startsWith('0.7.46 machine push-guard: push guard: kept ')));
+  const hook = path.join(p.hooks, 'pre-push');
+  write(hook, fs.readFileSync(hook, 'utf8').replace(/^kept=.*$/m, `kept='${p.hooks}/pre-push.kept'`));
+  const checkout = path.join(path.dirname(p.checkout), 'moved');
+  fs.renameSync(p.checkout, checkout);
+  const hooks = path.join(checkout, '.git', 'hooks');
+  assert.equal(status(checkout)[0], 1);
+
+  const r = migrateMachine({ from: '0.8.3', to: '0.8.4', env: envOf({ ...p, checkout }), run: quiet, list: GUARDS });
+  assert.ok(r.lines.includes(`0.8.4 machine push-guard: push guard: installed in ${hooks}`), r.lines.join('\n'));
+  assert.deepEqual(status(checkout), [0, `push guard: installed in ${hooks}\n`]);
+  assert.equal(fs.readFileSync(path.join(hooks, 'pre-push.kept'), 'utf8'), theirs);
+  assert.match(migrateMachine({ from: '0.7.45', to: '0.8.4', env: envOf({ ...p, checkout }), run: quiet, list: GUARDS }).did[0], /none applied; 2 already applied/);
+});

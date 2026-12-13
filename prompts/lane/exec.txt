@@ -8,6 +8,8 @@ The Done-when IDs (#1510): cite each ID of the car's Done-when list in the test 
 
 The test budget (#964): run single test files only, each with testOne and the testBudget variables set as the file gives them; never the full suite, which the driver runs.
 
+The mutation check (#2144), a test proved by removing its fix: it runs in an isolated copy of the exact implementation and tests under verification, your pending changes and new test files included, never in this folder. Copy them by cp (never git archive, which export-ignore thins), link node_modules into the copy for the dependencies, and before you mutate confirm the intended test is there and the copy matches the files under review. A file you mutate is restored from a cp backup made successfully before the mutation: register the cleanup only after that backup succeeds, capture the mutation's and the test's outcomes, and restore on success, on failure and on interruption. Report both the test's and the restoration's outcomes: a negative proof needs the intended test to run and fail as expected, and a restoration that fails always fails the check. Never git checkout -- or git restore a mutated file.
+
 The change's fragment: {{fragment}}. Never a version, a CHANGELOG entry or another release file.
 
 Never ask a person anything: no one reads this run until it ends. You are given no credential and you read none.
