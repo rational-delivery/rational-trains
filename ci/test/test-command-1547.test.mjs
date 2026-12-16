@@ -335,10 +335,10 @@ test('#1633 RT_IMPORT_ROOTS set in the environment crosses the Cloud Build bound
   const BUILD = fs.readFileSync(path.join(systemRoot(), 'ci/cloudbuild-tests.yaml'), 'utf8');
   const launcher = CLOUD_TEST.split('\n').filter((l) => /^import_roots=\$\(node \$rt\/lib\/product\.mjs --fact importRoots\) \|\| exit 1$/.test(l));
   assert.equal(launcher.length, 1, 'cloud-test.sh resolves RT_IMPORT_ROOTS');
-  const stage = /^\s*((?:[A-Z_]+=\S* )*)timeout -k \d+ \d+ node \$rt\/ci\/static\/run\.mjs /m.exec(RUN_TESTS);
+  const stage = /^\s*((?:[A-Z_]+=\S* )*)timeout -k \d+ \S+ node \$rt\/ci\/static\/run\.mjs /m.exec(RUN_TESTS);
   assert.ok(stage, 'run-tests.sh starts the static stage');
   const prefix = stage[1];
-  assert.match(prefix, /^(?:RT_GITHUB_ALERTS_TOKEN=\$\{alerts_token:-\} )?RT_IMPORT_ROOTS=\$\{RUN_IMPORT_ROOTS:-\} (?:RT_PRODUCT_ADAPTER=\$\{RUN_PRODUCT_ADAPTER:-\} )?(?:RT_GATES=\$\{RUN_GATES:-\} )?$/, "the stage, and only the stage, reads the launcher's value");
+  assert.match(prefix, /^(?:RT_GITHUB_ALERTS_TOKEN=\$\{alerts_token:-\} )?RT_STATIC_LIMIT_MS=\$\{RUN_STATIC_LIMIT_MS:-\} RT_IMPORT_ROOTS=\$\{RUN_IMPORT_ROOTS:-\} (?:RT_PRODUCT_ADAPTER=\$\{RUN_PRODUCT_ADAPTER:-\} )?(?:RT_GATES=\$\{RUN_GATES:-\} )?$/, "the stage, and only the stage, reads the launcher's value");
   const home = tmp('rt-1633-home-');
   const root = product();
   const sh = (code, env) => {

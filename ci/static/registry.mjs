@@ -21,6 +21,10 @@ const DECLARATION = /^([a-z][a-z0-9-]*)\.json$/;
 /** A doctor check's file: its id is an envelope name; any other .json there is refused, never passed over. */
 const DOCTOR_FILE = /^([a-z0-9][a-z0-9._-]*)\.json$/;
 const OWN = /^\.\.?\//;
+/** Why a tool did not run, as its result records it apart from its reason (#2220): RT_STATIC_MISSING reads these two. */
+export const NOT_RUN = Object.freeze({ timedOut: 'timed out', noResult: 'no result' });
+/** A result file's cause, kept only on a tool that did not run. @param {Record<string, unknown>} data */
+export const causeOf = (data) => (data.status === 'did not run' && Object.values(NOT_RUN).some((cause) => cause === data.cause) ? { cause: data.cause } : {});
 
 /**
  * @typedef {{ file: string, at?: string, declaration?: Record<string, any>, refused?: string }} ProductAdapter
@@ -273,7 +277,7 @@ function asked(file, { seam, tmp, source, report }) {
 
 /** The result written to `answer`, held to the contract; it throws where there is none or it breaks it. @param {Record<string, any>} invocation @param {string} answer @param {{ code: number | null, signal: string | null, stderr: string }} ran */
 function answerOf(invocation, answer, ran) {
-  if (!fs.existsSync(answer)) throw new Error(`it wrote no result to RT_SEAM_RESULT (exit ${ran.code ?? ran.signal}: ${ran.stderr.trim().split('\n').at(-1) ?? ''})`);
+  if (!fs.existsSync(answer)) throw new Error(`it wrote no result to RT_SEAM_RESULT (exit ${ran.code ?? ran.signal}: ${ran.stderr.trim().split('\n').at(-1) ?? ''})`, { cause: NOT_RUN.noResult });
   const text = fs.readFileSync(answer, 'utf8');
   const problems = answered(invocation, text);
   if (problems.length) throw new Error(`its result does not hold the contract: ${problems.slice(0, 3).join('; ')}`);

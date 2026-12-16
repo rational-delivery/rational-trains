@@ -9,7 +9,7 @@ import { fileRows, planBackfill, priceRow, runRow, withPrices } from './testRuns
 import { carIssueOf } from '../lib/car-issue.mjs';
 import { config } from '../lib/config.mjs';
 import { gcloudEnv, tokenHolder } from '../lib/gcloud.mjs';
-import { appendRuns, prOf } from './write-test-run.mjs';
+import { appendRuns, executedOn, prOf } from './write-test-run.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { billedCost, buildTimes, perMinute } from '../ci/build-times.mjs';
 
@@ -64,25 +64,31 @@ export function buildCost(buildId, describe = (id, timeoutMs) => execFileSync('g
   }
 }
 
+/** #2168: none of the collector's own; the Node a saved summary says the run ran on, else NULL. @param {Record<string, any> | null} [summary] @returns {import('../lib/provenance.mjs').Provenance} */
+export const savedProvenance = (summary = null) => ({ plugin_version: null, node_version: executedOn(summary), settings_digest: null });
+
 // A table without one of the late columns takes the row without it; schemaBehind says which.
-/** @param {import('./journal.mjs').Row} run @param {{ token?: string, fetchImpl?: typeof fetch }} [opts] */
-export async function writeBackfillRun(run, { token, fetchImpl } = {}) {
-  const { n, schemaBehind } = await appendRuns([run], { token, fetchImpl, idOf: (row) => `${row.run_id}:backfill` });
+/** @param {import('./journal.mjs').Row} run @param {{ token?: string, fetchImpl?: typeof fetch, provenance?: import('../lib/provenance.mjs').Provenance }} [opts] */
+export async function writeBackfillRun(run, { token, fetchImpl, provenance = savedProvenance() } = {}) {
+  const { n, schemaBehind } = await appendRuns([run], { token, fetchImpl, idOf: (row) => `${row.run_id}:backfill`, provenance });
   return { n, schemaBehind: schemaBehind ?? null };
 }
+
+/** A saved run's file rows, stamped as its run row is (#2168). @param {ReturnType<typeof fileRows>} files @param {Record<string, any>} summary @param {{ token?: string, fetchImpl?: typeof fetch }} [opts] */
+export const writeBackfillFiles = (files, summary, { token, fetchImpl } = {}) => append('test_files', files, { token, fetchImpl, provenance: savedProvenance(summary) });
 
 const Q = '`{{project}}.{{dataset}}';
 const MINE = ofRepo();
 const firstLine = (error) => String(error?.message ?? error).split('\n')[0].slice(0, 200);
 
-/** @param {import('./journal.mjs').Row} row @param {{ token?: string, fetchImpl?: typeof fetch }} [opts] */
-const writePriceRow = async (row, { token, fetchImpl } = {}) => (await appendRuns([row], { token, fetchImpl, idOf: (r) => `${r.run_id}:price` })).n;
+/** A price alone carries no run's provenance (#2168). @param {import('./journal.mjs').Row} row @param {{ token?: string, fetchImpl?: typeof fetch }} [opts] */
+const writePriceRow = async (row, { token, fetchImpl } = {}) => (await appendRuns([row], { token, fetchImpl, idOf: (r) => `${r.run_id}:price`, provenance: savedProvenance() })).n;
 
 /**
  * A build Cloud Build no longer holds stays unknown, never 0. `left`: the unpriced runs past the cap or the limit (#1413).
- * @param {Record<string, any>[]} runs @param {{ describe?: (id: string, timeoutMs: number) => string, write?: typeof writePriceRow, token?: string, recordedAt?: string, cap?: number, limitMs?: number, now?: () => number }} [opts]
+ * @param {Record<string, any>[]} runs @param {{ describe?: (id: string, timeoutMs: number) => string, write?: typeof writePriceRow, token?: string, fetchImpl?: typeof fetch, recordedAt?: string, cap?: number, limitMs?: number, now?: () => number }} [opts]
  */
-export async function priceRuns(runs, { describe, write = writePriceRow, token, recordedAt = new Date().toISOString(), cap = PRICE_CAP, limitMs = PRICE_LIMIT_MS, now = Date.now } = {}) {
+export async function priceRuns(runs, { describe, write = writePriceRow, token, fetchImpl, recordedAt = new Date().toISOString(), cap = PRICE_CAP, limitMs = PRICE_LIMIT_MS, now = Date.now } = {}) {
   /** @type {Map<string, string>} */
   const priced = new Map();
   const unknown = [];
@@ -100,7 +106,7 @@ export async function priceRuns(runs, { describe, write = writePriceRow, token, 
     }
     const row = priceRow(/** @type {any} */ (run), /** @type {any} */ (cost), { recordedAt });
     try {
-      await write(row, { token });
+      await write(row, { token, fetchImpl });
       priced.set(run.run_id, row.cost_usd);
     } catch (error) {
       unknown.push({ run_id: run.run_id, why: `its price not written (${firstLine(error)})`, failed: true });
@@ -233,13 +239,13 @@ async function main() {
     // File rows first: a run row then marks a run whose load finished.
     if (needsFiles) {
       const vitest = await object(runId, 'vitest.json', tokens.get());
-      files += await append('test_files', fileRows(vitest, { runId, commit: summary.commit }, { source: 'backfill', recordedAt }), { token: tokens.get() });
+      files += await writeBackfillFiles(fileRows(vitest, { runId, commit: summary.commit }, { source: 'backfill', recordedAt }), summary, { token: tokens.get() });
     }
     if (needsRun) {
       const branch = summary.branch ?? null;
       if (branch && !prs.has(branch)) prs.set(branch, prOf(branch));
       const run = runRow(summary, { runId, source: 'backfill', pr: prs.get(branch) ?? null, car: carIssueOf({ branch }), recordedAt, ...buildCost(summary.buildId) });
-      const { n, schemaBehind } = await writeBackfillRun(run, { token: tokens.get() });
+      const { n, schemaBehind } = await writeBackfillRun(run, { token: tokens.get(), provenance: savedProvenance(summary) });
       runs += n;
       if (schemaBehind) console.log(`  ${runId}: ${schemaBehind}`);
     }

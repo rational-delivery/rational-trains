@@ -94,7 +94,7 @@ test('#1695 the CLI stages an npm product and writes its Dockerfile; one reposit
   assert.deepEqual(fs.readdirSync(path.join(out, 'manifests')).sort(), ['package-lock.json', 'package.json']);
   assert.match(fs.readFileSync(path.join(out, 'Dockerfile'), 'utf8'), new RegExp(`^${NPM_INSTALL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
   assert.match(fs.readFileSync(path.join(systemRoot(), 'ci/cloud-test.sh'), 'utf8'), /^RUNNER=\$REGION-docker\.pkg\.dev\/\$PROJECT\/\$REPOSITORY\/app-test-runner$/m);
-  assert.match(fs.readFileSync(path.join(systemRoot(), 'ci/lib.sh'), 'utf8'), /^ {2}image=\$RUNNER:\$tag$/m);
+  assert.match(fs.readFileSync(path.join(systemRoot(), 'ci/lib.sh'), 'utf8'), /^ {2}image=\$\{registry:-\$RUNNER\}:\$tag$/m);
 });
 
 function bareProduct() {

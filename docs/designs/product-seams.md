@@ -174,12 +174,12 @@ declare the profile, each its declaration's field:
   type check, the product's lanes, the main suite), so a product
   whose lanes run none is never refused for a lockfile.
 - **Where no image is, the install is a preparation.** A run on this
-  machine's tools (`ci/local-run.sh`, `RT_LOCAL_RUNNER=host`) has
+  machine's tools (`ci/local-run.sh`, `RT_TEST_EXECUTOR=local`) has
   `run-tests.sh` run the command in its scratch tree before the prepare
   command, by the same contract (through `sh -c`, as a `RUN` line; its output
   in `prepare.txt`; a non-zero exit stops the run before any test), and
   links none of the checkout's `node_modules`. An image run
-  (`RT_LOCAL_RUNNER=image`) builds the same image and links into its tree
+  (`RT_TEST_EXECUTOR=image`) builds the same image and links into its tree
   what the install made there and the tree lacks (a `.venv`).
 - **Only the product's tools are required.** A static tool the product's
   baselines switch on runs from its image's `PATH`; one the image lacks
@@ -212,8 +212,7 @@ declare the profile, each its declaration's field:
   `${_RUNNER}` is the one substitution the source scan defers.
   - **The digest is the multi-platform index's**, never a platform
     manifest's: an index stays right for any platform a build asks for
-    (`--platform linux/amd64` in Cloud Build and `ci/local-run.sh`, an arm64
-    runner later, a Mac building natively), while a platform manifest's
+    (amd64 and arm64 in one image, #2231, a Mac building natively), while a platform manifest's
     digest fixes one platform without saying so. `--resolve
     <name>:<tag>@<digest>` refuses a pin that is a platform manifest inside
     the tag's index, naming the index.
@@ -868,7 +867,8 @@ the tree in the environment it declares (#462):
 |---|---|---|
 | it reads, every invocation succeeded | `passed`, the counts as payload | the ratchet's judgement against the baseline |
 | an invocation with `executionSuccessful: false` | `failed`, its notification or exit as the reason, the counts kept | **fails the run** where the baseline enforces it, a car's run or a release; reported (amber) under `report` |
-| no SARIF (not written, not JSON, not 2.1.0, a run with no `results`), a command that cannot start, a time-out or a secret not held | `unavailable`, with why | **fails the run** under either policy, red |
+| SARIF that does not read (not JSON, not 2.1.0, a run with no `results`), a command that cannot start, or a secret not held | `unavailable`, with why | **fails the run** under either policy, red |
+| no SARIF at all (the output file not written, nothing on stdout), or a time-out (#2220) | no envelope: the tool **did not run**, its cause recorded | a car's run as `RT_STATIC_MISSING` says, where the baseline enforces it (`warn` names it on the first line, `fail` fails the run); a release **fails** under either |
 
 Neither state is zero findings, and neither is a tool that merely did not
 run: the stage writes `failed` or `unavailable` as its status, the ratchet

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { isObject } from './context.mjs';
+import { NOT_RUN } from './registry.mjs';
 import { shape } from './run.mjs';
 import { isMain } from '../../cloud-reviewer/lib/main.mjs';
 import { ownArgv } from '../../lib/seams/validate.mjs';
@@ -103,11 +104,12 @@ function analysed(file, decl, root) {
   const ran = spawnSync(cmd, args, { cwd: root, encoding: 'utf8', maxBuffer: MAX_OUTPUT, stdio: ['ignore', output ? 'ignore' : 'pipe', 'pipe'] });
   const code = /** @type {NodeJS.ErrnoException | undefined} */ (ran.error)?.code;
   if (ran.error) throw new Error(`${cmd} ${code === 'ENOBUFS' ? `wrote more than ${MAX_OUTPUT / 1024 / 1024} MB` : `cannot be started (${code ?? ran.error.message})`}`);
+  if (!output && !ran.stdout.trim()) throw new Error(`it wrote no SARIF (${said(ran)})`, { cause: NOT_RUN.noResult });
   if (!output) return { ran, sarif: ran.stdout };
   try {
     return { ran, sarif: fs.readFileSync(output, 'utf8') };
   } catch (error) {
-    throw new Error(`it wrote no SARIF to ${decl.spec.sarif.output} (${/** @type {NodeJS.ErrnoException} */ (error).code ?? error}; ${said(ran)})`);
+    throw new Error(`it wrote no SARIF to ${decl.spec.sarif.output} (${/** @type {NodeJS.ErrnoException} */ (error).code ?? error}; ${said(ran)})`, { cause: NOT_RUN.noResult });
   }
 }
 
@@ -122,7 +124,8 @@ function parsed(sarif, ran) {
 
 /**
  * The declaration's analyser on the tree (the working folder), as the envelope's result: SARIF that reads is passed, or
- * failed where an invocation says it did not succeed; anything else is unavailable, with why.
+ * failed where an invocation says it did not succeed; no SARIF at all is no result (#2220), its why thrown; anything else
+ * is unavailable, with why.
  * @param {string} file @param {Record<string, any>} invocation @param {{ root?: string }} [options]
  */
 function answer(file, invocation, { root = process.cwd() } = {}) {
@@ -137,6 +140,7 @@ function answer(file, invocation, { root = process.cwd() } = {}) {
     const { version, rules, total, metrics } = shape(counted, { root });
     return { ...answers, tool: { version: version ?? 'unknown', config: null }, state: failed ? 'failed' : 'passed', ...(failed ? { reason: `its invocation did not succeed: ${failed}` } : {}), payload: { rules, total, metrics }, raw };
   } catch (error) {
+    if (/** @type {Error} */ (error)?.cause === NOT_RUN.noResult) throw error;
     return { ...answers, tool: { version: 'unknown', config: null }, state: 'unavailable', reason: text(/** @type {Error} */ (error)?.message) ?? 'no reason given', ...(raw ? { raw } : {}) };
   }
 }
@@ -148,7 +152,15 @@ function main(argv) {
     console.error(USAGE);
     return 2;
   }
-  fs.writeFileSync(answered, `${JSON.stringify(answer(argv[1], JSON.parse(fs.readFileSync(asked, 'utf8'))), null, 2)}\n`);
+  let result;
+  try {
+    result = answer(argv[1], JSON.parse(fs.readFileSync(asked, 'utf8')));
+  } catch (error) {
+    if (/** @type {Error} */ (error)?.cause !== NOT_RUN.noResult) throw error;
+    console.error(/** @type {Error} */ (error).message);
+    return 3;
+  }
+  fs.writeFileSync(answered, `${JSON.stringify(result, null, 2)}\n`);
   return 0;
 }
 

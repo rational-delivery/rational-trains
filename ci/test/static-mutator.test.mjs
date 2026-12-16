@@ -10,7 +10,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { coveringTests } from '../covering-tests.mjs';
-import { AFTER_TESTS, FROM_PATH, LIMIT_MS, MARK, REPORT_ONLY, RESERVE_MS, RULE, changedPaths, copyTree, readSnapshots, run, testCommand } from '../static/mutator.mjs';
+import { measuredSources } from '../static/crapper.mjs';
+import { AFTER_TESTS, FROM_PATH, LIMIT_MS, MARK, REPORT_ONLY, RESERVE_MS, RULE, changedPaths, copyTree, main, nightOf, reachFor, readSnapshots, run, testCommand, tonight } from '../static/mutator.mjs';
+import { night } from '../mutation-nightly.mjs';
 import { MAX_LIMIT_MS, NO_COVERAGE, context, runStage, runTool } from '../static/run.mjs';
 import { verdict, withoutPlaces } from '../static/ratchet.mjs';
 import { renderReport, summarise } from '../report.mjs';
@@ -22,7 +24,7 @@ const FIXTURE = path.join(here, 'fixtures/static/mutator');
 const LCOV = path.join(FIXTURE, 'system-ci.lcov');
 const BASE = { commit: 'c'.repeat(40), ref: 'main', from: 'main 24 hours before this build' };
 const SINCE = 'cccccccc (main 24 hours before this build)';
-const OPTIONS = { systemDir: '.', appDir: '.', workers: 2, tiers: { always: [], triggers: [] } };
+const OPTIONS = { systemDir: '.', appDir: '.', workers: 2, tiers: { always: [], triggers: [] }, reach: { none: 'none in this test' } };
 const installed = String(process.env.PATH ?? '').split(path.delimiter).some((d) => d && fs.existsSync(path.join(d, 'mutator')));
 const made = [];
 const scratch = (prefix) => {
@@ -79,6 +81,13 @@ async function withEnv(vars, fn) {
 }
 
 const withStandIn = (s, fn, vars = {}) => withEnv({ PATH: `${s.bin}${path.delimiter}${process.env.PATH}`, MUTATOR_STANDIN_LOG: s.log, ...vars }, fn);
+/** A coverage build's report folder holding the fixture's LCOV. */
+function lcovReport() {
+  const report = scratch('rt-2232-report-');
+  fs.mkdirSync(path.join(report, 'coverage'));
+  fs.copyFileSync(LCOV, path.join(report, 'coverage/system-ci.lcov'));
+  return report;
+}
 const ctxOf = (dir) => context({ tool: 'mutator', root: dir, tmp: scratch('rt-744-tmp-'), lcov: [LCOV] });
 
 const alive = (pid) => {
@@ -157,7 +166,7 @@ test('#744 the adapter with a stand-in: the changed source files mutated with th
   const result = await withStandIn(s, () => run(ctx, OPTIONS), { RT_TEST_REAL_TOOLS: '' });
   assert.deepEqual(result.metrics, { files: 2, files_skipped: 0, sites: 6, killed: 4, survived: 1, uncovered: 1, score_pct: 80 });
   assert.deepEqual(result.findings, [{ rule: RULE, severity: 'warning', file: 'lib/calc.mjs', line: 6, description: '> -> >= in isPositive' }]);
-  assert.equal(result.reason, `2 source files changed since ${SINCE}`);
+  assert.equal(result.reason, `2 source files changed since ${SINCE}; reach: no map (none in this test)`);
   const calls = s.calls();
   assert.deepEqual(calls.map((c) => c.args.at(-1)), ['lib/calc.mjs', 'lib/greet.mjs'], 'a test file, a deleted file and a non-module are not mutated');
   const scratchRoot = path.join(ctx.tmp, 'root');
@@ -173,6 +182,129 @@ test('#744 the adapter with a stand-in: the changed source files mutated with th
   assert.deepEqual(digest(dir), before, 'the tree is byte for byte as it was');
   const all = await withStandIn(standIn(), () => run(ctxOf(repo(['lib/calc.mjs'])), OPTIONS), { RT_TEST_REAL_TOOLS: 'all' });
   assert.equal(all.metrics.files, 1);
+});
+
+// protects: [2232-9e3ad6] a whole-code pass that leaves a source file out, or mutates one twice, with no word said
+test('[2232-9e3ad6] a rotation of N nights covers every source file once per pass, whatever changed, its survivors per file', async () => {
+  const many = Array.from({ length: 300 }, (_, i) => `lib/m${i}.mjs`);
+  for (const of of [1, 2, 7]) {
+    const shares = Array.from({ length: of }, (_, night) => many.filter((f) => nightOf(f, of) === night));
+    assert.deepEqual(shares.flat().toSorted(), many.toSorted(), `every file on exactly one of ${of} nights`);
+  }
+  const day = Date.UTC(2026, 11, 14);
+  assert.equal(new Set(Array.from({ length: 7 }, (_, d) => tonight(7, day + d * 86_400_000))).size, 7, 'seven nights in a row take every share');
+
+  const dir = repo();
+  const sources = measuredSources(dir, { systemDir: '.', appDir: '.' });
+  const report = lcovReport();
+  const nightly = async (/** @type {string} */ night, /** @type {string[]} */ extra = []) => {
+    const s = standIn();
+    const printed = [];
+    const code = await withStandIn(s, () => main(['--whole', '--report', report, '--share', '2', '--night', night, ...extra], { print: (l) => printed.push(l), root: dir, options: OPTIONS }), { RT_TEST_REAL_TOOLS: '' });
+    return { code, printed: printed.join('\n'), files: fs.existsSync(s.log) ? s.calls().map((c) => c.args.at(-1)) : [] };
+  };
+  const mutated = [];
+  for (const night of ['1', '2']) {
+    const out = path.join(scratch('rt-2232-out-'), 'night.json');
+    const { code, printed, files } = await nightly(night, ['--out', out]);
+    assert.equal(code, 0);
+    assert.deepEqual(files, sources.filter((f) => nightOf(f, 2) === Number(night) - 1), `night ${night}: its share alone, with no changed lines`);
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(out, 'utf8')).perFile), files);
+    assert.match(printed, new RegExp(`^== mutator: night ${night} of 2: ${files.length} source files of ${sources.length}`));
+    if (files.includes('lib/calc.mjs')) assert.match(printed, /\n {3}lib\/calc\.mjs: 1 survived of 3 run \(1 uncovered\)\n {6}:6 > -> >= in isPositive/);
+    mutated.push(...files);
+  }
+  assert.deepEqual(mutated.toSorted(), sources, 'the pass mutates every source file once');
+  assert.equal((await nightly('3')).code, 64, 'a night outside the pass');
+});
+
+// protects: [2232-4a5c48] an unbounded test the reach map clears run against a file it never reaches, or one it no longer clears dropped
+test("[2232-4a5c48] the reach map narrows each mutant's tests: an unbounded test it clears leaves the files it never reached", async () => {
+  const dir = repo(['lib/calc.mjs', 'lib/greet.mjs']);
+  fs.writeFileSync(path.join(dir, 'ci/test/helpers/listing.mjs'), "import fs from 'node:fs';\n\nexport const names = () => fs.readdirSync('lib');\n");
+  fs.writeFileSync(path.join(dir, 'ci/test/listing.test.mjs'), "import assert from 'node:assert/strict';\nimport test from 'node:test';\n\nimport { names } from './helpers/listing.mjs';\n\ntest('a listing', () => assert.ok(names().length));\n");
+  const entry = { path: 'ci/test/listing.test.mjs', suite: 'ci', component: null, target: null, files: ['lib/greet.mjs'], dirs: [], exit: 0, bounded: true };
+  const reach = { commit: 'a'.repeat(40), tests: new Map([[entry.path, entry]]), differ: [], added: new Set() };
+  const testsOf = async (/** @type {object} */ options) => {
+    const s = standIn();
+    const result = await withStandIn(s, () => run(ctxOf(dir), { ...OPTIONS, ...options }), { RT_TEST_REAL_TOOLS: '' });
+    return { result, tests: Object.fromEntries(s.calls().map((c) => [c.args.at(-1), c.args[6].split(' ./lib/test-names.mjs ')[1]])) };
+  };
+  const listed = "'ci/test/listing.test.mjs'";
+  const without = await testsOf({});
+  assert.deepEqual(without.tests, { 'lib/calc.mjs': `'ci/test/calc.test.mjs' ${listed}`, 'lib/greet.mjs': `'ci/test/cli.test.mjs' ${listed}` }, 'a test that lists a folder can reach any file');
+  const mapped = await testsOf({ reach });
+  assert.deepEqual(mapped.tests, { 'lib/calc.mjs': "'ci/test/calc.test.mjs'", 'lib/greet.mjs': `'ci/test/cli.test.mjs' ${listed}` });
+  assert.equal(mapped.result.reason, `2 source files changed since ${SINCE}; the reach map of aaaaaaaa skipped 1 unbounded test (for 1 of 2 files)`);
+  const neither = await testsOf({ reach: { ...reach, tests: new Map([[entry.path, { ...entry, files: [] }]]) } });
+  assert.match(neither.result.reason, /skipped 1 unbounded test \(for 2 of 2 files\)$/, 'one test left out of two files is one test');
+  const stale = await testsOf({ reach: { ...reach, differ: ['ci/test/helpers/listing.mjs'] } });
+  assert.equal(stale.tests['lib/calc.mjs'], `'ci/test/calc.test.mjs' ${listed}`, 'its helper changed since the map: the map no longer clears it');
+
+  const git = (/** @type {string[]} */ args) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: dir, encoding: 'utf8' });
+  git(['init', '-q']);
+  git(['add', '-A']);
+  git(['commit', '-q', '-m', 'the map\'s commit']);
+  const file = path.join(scratch('rt-2232-map-'), 'test-reach.json');
+  fs.writeFileSync(file, JSON.stringify({ version: 1, commit: git(['rev-parse', 'HEAD']).stdout.trim(), tests: [entry] }));
+  assert.deepEqual(reachFor(dir, file).differ, [], 'a clean tree at the map\'s commit');
+  fs.appendFileSync(path.join(dir, 'ci/test/helpers/listing.mjs'), 'export const more = 1;\n');
+  fs.writeFileSync(path.join(dir, 'lib/fresh.mjs'), 'export const fresh = 1;\n');
+  const dirty = reachFor(dir, file);
+  assert.ok('tests' in dirty && dirty.differ.includes('ci/test/helpers/listing.mjs') && dirty.added.has('lib/fresh.mjs'), 'an uncommitted edit and an untracked file differ since the map');
+  assert.equal((await testsOf({ reach: dirty })).tests['lib/calc.mjs'], `'ci/test/calc.test.mjs' ${listed}`, 'its helper edited in the working tree: kept');
+});
+
+// protects: a night's finished files lost to one file whose mutator exits with a code the stage cannot read
+test('#2232 the whole-code mode goes past a file whose mutator exits oddly, saying so; the stage still stops on it', async () => {
+  const s = standIn();
+  fs.writeFileSync(path.join(s.bin, 'mutator'), `#!/bin/sh\ncase "$*" in *lib/calc.mjs) echo 'it broke' >&2; exit 7 ;; esac\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(path.join(FIXTURE, 'stand-in.cjs'))} "$@"\n`);
+  const dir = repo(['lib/calc.mjs', 'lib/greet.mjs']);
+  const night = await withStandIn(s, () => run(ctxOf(dir), { ...OPTIONS, whole: { night: 0, of: 1 } }), { RT_TEST_REAL_TOOLS: '' });
+  assert.match(night.reason, /; mutator exited 7 on lib\/calc\.mjs: it broke(;|$)/);
+  assert.equal(night.metrics.files_skipped, 1);
+  assert.deepEqual(Object.keys(night.perFile), measuredSources(dir, { systemDir: '.', appDir: '.' }).filter((f) => f !== 'lib/calc.mjs'), 'every other file of the night finished');
+  await assert.rejects(
+    withStandIn(s, () => run(ctxOf(dir), OPTIONS), { RT_TEST_REAL_TOOLS: '' }),
+    /mutator exited 7 on lib\/calc\.mjs: it broke/
+  );
+});
+
+// protects: [2233-79cc59] a night's finished and unfinished files guessed from its totals, or lost with a run stopped part way
+test('[2233-79cc59] the whole-code manifest: its commit, share and files, each finished or pending with its reason, after every file', async () => {
+  const s = standIn();
+  fs.writeFileSync(path.join(s.bin, 'mutator'), `#!/bin/sh\ncase "$*" in *lib/calc.mjs) echo 'it broke' >&2; exit 7 ;; esac\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(path.join(FIXTURE, 'stand-in.cjs'))} "$@"\n`);
+  const dir = repo();
+  const sources = measuredSources(dir, { systemDir: '.', appDir: '.' });
+  const files = sources.filter((f) => f !== 'lib/greet.mjs');
+  const out = path.join(scratch('rt-2233-out-'), 'manifest.json');
+  const code = await withStandIn(s, () => main(['--whole', '--report', lcovReport(), '--share', '1', '--out', out, ...files.flatMap((f) => ['--file', f])], { print: () => {}, root: dir, options: OPTIONS }), { RT_TEST_REAL_TOOLS: '' });
+  assert.equal(code, 0);
+  const manifest = JSON.parse(fs.readFileSync(out, 'utf8'));
+  assert.deepEqual([manifest.commit, manifest.share, manifest.inventory, manifest.finished], [null, { night: 0, of: 1 }, files, true], 'the files its ledger named, never the whole share');
+  assert.deepEqual(manifest.completed, files.filter((f) => f !== 'lib/calc.mjs'));
+  assert.deepEqual(manifest.pending, { 'lib/calc.mjs': { kind: 'exit', reason: 'mutator exited 7 on lib/calc.mjs: it broke' } });
+
+  const views = [];
+  await withStandIn(standIn(), () => run(ctxOf(dir), { ...OPTIONS, whole: { night: 0, of: 1, files }, progress: (v) => views.push(structuredClone(v)) }), { RT_TEST_REAL_TOOLS: '' });
+  assert.deepEqual(views.map((v) => v.completed.length + Object.keys(v.pending).length), files.map((_, i) => i + 1), 'its progress after every file');
+  const none = await withEnv({ PATH: scratch('rt-2233-empty-') }, () => run(ctxOf(dir), { ...OPTIONS, whole: { night: 0, of: 1, files } }));
+  assert.deepEqual(Object.values(none.pending), files.map(() => ({ kind: 'tool', reason: 'mutator cannot be started (ENOENT)' })), 'no mutator: every file pending, the night not thrown away');
+});
+
+// protects: [2233-e66f51] the ledger over the real whole-code mode: a pass that leaves a file out, or a night moved on unfinished
+test('[2233-e66f51] the ledgered nights over the whole-code mode: each night its share, the pass every source file once', async () => {
+  const dir = repo();
+  const sources = measuredSources(dir, { systemDir: '.', appDir: '.' });
+  const [report, ledger, s] = [lcovReport(), path.join(scratch('rt-2233-ledger-'), 'ledger.json'), standIn()];
+  const mutate = (/** @type {string[]} */ argv) => main(argv, { print: () => {}, root: dir, options: OPTIONS });
+  for (const n of [0, 1]) {
+    const code = await withStandIn(s, () => night({ ledger, report, root: dir, share: 2, hours: 1, sources, mutate, print: () => {} }), { RT_TEST_REAL_TOOLS: '' });
+    assert.equal(code, 0);
+    assert.equal(JSON.parse(fs.readFileSync(ledger, 'utf8')).night, (n + 1) % 2);
+  }
+  assert.deepEqual(s.calls().map((c) => c.args.at(-1)).toSorted(), sources, 'every source file mutated once');
+  assert.deepEqual(JSON.parse(fs.readFileSync(ledger, 'utf8')).passed.files, sources.length);
 });
 
 // protects: a run with nothing to mutate said as such, and one that cannot run never read as a clean score
@@ -221,6 +353,10 @@ test('#744 the limit mid-run: the finished file kept, the interrupted and unstar
   assert.deepEqual(result.metrics, { files: 1, files_skipped: 2, sites: 4, killed: 2, survived: 1, uncovered: 1, score_pct: 66.7 });
   assert.equal(result.findings.length, 1);
   assert.match(result.reason, /the limit was reached at lib\/slow\.mjs: it and 1 file after it skipped$/);
+  const { givenMs, ...slow } = result.pending['lib/slow.mjs'];
+  assert.deepEqual(slow, { kind: 'limit', reason: 'stopped by the limit' });
+  assert.ok(givenMs > 0 && givenMs <= 6000, `the time the stopped file was given, which the ledger reads (#2474): ${givenMs}`);
+  assert.equal(result.pending['lib/tools.mjs'].givenMs, undefined, 'a file never started was given nothing');
   const hung = fs.readFileSync(pids, 'utf8').trim().split('\n').map(Number);
   assert.equal(hung.length, 1, 'the blocked test started its own session');
   assert.deepEqual(hung.filter(alive), [], 'its detached child is gone');

@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { cpuText, readCpu } from './cpu-sample.mjs';
-import { changedCoverage, coverageByDir, coverageTotals, METRICS, readChangedLines, readCoverage, readCoverageFinal } from './coverage.mjs';
+import { coverageByDir, coverageOf, readCoverage } from './coverage.mjs';
+import { coverageSection, escape } from './report-html.mjs';
 import { measuredSources } from './static/crapper.mjs';
 import { brief, MISSING_FAILS, NOT_INSTALLED, placesOf, ROOT, runContext, slackLines, SURVEY_BASELINES, updateCommand, verdict as staticVerdict, withoutPlaces } from './static/ratchet.mjs';
 import { productAdapters } from './static/registry.mjs';
@@ -14,6 +15,8 @@ import { config } from '../lib/config.mjs';
 import { GATE_NAMES, gateOn, isDeployment, namesOf, shownName, SYSTEM_NAME } from '../lib/settings.mjs';
 import { appRelative, CMD, NONE, productFact } from '../lib/product.mjs';
 import { lanesOf } from '../lib/seams/lanes.mjs';
+import { NOT_RUN } from '../lib/test-executor/port.mjs';
+import { readJson } from '../lib/files.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { integrityLines } from './copy-integrity.mjs';
 import { profileOf, readJunit, RETRIED_NAMED } from './junit.mjs';
@@ -25,7 +28,6 @@ const MAX_MESSAGE = 3000;
 const MAX_FAILURES = 50;
 const MAX_FORMAT_FILES = 50;
 
-const escape = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const plain = (s) => String(s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 const clip = (s, max) => (s.length > max ? s.slice(0, max) + '\n… (cut; the full text is in vitest.txt)' : s);
 const readText = (file) => {
@@ -37,6 +39,7 @@ const readText = (file) => {
 };
 
 export { checkDirective, isTypeChecked, typeCheckedShare, typeCheckedText } from './typing.mjs';
+export { changedSection } from './report-html.mjs';
 
 // Vitest 4 swaps a timed-out test's message for "Error: STACK_TRACE_ERROR" in its JSON report (makeTimeoutError's
 // arguments are reversed; vitest.txt keeps it). Said in words, so a slow test does not read as a failure with no reason.
@@ -316,6 +319,7 @@ function gateLines(s) {
   if (scope) out.push(`   TESTS ${scope}${s.machine ? ` on ${s.machine}` : ''}`);
   if (s.cpu) out.push(`   CPU ${cpuText(s.cpu)}`);
   if (s.failedGates?.length) out.push(`   FAILED GATES ${s.failedGates.join(', ')}`);
+  for (const problem of [...(s.parts?.problems ?? []), ...(s.parts?.expired ?? [])]) out.push(`   PARTS ${problem}`);
   if (s.systemSmoke && s.systemSmoke.status !== 0) out.push(`   SMOKE the system did not start here (smoke.txt has why): ${s.systemSmoke.failed.join(', ') || 'no check named'}`);
   if (s.copyIntegrity && !copyGreen(s.copyIntegrity)) for (const line of copyIntegrityLines(s.copyIntegrity)) out.push(`   COPY ${line.trim()}`);
   return out;
@@ -421,16 +425,18 @@ export function summarise(dir, env = process.env, options = {}) {
   // RT_GATES as run-tests.sh hands it in, one value for the ratchet and the gates; a survey measures every tool.
   const gates = survey ? null : options.gates ?? null;
   const staticAnalysis = staticOf(dir, env, options, { survey, gates });
+  const parts = partsOf(dir);
   const run = { suite, vitestStatus, wroteReport, failedInReport, lint, format, typecheck, typing, reviewer, ci, productLanes, staticAnalysis, ...system };
-  const failedGates = failedGatesOf({ ...run, gates });
+  const { failedGates, verdict } = judged(run, gates, parts);
   // Null when coverage was not taken; never part of the verdict.
   const coverageSummary = readCoverage(dir, { measured: options.measured ?? (() => measuredSources(ROOT)) });
   const cpu = readCpu(dir);
   return {
     kind: 'app-tests',
-    verdict: failedGates.length === 0 ? 'PASSED' : 'FAILED',
+    verdict,
     failedGates,
     ...runIdsOf(env),
+    ...executionOf(env),
     tests: testsOf(dir, { suite, vitest, lanes: { reviewer, ci }, productLanes }, junit),
     // From the per-file results: vitest's numTotalTestSuites counts describe blocks too.
     files: { total: files.length, failed: files.filter((f) => f.status === 'failed').length },
@@ -443,6 +449,7 @@ export function summarise(dir, env = process.env, options = {}) {
     // Only on a run that set them, so a run with none is the summary it always was.
     ...(suite ? { suite } : {}),
     ...(productLanes ? { productLanes } : {}),
+    ...parts.fields,
     lint,
     format,
     typecheck,
@@ -464,6 +471,30 @@ export function summarise(dir, env = process.env, options = {}) {
     lintTail: lintText.trim().split('\n').slice(-40).join('\n'),
     typecheckTail: typecheckText.trim().split('\n').slice(-40).join('\n'),
   };
+}
+
+/**
+ * The run's failed gates and verdict; with a part that never ran (#2230), a gate its owner held reads absent, so only a
+ * part's own failure fails the run, and with none it is not run. @param {any} run @param {string | null} gates @param {ReturnType<typeof partsOf>} parts
+ */
+function judged(run, gates, parts) {
+  if (parts.fields.parts?.expired) return { failedGates: parts.failed, verdict: parts.failed.length ? 'FAILED' : NOT_RUN.verdict };
+  const failedGates = [...failedGatesOf({ ...run, gates }), ...parts.failed];
+  return { failedGates, verdict: failedGates.length ? 'FAILED' : 'PASSED' };
+}
+
+/**
+ * A merged run's parts (merge-parts.mjs, #2225): their count and what kept one out of the merge, and the gate `parts` failed
+ * where any did, which no RT_GATES turns off, and the parts that never ran (#2230); nothing for a run in one piece.
+ * @param {string} dir @returns {{ failed: string[], fields: { parts?: { count: number | null, problems: string[], expired?: string[] } } }}
+ */
+function partsOf(dir) {
+  const file = path.join(dir, 'parts.json');
+  if (!fs.existsSync(file)) return { failed: [], fields: {} };
+  const read = readJson(file);
+  const problems = Array.isArray(read?.problems) ? read.problems.map(String) : ['parts.json cannot be read'];
+  const expired = Array.isArray(read?.expired) ? read.expired.map(String) : [];
+  return { failed: problems.length ? ['parts'] : [], fields: { parts: { count: Number(read?.count) || null, problems, ...(expired.length ? { expired } : {}) } } };
 }
 
 /** The main suite's result: its JUnit reports (#459), else Vitest's JSON where a report is read. @param {string} dir @param {ReturnType<typeof suiteOf>} suite */
@@ -592,7 +623,9 @@ function systemLanesOf(dir, env, lanes) {
  */
 function staticOf(dir, env, options, { survey, gates }) {
   const context = runContext(env);
-  return staticVerdict({ reportDir: dir, baselineDir: options.baselineDir ?? (survey ? path.join(dir, SURVEY_BASELINES) : undefined), noBaselines: survey ? false : undefined, ...(survey ? { missing: 'warn' } : {}), changed: options.changed === undefined ? context.changed : options.changed, release: options.release === undefined ? context.release : options.release, gates, adapters: options.adapters });
+  // RT_STATIC_MISSING as the run handed it in, which a merge's own process may lack (#2225); unset, the settings' value.
+  const missing = survey ? 'warn' : ['warn', 'fail'].find((v) => v === env.RT_STATIC_MISSING);
+  return staticVerdict({ reportDir: dir, baselineDir: options.baselineDir ?? (survey ? path.join(dir, SURVEY_BASELINES) : undefined), noBaselines: survey ? false : undefined, missing, changed: options.changed === undefined ? context.changed : options.changed, release: options.release === undefined ? context.release : options.release, gates, adapters: options.adapters });
 }
 
 const runIdsOf = (env) => ({
@@ -605,6 +638,16 @@ const runIdsOf = (env) => ({
   run: env.RUN_DIR || null,
   ...(env.RUN_MACHINE ? { machine: env.RUN_MACHINE } : {}),
 });
+
+/**
+ * #2168: where the run ran, Cloud Build by its own names, a run on this machine as its launcher chose it (RUN_RUNNER), and the
+ * Node it ran on, read here inside the run, never the host's that records it.
+ * @param {Record<string, string | undefined>} env
+ */
+function executionOf(env) {
+  const local = env.RUN_RUNNER ? { runner: env.RUN_RUNNER, runnerLocation: env.RUN_RUNNER_LOCATION || null, ...(env.RUN_FELL_BACK_FROM ? { fellBackFrom: env.RUN_FELL_BACK_FROM, fallbackReason: env.RUN_FALLBACK_REASON || null } : {}) } : {};
+  return { ...(env.BUILD_ID ? { runner: 'cloud-build', runnerLocation: env.RUN_MACHINE || null } : local), nodeVersion: process.versions.node };
+}
 
 function testsOf(dir, { suite, vitest, lanes: { reviewer, ci }, productLanes }, junit = null) {
   const fromSummaries = suite?.ran === false ? laneTests(dir, [{ file: 'reviewer.txt', lane: reviewer }, { file: 'ci.txt', lane: ci }, ...(productLanes ?? []).map((l) => ({ file: `lane-${l.name}.txt`, lane: l }))]) : suiteTests(dir, suite);
@@ -628,17 +671,6 @@ function keptSelection(dir) {
   }
 }
 
-function coverageOf(dir, env, coverageSummary, survey) {
-  return {
-    coverage: coverageTotals(coverageSummary),
-    ...(coverageSummary?.lcov ? { coverageSource: { ...coverageSummary.lcov, not_loaded: coverageSummary.lcov.not_loaded.length }, coverageNotLoaded: coverageSummary.lcov.not_loaded } : {}),
-    // Set by the build, never by a label the caller chose.
-    coverageBuild: env.VITEST_COVERAGE === '1',
-    ...(survey ? { survey: true } : {}),
-    changedCoverage: coverageSummary ? changedCoverage(readCoverageFinal(dir), readChangedLines(env.CHANGED_LINES)) : null,
-  };
-}
-
 /** @param {Record<string, string | undefined>} env @param {string | null} gates @param {() => string[]} notEnforced */
 function runFactsOf(env, gates, notEnforced) {
   // The build has no settings file: the launcher hands RT_SYSTEM_NAME in (#470).
@@ -652,39 +684,6 @@ function runFactsOf(env, gates, notEnforced) {
     ...(isDeployment(env.RUN_DEPLOYMENT) ? { deployment: env.RUN_DEPLOYMENT } : {}),
     ...(systemName ? { systemName } : {}),
   };
-}
-
-/** Where a summary from LCOV came from, and its denominator in words (#1539); nothing for Vitest's own. */
-function lcovSaid(source, notLoaded = []) {
-  if (!source) return '';
-  const lanes = source.lanes.length;
-  const missing = source.not_loaded;
-  const said = `From the system lanes' LCOV (${lanes} lane${lanes === 1 ? '' : 's'}, ${source.files} files, ${missing} not loaded): each per cent is of the measured files a lane loaded; a file no lane loaded counts as neither covered nor uncovered. Statements and functions are not in this LCOV.`;
-  const names = notLoaded.length ? '<details><summary>' + escape(`The ${missing} measured files no lane loaded`) + '</summary><p class="mono">' + notLoaded.map(escape).join('<br>') + '</p></details>' : '';
-  return '<p class="sub">' + escape(said) + '</p>' + names;
-}
-
-function coverageSection(s, runFile) {
-  if (!s.coverage) return '<h2>Coverage</h2><p class="sub">Not taken on this run.</p>';
-  const cell = (f) => (f.pct === null ? '–' : `${f.pct.toFixed(1)}%`);
-  const of = (f) => (f.total === null ? 'not in LCOV' : `${f.covered} / ${f.total}`);
-  const link = runFile('coverage/index.html');
-  return `<h2>Coverage</h2>
-${lcovSaid(s.coverageSource, s.coverageNotLoaded)}
-<div class="tiles">${METRICS.map((m) => `<div class="tile"><div class="v">${escape(cell(s.coverage[m]))}</div><div class="l">${escape(m)} · ${escape(of(s.coverage[m]))}</div></div>`).join('')}</div>
-<table><tr><td><b>directory</b></td>${METRICS.map((m) => `<td class="n"><b>${escape(m)}</b></td>`).join('')}<td class="n"><b>files</b></td></tr>${(s.coverageDirs ?? [])
-    .map((d) => `<tr><td><code>${escape(d.dir)}</code></td>${METRICS.map((m) => `<td class="n">${escape(cell(d[m]))}</td>`).join('')}<td class="n">${escape(d.files)}</td></tr>`)
-    .join('')}</table>
-${changedSection(s.changedCoverage)}
-${link ? `<p class="sub"><a href="${escape(link)}">The full coverage report, file by file</a></p>` : ''}`;
-}
-
-export function changedSection(c) {
-  if (!c) return '<p class="sub">Changed lines: not measured (no changed lines were given to this run).</p>';
-  if (c.error) return `<p class="sub">Changed lines: not measured (${escape(c.error)}).</p>`;
-  const cell = (f) => (f.pct === null ? 'not measured' : `${f.pct.toFixed(1)}% (${f.covered} / ${f.total})`);
-  const base = `<code>${escape(String(c.base?.commit ?? '').slice(0, 8))}</code>${c.base?.from ? `, ${escape(c.base.from)}` : ''}`;
-  return `<p class="sub">Changed lines against ${base}: lines ${escape(cell(c.lines))}, branches ${escape(cell(c.branches))}, in ${escape(c.files)} measured files.</p>`;
 }
 
 function formatSection(s) {
@@ -765,11 +764,13 @@ function systemSection(s) {
   return `<h2>The system in this tree</h2>\n${smoke}${copy}`;
 }
 
+const atRelease = (v) => (v.release ? ' at a release' : '');
+
 function staticTile(v) {
   const c = v.counts;
   if (c.increases || c.invalid) return [c.increases ? `${c.increases} above baseline` : `${c.invalid} baseline unreadable`, true];
   if (v.release && c.lowerable) return [`${c.lowerable} below baseline at a release`, true];
-  if (c.missing) return [`${c.missing} enforced did not run at a release`, true];
+  if (c.missing) return [`${c.missing} enforced did not run${atRelease(v)}`, true];
   if (c.notInstalled) return [`${c.notInstalled} ${NOT_INSTALLED}`, true];
   if (c.didNotRun) return [`${c.didNotRun} did not run`, true];
   const states = [[c.runFailed, 'failed its run'], [c.unavailable, 'unavailable']].filter(([n]) => n).map(([n, words]) => `${n} ${words}`);
@@ -845,7 +846,7 @@ ${v.noBaselines ? `<p>${escape(v.noBaselines)}: the product's tools are not run,
 ${increases ? `<p><b>Above the baseline, which fails the run:</b></p>\n${increases}` : ''}
 ${lowerable}
 ${perRule}
-<p class="sub">A tool in <code>enforce</code> fails the run when a rule's count is above its baseline in <code>rational-trains/ci/static/baseline/</code> (the product's code) or <code>rational-trains/ci/static/system-baseline/</code> (the system's own, the <code>rt-</code> tools). A tool that is off, in <code>report</code>, or not applicable fails nothing. One that did not run fails nothing in a car's run, and an enforced one fails a release into main, which does not open without every enforced tool's result. One not installed on the machine that ran it is a warning, or fails the run under <code>RT_STATIC_MISSING=fail</code>.</p>`;
+<p class="sub">A tool in <code>enforce</code> fails the run when a rule's count is above its baseline in <code>rational-trains/ci/static/baseline/</code> (the product's code) or <code>rational-trains/ci/static/system-baseline/</code> (the system's own, the <code>rt-</code> tools). A tool that is off, in <code>report</code>, or not applicable fails nothing. One that did not run fails nothing in a car's run, and an enforced one fails a release into main, which does not open without every enforced tool's result. One not installed on the machine that ran it, and an enforced one that ran out of time or left no result, is a warning named on the first line, or fails the run under <code>RT_STATIC_MISSING=fail</code>.</p>`;
 }
 
 /** A lint or type check's tile: in words where it is absent or declared (#460), else ESLint's or tsc's counts. */
@@ -883,6 +884,7 @@ function resultSections(s) {
     .join('\n');
   const brokenRows = s.brokenFiles.map((f) => failureRow(f, 'did not run')).join('\n');
   return [
+    s.parts?.problems.length ? '<h2>The parts</h2><p class="bad">' + escape(`The merge of ${s.parts.count ?? '?'} parts is not this run's whole result, which fails the run:`) + '</p><pre>' + escape(s.parts.problems.join('\n')) + '</pre>' : '',
     suiteSection(s),
     s.failures.length ? `<h2>Failed tests (${s.failures.length}${s.failures.length > MAX_FAILURES ? `, first ${MAX_FAILURES}` : ''})</h2>\n${failureRows}` : '',
     s.brokenFiles.length ? `<h2>Test files that did not run (${s.brokenFiles.length})</h2>\n${brokenRows}` : '',
@@ -955,18 +957,13 @@ ${coverageSection(s, runFile)}
 `;
 }
 
-if (isMain(import.meta.url) && process.argv[2] === '--type-checked') {
-  process.stdout.write(typeCheckedText(typeCheckedShare(process.argv[3])) + '\n');
-} else if (isMain(import.meta.url) && process.argv[2] === '--format') {
-  const dir = process.argv[3];
-  process.stdout.write(formatText(appStagesOf(dir, { FORMAT_STATUS: readText(path.join(dir, 'format.status')) }).format) + '\n');
-} else if (isMain(import.meta.url) && process.argv[2] === '--label-of') {
-  process.stdout.write(labelOf(process.argv[3]));
-} else if (isMain(import.meta.url) && process.argv[2] === '--print') {
-  process.stdout.write(summaryLines(JSON.parse(fs.readFileSync(0, 'utf8'))).join('\n') + '\n');
-} else if (isMain(import.meta.url)) {
-  const dir = process.argv[2];
-  const summary = summarise(dir, process.env, { gates: productFact('gates') });
+/**
+ * Writes a run's report.html, summary.json, static-verdict.json and its status, the only place a passing one is written: after
+ * every lane was read. Returns the short summary. `options` as summarise's.
+ * @param {string} dir @param {Record<string, string | undefined>} [env] @param {Record<string, any>} [options]
+ */
+export function writeReport(dir, env = process.env, options = { gates: productFact('gates') }) {
+  const summary = summarise(dir, env, options);
   fs.writeFileSync(path.join(dir, 'report.html'), renderReport(summary));
   const { lintTail, typecheckTail, ...rest } = summary;
   // The per-directory figures and every rule's count stay in the report and BigQuery (coverage_dirs, static_findings).
@@ -977,7 +974,19 @@ if (isMain(import.meta.url) && process.argv[2] === '--type-checked') {
   const format = { ...formatRest, count: (formatFiles?.length ?? 0) + unparsed.length, files: formatFiles?.slice(0, MAX_FORMAT_FILES) ?? null, unparsed: unparsed.slice(0, MAX_FORMAT_FILES) };
   const short = { ...kept, format, staticAnalysis: brief(staticAnalysis), typing: typingBrief(kept.typing), failures: kept.failures.slice(0, 20).map(({ file, name, timedOut }) => ({ file, name, ...(timedOut ? { timedOut } : {}) })), brokenFiles: kept.brokenFiles.map(({ file }) => file) };
   fs.writeFileSync(path.join(dir, 'summary.json'), JSON.stringify(short, null, 2));
-  process.stdout.write(JSON.stringify(short) + '\n');
-  // The only place a passing status is written: after every lane was read.
   fs.writeFileSync(path.join(dir, 'status'), summary.verdict === 'PASSED' ? '0\n' : '1\n');
+  return short;
+}
+
+if (isMain(import.meta.url) && process.argv[2] === '--type-checked') {
+  process.stdout.write(typeCheckedText(typeCheckedShare(process.argv[3])) + '\n');
+} else if (isMain(import.meta.url) && process.argv[2] === '--format') {
+  const dir = process.argv[3];
+  process.stdout.write(formatText(appStagesOf(dir, { FORMAT_STATUS: readText(path.join(dir, 'format.status')) }).format) + '\n');
+} else if (isMain(import.meta.url) && process.argv[2] === '--label-of') {
+  process.stdout.write(labelOf(process.argv[3]));
+} else if (isMain(import.meta.url) && process.argv[2] === '--print') {
+  process.stdout.write(summaryLines(JSON.parse(fs.readFileSync(0, 'utf8'))).join('\n') + '\n');
+} else if (isMain(import.meta.url)) {
+  process.stdout.write(JSON.stringify(writeReport(process.argv[2])) + '\n');
 }

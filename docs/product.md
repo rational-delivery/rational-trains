@@ -37,9 +37,15 @@ the principles, `docs/principles.md`; a conflict is one question to the owner.
 - **Any product, any stack.** The system leaves the first product's facts
   behind: every product fact is a setting of the product's own file, and a
   second deployment runs beside the first on one machine.
+- **One command to install and update.** The system installs on the machine
+  from its release, with no administrator rights, on Linux and macOS; the
+  product's repository records only which release it runs, and the update is
+  one button or one command for every deployment of the machine
+  ([Install and update from the release](designs/binary-install.md), #2441).
 - **Any executor.** A Claude Code plugin today, with Codex as a car's developer
   where a train names it; more Codex roles and local models later, each behind
-  the same contract, installed by copying the repository.
+  the same contract, installed from the release and called through one
+  launcher, `rt`.
 - **Any forge and tracker.** GitHub today; Gitea, its CI and other trackers
   later, each behind an adapter.
 - **State in a database, not in prose.** What a train, a car or a step is

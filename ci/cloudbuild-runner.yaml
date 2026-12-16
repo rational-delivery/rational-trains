@@ -6,12 +6,17 @@
 # submits it (node rational-trains/lib/config.mjs --render <this file>), which sends the
 # rendered copy. Cloud Build's own $BUILD_ID and ${_SUBSTITUTIONS} are its own.
 steps:
+  # QEMU for the platform the machine is not, on this build's own machine.
   - name: gcr.io/cloud-builders/docker:20.10.24@sha256:2d89b48c704ddcc4a199dd1cc70c21813fb675227600f19cb77e5bbf368012bc
-    args: ['build', '--platform', 'linux/amd64', '-f', 'Dockerfile', '-t', '${_IMAGE}', '.']
-images: ['${_IMAGE}']
+    args: ['run', '--privileged', '--rm', 'tonistiigi/binfmt:qemu-v10.0.4@sha256:8f58e6214f4cc9dc83ce8f5acad1ece508eb6b20e696a8c1e9f274481982c541', '--install', 'arm64,amd64']
+  # Each platform the image pins, the probe staged by ensure_runner run on each as any user with no network (#2219, #2231),
+  # copied in, never built in. Only then is the tag written: a failure here tags no image.
+  - name: gcr.io/cloud-builders/docker:20.10.24@sha256:2d89b48c704ddcc4a199dd1cc70c21813fb675227600f19cb77e5bbf368012bc
+    entrypoint: bash
+    args: ['runner-build.sh', '${_IMAGE}', '.']
 serviceAccount: projects/{{project}}/serviceAccounts/ci-tester@{{project}}.iam.gserviceaccount.com
 options:
-  # The install is the slow part, and it is network- and CPU-bound.
+  # The install is the slow part, and it is network- and CPU-bound; arm64's is emulated.
   machineType: E2_HIGHCPU_8
   logging: CLOUD_LOGGING_ONLY
-timeout: 1200s
+timeout: 3600s

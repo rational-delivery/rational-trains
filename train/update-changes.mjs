@@ -280,6 +280,7 @@ const MACHINE_WORDS = Object.freeze({
   'push-guard': "the push guard is laid in the primary checkout's hooks",
   'factory-hub': "the Factory Center hub runs as the machine's service",
   'dispatcher-lock': "the dispatcher's worktree is locked against removal",
+  'nightly-schedule': "the nightly schedule follows the test executor",
 });
 
 /** A changelog line in a few words: its bold title and first issue. @param {string} line */

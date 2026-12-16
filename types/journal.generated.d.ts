@@ -779,6 +779,10 @@ export interface StoredRows {
     node_version: StringCell | null;
     settings_digest: StringCell | null;
     car_issue: IntegerCell | null;
+    runner: StringCell | null;
+    runner_location: StringCell | null;
+    fell_back_from: StringCell | null;
+    fallback_reason: StringCell | null;
   };
   train_events: {
     event_id: StringCell;
@@ -1654,6 +1658,10 @@ export interface InputRows {
     node_version?: StringCell | null;
     settings_digest?: StringCell | null;
     car_issue?: IntegerCell | null;
+    runner?: StringCell | null;
+    runner_location?: StringCell | null;
+    fell_back_from?: StringCell | null;
+    fallback_reason?: StringCell | null;
   };
   train_events: {
     event_id: StringCell;

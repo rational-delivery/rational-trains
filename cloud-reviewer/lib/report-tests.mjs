@@ -1,6 +1,6 @@
 // @ts-check
 import { testStep } from '../../ci/car-evidence.mjs';
-import { scopeText } from '../../ci/run-scope.mjs';
+import { runnerText, scopeText } from '../../ci/run-scope.mjs';
 import { minSec } from '../../lib/time.mjs';
 
 /** @param {number | null | undefined} n */
@@ -13,8 +13,10 @@ export const staticTimes = (tests) => {
   return ` · static ${here} s here, ${cloud.length ? `${Math.max(...cloud)} s` : '–'} in the cloud`;
 };
 
+/** An image run is on this machine too (#2168). */
+const ON_THIS_MACHINE = Object.freeze(['local', 'image']);
 /** @param {{ source?: string, runner?: string } | null} tests */
-const testsWhere = (tests) => (tests?.source === 'ci' ? '**Tests in CI:**' : tests?.runner === 'local' ? '**Tests on this machine:**' : '**Tests in the cloud:**');
+const testsWhere = (tests) => (tests?.source === 'ci' ? '**Tests in CI:**' : ON_THIS_MACHINE.includes(String(tests?.runner)) ? '**Tests on this machine:**' : '**Tests in the cloud:**');
 /** @param {{ verdict: string, report?: string | null, ci?: { checks?: { name: string, required: boolean, conclusion: string }[] } }} t */
 const ciText = (t) => `${t.verdict} · ${(t.ci?.checks ?? []).filter((c) => c.required).map((c) => `${c.name} ${c.conclusion}`).join(', ')} · ${t.report ? `[report](${t.report})` : 'no check linked'}`;
 /** @param {any} t */
@@ -24,7 +26,7 @@ const uncounted = (t) => t.vitest?.wroteReport === false && !t.tests?.from;
 /** @param {any} t */
 const countText = (t) => (uncounted(t) ? 'test count unknown' : `${t.tests?.passed ?? '?'}/${t.tests?.total ?? '?'} tests`);
 /** @param {any} t */
-const countsText = (t) => `${verdictText(t)}${scopeText(t) ? ` · tests ${scopeText(t)}` : ''} · ${countText(t)}${t.retried > 0 ? `, ${t.retried} retried` : ''} · ${t.files?.failed ?? '?'} of ${t.files?.total ?? '?'} files failed`;
+const countsText = (t) => `${verdictText(t)}${runnerText(t) ? ` · ${runnerText(t)}` : ''}${scopeText(t) ? ` · tests ${scopeText(t)}` : ''} · ${countText(t)}${t.retried > 0 ? `, ${t.retried} retried` : ''} · ${t.files?.failed ?? '?'} of ${t.files?.total ?? '?'} files failed`;
 /** @param {any} t */
 const lanesText = (t) => `lint ${t.lint?.errors ?? '?'} errors, ${t.lint?.warnings ?? '?'} warnings · reviewer lane ${t.reviewer?.pass ?? '–'} pass, runner lane ${t.ci?.pass ?? '–'} pass`;
 /** @param {any} t */

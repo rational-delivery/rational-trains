@@ -1,7 +1,8 @@
 // A stand-in BigQuery journal (#1335, #1341): an SQLite journal that runs the queries sent to BigQuery's REST API and
 // answers as it does, takes insertAll's rows and gives tables.get a table's schema; any other request is refused, never sent.
 // With BQ_JOURNAL_FILE set (NODE_OPTIONS=--import) it is a child's fetch over that file, each request a line of
-// BQ_JOURNAL_LOG, and a query BQ_JOURNAL_REFUSE (a regular expression) matches is refused as a quota is.
+// BQ_JOURNAL_LOG, and a query BQ_JOURNAL_REFUSE (a regular expression) matches is refused as a quota is; a URL that starts with
+// BQ_JOURNAL_PASS goes to the real fetch (#2230: a launcher's own store).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
@@ -103,5 +104,6 @@ if (file) {
   const bq = cloud({}, { file, seen: (request) => log && fs.appendFileSync(log, `${JSON.stringify(request)}\n`) });
   const refuse = process.env.BQ_JOURNAL_REFUSE;
   if (refuse) bq.on.refuse = (sql) => new RegExp(refuse).test(sql);
-  globalThis.fetch = bq.fetchImpl;
+  const [pass, real] = [process.env.BQ_JOURNAL_PASS, globalThis.fetch];
+  globalThis.fetch = (input, init) => (pass && String(input).startsWith(pass) ? real(input, init) : bq.fetchImpl(input, init));
 }

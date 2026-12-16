@@ -80,6 +80,12 @@ steps:
       # stage, the ratchet and the report alone, never to the lanes' tests.
       # Empty: unset, the product's file decides; none: no gate of the product's.
       - 'RUN_GATES=${_GATES}'
+      # RT_STATIC_MISSING as the launcher resolved it, to the ratchet and the
+      # report alone, and RT_STATIC_LIMIT_MS where a level above the system's
+      # sets it, to the static stage alone (#2220): never to the lanes' tests.
+      # Empty: the worker's own reading, the limit scaled to its cores.
+      - 'RUN_STATIC_MISSING=${_STATIC_MISSING}'
+      - 'RUN_STATIC_LIMIT_MS=${_STATIC_LIMIT_MS}'
       # The deployment's name (#1637), for the report's heading. Empty: the
       # first deployment.
       - 'RUN_DEPLOYMENT=${_DEPLOYMENT}'
@@ -126,6 +132,8 @@ substitutions:
   _PRODUCT_ADAPTER: ''
   _IMPORT_ROOTS: ''
   _GATES: ''
+  _STATIC_MISSING: ''
+  _STATIC_LIMIT_MS: ''
   _APP_ENV_SECRET: ''
   _DEPLOYMENT: ''
   _INSTALL_ID: ''

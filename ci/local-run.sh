@@ -24,15 +24,16 @@ rt=${here#"$checkout"}; rt=${rt#/}; rt=${rt:-.}
 mkdir -p "$reports"
 reports=$(cd "$reports" && pwd -P)
 
-# RT_LOCAL_RUNNER=image (#746): the step inside the cloud's runner image, by the first engine here that answers.
-local_runner=$(node "$here/lib/settings.mjs" RT_LOCAL_RUNNER) || exit 1
-engine=
-if [ "$local_runner" = image ]; then
-  for e in docker podman; do
-    if command -v "$e" > /dev/null && "$e" info > /dev/null 2>&1; then engine=$e; break; fi
-  done
-  [ -n "$engine" ] || echo "== RT_LOCAL_RUNNER=image, and no docker or podman answers here: the run is on this machine's tools"
+# The test executor (#2221, #2168): its local or image adapter hands its choice in, the image by the first engine that
+# answers or this machine's tools; run alone, the same choice is made here, a refusal its exit 64. The run's report names
+# where it ran. RUN_IMAGE, an immutable reference, runs as given; with none the image is prepared and run by its id.
+if [ -z "${RUN_RUNNER:-}" ]; then
+  choice=$(node "$here/lib/test-executor/select.mjs" --choose --here) || exit $?
+  IFS='|' read -r RUN_RUNNER RUN_ENGINE RUN_RUNNER_LOCATION RUN_FELL_BACK_FROM RUN_FALLBACK_REASON <<< "$choice"
 fi
+export RUN_RUNNER RUN_ENGINE="${RUN_ENGINE:-}" RUN_RUNNER_LOCATION="${RUN_RUNNER_LOCATION:-}" RUN_FELL_BACK_FROM="${RUN_FELL_BACK_FROM:-}" RUN_FALLBACK_REASON="${RUN_FALLBACK_REASON:-}"
+engine=
+[ "$RUN_RUNNER" = image ] && engine=$RUN_ENGINE
 name=rt-local-run-$(printf '%s' "$run" | tr -c 'A-Za-z0-9_.-' '-')
 
 state=$(lib=$here/lib/files.mjs node --input-type=module -e 'console.log((await import(process.env.lib)).stateRoot())') || exit 1
@@ -119,17 +120,29 @@ workers=$(lib=$here/lib/settings.mjs node --input-type=module -e '
 # timeout.mjs (no limit), which passes a signal on to all of it.
 # The unpacked tree is its own product, as in Cloud Build: an outer RT_PRODUCT_ROOT (update.mjs's) names the checkout, rt#502.
 unset RT_PRODUCT_ROOT
+image=
+[ -n "$engine" ] && image=${RUN_IMAGE:-}
+# A product's own Dockerfile (RT_RUNNER_DOCKERFILE) promises amd64 alone, as ci/runner-build.sh builds it (#2231).
+platform=
 if [ -n "$engine" ]; then
-  # The tag and build context as the cloud's (ensure_runner); amd64 only, the static tools' downloads are (#746).
+  own=$(cd "$checkout" && node "$here/lib/product.mjs" --fact runnerDockerfile) || exit 1
+  if [ -n "$own" ] && [ "$own" != none ]; then platform=linux/amd64; fi
+fi
+if [ -n "$engine" ] && [ -z "$image" ]; then
+  # The tag and build context as the cloud's (ensure_runner), built for this machine's own architecture (#746, #2231).
   tag=$(cd "$checkout" && RT_PRODUCT_ADAPTER=${RUN_PRODUCT_ADAPTER:-} node "$here/ci/runner-tag.mjs" --stage "$scratch/runner/manifests" --dockerfile "$scratch/runner/Dockerfile") || exit 1
-  image=rt-app-test-runner:$tag
-  if ! "$engine" image inspect "$image" > /dev/null 2>&1; then
-    echo "== building the test runner $tag here with $engine (linux/amd64, emulated on Apple silicon; a few minutes, once)"
-    "$engine" build -q --platform linux/amd64 -t "$image" "$scratch/runner" > /dev/null &
+  image=$("$engine" image inspect --format '{{.Id}}' "rt-app-test-runner:$tag" 2> /dev/null)
+  if [ -z "$image" ]; then
+    echo "== building the test runner $tag here with $engine (a few minutes, once)"
+    "$engine" build -q ${platform:+--platform "$platform"} -t "rt-app-test-runner:$tag" "$scratch/runner" > /dev/null &
     child=$!
     wait "$child" || { echo "!! the test runner image could not be built" >&2; exit 1; }
     child=
+    image=$("$engine" image inspect --format '{{.Id}}' "rt-app-test-runner:$tag" 2> /dev/null)
+    [ -n "$image" ] || { echo "!! the test runner image rt-app-test-runner:$tag was built, and $engine names no id for it" >&2; exit 1; }
   fi
+fi
+if [ -n "$engine" ]; then
   # A workspace the caller's uid writes, its node_modules the image's; HOME holds the state root and the machine's
   # settings, read-only: the journal is written on the host once the run ends, never through a mount (rt#823 L9, L10).
   home=$scratch/home
@@ -152,7 +165,7 @@ cd "$2" && exec nice -n 10 bash "$3/ci/run-tests.sh" --workspace "$1"'
 fi
 cd "$src" || exit 1
 if [ -n "$engine" ]; then
-  node "$here/lib/timeout.mjs" 0 "$engine" run --rm --init --platform linux/amd64 --name "$name" --user "$(id -u):$(id -g)" \
+  node "$here/lib/timeout.mjs" 0 "$engine" run --rm --init ${platform:+--platform "$platform"} --name "$name" --user "$(id -u):$(id -g)" \
     "${mounts[@]}" "${names[@]}" -w "$src" "$image" bash -c "$link" link "$ws" "$src" "$rt" &
 else
   RUN_DIR=$run REPORTS_BUCKET=folder:$reports VITEST_WORKERS=$workers RUN_APP_ENV_SECRET=none RUN_JOURNAL=host RUN_PREPARE_COMMAND=$prepare RUN_PREPARE_OUTPUTS=$prepare_outputs RUN_INSTALL_HERE=$install \
@@ -166,7 +179,11 @@ child=
 # The checkout's recorder, which reads its rational-trains.env: the unpacked copy has no .git to find it by (#1553).
 if [ -d "$src/report" ] && [ -f "$here/quality/write-test-run.mjs" ]; then
   journal=(node)
-  [ "$(env -u RT_GCP_PROJECT node "$here/lib/config.mjs" cloud)" = on ] && journal=(env -u RT_GCP_PROJECT node)
+  if [ -n "${RUN_JOURNAL_PROJECT:-}" ]; then
+    journal=(env "RT_GCP_PROJECT=$RUN_JOURNAL_PROJECT" node)
+  elif [ "$(env -u RT_GCP_PROJECT node "$here/lib/config.mjs" cloud)" = on ]; then
+    journal=(env -u RT_GCP_PROJECT node)
+  fi
   uploaded=0
   [ -f "$reports/$run/report.html" ] && uploaded=1
   # The workspace as run-tests.sh's `pwd -P` saw it: resolved on the host (macOS's /var is /private/var), as mounted in an image.

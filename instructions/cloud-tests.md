@@ -18,16 +18,25 @@ static analysis and Vitest, at the run's tier (below), with a one-page report: i
   machine** (a lane's run waits for the slot, saying so). The report is in
   `<state folder>/reports/<run>/`, a `file://` link, kept 30 days; the cache,
   the journal's rows and the inbox's result file are a cloud run's, and the
-  car report reads **Tests on this machine**. `node rational-trains/lib/config.mjs cloud`
-  says which runner a run takes. A `RT_GCP_PROJECT=none` set for one run, on a
+  car report reads **Tests on this machine**.
+  `node rational-trains/lib/test-executor/select.mjs --choose` says which
+  executor a run takes. A `RT_GCP_PROJECT=none` set for one run, on a
   deployment whose files name a project, runs it here and still records it in
   the deployment's journal, BigQuery, never in the pull's local copy (#1474).
-  **`RT_LOCAL_RUNNER=image`** (#746; `host`, the default, changes nothing)
-  runs that step inside the cloud's runner image, with its tools, built here
-  by `docker` or `podman` when its tag is missing (a few minutes, once) and run
-  with your uid and gid. **linux/amd64 only**: on Apple silicon it runs
-  emulated, and slower. With neither engine answering, the run says so once
-  and stays on the host; nothing requires a container runtime
+  **`RT_TEST_EXECUTOR`** (#2221) says where the step runs, whatever the
+  journal: `cloud-build`, `local`, **`image`**, `image,local` or `kubernetes`
+  (#2229). Cloud Build and Kubernetes run in the parts their free capacity
+  allows, one part where it cannot be read, merged into one verdict (#2236). Unset, Cloud Build with a project and this
+  machine without; `RT_LOCAL_RUNNER` (`host`, `image`, `image,host`) is its
+  legacy alias, said once when read. `image` runs that step inside the cloud's
+  runner image, with its tools, built here by `docker` or `podman` when its
+  tag is missing (a few minutes, once) and run by its id with your uid and gid
+  (#746), for the machine's own architecture, amd64 or arm64 (#2231).
+  With neither engine answering, `image` stops the run with the reason before
+  it starts (exit 64, nothing recorded), and **`image,local`** runs it on the
+  host, its record saying it fell back from `image` (#2168); `local` requires
+  no container runtime. The journal's `runner` column, the cache and the car
+  report's line name where each run ran
   ([In the runner image](/docs/designs/cloud-reviewer.md#tests-in-the-cloud)).
 
 - **Before a push, that is the whole test step**, once:
@@ -138,8 +147,9 @@ static analysis and Vitest, at the run's tier (below), with a one-page report: i
   its baseline fails the run**, naming the rule, both numbers and the places
   in the files the branch changed: **fix the new finding, never raise the
   number**, and a suppression carries its reason next to it. A tool that **did
-  not run** fails nothing in a car's run, and holds nothing until it runs
-  again; **a release into `main` does not open without every enforced tool's
+  not run** fails nothing in a car's run (an enforced one is named on its first
+  line, and one that timed out or left no result fails it under
+  `RT_STATIC_MISSING=fail`, #2220), and holds nothing until it runs again; **a release into `main` does not open without every enforced tool's
   result** (#1700): there it fails the run, naming the tool and why, and the
   queue runs it once more before it stops. **A car that
   removes findings commits the lower baseline in the same PR**, with the

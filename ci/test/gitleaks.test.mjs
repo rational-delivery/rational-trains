@@ -334,8 +334,9 @@ test('the tree: enforced at 0, the commits uploaded by the wrapper, gitleaks pin
 
   const image = read(`${systemPrefix()}ci/test-runner.Dockerfile`);
   assert.match(image, /^ARG GITLEAKS_VERSION=\d+\.\d+\.\d+$/m);
-  assert.match(image, /^ARG GITLEAKS_SHA256=[0-9a-f]{64}$/m);
-  assert.match(image, /echo "\$\{GITLEAKS_SHA256\} {2}\/tmp\/gitleaks\.tgz" \| sha256sum -c -/);
+  assert.match(image, /^ARG GITLEAKS_SHA256_AMD64=[0-9a-f]{64}$/m);
+  assert.match(image, /^ARG GITLEAKS_SHA256_ARM64=[0-9a-f]{64}$/m);
+  assert.match(image, /echo "\$\{sum\} {2}\/tmp\/gitleaks\.tgz" \| sha256sum -c -/);
   assert.match(image, /&& gitleaks version$/m);
 });
 

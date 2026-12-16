@@ -19,6 +19,7 @@ typing-context.json
 gitleaks-commits.json
 changed-lines.json
 test-selection.json
+test-durations.json
 public-paths-previous.json
 static-adapters.json
 static-adapters/

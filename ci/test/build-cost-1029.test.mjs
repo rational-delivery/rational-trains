@@ -48,15 +48,19 @@ test('the command prints "<build> <provision>" for the wrappers to read', () => 
   assert.equal(run(''), '');
 });
 
-test('the three wrappers read createTime and hand the wait to the journal', () => {
-  for (const name of ['cloud-test.sh', 'cloud-e2e.sh', 'cloud-sweep.sh']) {
+test('the three wrappers read createTime and hand the wait to the journal, cloud-test.sh through its adapter', () => {
+  for (const name of ['cloud-e2e.sh', 'cloud-sweep.sh']) {
     const text = fs.readFileSync(path.join(here, '..', name), 'utf8');
     assert.ok(!text.includes('value(startTime,finishTime)'), `${name} still prices from startTime`);
     assert.match(text, /--format='value\(createTime,startTime,finishTime\)' 2>\/dev\/null \|\| true\) \| node (?:rational-trains|\$rt)\/ci\/build-times\.mjs/, name);
     assert.match(text, /read -r build_seconds provision_seconds <<<"\$times" \|\| true/, name);
   }
+  const adapter = fs.readFileSync(path.join(here, '../../lib/test-executor/cloud-build.mjs'), 'utf8');
+  assert.match(adapter, /buildTimes\(read\(gcloud, \['builds', 'describe', id, \.\.\.where, '--format=value\(createTime,startTime,finishTime\)'\]\)\)/, '#2222: cloud-test.sh prices through the Cloud Build adapter');
+  assert.match(adapter, /seconds: \{ run: times\.buildSeconds, provision: times\.provisionSeconds \}/);
   const test = fs.readFileSync(path.join(here, '../cloud-test.sh'), 'utf8');
-  assert.match(test, /"\$coverage" "\$BUCKET" "\$provision_seconds" "\$tmp\/local-static\.json"\n/);
+  assert.match(test, /IFS='\|' read -r reports_at build_seconds provision_seconds <<< "\$outcome"/);
+  assert.match(test, /"\$coverage" "\$BUCKET" "\$provision_seconds" "\$tmp\/local-static\.json" "\$tmp\/outcome\.json"\n/);
   assert.match(test, /costUsd: ran && PER_MINUTE != null && provision != null && provision >= 0 \? Math\.round\(\(\(ran \+ provision\) \/ 60\) \* PER_MINUTE \* 1000\) \/ 1000 : null/);
   for (const name of ['cloud-e2e.sh', 'cloud-sweep.sh']) {
     assert.match(fs.readFileSync(path.join(here, '..', name), 'utf8'), /--build-seconds "\$\{build_seconds:-\}" --provision-seconds "\$\{provision_seconds:-\}"/, name);

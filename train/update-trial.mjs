@@ -17,7 +17,7 @@ import { deploymentOf, named } from '../lib/files.mjs';
 import { runtimeVerdict } from '../lib/runtime.mjs';
 import { ENV_FILE, localFilesOf, machinePath, NONE, ownVersion, parseEnvFile, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../lib/settings.mjs';
 import { productRoot } from '../lib/system-root.mjs';
-import { migrateText, namesIn, namesOut, rollbackBridges, sessionsBack } from '../lib/update-migrations.mjs';
+import { bridgedDown, bridgeRefusal, migrateText, namesIn, namesOut, rollbackBridges, sessionsBack, valueBridges } from '../lib/update-migrations.mjs';
 import { quote } from './command-result.mjs';
 import { COPY_VERSION } from './copy-offer.mjs';
 import { ownedAt, withoutOwned } from './setup/claude-settings.mjs';
@@ -220,14 +220,54 @@ export function migrateStep(root, from, to, run = runCommand, env = {}) {
   return { ok: false, files: [], localDir: null, lines: [`the settings migration: ${out?.why ?? `exit ${r.status}: ${firstLine(r.stderr || r.stdout)}`}`], machine: null, refused: out?.refused === true };
 }
 
+/** This machine's files of the local level, each with its name, as the loader reads them. @param {NodeJS.ProcessEnv} env @param {string | null} deployment */
+export const localFiles = (env, deployment) => {
+  const dir = env[LOCAL_SETTINGS];
+  return localFilesOf(deployment).map((name) => ({ name, file: dir ? path.join(dir, name) : machinePath(env.HOME || os.homedir(), name) }));
+};
+
+/** @param {ReturnType<typeof valueBridges>} bridges @param {string} line */
+const bridgeSaid = (bridges, line) => `the rollback's bridge (${bridges[0]?.version}): ${line}`;
+
+/**
+ * #2168: a rollback below a release that brought a value its older loader refuses (valueBridges): the trial's own
+ * rational-trains.env reads the older one. The live file waits for the activation.
+ * @param {{ worktree: string, bridges: ReturnType<typeof valueBridges> }} o @returns {string[]}
+ */
+function envDown({ worktree, bridges }) {
+  const own = path.join(worktree, ENV_FILE);
+  const read = fs.existsSync(own) ? own : path.join(primaryCheckout(worktree) ?? worktree, ENV_FILE);
+  const next = bridges.length ? bridgedDown(readIfThere(read) ?? '', read, bridges) : null;
+  if (!next) return [];
+  fs.writeFileSync(own, next.text, { mode: 0o600 });
+  return next.changed.map((c) => bridgeSaid(bridges, `${own}, read by the trial in place of ${read}: ${c}`));
+}
+
+/**
+ * #2168: the same for the machine's files, in a folder the trial reads whole in place of ~/.config/rt-train/, the migration's
+ * copies taken where it made them. @param {{ worktree: string, bridges: ReturnType<typeof valueBridges>, deployment: string | null, env: NodeJS.ProcessEnv, localDir: string | null }} o
+ * @returns {{ lines: string[], localDir: string | null }}
+ */
+function machineDown({ worktree, bridges, deployment, env, localDir }) {
+  const files = localFiles(env, deployment).map(({ name, file }) => {
+    const at = localDir && fs.existsSync(path.join(localDir, name)) ? path.join(localDir, name) : file;
+    const text = readIfThere(at);
+    return { name, file, text, next: text == null || !bridges.length ? null : bridgedDown(text, at, bridges) };
+  });
+  if (!files.some((f) => f.next)) return { lines: [], localDir };
+  const view = localDir ?? path.join(git(runCommand, worktree, ['rev-parse', '--absolute-git-dir']).stdout.trim(), 'rational-trains-bridged');
+  fs.mkdirSync(view, { recursive: true, mode: 0o700 });
+  for (const f of files) if (f.text != null) fs.writeFileSync(path.join(view, f.name), f.next?.text ?? f.text, { mode: 0o600 });
+  return { lines: files.flatMap((f) => (f.next?.changed ?? []).map((c) => bridgeSaid(bridges, `${f.file}, read by the trial from ${view}: ${c}`))), localDir: view };
+}
+
 /**
  * #1415 G1, #2158: each of `values` into `write`, the text of `read` (the env file a loader reads now, a new one where there is
  * none), where no file of the local level sets the name: an override and every other line stay. Null where nothing is written.
  * @param {{ values: Record<string, string>, read: string, write: string, deployment: string | null, env: NodeJS.ProcessEnv }} o @returns {string | null}
  */
 export function keepLocally({ values, read, write, deployment, env }) {
-  const dir = env[LOCAL_SETTINGS];
-  const local = localFilesOf(deployment).map((n) => (dir ? path.join(dir, n) : machinePath(env.HOME || os.homedir(), n)));
+  const local = localFiles(env, deployment).map((l) => l.file);
   const next = namesIn(readIfThere(read) ?? '', read, local.map((file) => ({ file, text: readIfThere(file) ?? '' })), values);
   if (next == null) return null;
   fs.writeFileSync(write, next.text, { mode: 0o600 });
@@ -405,15 +445,22 @@ export function trial({ repo, tag, source, from, gh, since, deployment = null, r
     ({ refreshed, skills } = laid);
     if (laid.step) return end(laid.step, laid.more, laid.refused);
   }
-  const bridged = levelsDown({ worktree, repo, at: start.at, from: /** @type {string} */ ([old, onMain].sort(compareVersions).at(-1)), version, deployment, env });
+  const newest = /** @type {string} */ ([old, onMain].sort(compareVersions).at(-1));
+  const values = valueBridges(newest, version);
+  const refused = bridgeRefusal(env, values, version);
+  if (refused) return end('settings', [refused], true);
+  const bridged = levelsDown({ worktree, repo, at: start.at, from: newest, version, deployment, env });
+  const ownEnv = envDown({ worktree, bridges: values });
   const newer = newerOut({ worktree, at: start.at, version, old: onMain, run, env });
   const copyOnly = () => parseEnvFile(readIfThere(path.join(worktree, PRODUCT_FILE)) ?? '', PRODUCT_FILE).RT_COPY_UPDATE_RELEASE === NONE;
   const sessions = sessionsBack(worktree, { from: onMain, to: version, ignores: (paths) => ignoredFiles(worktree, paths), copyOnly });
   const allow = rollbackAllow({ worktree, at: start.at, from: onMain, to: version, run });
-  lines.push(...bridged.lines, ...newer.lines, ...sessions.steps.map((l) => `the rollback's entry file: ${l}`), ...allow.lines);
+  lines.push(...bridged.lines, ...ownEnv, ...newer.lines, ...sessions.steps.map((l) => `the rollback's entry file: ${l}`), ...allow.lines);
   const migration = migrateStep(worktree, old, version, run, { ...env, RT_DEPLOYMENT: deployment ?? '' });
   lines.push(...migration.lines);
-  migrated = { files: [...new Set([...migration.files, ...bridged.files, ...newer.files, ...sessions.files, ...allow.files])], localDir: migration.localDir };
+  const machineFiles = machineDown({ worktree, bridges: values, deployment, env, localDir: migration.localDir });
+  lines.push(...machineFiles.lines);
+  migrated = { files: [...new Set([...migration.files, ...bridged.files, ...newer.files, ...sessions.files, ...allow.files])], localDir: machineFiles.localDir };
   if (!migration.ok) return end('migrate', [], migration.refused);
   const view = migrated.localDir ? { ...env, [LOCAL_SETTINGS]: migrated.localDir } : env;
   const settings = settingsStep(before, checkMarks(worktree, run, view), { down: compareVersions(version, old) < 0 });

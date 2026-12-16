@@ -18,14 +18,25 @@ cloud=$(node $rt/lib/config.mjs cloud)
 # #1474: a none from this run's environment alone never sends the recorders' rows into the pull's copy.
 journal=(node)
 if [ "$cloud" = off ] && [ "$(env -u RT_GCP_PROJECT node $rt/lib/config.mjs cloud)" = on ]; then journal=(env -u RT_GCP_PROJECT node); fi
+# #2221: the run on this machine gets RT_GCP_PROJECT=none; its recorder on the host writes where this wrapper's do.
+journal_project=
+[ "${#journal[@]}" = 1 ] && journal_project=${RT_GCP_PROJECT:-}
 REGION=$(node $rt/lib/config.mjs region)
-if [ "$cloud" = on ]; then
+# The test executor before anything runs or is recorded (#2221, #2168): its choice, never the journal's place, decides
+# where the step runs; an image no engine answers, Cloud Build with no project and Kubernetes are exit 64, with the reason.
+choice=$(node $rt/lib/test-executor/select.mjs --choose) || exit $?
+IFS='|' read -r runner engine location fell_back_from fallback_reason <<< "$choice"
+# #2236: a Kubernetes run pulls the runner image by its digest in RT_KUBERNETES_REGISTRY, found before anything is recorded.
+image=
+if [ "$runner" = kubernetes ]; then image=$(node $rt/lib/test-executor/coordinator.mjs --runner-image) || exit $?; fi
+# A run in parts keeps its parts' reports and their merge here, whatever executor ran them (#2236).
+reports=$(node $rt/lib/config.mjs reportsDir)
+if [ "$runner" = cloud-build ]; then
   # The project and bucket are this deployment's (config.mjs), with no default: without them nothing goes up.
   PROJECT=$(node $rt/lib/config.mjs project)
   BUCKET=$(node $rt/lib/config.mjs reportsBucket)
 else
   PROJECT=
-  reports=$(node $rt/lib/config.mjs reportsDir)
   BUCKET=folder:$reports
 fi
 STAGING=gs://${PROJECT}_cloudbuild/source
@@ -47,12 +58,17 @@ while [ $# -gt 0 ]; do
   esac
 done
 # The run's static stage runs here anyway (rt#213).
-[ "$cloud" = off ] && local_static=0
+[ "$runner" != cloud-build ] && local_static=0
 label=${1:-}
 # #1663: the full-suite kinds run on RT_TEST_MACHINE, every other run on RT_CAR_TEST_MACHINE, and each is priced at its own.
 machine_key=carTestMachine
 if [ "$release" = 1 ] || [ "$coverage" = 1 ]; then machine_key=testMachine; fi
 machine=$(node $rt/lib/config.mjs $machine_key) || exit 1
+[ "$runner" = cloud-build ] && location=$machine
+# #2236: a coverage build's collectors run in the runner image on its whole LCOV, and a release traces its reach map: one part.
+whole=
+[ "$coverage" = 1 ] && whole='a coverage build scores and mutates its LCOV in the runner image, in one piece'
+[ "$release" = 1 ] && whole='a release into main traces its test reach map in one piece'
 [ "$survey" = 1 ] && [ -z "$label" ] && label=survey
 [ "$coverage" = 1 ] && [ -z "$label" ] && label=coverage
 tmp=$(mktemp -d)
@@ -131,6 +147,12 @@ select_args=(--flag-context "$tmp/extra/$rt/ci/flag-context.json")
 [ -n "$forced" ] && select_args=(--full "$forced")
 node $rt/ci/select-tests.mjs "${select_args[@]}" --label "$label" --out "$tmp/extra/$rt/ci/test-selection.json" ||
   echo "== WARNING: the test selection could not be made: the run tests everything"
+# The recorded seconds a run in parts is split by (#2224), one file for every part: with none, each file weighs alike. A run
+# on this machine with a BigQuery journal reads none, as it calls no gcloud (#2221).
+if [ "$runner" = cloud-build ] || [ "$cloud" = off ]; then
+  node $rt/ci/run-parts.mjs --record "$tmp/extra/$rt/ci/test-durations.json" ||
+    echo "== WARNING: the recorded test durations could not be read: a run in parts weighs every file alike"
+fi
 
 node $rt/ci/typing.mjs --context --flag-context "$tmp/extra/$rt/ci/flag-context.json" --out "$tmp/extra/$rt/ci/typing-context.json" ||
   echo "== WARNING: the typing ratchet's context could not be written: the ratchet will not judge this run"
@@ -171,8 +193,11 @@ deployment=$(node $rt/lib/files.mjs --deployment) || { echo "!! RT_DEPLOYMENT ca
 install_id=$(node $rt/lib/files.mjs --install-id) || { echo "!! the install's id cannot be read: the run does not go up under an unknown install" >&2; exit 1; }
 # RT_SYSTEM_NAME, the report's name (#470): the source goes up without its settings file. Empty is unset.
 system_name=$(node $rt/lib/settings.mjs RT_SYSTEM_NAME 2>/dev/null || true)
-# RT_STATIC_MISSING too (rt#823 C9): rational-trains.env is ignored, so the packed tree alone would read the default.
+# RT_STATIC_MISSING too (rt#823 C9): rational-trains.env is ignored, so the packed tree alone would read the default. And
+# RT_STATIC_LIMIT_MS where a level above the system's sets it, empty otherwise: the worker scales the default to its cores
+# (#2220). The build hands the first to the ratchet and the report alone, the second to the static stage alone.
 static_missing=$(node $rt/lib/settings.mjs RT_STATIC_MISSING) || exit 1
+static_limit=$(node $rt/ci/static/run.mjs --explicit-limit) || exit 1
 survey_minutes=
 if [ "$survey" = 1 ]; then survey_minutes=$(node $rt/lib/settings.mjs RT_SURVEY_COVERAGE_MINUTES) || exit 1; fi
 
@@ -197,9 +222,14 @@ finish() {
   const fs = require("fs");
   let s = {};
   try { s = JSON.parse(fs.readFileSync(0, "utf8")); } catch {}
-  const [perMinute, selectionFile, file, run, status, started, buildSeconds, commit, branch, coverage, bucket, provisionSeconds, localFile] = process.argv.slice(1);
+  const [perMinute, selectionFile, file, run, status, started, buildSeconds, commit, branch, runner, location, fellBackFrom, fallbackReason, coverage, bucket, provisionSeconds, localFile, outcomeFile] = process.argv.slice(1);
+  // Where it ran, as the launcher chose it (#2168): known even when the summary never arrived.
+  const where = { runner, runnerLocation: location || null, ...(fellBackFrom ? { fellBackFrom, fallbackReason: fallbackReason || null } : {}) };
   let localStatic = null;
   try { localStatic = JSON.parse(fs.readFileSync(localFile, "utf8")); } catch {}
+  // #2230: a run whose wait for room expired never ran: the launcher says so, and how long it waited.
+  let notRun = {};
+  try { const o = JSON.parse(fs.readFileSync(outcomeFile, "utf8")); if (o.notRun) notRun = { notRun: o.notRun, waitedSeconds: o.waited ?? null }; } catch {}
   // The selection the run went up with (#1827): what a summary that never arrived would have said; a summary says it.
   let selection = null;
   try {
@@ -213,52 +243,64 @@ finish() {
   const provision = provisionSeconds === "" || provisionSeconds == null || !Number.isFinite(Number(provisionSeconds)) ? null : Math.round(Number(provisionSeconds));
   const uploaded = Object.keys(s).length > 0;
   const folder = bucket.startsWith("folder:") ? bucket.slice("folder:".length) : null;
+  // A Cloud Build run whose merged report stayed here (#2236) is still billed: only a run here is free.
   // The commit and branch even when the summary never arrived: the car report
   // must say "no report", not "stale" (#473 Codex).
   // coverageBuild from the wrapper itself, so a coverage build whose summary
   // never arrived is still known as one (#545 round 2); a summary agrees.
-  fs.writeFileSync(file, JSON.stringify({ commit, branch, coverageBuild: coverage === "1", selection, ...s, run, exit: Number(status), wallSeconds: Math.round(Date.now() / 1000) - Number(started), buildSeconds: ran, provisionSeconds: provision, costUsd: ran && PER_MINUTE != null && provision != null && provision >= 0 ? Math.round(((ran + provision) / 60) * PER_MINUTE * 1000) / 1000 : null, report: !uploaded ? null : folder ? `file://${folder}/${run}/report.html` : `https://storage.cloud.google.com/${bucket}/${run}/report.html`, ...(folder ? { runner: "local", costUsd: 0 } : {}), localStatic }, null, 2));
-' "$per_minute" "$tmp/extra/$rt/ci/test-selection.json" "$cache/$cache_name" "$run" "$status" "$wall_start" "$build_seconds" "$commit" "$branch" "$coverage" "$BUCKET" "$provision_seconds" "$tmp/local-static.json"
+  fs.writeFileSync(file, JSON.stringify({ commit, branch, coverageBuild: coverage === "1", selection, ...s, run, exit: Number(status), wallSeconds: Math.round(Date.now() / 1000) - Number(started), buildSeconds: ran, provisionSeconds: provision, costUsd: ran && PER_MINUTE != null && provision != null && provision >= 0 ? Math.round(((ran + provision) / 60) * PER_MINUTE * 1000) / 1000 : null, report: !uploaded ? null : folder ? `file://${folder}/${run}/report.html` : `https://storage.cloud.google.com/${bucket}/${run}/report.html`, ...where, ...(folder && runner !== "cloud-build" ? { costUsd: 0 } : {}), localStatic, ...notRun }, null, 2));
+' "$per_minute" "$tmp/extra/$rt/ci/test-selection.json" "$cache/$cache_name" "$run" "$status" "$wall_start" "$build_seconds" "$commit" "$branch" "$runner" "$location" "$fell_back_from" "$fallback_reason" "$coverage" "$BUCKET" "$provision_seconds" "$tmp/local-static.json" "$tmp/outcome.json"
   if [ -f $rt/quality/write-test-run.mjs ]; then
     "${journal[@]}" $rt/quality/write-test-run.mjs --cache "$cache/$cache_name" || true
   fi
   if [ -n "$summary" ]; then
     printf '%s' "$summary" | node $rt/ci/report.mjs --print || true
     printf '%s' "$summary" | node $rt/ci/static/ratchet.mjs --notify-drift "$cache/static-drift-pushed.txt" || true
-    if [ "$cloud" = on ]; then echo "== report: https://storage.cloud.google.com/$BUCKET/$run/report.html"; else echo "== report: file://$reports/$run/report.html"; fi
+    case $BUCKET in folder:*) echo "== report: file://${BUCKET#folder:}/$run/report.html" ;; *) echo "== report: https://storage.cloud.google.com/$BUCKET/$run/report.html" ;; esac
   else
     echo "== no report for this run: its upload failed, or the build never got that far (see the build log)"
   fi
   # The release queue's run into main leaves the machine its test reach map (#1511), a newer commit's replacing it; best effort.
   if [ "$label" = release-queue ] && [ "$release" = 1 ]; then
     map=$tmp/test-reach.json
-    if [ "$cloud" = on ]; then gcloud storage cat "gs://$BUCKET/$run/test-reach.json" > "$map" 2>/dev/null || true; else map=$reports/$run/test-reach.json; fi
+    case $BUCKET in folder:*) map=${BUCKET#folder:}/$run/test-reach.json ;; *) gcloud storage cat "gs://$BUCKET/$run/test-reach.json" > "$map" 2>/dev/null || true ;; esac
     node $rt/ci/reach-map.mjs --keep "$map" || echo "== reach map not kept: the keep step failed"
   fi
   exit "$status"
 }
 
-if [ "$cloud" = off ]; then
+# The adapter's report place and times (#2221), and from a bucket the summary it read (#2222): a launch that wrote no
+# outcome leaves them unknown.
+read_outcome() {
+  outcome=$(node -e 'try { const o = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log([o.reports, o.seconds.run, o.seconds.provision].join("|")); } catch { console.log("||"); }' "$tmp/outcome.json")
+  IFS='|' read -r reports_at build_seconds provision_seconds <<< "$outcome"
+  BUCKET=${reports_at:-$BUCKET}
+  case $BUCKET in
+    folder:*) summary=$(cat "${BUCKET#folder:}/$run/summary.json" 2>/dev/null || true) ;;
+    *) summary=$(node -e 'try { process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).summary ?? ""); } catch {}' "$tmp/outcome.json") ;;
+  esac
+}
+
+if [ "$runner" != cloud-build ]; then
   repo_owner=$(node $rt/lib/config.mjs repoOwner) || exit 1
   repo_name=$(node $rt/lib/config.mjs repoName) || exit 1
   # A folder inbox only, resolved here: a named deployment's file lands in its own folder.
   inbox=$(lib=$root/$rt/lib/inbox.mjs node --input-type=module -e 'const box = (await import(process.env.lib)).openInbox(); if (box.moves) console.log(box.where);') ||
     { echo "== WARNING: the inbox cannot be read: the run puts no result file"; inbox=; }
-  echo "== tests on this machine: $run (reports in $reports)"
+  if [ "$runner" = kubernetes ]; then echo "== tests in Kubernetes, $location: $run (reports in $reports)"; else echo "== tests on this machine: $run (reports in $reports)"; fi
   record_start
-  started=$(date +%s)
   set +e
   RUN_LABEL=$label RUN_BRANCH=$branch RUN_COMMIT=$commit RUN_DIR=$run RUN_MACHINE= VITEST_COVERAGE=$coverage RUN_SURVEY=$survey RUN_SURVEY_MINUTES=$survey_minutes \
     RT_PRODUCT_FACTS=$facts RUN_TEST_COMMAND=$test_command RUN_TEST_REPORT=$test_report RUN_TEST_LANES=$test_lanes RUN_SYSTEM_LANES=$system_lanes RUN_INSTALL_COMMAND=$install_command RUN_PRODUCT_ADAPTER=$product_adapter \
     RUN_LINT=$lint_check RUN_FORMAT_CHECK=$format_check RUN_FORMAT_FIX=$format_fix RUN_TYPECHECK=$type_check \
     RUN_IMPORT_ROOTS=$import_roots RUN_GATES=$gates RUN_DEPLOYMENT=$deployment RUN_SYSTEM_NAME=$system_name RT_DEPLOYMENT=$deployment RT_INSTALL_ID=$install_id RT_REPO_OWNER=$repo_owner RT_REPO_NAME=$repo_name \
-    RT_GCP_PROJECT=none RUN_APP_ENV_SECRET=none RUN_INBOX=${inbox:+folder:$inbox} RT_STATIC_MISSING=$static_missing \
-    bash $rt/ci/local-run.sh --source "$tmp/source.tgz" --reports "$reports" --run "$run" --checkout "$root"
+    RT_GCP_PROJECT=none RUN_APP_ENV_SECRET=none RUN_INBOX=${inbox:+folder:$inbox} RUN_STATIC_MISSING=$static_missing RUN_STATIC_LIMIT_MS=$static_limit \
+    RUN_RUNNER_LOCATION=$location RUN_FELL_BACK_FROM=$fell_back_from RUN_FALLBACK_REASON=$fallback_reason RUN_JOURNAL_PROJECT=$journal_project \
+    env -u RT_STATIC_MISSING -u RT_STATIC_LIMIT_MS node $rt/lib/test-executor/select.mjs --launch "$runner" --engine "$engine" ${image:+--image "$image"} ${whole:+--whole "$whole"} \
+    --source "$tmp/source.tgz" --reports "$reports" --run "$run" --checkout "$root" --out "$tmp/outcome.json"
   status=$?
   set -e
-  build_seconds=$(($(date +%s) - started))
-  provision_seconds=0
-  summary=$(cat "$reports/$run/summary.json" 2>/dev/null || true)
+  read_outcome
   finish
 fi
 
@@ -291,23 +333,14 @@ if [ "$app_env_secret" = none ] && [ "$alerts_token" = none ]; then awk '!/# sec
 echo "== tests in Cloud Build on $machine: $run ($(du -h "$tmp/source.tgz" | cut -f1) upload)"
 record_start
 set +e
-# "^~^": substitution values split on "~", so a label may hold a comma.
-gcloud beta builds submit "$tmp/source.tgz" --project "$PROJECT" --region "$REGION" \
-  --config "$tmp/cloudbuild-tests.yaml" \
-  --substitutions "^~^_RUNNER=$image~_RUN=$run~_LABEL=${label//\~/-}~_BRANCH=$branch~_COMMIT=$commit~_BRANCH_TAG=$branch_tag~_COVERAGE=$coverage~_PRODUCT_FACTS=$facts~_TEST_COMMAND=$test_command~_TEST_REPORT=$test_report~_TEST_LANES=$test_lanes~_LINT=$lint_check~_FORMAT_CHECK=$format_check~_FORMAT_FIX=$format_fix~_TYPECHECK=$type_check~_SYSTEM_LANES=$system_lanes~_INSTALL_COMMAND=$install_command~_PRODUCT_ADAPTER=$product_adapter~_IMPORT_ROOTS=$import_roots~_GATES=$gates~_APP_ENV_SECRET=$app_env_secret~_SURVEY=$survey~_SURVEY_MINUTES=$survey_minutes~_SYSTEM_NAME=${system_name//\~/-}~_RT=$rt~_INSTALL_ID=$install_id~_DEPLOYMENT=$deployment" \
-  --gcs-source-staging-dir "$STAGING" --quiet
+# The Cloud Build adapter (#2222) submits, waits, and reads the summary and the billed times; _RUNNER is the image and _RUN
+# the run's, or each part's (#2236). The RUN_ names and the project are the merged report's, as each build's step has them.
+RT_GCP_PROJECT=$PROJECT VITEST_COVERAGE=$coverage RUN_SURVEY=$survey RUN_SURVEY_MINUTES=$survey_minutes RUN_LABEL=$label RUN_BRANCH=$branch RUN_COMMIT=$commit RUN_DIR=$run RUN_MACHINE=$machine RUN_RUNNER=cloud-build RUN_RUNNER_LOCATION=$location \
+  RUN_DEPLOYMENT=$deployment RUN_SYSTEM_NAME=$system_name RT_PRODUCT_FACTS=$facts RUN_INBOX=gcs RUN_IMPORT_ROOTS=$import_roots RUN_PRODUCT_ADAPTER=$product_adapter RUN_STATIC_LIMIT_MS=$static_limit \
+  node $rt/lib/test-executor/select.mjs --launch cloud-build --image "$image" --project "$PROJECT" --region "$REGION" --machine "$machine" ${whole:+--whole "$whole"} \
+  --config "$tmp/cloudbuild-tests.yaml" --staging "$STAGING" --bucket "$BUCKET" --source "$tmp/source.tgz" --reports "$reports" --run "$run" --checkout "$root" --out "$tmp/outcome.json" \
+  --substitutions "_LABEL=${label//\~/-}~_BRANCH=$branch~_COMMIT=$commit~_BRANCH_TAG=$branch_tag~_COVERAGE=$coverage~_PRODUCT_FACTS=$facts~_TEST_COMMAND=$test_command~_TEST_REPORT=$test_report~_TEST_LANES=$test_lanes~_LINT=$lint_check~_FORMAT_CHECK=$format_check~_FORMAT_FIX=$format_fix~_TYPECHECK=$type_check~_SYSTEM_LANES=$system_lanes~_INSTALL_COMMAND=$install_command~_PRODUCT_ADAPTER=$product_adapter~_IMPORT_ROOTS=$import_roots~_GATES=$gates~_STATIC_MISSING=$static_missing~_STATIC_LIMIT_MS=$static_limit~_APP_ENV_SECRET=$app_env_secret~_SURVEY=$survey~_SURVEY_MINUTES=$survey_minutes~_SYSTEM_NAME=${system_name//\~/-}~_RT=$rt~_INSTALL_ID=$install_id~_DEPLOYMENT=$deployment"
 status=$?
 set -e
-
-summary=$(gcloud storage cat "gs://$BUCKET/$run/summary.json" 2>/dev/null || true)
-# The billed time runs from createTime: the wait for a machine is billed too.
-build_seconds=
-provision_seconds=
-bid=$(printf '%s' "$summary" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(JSON.parse(s).buildId||"")}catch{}})')
-if [ -n "$bid" ]; then
-  # Best effort: a failed lookup leaves the cost unknown and never ends the run before its verdict.
-  times=$( (gcloud builds describe "$bid" --project "$PROJECT" --region "$REGION" --format='value(createTime,startTime,finishTime)' 2>/dev/null || true) | node $rt/ci/build-times.mjs || true)
-  read -r build_seconds provision_seconds <<<"$times" || true
-fi
-
+read_outcome
 finish

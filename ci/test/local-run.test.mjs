@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { copySystem } from './fixtures/product.mjs';
 import { unlessReal } from './fixtures/stubs.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
+import { pollUntil, running } from '../../lib/supervise.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const made = [];
@@ -116,6 +117,24 @@ function start(box, run, extra = {}, ms = LIMIT_MS) {
 const report = (box, run, file) => fs.readFileSync(path.join(box.reports, run, file), 'utf8');
 const slot = (box) => path.join(box.home, '.rational-trains/test-slot');
 const DAY = 86_400_000;
+/** A stand-in that outlives any wait here, so only a stop ends it. */
+const FOREVER_MS = '600000';
+
+/** @param {() => unknown} event @param {string} what @param {number} [ms] the failure bound, never the proof */
+async function until(event, what, ms = LIMIT_MS) {
+  assert.equal((await pollUntil(() => event() || null, { timeoutMs: ms, everyMs: 50 })).timedOut, false, `not within ${ms / 1000} s: ${what}`);
+}
+const textIn = (/** @type {string} */ file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : '');
+/** A failed stop's leftovers, killed so a FOREVER_MS stand-in never outlives its test. @param {import('node:child_process').ChildProcess} child @param {string[]} pidFiles */
+function stopAll(child, pidFiles) {
+  for (const pid of [child.exitCode === null ? child.pid : 0, ...pidFiles.map((f) => Number(textIn(f)))]) {
+    try {
+      if (pid) process.kill(pid, 'SIGKILL');
+    } catch {
+      // gone already
+    }
+  }
+}
 
 test('local-run.sh: the report in <reports>/<run>, the exit run-tests.sh gave, the links, then nothing left', async () => {
   const box = checkout();
@@ -179,30 +198,36 @@ test('local-run.sh: a TERM stops the whole run, and frees the slot and the scrat
   const box = checkout();
   const log = path.join(box.home, 'suite.log');
   const scratch = tmp('rt-211-tmp-');
-  const child = spawn('bash', args(box, 'run-stopped'), { env: env(box, { SUITE_LOG: log, SUITE_SLEEP_MS: '20000', TMPDIR: scratch }), stdio: 'ignore' });
-  for (let i = 0; i < 600 && !(fs.existsSync(log) && fs.readFileSync(log, 'utf8').includes('start')); i++) await new Promise((r) => setTimeout(r, 50));
+  const child = spawn('bash', args(box, 'run-stopped'), { env: env(box, { SUITE_LOG: log, SUITE_SLEEP_MS: FOREVER_MS, TMPDIR: scratch }), stdio: 'ignore' });
   const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
-  child.kill('SIGTERM');
-  assert.equal(await exited, 143);
-  await new Promise((r) => setTimeout(r, 500));
-  assert.ok(!fs.existsSync(slot(box)), 'the slot is released');
-  assert.deepEqual(fs.readdirSync(scratch).filter((n) => n.startsWith('rt-local-run.')), [], 'the scratch folder, .env and all, is gone');
-  const suite = Number(fs.readFileSync(`${log}.pid`, 'utf8'));
-  assert.throws(() => process.kill(suite, 0), { code: 'ESRCH' }, 'the suite was stopped, not left running');
+  try {
+    await until(() => textIn(`${log}.pid`), 'the suite runs and has written its pid');
+    const suite = Number(textIn(`${log}.pid`));
+    child.kill('SIGTERM');
+    assert.equal(await exited, 143);
+    await until(() => !running(suite), 'the suite was stopped, not left running');
+    await until(() => !fs.existsSync(slot(box)), 'the slot is released');
+    await until(() => !fs.readdirSync(scratch).some((n) => n.startsWith('rt-local-run.')), 'the scratch folder, .env and all, is gone');
+  } finally {
+    stopAll(child, [`${log}.pid`]);
+  }
 });
 
 // protects: no static stage outlives its run and the slot it freed
 test('local-run.sh: a TERM stops the static stage too, though GNU timeout runs it in a group of its own', async () => {
-  const box = checkout({ 'rational-trains/ci/static/run.mjs': "import fs from 'node:fs';\nfs.writeFileSync(process.env.SUITE_LOG + '.static', String(process.pid));\nsetTimeout(() => {}, 20000);\n" });
+  const box = checkout({ 'rational-trains/ci/static/run.mjs': `import fs from 'node:fs';\nfs.writeFileSync(process.env.SUITE_LOG + '.static', String(process.pid));\nsetTimeout(() => {}, ${FOREVER_MS});\n` });
   const log = path.join(box.home, 'suite.log');
-  const child = spawn('bash', args(box, 'run-stopped'), { env: env(box, { SUITE_LOG: log, SUITE_SLEEP_MS: '20000' }), stdio: 'ignore' });
-  for (let i = 0; i < 600 && !(fs.existsSync(`${log}.static`) && fs.existsSync(`${log}.pid`)); i++) await new Promise((r) => setTimeout(r, 50));
+  const child = spawn('bash', args(box, 'run-stopped'), { env: env(box, { SUITE_LOG: log, SUITE_SLEEP_MS: FOREVER_MS }), stdio: 'ignore' });
   const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
-  child.kill('SIGTERM');
-  assert.equal(await exited, 143);
-  await new Promise((r) => setTimeout(r, 500));
-  const stage = Number(fs.readFileSync(`${log}.static`, 'utf8'));
-  assert.throws(() => process.kill(stage, 0), { code: 'ESRCH' }, 'the static stage was stopped, not left running');
+  try {
+    await until(() => textIn(`${log}.static`) && textIn(`${log}.pid`), 'the static stage and the suite run');
+    const stage = Number(textIn(`${log}.static`));
+    child.kill('SIGTERM');
+    assert.equal(await exited, 143);
+    await until(() => !running(stage), 'the static stage was stopped, not left running');
+  } finally {
+    stopAll(child, [`${log}.static`, `${log}.pid`]);
+  }
 });
 
 /** A PATH of one folder: every tool of this one but `left`. @param {string[]} left */
@@ -261,12 +286,14 @@ test('#456 RT_PREPARE_COMMAND: a Python fixture\'s scratch tree prepared by uv s
   assert.ok(report(npm, 'run-npm-uv', 'vitest.txt').includes(`suite node_modules: link ${path.join(fs.realpathSync(npm.dir), 'node_modules')}`), 'a lockfile keeps its links beside the preparation');
 });
 
+const IMAGE_ID = `sha256:${'f'.repeat(64)}`;
 const DOCKER = `#!/usr/bin/env node
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 const log = process.env.DOCKER_LOG;
 fs.appendFileSync(log, JSON.stringify(args) + '\\n');
+if (args[0] === 'image' && fs.existsSync(log + '.built')) console.log('${IMAGE_ID}');
 if (args[0] === 'image') process.exit(fs.existsSync(log + '.built') ? 0 : 1);
 if (args[0] === 'build') {
   const at = args.at(-1);
@@ -334,7 +361,7 @@ test("#457 an image profile's local run: on this machine uv sync makes the scrat
   assert.equal(failed.status, 1, failed.stdout);
   assert.match(failed.stdout, /!! the preparation \(uv sync\) failed: no test ran/);
 
-  const { box: imaged, env: docker } = dockerBox(files, { lockfile: false });
+  const { box: imaged, calls, env: docker } = dockerBox(files, { lockfile: false });
   const inImage = await start(imaged, 'run-profile-image', { ...uv, ...docker, RT_LOCAL_RUNNER: 'image', DOCKER_STAGED: 'pyproject.toml' });
   assert.equal(inImage.status, 0, inImage.stdout);
   const context = `${docker.DOCKER_LOG}.context`;
@@ -343,6 +370,8 @@ test("#457 an image profile's local run: on this machine uv sync makes the scrat
   assert.deepEqual([dockerfile[0], dockerfile.at(-1)], ['FROM python:3.12-slim', 'RUN uv sync']);
   assert.doesNotMatch(inImage.stdout, /== prepare:/, 'the image holds the install: the tree is not installed again');
   assert.match(report(imaged, 'run-profile-image', 'vitest.txt'), /^suite \.venv: none$/m);
+  const engineCalls = calls();
+  for (const verb of ['build', 'run']) assert.deepEqual(valuesOf(engineCalls.find((c) => c[0] === verb), '--platform'), ['linux/amd64'], `#2231: a product's own Dockerfile is built and run for amd64 alone (${verb})`);
 
   const prepared = { ...files, 'rational-trains.product.conf': `${PROFILED}RT_PREPARE_COMMAND=uv sync\nRT_PREPARE_OUTPUTS=.venv\n` };
   const { box: both, env: engine } = dockerBox(prepared, { lockfile: false });
@@ -361,13 +390,15 @@ test('#746 RT_LOCAL_RUNNER=image: the tagged runner built once, run-tests.sh in 
   assert.equal(first.status, 0, first.stdout);
   const tag = spawnSync(process.execPath, [path.join(box.dir, 'rational-trains/ci/runner-tag.mjs')], { cwd: box.dir, encoding: 'utf8' }).stdout.trim();
   const image = `rt-app-test-runner:${tag}`;
-  const [info, inspect, build, run] = calls();
-  assert.deepEqual([info, inspect, build.slice(0, -1)], [['info'], ['image', 'inspect', image], ['build', '-q', '--platform', 'linux/amd64', '-t', image]]);
-  const at = run.indexOf(image);
+  const [info, version, inspect, build, id, run] = calls();
+  const inspected = ['image', 'inspect', '--format', '{{.Id}}', image];
+  assert.deepEqual([info, version, inspect, build.slice(0, -1), id], [['info'], ['--version'], inspected, ['build', '-q', '-t', image], inspected]);
+  const at = run.indexOf(IMAGE_ID);
+  assert.ok(at > 0 && !run.includes(image), `#2221: the run takes the built image by its id, never its tag: ${run}`);
   const [ws, src] = run.slice(at + 5, at + 7);
   const scratch = path.dirname(src);
   assert.deepEqual([run.slice(at + 1, at + 3), run.slice(at + 4), path.dirname(ws), build.at(-1)], [['bash', '-c'], ['link', ws, src, 'rational-trains'], scratch, path.join(scratch, 'runner')]);
-  assert.deepEqual([valuesOf(run, '--user'), valuesOf(run, '--platform'), valuesOf(run, '-w'), run.includes('--rm'), run.includes('--init')], [[`${os.userInfo().uid}:${os.userInfo().gid}`], ['linux/amd64'], [src], true, true]);
+  assert.deepEqual([valuesOf(run, '--user'), valuesOf(run, '--platform'), valuesOf(run, '-w'), run.includes('--rm'), run.includes('--init')], [[`${os.userInfo().uid}:${os.userInfo().gid}`], [], [src], true, true], '#2231: built and run for this machine\'s own architecture');
   const reports = fs.realpathSync(box.reports);
   assert.deepEqual(valuesOf(run, '-v'), [`${scratch}:${scratch}`, `${reports}:${reports}`, `${path.join(box.home, '.rational-trains')}:${scratch}/home/.rational-trains:ro`]);
   const names = valuesOf(run, '-e');
@@ -380,15 +411,23 @@ test('#746 RT_LOCAL_RUNNER=image: the tagged runner built once, run-tests.sh in 
   const again = calls().length;
   const second = await start(box, 'run-image-2', { ...docker, RT_LOCAL_RUNNER: 'image' });
   assert.equal(second.status, 0, second.stdout);
-  assert.deepEqual(calls().slice(again).map((c) => c[0]), ['info', 'image', 'run'], 'the image is there: no build');
+  assert.deepEqual(calls().slice(again).map((c) => c[0]), ['info', '--version', 'image', 'run'], 'the image is there: no build');
 });
 
-test('#746 RT_LOCAL_RUNNER=image with no docker or podman: said once, and the run is the host one', async () => {
+// protects: [2168-08dcaa] an image run with no engine falling back to the host silently, or image,local falling back unsaid and unrecorded
+test('[2168-08dcaa] local-run.sh alone: RT_TEST_EXECUTOR=image with no docker or podman stops with the reason, exit 64, nothing run; RT_TEST_EXECUTOR=image,local runs on the host, said once and named in its summary', async () => {
   const box = checkout();
-  const run = await start(box, 'run-no-engine', { RT_LOCAL_RUNNER: 'image', PATH: pathWithout(['docker', 'podman']) });
-  assert.equal(run.status, 0, run.stdout);
-  assert.equal(run.stdout.match(/no docker or podman answers here/g)?.length, 1, run.stdout);
-  assert.ok(report(box, 'run-no-engine', 'vitest.txt').includes(`suite node_modules: link ${path.join(fs.realpathSync(box.dir), 'node_modules')}`));
+  const PATH = pathWithout(['docker', 'podman']);
+  const refused = await start(box, 'run-no-engine', { RT_TEST_EXECUTOR: 'image', PATH });
+  assert.equal(refused.status, 64, refused.stdout);
+  assert.equal(refused.stdout.match(/no docker or podman answers here/g)?.length, 1, refused.stdout);
+  assert.ok(!fs.existsSync(path.join(box.reports, 'run-no-engine')) && !fs.existsSync(slot(box)), 'no report, no slot taken');
+  const fell = await start(box, 'run-fell-back', { RT_TEST_EXECUTOR: 'image,local', PATH });
+  assert.equal(fell.status, 0, fell.stdout);
+  assert.equal(fell.stdout.match(/^== RT_TEST_EXECUTOR=image,local, and no docker or podman answers here: the run is on this machine's tools/gm)?.length, 1, fell.stdout);
+  assert.ok(report(box, 'run-fell-back', 'vitest.txt').includes(`suite node_modules: link ${path.join(fs.realpathSync(box.dir), 'node_modules')}`));
+  const summary = JSON.parse(report(box, 'run-fell-back', 'summary.json'));
+  assert.deepEqual([summary.runner, summary.runnerLocation, summary.fellBackFrom, summary.fallbackReason], ['local', os.hostname(), 'image', 'no docker or podman answers here']);
 });
 
 test('#746 a TERM in image mode stops the run in the container and removes the container by its name', async () => {

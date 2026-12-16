@@ -254,12 +254,12 @@ function stateFromRows(cars, now, next) {
   const running = rideBars(car.events ?? [], { now }).filter((b) => b.tag === 'active');
   const age = (b) => (ms(now) - ms(b.start)) / 1000;
   if (running.length) {
-    const what = running.map((b) => `${b.name.replace(/ running$/, '')} running for ${span(age(b))}${age(b) > 45 * 60 ? ' (no end recorded)' : ''}`).join(', ');
+    const what = running.filter((b) => !b.held).map((b) => (b.waiting ? `tests ${b.name}` : `${b.name.replace(/ running$/, '')} running for ${span(age(b))}${age(b) > 45 * 60 ? ' (no end recorded)' : ''}`)).join(', ');
     return { text: `**Now:** car ${n}, #${car.issue}, PR #${car.pr}: ${what}.`, since: latestTs(running.map((b) => b.start)) };
   }
   if (car === unverified) return { text: `**Now:** car ${n}, #${car.issue}, PR #${car.pr}: merged, waiting for production.`, since: latestTs((car.events ?? []).filter((e) => e.stage === 'merged').map((e) => e.ts)) };
   const last = [...(car.events ?? [])].filter((e) => e.stage !== 'issue_opened').sort((a, b) => ms(a.ts) - ms(b.ts)).at(-1);
-  const what = last ? `${{ pr_opened: 'PR opened', tests_end: `tests ${last.detail ?? 'ended'}`, review_landed: `${NAMES[last.reviewer] ?? 'a'} review landed`, round_recorded: `${last.detail ?? 'round'} recorded`, fix_pushed: 'a fix pushed', tests_start: 'tests started', review_start: 'a review started' }[last.stage] ?? last.stage} ${span((ms(now) - ms(last.ts)) / 1000)} ago` : 'nothing recorded yet';
+  const what = last ? `${{ pr_opened: 'PR opened', tests_end: `tests ${last.detail ?? 'ended'}`, review_landed: `${NAMES[last.reviewer] ?? 'a'} review landed`, round_recorded: `${last.detail ?? 'round'} recorded`, fix_pushed: 'a fix pushed', tests_start: 'tests started', review_start: 'a review started', tests_resumed: 'tests resumed', tests_wait_expired: 'tests not run (waited too long)' }[last.stage] ?? last.stage} ${span((ms(now) - ms(last.ts)) / 1000)} ago` : 'nothing recorded yet';
   return { text: `**Now:** car ${n}, #${car.issue}, PR #${car.pr}: last, ${what}.`, since: last?.ts ?? null, car, empty: !last };
 }
 

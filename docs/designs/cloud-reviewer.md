@@ -2478,15 +2478,49 @@ stop would miss the static stage it runs (#295). The report's readers strip the
 workspace (`RUN_WORKSPACE`, exported once the lanes have ended) from an app at
 `.`'s paths, as they strip `/app/` in the cloud.
 
-**In the runner image, by choice** (#746): with `RT_LOCAL_RUNNER=image`
-(`host`, the default, changes nothing) the step runs in the cloud's image,
-by the first of `docker` and `podman` whose `info` answers; with neither, the
-run says so once and runs on the host, so no container runtime is ever
-required. The tag and build context are `ensure_runner`'s:
+**The test executor** (#2221): `RT_TEST_EXECUTOR` chooses where the step
+runs, and the journal's place never does: `cloud-build`, `local`, `image`,
+`image,local`, or `kubernetes` (its adapter #2229; `--choose` refuses it
+without `RT_KUBERNETES_CONTEXT` and `RT_KUBERNETES_NAMESPACE`, and
+`cloud-test.sh` without the runner image's digest in `RT_KUBERNETES_REGISTRY`,
+exit 64 and nothing recorded; launched in parts, #2236). Unset, Cloud Build
+where `RT_GCP_PROJECT` names a project, else `RT_LOCAL_RUNNER`, its legacy
+alias (`host` is `local`, `image,host` is `image,local`), said once when read;
+a set `RT_TEST_EXECUTOR` wins over it. `cloud-test.sh` asks
+`lib/test-executor/select.mjs --choose` before its static stage and
+`tests_start`, and launches every run through the port
+(`lib/test-executor/port.mjs`: a run spec in, the status, the log and the
+report place out, or a refusal). The `local` and `image` adapters wrap
+`ci/local-run.sh` and keep its slot. The Cloud Build adapter
+(`lib/test-executor/cloud-build.mjs`, #2222) submits the build with the spec's
+image as `_RUNNER`, waits, reads `summary.json` from the reports bucket and
+the billed times (`ci/build-times.mjs`), with the same lines, cache and rows
+as before. A build Cloud Build never took, or ended by its timeout, a cancel or
+its own error with no summary, is the port's refusal: `!! the cloud-build
+executor refused the run: <reason>`, gcloud's exit kept, recorded as before;
+a build that ran and failed is a run. Such a run on a deployment with a project skips Cloud Build's
+staging, secret check and runner build, costs nothing, records into the
+BigQuery journal, and takes its report link, cache and reach map from the
+adapter's report folder.
+
+**In the runner image, by choice** (#746): with `RT_TEST_EXECUTOR=image`
+the step runs in the cloud's image, by the first of `docker` and `podman`
+whose `info` answers. With neither, the choice is made before anything runs
+(#2168): `image` stops the run with the reason, exit 64, and records nothing
+(no start event, no cache, no row, no result file); **`image,local`** runs it
+on this machine's tools, says so once, and records the run as `local` with
+`fell_back_from: image` and the reason, in its rows, its cache and the car
+report's line. `local` requires no container runtime. Every run's record names where it ran
+(`runner`, `runner_location`: the engine and its version, the host name, or
+Cloud Build's machine), and its `node_version` is the image's, read inside
+the run ([Quality metrics](quality-metrics.md)). The tag and build context are `ensure_runner`'s:
 `runner-tag.mjs --stage <scratch>/runner/manifests --dockerfile <scratch>/runner/Dockerfile`;
-a missing `rt-app-test-runner:<tag>` is built here (`build --platform
-linux/amd64`, a failed build fails the run), then the step runs as the nightly
-coverage build runs it, `run --rm --init --platform linux/amd64 --user
+a missing `rt-app-test-runner:<tag>` is built here for this machine's own
+architecture (`build`, a failed build fails the run) and taken by its id (`image
+inspect --format {{.Id}}`), never the tag a later build may move; a run spec's
+immutable image (`<name>@sha256:<digest>`, `RUN_IMAGE`) runs as given, with
+nothing built (#2221). Then the step runs as the nightly
+coverage build runs it, `run --rm --init --user
 <uid>:<gid> -w <the unpacked source> <image> bash <rt>/ci/run-tests.sh
 --workspace <ws>`:
 - **the workspace** is the caller's scratch folder, writable by its uid, with
@@ -2512,14 +2546,174 @@ coverage build runs it, `run --rm --init --platform linux/amd64 --user
   `--init` stop the whole run, and the container, named `rt-local-run-<run>`,
   is then removed by name.
 
-It is **linux/amd64 only** (OSV-Scanner's and gitleaks' downloads are,
-`test-runner.Dockerfile`): on Apple silicon it runs emulated, and slower.
+It is **built for the machine's own architecture**, amd64 or arm64 (#2231):
+on Apple silicon it runs natively. A product's own Dockerfile
+(`RT_RUNNER_DOCKERFILE`) is built and run for `linux/amd64` alone, as the
+cloud builds it.
 Podman runs with `--userns=keep-id`, so the files are the caller's.
 
+**A run elsewhere, by presigned URLs** (#2226): an executor that is not this
+machine (Kubernetes, #2228 and #2229) shares no folder with the launcher and
+never needs `kubectl exec` (`pods/exec`). `lib/test-executor/bundle.mjs` is
+its seam:
+- **the launcher stages** (`stageBundle`): it asks the deployment's own
+  signer, `RT_TEST_BUNDLE_SIGNER=cmd:<command>` (run with `GET` or `PUT`, the
+  object's name and its seconds, it prints one URL of the deployment's own
+  bucket), for a PUT of `<run>/source.tgz`, which it uses itself, then a GET
+  of it and a PUT and a GET of each part's `<run>/report-<part>.tgz`. The run
+  gets `RUN_SOURCE_GET`, `RUN_REPORT_PUT` (one URL a part, by `--part i/n`)
+  and nothing else of the store's: no key, no journal credential. Unset, the
+  executor that needs it refuses the run, naming the setting. The launcher's
+  reports place goes with them (`RUN_REPORTS_AT`), so the report's links name
+  where it is kept, never the run's scratch;
+- **the bootstrap** (`bootstrapCommand`, the Job's command) needs only the
+  image's `bash`, `node` and `tar`: it fetches the bundle into a scratch
+  folder of its own, unpacks it, then hands over to the unpacked source's
+  `bundle.mjs --worker`, which links the image's installed `node_modules`
+  from `/app` (`RUN_IMAGE_APP`) into a separate writable workspace with
+  `ci/link-modules.mjs`, as an image run does, never writes `/app`, and runs
+  `run-tests.sh --workspace` as the Pod's user with `RUN_JOURNAL=host` and
+  `RUN_REPORT_BY=launcher`, so `run-tests.sh` puts the report nowhere itself.
+  The two URLs are in no process's environment while the tests run: the
+  bootstrap writes the PUTs to a file of its scratch, mode 600, and starts the
+  worker without either name; the worker keeps its own part's URL and removes
+  the file before the tests. Its one write is the report folder, packed and
+  PUT (`putArchive` in `ci/upload-report.mjs`), with the workspace it ran in
+  for the journal's paths;
+- **the product's test environment** is a descriptor apart from the bundle,
+  which never carries a `.env`: `RUN_TEST_ENV`, the app's `.env` path, the
+  names its tests read there (never their values; the launcher reads them from
+  the checkout's `.env`, `testEnvironment`) and `RT_APP_ENV_SECRET`'s secret.
+  The executor delivers that secret's text as `APP_ENV`: Cloud Build from
+  Secret Manager, as ever; Kubernetes (#2228) from a Secret of that name in
+  its namespace, key `.env`, which the deployment makes (no Cloud Build secret
+  is prepared for it). A run whose `APP_ENV` lacks a name the descriptor
+  lists stops before its tests, exit 64, naming the names and the secret;
+  `RUN_APP_ENV_SECRET=none` delivers nothing. A delivered `APP_ENV` is
+  written into the workspace's `.env` whatever names the launcher's checkout
+  gave, none included;
+- **the launcher collects** (`collectReport`): it GETs the report, keeps it in
+  its reports place, then runs `quality/write-test-run.mjs` on it, as
+  `local-run.sh` does after an image run, so the journal and the inbox are
+  written on the launcher alone.
+
+**The source as an OCI artifact** (#2227): every cluster has a registry, not
+every one object storage. With `RT_TEST_BUNDLE_REPOSITORY=<registry>/<path>`,
+beside the runner image, the launcher pushes the same `source.tgz` there as
+an artifact (`application/vnd.rational-trains.source.v1`, tagged `rt-<run>`
+for the registry's own retention) by its own registry login, and hands the
+run `RUN_SOURCE_OCI`, the artifact by digest, in place of `RUN_SOURCE_GET`.
+The report still goes by the signer's PUT, so `RT_TEST_BUNDLE_SIGNER` stays
+set.
+- **The client is oras 1.4.0**, an existing one, never a home-made client: one
+  static binary, about 6 MB to download and 15 MB on disk, no daemon. A
+  launcher without it is refused before anything goes up, with the pinned
+  install line for its platform (`orasInstall`). The runner image installs
+  the same release, checked against its SHA-256 (`ORAS_VERSION` and
+  `ORAS_SHA256_AMD64`, `ORAS_SHA256_ARM64` in `test-runner.Dockerfile`, one layer of about 15 MB);
+  `ci/image-pins.mjs`'s `ORAS` holds the pin, its scan fails where the
+  Dockerfile says another, and the bootstrap refuses an oras of another
+  version before it pulls, exit 64.
+- **The run's login is its own.** `imagePullSecrets` lets the kubelet pull
+  the image and gives the container nothing. `RT_TEST_BUNDLE_PULL_SECRET`
+  names a `kubernetes.io/dockerconfigjson` Secret whose login only reads the
+  repository; `stageBundle` returns its volume and mount (`access`,
+  `registryAccess`), which #2228 renders beside the pull secret, at
+  `/var/run/rt-bundle-registry/config.json`, and `RUN_SOURCE_REGISTRY_CONFIG`
+  names that file to `oras pull --registry-config`. A run with no login
+  there, or one the registry refuses, stops before its tests, exit 64. The
+  run's tests can read that file too: give the login nothing but reading the
+  repository.
+
+**The Kubernetes Job** (#2228): `lib/test-executor/kubernetes-job.mjs`
+renders a run spec and its staged bundle as one Indexed Job, which the
+driver (#2229) applies, watches and deletes. Its settings are four, the
+machine's, and none names a distribution (`clusterOf`):
+`RT_KUBERNETES_CONTEXT` (named on every call, never kubectl's current
+context) and `RT_KUBERNETES_NAMESPACE`, both required;
+`RT_KUBERNETES_REGISTRY`, the runner image's repository; and
+`RT_KUBERNETES_PULL_SECRET`, the Job's `imagePullSecrets`. `renderJob`:
+- **one completion a part**: `completionMode: Indexed`, `completions` and
+  `parallelism` the spec's parts; a Pod's `JOB_COMPLETION_INDEX` (from 0)
+  becomes the bootstrap's `--part <index + 1>/<parts>`. One part runs
+  whole, with no `--part`;
+- **a part runs once**: `backoffLimit: 0` and `restartPolicy: Never`, no
+  per-index limit and no pod failure policy, so a part whose tests failed is
+  the run's failure even where a second execution would pass; only a Pod's
+  start is retried (#2230);
+- **the image by digest**: a name and its `@sha256` digest as given, a
+  digest alone from `RT_KUBERNETES_REGISTRY`; a tag, or no image, is
+  refused;
+- **as no one in particular**: the Pod runs as uid and gid 1000, non-root,
+  with no privilege escalation, every capability dropped, the runtime's
+  default seccomp profile and no service account token, which the
+  restricted Pod Security Standard admits. Its process namespace is shared,
+  so the pause container reaps the orphans a test leaves, as `--init` does
+  for an image run: the worker, its container's first process, reaps none;
+- **resources**: the spec's machine read as `cpu=<cores>,memory=<n>Mi|Gi`,
+  `cpu=4,memory=8Gi` where it names none, requests and limits alike, so a
+  ResourceQuota on either admits it;
+- **the environment**: the spec's `RUN_*` and `VITEST_*` names and the
+  `RT_*` names Cloud Build's step gets (`ci/cloudbuild-tests.yaml`: the
+  deployment's project, dataset, repository, deployment and install), then
+  the bundle's handles. No other `RT_*` name reaches the Job, which anyone
+  who reads Jobs in the namespace can read: not `RT_GITHUB_ALERTS_TOKEN`
+  (the deps collector reads no Dependabot alerts in the cluster), not the
+  launcher's `RT_PRODUCT_ROOT`, not its signer; `APP_ENV` from the
+  Secret `RT_APP_ENV_SECRET` names, key `.env`, never a value of the
+  launcher's; #2227's registry login as its volume and mount. Every `$` is
+  written `$$`, so Kubernetes' `$(NAME)` expansion leaves the command and
+  the values as written.
+
+**The kubectl driver** (#2229): `lib/test-executor/kubernetes.mjs` is the
+port's `kubernetes` adapter (`select.mjs --launch kubernetes`), every call
+`kubectl --context <RT_KUBERNETES_CONTEXT> -n <RT_KUBERNETES_NAMESPACE>`:
+- **waiting for room is a state** (#2230): while a part has no Pod and the
+  Job's `FailedCreate` events name an exceeded quota, the run is **waiting
+  (quota)**, said once with the quota's reason and journaled
+  (`tests_waiting`); every 30 seconds the Job is nudged (an annotation), as
+  the Job controller's own backoff once left a refused part unstarted after
+  room freed. Once every part has its Pod the run has **resumed**
+  (`tests_resumed`), and its two-hour limit counts from then. Past
+  `RT_TEST_WAIT_SECONDS` (an hour) it is **not run (waited too long)**
+  (`tests_wait_expired`): the Job is deleted, the parts that never ended are
+  expired and never fetched, and the launcher exits 75 (`NOT_RUN` in
+  `port.mjs`). Its merge (`merge-parts.mjs --expired <part>`) and its rows
+  read `NOT RUN`, with no test counts and no pass, never `FAILED`; a part
+  that did run and failed, or left no report, still fails the run. The login
+  reads the namespace's events and quotas besides its Jobs;
+- **a Pod's first seconds are tried again**: its bootstrap's source fetch
+  that gets no answer (a NetworkPolicy applied about a second after the Pod
+  starts) for 15 seconds, its `oras pull` likewise; an HTTP status is final;
+- **it renders the Job before anything goes up**, so a spec `renderJob`
+  refuses (no image by digest, say) stages nothing; then it stages the
+  bundle, applies the Job (`apply -f -`) and reads it and its Pods every few
+  seconds until it is `Complete` or `Failed`. Each kubectl call is bounded
+  (two minutes), so a stalled one still reaches the limit; three failed
+  reads in a row end the run, a read that succeeds between them resets the
+  count;
+- **each part's log is streamed** once its Pod starts (`logs -f`), each line
+  said as `[part i/n]`, its last 40 lines kept;
+- **every part's report is fetched**, whatever the Job's end, by its own GET
+  through `collectReport`: one part under the run's name, several each under
+  `<run>-part-<i>`. A failed part is said with its exit and its log's end; a
+  part that left no report, as the parts Kubernetes deletes once another
+  fails under `backoffLimit: 0`, is named and fails the run, never read as
+  passed. The verdict is the first failing part's status;
+- **the Job is deleted** (`delete job --ignore-not-found --wait=false`) at
+  the end, on a refused apply, past the driver's limit (two hours, a refusal,
+  exit 64, nothing recorded) and on `SIGHUP`, `SIGINT` or `SIGTERM`, once an
+  apply in flight has settled, before the launcher ends by that signal (#2436 SK1: the Job has no deadline of its
+  own, so a launcher killed outright still leaves it). A delete that fails is
+  said with the command to run.
+
+Its tests drive a stand-in cluster, `ci/test/fixtures/bin/kubectl`
+(`RT_FAKE_KUBE=<dir>`; without it, the stub every tool of that folder is).
+
 **`cloud-test.sh` takes the local runner when Google Cloud is off** (#213):
-the runner is the setting, never a script path. With
-`node rational-trains/lib/config.mjs cloud` on, every line runs as before.
-With it off (`RT_GCP_PROJECT=none`) there is no project, bucket, runner image,
+the runner is the setting, never a script path. With the test executor
+`cloud-build` (#2221), every line runs as before. With `local` or `image`
+(`RT_GCP_PROJECT=none` and `RT_TEST_EXECUTOR` unset among them) there is no project, bucket, runner image,
 `.env` secret compare or `gcloud`, and the check before the upload is skipped
 (the run's own static stage is the same stage on the same machine). The
 context files and `pack_source` run as before; then `local-run.sh` runs with
@@ -3050,6 +3244,131 @@ a release has recorded the machine's map every car runs with "no map". Tests:
 `system-lanes-1229.test.mjs` (temporary repositories: a fresh map, each "no
 map", a renamed dependency, the release staying full).
 
+### A run in parts (#2224)
+
+One run uses one machine. **`run-tests.sh --part i/n`** runs part `i` of `n`
+alone, and every part works out the same split from the same inputs, so no
+part needs another (`ci/run-parts.mjs`):
+
+- **The durations**: `cloud-test.sh` writes `ci/test-durations.json` into the
+  upload (a launcher file, never in the tree): each file's median seconds of
+  14 days (`v_slowest_files`, the lanes' files since #2223), and the last full
+  run's seconds of the main suite and of each extra lane. With no journal it
+  is empty, and every file weighs alike.
+- **The split**: the longest item first, each to the least loaded part, a tie
+  to the lower part. An item is a lane file, weighed by its recorded seconds
+  (a file with none by the median of those recorded), or an indivisible unit:
+  the static stage (its seconds from the cores, as #2220 works them out), a
+  main suite or an extra lane with no partition adapter, each by its recorded
+  seconds.
+- **The share**: a part runs the reviewer and ci lanes' files it holds, and
+  the static stage (and its pass after the tests), the suite and each extra
+  lane only where it owns them. Another part records the owner in its
+  `part.json`, reads `RT_TEST_LANES` narrowed to its own lanes, and counts
+  nothing twice: its `static.txt` and `vitest.txt` name the part that runs
+  them, and a lane it does not own is not one of its lanes. It judges no
+  static tool either: its `RT_GATES` keeps the gates and leaves every tool
+  out, so a release or `RT_STATIC_MISSING=fail` never fails it on a stage
+  another part ran. A system lane with no folder still fails, in every part.
+- **No part runs the pass after the tests** (#2225): crapper and mutator read
+  the whole run's LCOV, which no part has, so each part defers them to the
+  merge, a coverage build's parts included. The static stage's part names
+  them in its `part.json` (`deferred`), and its own report reads them as
+  deferred, never as tools that did not run, so `RT_STATIC_MISSING=fail`
+  fails neither the part nor the merged run on them (#2475).
+- **No gcloud from a run on this machine** (#2221): with a BigQuery journal
+  such a run writes no durations file; Cloud Build runs and SQLite journals
+  do.
+- **Vitest is split by its files** when `run-tests.sh` runs it itself (no
+  `RT_TEST_COMMAND`, a full run): `vitest list --filesOnly` lists them before
+  anything writes into the tree, and each part runs `vitest run` with its
+  own. Vitest runs every file whose path holds a filter it is given, so such
+  files go to one part together. A script, a `cmd:` suite, an affected run
+  or a list that failed runs whole, in one part.
+- **Each part's report is its own**: `part.json` names the inputs' digest,
+  the loads, the owners and each part's file counts, and `part-run.json` the
+  whole run's settings before the part narrowed them (the suite, the lanes,
+  `RT_GATES`) and how it ran Vitest, for the merge into one verdict.
+
+**The merge** (#2225), once every part has arrived, from the workspace the
+parts ran in: `node rational-trains/ci/merge-parts.mjs <part dirs> --out
+<dir>` writes one report folder that `report.mjs` reads as one run's, then
+its report and verdict (exit 0 passed, 1 failed):
+
+- the lint, format and type checks, the system smoke and the copy's
+  integrity, which every part runs whole, from the first part that failed
+  one; the reviewer and ci lanes' outputs joined, their status failing where
+  any part's did; an extra lane, the static stage's first pass and a main
+  suite run whole, from the part that owns it;
+- Vitest split by its files: each part writes a blob report beside its own
+  (`vitest-blob/`), and the merge runs Vitest's own `--merge-reports` over
+  them with the coverage arguments the parts ran with, so the merged
+  `vitest.json` and the app's coverage are Vitest's, never summed by hand;
+- each system lane's LCOV merged by `mergeLcov` (`ci/lcov.mjs`) into one
+  file, so complementary lines and branches of the parts add up as one run's;
+- then the pass after the tests, once, on that aggregate: a part's own
+  coverage-dependent result never stands for it.
+
+A part missing, there twice, of another split or commit, or with no report
+of its own (no `summary.json` or `part-run.json`) fails the merged verdict,
+naming it (`PARTS part 2/3 is missing`, the gate `parts`, which no `RT_GATES`
+turns off), and the pass after the tests does not run on a partial coverage.
+`parts.json` in the merged folder lists the parts and these problems.
+
+**One run in parts, orchestrated** (#2236): `cloud-test.sh` launches every
+run through `lib/test-executor/coordinator.mjs` (by `select.mjs --launch`),
+which a car's run, the nightly and the coverage build all take:
+
+- **the parts follow the free capacity**, at most three (the lab's three
+  machines halved a run, and each part repeats the checks every part runs
+  whole). Kubernetes: the tightest cpu or memory `ResourceQuota` of the
+  namespace, against the part's `cpu=4,memory=8Gi`. Cloud Build: the region's
+  `concurrent_public_pool_build_cpus` quota (`gcloud quotas info list`, the
+  Cloud Quotas API) less the CPUs of the builds running, against the run's
+  machine. A quota that cannot be read, or none, is **one part, said on the
+  run's first line** (`== the run in one part: the free capacity is unknown
+  (…)`), as the run was before, and so is a checkout with no install for the
+  merge. **A coverage build** (and a survey) **and a release into `main` run
+  in one piece**, said: crapper and mutator score the whole LCOV in the
+  runner image, and the release traces the test reach map (#1511), neither of
+  which a merge on the launcher can do. This machine (`local`, `image`) runs
+  one run at a time and is said nothing;
+- **the launch**: Kubernetes one Indexed Job, a completion a part (#2228);
+  Cloud Build one build a part, each config the rendered one with its step
+  given `--part i/n` and `RUN_JOURNAL=host`, under `_RUN=<run>-part-<i>`, so no
+  part writes its own rows. Each part's report folder comes back to
+  `<reports dir>/<run>-part-<i>` on the launcher, by its presigned GET or by
+  `gcloud storage cp`, never recorded on its own;
+- **one verdict**: `merge-parts.mjs` runs from the run's own `source.tgz`
+  unpacked, its context files the ones the parts had (the release mark, the
+  typing and changed-lines contexts), the checkout's `node_modules` linked,
+  into `<reports dir>/<run>`; Cloud Build's copy goes up to the bucket beside
+  the parts, so its link and its price (the parts' billed seconds summed) are
+  a cloud run's, its price kept even where that upload failed. A part's folder
+  is never backfilled into the journal as a run of its own; a Kubernetes
+  part's pod workspace reads as `/app`; the merged summary keeps the parts'
+  Node version. Then `write-test-run.mjs` records that one report in the
+  journal and the inbox, and the wrapper its row, as for any run;
+- **a missing or failed part fails the verdict, named**: a part with no
+  report is `PARTS part 3/3 is missing`, one whose run failed `PARTS part 2/3
+  failed, exit 1` (`merge-parts.mjs --failed`), the gate `parts` failed.
+
+**The walk end to end** (#2234, `ci/test/executor-parts-smoke.test.mjs`):
+a stand-in product's two Node lanes, an opaque command suite and a JUnit
+extra lane run through `cloud-test.sh` once on this machine and then on the
+fake cluster (`ci/test/fixtures/bin/kubectl`), whose Pods run the Job's own
+command, `JOB_COMPLETION_INDEX` set: the bootstrap fetches the source by its
+presigned GET, or pulls it by its OCI digest, runs `run-tests.sh --part i/3`
+and puts its report back. The merged verdict and counts are the single
+run's, failing or passing, every test runs once, and the run has one row
+pair and one result file, none for a part. A missing part fails the verdict;
+a part the quota holds runs once its nudged Job has room; one past its wait
+is not run; the nightly coverage build stays in one piece with the single
+run's LCOV, which the mutation run reads on the launcher by its share
+(#2233), never in parts. The fakes prove none of a real cluster's
+scheduling, its registry's login, a NetworkPolicy's timing or another
+architecture.
+
 ### The test reach map (#1511)
 
 The static rule above keeps every unbounded test in each car's run (182 of
@@ -3394,7 +3713,66 @@ and fetches JavaScript, TypeScript, TSX and Python there at build time. The
 build then scores a probe file with `TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL`
 pointed at a dead address, so an image whose parse would still reach the
 network never builds. A language outside those four would still download:
-add it to the build's `download([...])` list first.
+add it to the build's `download([...])` list first. **A run is not root**
+(`--user <uid>:<gid>`, or a Pod's non-root user; #2205): the pack writes its
+folder owner-only, so the build opens it to every user (`chmod -R a+rX`), and
+both probes, crapper's score and `mutator --scan`, run as `nobody`; an image
+whose grammars only root could read never builds
+(`rational-trains/ci/test/tree-files-2205.test.mjs` reads the step).
+
+**A linked `node_modules` is not a file of the tree** (#2205): the image run
+links the image's modules into the workspace, and a link is not a directory
+to git, so `.gitignore` names `node_modules` without the slash, and
+`treeFiles()` (`lib/boundary.mjs`), the walk every taboo scan and the covering
+proof read, keeps only files and links to files.
+
+**The built image is run as a test run meets it** (#2219): any user
+(`--user 12345:12345`) with no network (`--network none`), which Cloud Build's
+own root with network never is. `ensure_runner` stages
+`rational-trains/ci/runner-hermetic.mjs --stage` beside the manifests, the
+probe with what it imports (the tree's walk, `lib/boundary.mjs`, which the
+taboo scans and the covering proof read) and the image profile, never in
+the image's inputs or its tag, each folder 0755 and each file 0644 whatever
+the umask, so the probe's user reads them (#2475); `ci/runner-build.sh`, after the build,
+copies it into a container of the new image on each platform and runs
+`--check`, so a failure tags no image. The check runs git and bash, then, for a
+factory-rendered image only (the system's Dockerfile, no
+`RT_RUNNER_DOCKERFILE`), crapper and `mutator --scan` over a probe file: a
+custom image needs no crapper or mutator. Then it walks a writable copy of
+the source with `node_modules` linked to a folder, without `.git` and with
+it, and fails on any entry the walk lists that does not read as a file. The factory's own CI does the same on every pull
+request that changes the image (`.github/workflows/runner-image.yml`), and
+runs `rational-trains/ci/test/runner-hermetic.test.mjs` against that image:
+the check fails with the grammars made root-only or with the old walk.
+
+**The runner image is multi-arch, in any OCI registry** (#2231): one image
+for `linux/amd64` and `linux/arm64`. Every tool the Dockerfile downloads
+(OSV-Scanner, gitleaks, oras) is its own architecture's file
+(`dpkg --print-architecture`), each checked against its own SHA-256,
+`<TOOL>_SHA256_AMD64` and `<TOOL>_SHA256_ARM64`; `ci/image-pins.mjs`'s scan
+fails where one is missing, where oras's differ from its `ORAS`, or where a
+download names one architecture. The pip packages are wheels per
+architecture, and the language pack checks its grammars against its own
+manifest. The image carries `openssh-client`, so a clone inside it goes over
+ssh as well as HTTPS.
+- **One build, every platform**: `ci/runner-build.sh <image>:<tag>
+  <context>` builds both platforms with `docker buildx` (`moby/buildkit`,
+  pinned), pushes them by digest alone, runs the probe on each platform,
+  and only then writes the tag. A product's own Dockerfile
+  (`RT_RUNNER_DOCKERFILE`) is built for amd64 alone. Cloud Build runs it
+  after registering QEMU on its own machine (`tonistiigi/binfmt`, pinned;
+  `ci/cloudbuild-runner.yaml`, an hour's limit for the emulated half).
+- **Any registry**: `RT_RUNNER_REGISTRY=<registry>/<path>` names the image's
+  repository; `ensure_runner` reads its tag there with `oras resolve` and,
+  where it is missing, runs the same script on this machine, by its own
+  docker and registry login; that engine must already build arm64 (Docker
+  Desktop does), since registering QEMU is a change to the machine the
+  script never makes. A Cloud Build run pulls the image from there,
+  so it must be one Cloud Build can read. `none`, the default, is Artifact
+  Registry's, built by Cloud Build as before.
+- **Local runs build natively** (`ci/local-run.sh`), and the nightly and
+  coverage builds' fallback build takes the machine's platform: no
+  `--platform linux/amd64` is forced anywhere.
 
 **To move a pin:** change the commit (or a version) in the Dockerfile and its
 ARG, read the tool's changes between the two commits, and let the PR's own

@@ -100,9 +100,9 @@ test('#741 run-tests.sh: LCOV only in a coverage build, and the after-tests pass
   assert.match(RUN_TESTS, / --coverage\.reporter=lcovonly --coverage\.reportsDirectory="\$src\/report\/coverage"/);
   const lines = RUN_TESTS.split('\n');
   const at = (pattern) => lines.findIndex((l) => pattern.test(l));
-  const budget = (pattern) => Number(lines[at(pattern)].match(/timeout -k 10 (\d+) /)[1]);
+  const budget = (pattern) => lines[at(pattern)].match(/timeout -k 10 (\S+) /)[1];
   assert.ok(at(/^wait "\$static"$/) > at(/^wait "\$side"$/) && at(/--after-tests/) > at(/^wait "\$static"$/));
-  assert.ok(budget(/--after-tests/) <= budget(/run\.mjs --report "\$src\/report" > /));
+  assert.deepEqual([budget(/--after-tests/), budget(/run\.mjs --report "\$src\/report" > /)], ['"$after_seconds"', '"$static_seconds"']);
   assert.ok(at(/^for file in "\$src"\/report\/system-\*\.lcov/) > at(/^wait "\$side"$/), 'the lanes’ LCOV moves once Vitest has ended');
 
   const lcovOf = (env) => {

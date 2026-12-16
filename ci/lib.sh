@@ -69,26 +69,45 @@ pack_source() {
   gzip -n -c "$tmp/source.tar" > "$tmp/source.tgz" && rm -f "$tmp/source.tar"
 }
 
-# ensure_runner <tmp dir>: prints the runner image as <image>:<tag>@sha256:<digest> (#1502), building it first when it is missing.
+# ensure_runner <tmp dir>: prints the runner image as <image>:<tag>@sha256:<digest> (#1502), building it first when it is missing:
+# RUNNER's by Cloud Build, or RT_RUNNER_REGISTRY's here, by this machine's docker and its registry login (#2231).
 ensure_runner() {
-  local tmp=$1 tag image stage ci digest
+  local tmp=$1 tag image stage ci digest registry
   # Called as $(ensure_runner …), where set -e does not reach: every step that can fail returns 1 itself.
   ci=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || return 1
   tag=$(node "$ci/runner-tag.mjs") || return 1
   [ -n "$tag" ] || return 1
-  image=$RUNNER:$tag
-  if ! gcloud artifacts docker images describe "$image" --project "$PROJECT" >/dev/null 2>&1; then
+  registry=$(node "$ci/../lib/settings.mjs" runnerRegistry) || return 1
+  [ "$registry" != none ] || registry=
+  if [ -n "$registry" ] && ! command -v oras > /dev/null; then
+    echo "!! RT_RUNNER_REGISTRY ($registry) is read with oras, and this machine has none on its PATH: install the oras ci/image-pins.mjs pins" >&2
+    return 1
+  fi
+  image=${registry:-$RUNNER}:$tag
+  if ! runner_digest "$image" "$registry" > /dev/null 2>&1; then
     echo "== the dependencies changed: building the test runner $tag first (a few minutes, once)" >&2
     stage=$tmp/runner
     # The Dockerfile as the tag hashed it: today's, its install line with RT_INSTALL_FILTERS written in, or a declared image's (#457).
     node "$ci/runner-tag.mjs" --stage "$stage/manifests" --dockerfile "$stage/Dockerfile" >/dev/null || return 1
-    # The config with this deployment's names in it, beside the stage, not in it.
-    node "$ci/../lib/config.mjs" --render "$ci/cloudbuild-runner.yaml" > "$tmp/cloudbuild-runner.yaml" || return 1
-    gcloud beta builds submit "$stage" --project "$PROJECT" --region "$REGION" \
-      --config "$tmp/cloudbuild-runner.yaml" --substitutions "_IMAGE=$image" \
-      --gcs-source-staging-dir "$STAGING" --quiet >&2 || return 1
+    # The probe and the readers' source beside the image's inputs, never in them or its tag: the build runs them after (#2219).
+    node "$ci/runner-hermetic.mjs" --stage "$stage/probe" || return 1
+    cp "$ci/runner-build.sh" "$stage/runner-build.sh" || return 1
+    if [ -n "$registry" ]; then
+      bash "$stage/runner-build.sh" "$image" "$stage" >&2 || return 1
+    else
+      # The config with this deployment's names in it, beside the stage, not in it.
+      node "$ci/../lib/config.mjs" --render "$ci/cloudbuild-runner.yaml" > "$tmp/cloudbuild-runner.yaml" || return 1
+      gcloud beta builds submit "$stage" --project "$PROJECT" --region "$REGION" \
+        --config "$tmp/cloudbuild-runner.yaml" --substitutions "_IMAGE=$image" \
+        --gcs-source-staging-dir "$STAGING" --quiet >&2 || return 1
+    fi
   fi
-  digest=$(gcloud artifacts docker images describe "$image" --project "$PROJECT" --format 'value(image_summary.digest)') || return 1
+  digest=$(runner_digest "$image" "$registry") || return 1
   node "$ci/image-pins.mjs" --check "$image@$digest" || return 1
   printf '%s\n' "$image@$digest"
+}
+
+# runner_digest <image> <registry>: the digest the image's tag names, in RT_RUNNER_REGISTRY by oras, else in Artifact Registry.
+runner_digest() {
+  if [ -n "$2" ]; then oras resolve "$1"; else gcloud artifacts docker images describe "$1" --project "$PROJECT" --format 'value(image_summary.digest)'; fi
 }

@@ -153,6 +153,8 @@ test('#456 to #1197 the cloud step: installed, prepared, checked, tested and jud
     [null, 'shop', 'py3.12', 'tests/unit/test_auth.py', 2, 'passed', base],
     [null, 'shop', 'py3.12', 'tests/unit/test_jobs.py', 1, 'passed', base],
     ['slow', 'reports', 'py3.13', 'tests/slow/test_reports.py', 1, 'passed', base],
+    ['reviewer', undefined, undefined, 'rational-trains/cloud-reviewer/test/a.test.mjs', 1, 'passed', base],
+    ['ci', undefined, undefined, 'rational-trains/ci/test/a.test.mjs', 1, 'passed', base],
   ]);
 });
 

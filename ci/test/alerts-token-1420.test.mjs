@@ -57,15 +57,35 @@ function runTree() {
   }
   return { root: top >= 0 ? chain[top] : null, ancestors: top, tree };
 }
+function stateOf(pid) {
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return stat[stat.lastIndexOf(')') + 2];
+  } catch {
+    return 'gone';
+  }
+}
+// An ended process (gone, or a zombie its parent has not reaped, which reads EACCES) holds nothing; one caught mid-exec is read again.
+function readable(pid, file) {
+  for (const end = Date.now() + 5000; ; ) {
+    try {
+      return readProc(pid, file);
+    } catch (error) {
+      if (['ENOENT', 'ESRCH'].includes(error.code) || ['Z', 'gone'].includes(stateOf(pid))) return [];
+      if (Date.now() > end) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+}
 function heldIn(tree, mark) {
   const holds = (entries) => entries.some((e) => e.startsWith('RT_GITHUB_ALERTS_TOKEN=') || e.includes(mark));
   const out = { held: [], unread: [], stage: false };
   for (const pid of tree) {
     try {
-      if (holds(readProc(pid, 'environ')) || holds(readProc(pid, 'cmdline'))) out.held.push(pid);
-      out.stage ||= readProc(pid, 'cmdline').join(' ').includes('static/run.mjs --child');
-    } catch (error) {
-      if (!['ENOENT', 'ESRCH'].includes(error.code)) out.unread.push(pid);
+      if (holds(readable(pid, 'environ')) || holds(readable(pid, 'cmdline'))) out.held.push(pid);
+      out.stage ||= readable(pid, 'cmdline').join(' ').includes('static/run.mjs --child');
+    } catch {
+      out.unread.push(pid);
     }
   }
   return { ...out, self: holds(Object.entries(process.env).map(([k, v]) => `${k}=${v}`)) };
@@ -74,17 +94,18 @@ function heldIn(tree, mark) {
 async function probe(mark) {
   const [where, wait] = process.argv.slice(2);
   const dir = String(process.env.PROBE_DIR);
-  for (let i = 0; wait && i < 300 && !fs.existsSync(path.join(dir, 'npm-started')); i += 1) await new Promise((r) => setTimeout(r, 100));
+  for (const end = Date.now() + Number(process.env.PROBE_MS); wait && Date.now() < end && !fs.existsSync(path.join(dir, 'npm-started')); ) await new Promise((r) => setTimeout(r, 100));
   const { root, ancestors, tree } = runTree();
   fs.writeFileSync(path.join(dir, `${where}.json`), JSON.stringify({ root, ancestors, tree: tree.size, ...heldIn(tree, mark) }));
   if (wait) fs.writeFileSync(path.join(dir, `${where}.done`), '');
 }
-const PROBE = ["import fs from 'node:fs';", "import path from 'node:path';", `const readProc = ${readProc};`, parentOf, isRun, runTree, heldIn, `await (${probe})(${JSON.stringify(MARK)});`, ''].join('\n');
+const PROBE = ["import fs from 'node:fs';", "import path from 'node:path';", `const readProc = ${readProc};`, parentOf, isRun, runTree, stateOf, readable, heldIn, `await (${probe})(${JSON.stringify(MARK)});`, ''].join('\n');
 
 const NPM = `#!/usr/bin/env bash
 [ "$1" = outdated ] || exit 2
 : > "$PROBE_DIR/npm-started"
-for _ in $(seq 300); do [ -e "$PROBE_DIR/lane.done" ] && [ -e "$PROBE_DIR/suite.done" ] && break; sleep 0.1; done
+end=$(( $(date +%s) + PROBE_MS / 1000 ))
+until { [ -e "$PROBE_DIR/lane.done" ] && [ -e "$PROBE_DIR/suite.done" ]; } || [ "$(date +%s)" -gt "$end" ]; do sleep 0.1; done
 echo '{}'
 `;
 const GITHUB = `import { createHash } from 'node:crypto';
@@ -114,8 +135,10 @@ function scratchProduct() {
   return src;
 }
 
+// The run's one failure bound: the probes and the npm stand-in wait on each other's files up to it, never on a count of tries.
+const RUN_MS = 300_000;
 /** @returns {Promise<{ status: number | null, out: string, ws: string }>} */
-function runTests(src, env, ms = 120_000) {
+function runTests(src, env, ms = RUN_MS) {
   const ws = tmp('rt-1420-ws-');
   const child = spawn('bash', ['rational-trains/ci/run-tests.sh', '--workspace', ws], { cwd: src, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   let out = '';
@@ -149,6 +172,7 @@ test("#1420 run-tests.sh: the product's install, prepare, lane and suite find th
     PATH: `${bin}${path.delimiter}${process.env.PATH}`,
     NODE_OPTIONS: `--import=${pathToFileURL(stub).href}`,
     PROBE_DIR: probes,
+    PROBE_MS: String(RUN_MS),
     RT_GITHUB_ALERTS_TOKEN: TOKEN,
     RUN_DIR: 'run-1420',
     REPORTS_BUCKET: `folder:${reports}`,

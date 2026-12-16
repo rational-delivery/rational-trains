@@ -1,0 +1,122 @@
+#!/usr/bin/env node
+// A stand-in cluster for the Kubernetes executor's tests (#2229), as dockerBox's engine is an image run's: with
+// RT_FAKE_KUBE=<dir>, every call a line of <dir>/calls.jsonl and <dir>/parts.json the parts' story, [{ exit, log }],
+// exit null a part Kubernetes deleted once another failed; <dir>/hang a Job that never ends, <dir>/apply.err a refused
+// apply read no further (<dir>/applied.json keeps what was applied), <dir>/apply.ms an apply that takes that long, <dir>/stall a read that never answers,
+// <dir>/blips the reads that fail, <dir>/ends the read the Job ends on (2). Then each part with an exit puts its
+// report by its presigned PUT, as the worker does: <dir>/reports/<i>/ where there is one, part i from 1. #2230: <dir>/quota
+// the parts (from 0) the quota refuses, each a FailedCreate event and no Pod, until <dir>/room, `nudge <n>` or `read <n>`,
+// gives them room; <dir>/event-blips the events reads that fail; <dir>/quotas.json the namespace's quotas. Without RT_FAKE_KUBE it is the stub every other tool of bin/ is.
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const dir = process.env.RT_FAKE_KUBE;
+const argv = process.argv.slice(2);
+if (!dir) {
+  const stub = spawnSync('sh', ['-c', '. "${0%/*}/../stub.sh"', process.argv[1], ...argv], { stdio: 'inherit' });
+  process.exit(stub.status ?? 1);
+}
+const at = (/** @type {string} */ name) => path.join(dir, name);
+fs.appendFileSync(at('calls.jsonl'), `${JSON.stringify(argv)}\n`);
+const [context, namespace] = [argv.indexOf('--context'), argv.indexOf('-n')].map((i) => (i === -1 ? null : argv[i + 1]));
+if (!context || !namespace) {
+  console.error('error: the fake cluster answers a call that names its context and namespace');
+  process.exit(1);
+}
+const args = argv.filter((_, i) => ![argv.indexOf('--context'), argv.indexOf('--context') + 1, argv.indexOf('-n'), argv.indexOf('-n') + 1].includes(i));
+const parts = JSON.parse(fs.existsSync(at('parts.json')) ? fs.readFileSync(at('parts.json'), 'utf8') : '[]');
+const job = fs.existsSync(at('job.json')) ? JSON.parse(fs.readFileSync(at('job.json'), 'utf8')) : null;
+const name = job?.metadata?.name;
+const ended = () => fs.existsSync(at('ended'));
+const podOf = (/** @type {number} */ i) => `${name}-${i}-fake${i}`;
+const read = (/** @type {string} */ file, fallback = '') => (fs.existsSync(at(file)) ? fs.readFileSync(at(file), 'utf8').trim() : fallback);
+const numbers = (/** @type {string} */ file) => read(file).split(/\s+/).filter(Boolean).map(Number);
+const refused = () => (fs.existsSync(at('admitted')) ? [] : numbers('quota'));
+/** @param {string} kind nudge or read @param {number} n */
+const roomAfter = (kind, n) => {
+  const [k, after] = read('room').split(/\s+/);
+  if (k === kind && n >= Number(after)) fs.writeFileSync(at('admitted'), '');
+};
+
+async function end() {
+  const puts = job.spec.template.spec.containers[0].env.find((e) => e.name === 'RUN_REPORT_PUT').value.split(' ');
+  for (const [i, part] of parts.entries()) {
+    if (part.exit === null || refused().includes(i) || numbers('done').includes(i)) continue;
+    const given = at(`reports/${i + 1}`);
+    const report = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-fake-kube-'));
+    if (fs.existsSync(given)) fs.cpSync(given, report, { recursive: true });
+    else fs.writeFileSync(path.join(report, 'summary.json'), JSON.stringify({ verdict: part.exit === 0 ? 'PASSED' : 'FAILED', part: i + 1 }));
+    fs.writeFileSync(path.join(report, 'status'), `${part.exit}\n`);
+    const packed = spawnSync('tar', ['-czf', '-', '-C', report, '.']).stdout;
+    fs.rmSync(report, { recursive: true, force: true });
+    await fetch(puts[i], { method: 'PUT', body: packed });
+    fs.appendFileSync(at('done'), `${i} `);
+  }
+  if (!refused().length) fs.writeFileSync(at('ended'), '');
+}
+
+const terminated = (/** @type {number} */ exit) => [{ name: 'tests', state: { terminated: { exitCode: exit } } }];
+function pods() {
+  return parts.flatMap((part, i) => {
+    if (refused().includes(i) || (ended() && part.exit === null)) return [];
+    if (!numbers('done').includes(i)) return [{ phase: 'Running', i }];
+    return [{ phase: part.exit === 0 ? 'Succeeded' : 'Failed', i, containerStatuses: terminated(part.exit) }];
+  }).map(({ i, ...status }) => ({ metadata: { name: podOf(i), annotations: { 'batch.kubernetes.io/job-completion-index': String(i) } }, status }));
+}
+
+const verb = args.slice(0, 2).join(' ');
+if (verb === 'get resourcequota') {
+  console.log(read('quotas.json', '{"items":[]}'));
+} else if (args[0] === 'apply') {
+  if (fs.existsSync(at('apply.err'))) {
+    process.stderr.write(fs.readFileSync(at('apply.err'), 'utf8'));
+    process.exit(1);
+  }
+  const applied = JSON.parse(fs.readFileSync(0, 'utf8'));
+  await new Promise((resolve) => setTimeout(resolve, Number(read('apply.ms', '0'))));
+  fs.writeFileSync(at('job.json'), JSON.stringify(applied));
+  fs.writeFileSync(at('applied.json'), JSON.stringify(applied));
+  console.log(`job.batch/${applied.metadata.name} created`);
+} else if (args[0] === 'delete') {
+  if (job) fs.rmSync(at('job.json'));
+  if (job) console.log(`job.batch "${name}" deleted`);
+} else if (!job) {
+  console.error(`Error from server (NotFound): jobs.batch "${args[2]}" not found`);
+  process.exit(1);
+} else if (verb === 'get job') {
+  if (fs.existsSync(at('stall'))) await new Promise(() => setInterval(() => {}, 1000));
+  const reads = Number(read('reads', '0')) + 1;
+  fs.writeFileSync(at('reads'), String(reads));
+  roomAfter('read', reads);
+  if (read('blips').split(/\s+/).includes(String(reads))) {
+    console.error('Unable to connect to the server: net/http: TLS handshake timeout');
+    process.exit(1);
+  }
+  if (reads >= Number(read('ends', '2')) && !fs.existsSync(at('hang')) && !ended()) await end();
+  const failed = parts.some((p) => p.exit !== 0);
+  const conditions = ended() ? [{ type: failed ? 'Failed' : 'Complete', status: 'True' }] : [];
+  console.log(JSON.stringify({ ...job, status: { active: ended() ? 0 : parts.length, conditions } }));
+} else if (verb === 'get pods') {
+  console.log(JSON.stringify({ items: pods() }));
+} else if (verb === 'get events') {
+  const reads = Number(read('event-reads', '0')) + 1;
+  fs.writeFileSync(at('event-reads'), String(reads));
+  if (numbers('event-blips').includes(reads)) {
+    console.error('Unable to connect to the server: net/http: TLS handshake timeout');
+    process.exit(1);
+  }
+  const message = (/** @type {number} */ i) => `Error creating: pods "${name}-${i}-fake${i}" is forbidden: exceeded quota: rt-quota, requested: cpu=4, used: cpu=8, limited: cpu=8`;
+  console.log(JSON.stringify({ items: refused().map((i) => ({ reason: 'FailedCreate', message: message(i), lastTimestamp: new Date().toISOString() })) }));
+} else if (args[0] === 'annotate') {
+  const nudges = Number(read('nudges', '0')) + 1;
+  fs.writeFileSync(at('nudges'), String(nudges));
+  roomAfter('nudge', nudges);
+} else if (args[0] === 'logs') {
+  const i = parts.findIndex((_, j) => args.includes(`pod/${podOf(j)}`));
+  if (parts[i]?.log) process.stdout.write(parts[i].log);
+} else {
+  console.error(`error: the fake cluster has no ${verb}`);
+  process.exit(1);
+}

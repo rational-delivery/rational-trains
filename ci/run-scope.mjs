@@ -135,6 +135,16 @@ export function scopeText(run) {
   return `affected, ${ran ?? '?'} of ${s.testFiles ?? '?'} files (${s.reason})${lanesText(s)}`;
 }
 
+/**
+ * Where a run ran (#2168): its runner and where, and a fallback with its reason; null for a run that names none.
+ * @param {{ runner?: string | null, runnerLocation?: string | null, fellBackFrom?: string | null, fallbackReason?: string | null } | null | undefined} run
+ */
+export function runnerText(run) {
+  if (!run?.runner) return null;
+  const fell = run.fellBackFrom ? `, fallen back from ${run.fellBackFrom}${run.fallbackReason ? ` (${run.fallbackReason})` : ''}` : '';
+  return `runner ${run.runner}${run.runnerLocation ? ` on ${run.runnerLocation}` : ''}${fell}`;
+}
+
 /** @param {string} file */
 const readText = (file) => {
   try {

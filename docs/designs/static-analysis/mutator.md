@@ -1,6 +1,6 @@
 # Static analysis: mutator (the mutation score of the changed files)
 
-> **Status:** built · **Issue:** #744
+> **Status:** built · **Issue:** #744, #2232 (the whole code, a share a night), #2233 (its nightly ledger)
 
 **Status:** the collector exists since #744 (train #749, 0.7.20), in
 **`report`** for the system's own code
@@ -85,6 +85,19 @@ The description reaches the report page beside its file and line by #751;
    Vitest app: `vitest related <paths> --run --maxWorkers=1` from the app's
    folder (`vitest run` when the choice is the whole suite). Never mutator's
    default `npm test`, which the system's repository does not have.
+   **The reach map narrows them** (#2232): the system's choice reads the
+   machine's `<state folder>/test-reach.json` (#1511) as a car's selection
+   does (#1512), so an unbounded lane test (one that lists a folder or builds
+   a file's name) that the map bounds, and that neither the file nor anything
+   changed since the map's commit reaches, is left out of that file's command.
+   What changed counts the working tree too (an uncommitted edit, an untracked
+   file), since that is the tree mutator copies. The reason says how many
+   distinct tests were left out and from how many files
+   (`the reach map of <commit> skipped 3 unbounded tests (for 40 of 52 files)`),
+   or `reach: no map (…)` where there is none, and every unbounded test runs.
+   A file the map leaves with no test at all is chosen again without the map
+   (#2474), so it keeps the unbounded tests it had before the map, never the
+   whole lane suite.
 4. **The system's tests run as its lanes do**: with the lane's
    `RT_TEST_REAL_TOOLS` (`pnpm` when it is unset or empty), so a test the lane
    enables runs here too, and with `NODE_OPTIONS=--preserve-symlinks
@@ -130,6 +143,90 @@ names it) or 3; a snapshot of another shape, or a mutant placed outside its
 file. It names `mutator` in `FROM_PATH`, so a survey on a machine without it
 reads not applicable, `mutator not installed`.
 
+## The whole code, a share a night (#2232)
+
+The stage sees only the changed files within its cap. The whole-code mode
+mutates every source file of the measured scope over a pass of nights, outside
+the stage, under a coverage build's LCOV:
+
+`node ci/static/mutator.mjs --whole --report <a coverage build's report folder> [--share <nights>] [--night <1 to nights>] [--hours <h>] [--out <file>] [--file <source>]...`
+
+- **The share**: a file's night is its path's SHA-256 modulo `--share` (7 by
+  default: the whole code in a week), so a pass mutates every file once and
+  never one twice, and a file added or removed moves no other. Tonight is the
+  days since 1970 (UTC) modulo the share, so the nights in a row walk the
+  pass; `--night` picks one. A night no file falls on reads not applicable.
+- **The budget** is `--hours` (8 by default) in place of the stage's cap; a
+  limit reached mid-night skips that file and the rest, said as the stage
+  says it. A mutator exit the stage would throw on (anything but 0, 2 for a
+  failed baseline, or 3) skips that file alone, its exit and first line in the
+  reason, and the night goes on. A Ctrl-C stops mutator and its tests.
+- **The report**: the result as JSON in `--out` (the stage's findings and
+  metrics, and `perFile`, each finished file's sites, killed, survived and
+  uncovered), and printed, each file with its survivors under it, the most
+  survivors first. The changed-lines context is not read.
+- **The manifest** (#2233): `--out` also names the run's `commit` (its tree's
+  HEAD), its `share` (`night` from 0, `of`), its `inventory` (the files it
+  chose: the night's share, or the `--file`s of it alone), each file
+  `completed` or `pending` with its `kind` and `reason` (`limit`: stopped or
+  not started by the limit, the stopped one with `givenMs`, the time it was
+  given, #2474; `baseline`: its tests failed before any mutant;
+  `exit`: another mutator exit; `no-test`: no lane test runs it; `tool`: no
+  mutator to start, which leaves every file left pending rather than throwing
+  the night away), and `finished`. It is rewritten after every file, so a run
+  stopped mid-night still says which files it finished.
+
+### The nightly ledger (#2233)
+
+`node ci/mutation-nightly.mjs --report <a coverage build's report folder> | --no-coverage <why> [--out <file>] [--ledger <file>]`
+is the night's mutation run: the scheduled nights run it after the coverage
+build of `main`, in its worktree, through the executor's schedule
+([Quality metrics](../quality-metrics.md), #2237).
+
+- **The ledger**, `<state folder>/mutation-ledger.json`: the pass's `share`
+  (`RT_MUTATION_SHARE` nights, 7), the `night` the next run takes, the
+  `pass`, each finished file of the pass (`done`: its commit, time, counts
+  and survivors) and tonight's `pending` files with their reasons. A changed
+  `RT_MUTATION_SHARE` starts a new pass.
+- **A night** takes the share its ledger names, by the files' paths as the
+  whole-code mode places them, leaves out the files of it already done, and
+  runs the rest through the whole-code mode within `RT_MUTATION_HOURS` (8).
+  It folds the manifest into the ledger only where the manifest is of its
+  share and of the tree's commit; any file the manifest does not account, a
+  successful exit's included, stays pending (`not reached: …`).
+- **The ledger moves on only once every file of the share is done**: then
+  `night` goes to the next share, and after the last one the pass is
+  recorded (`passed`: its files and survivors) and a new one begins. A night
+  stopped part way keeps its finished files; the next night runs only the
+  rest of the same share, never another. A manifest a stopped launcher left
+  behind is folded at the next start, and the ledger saved before anything
+  else runs.
+- **A file too long for a night is left out of the pass** (#2474): the
+  night's first file that runs to the limit with nothing finished before it,
+  given at least nine tenths of `RT_MUTATION_HOURS` (its `givenMs`; a
+  manifest without it is read as given the night), would otherwise come
+  first every night and hold the share for good. A file stopped after one
+  before it used most of the night stays pending and is tried again. It goes
+  into the ledger's `tooLong` with its reason, the night is red, and the next
+  nights run the rest of the share past it; the ledger moves on once every
+  other file is done. It never counts as done: the report reads it unfinished
+  (`complete` false, `tooLong` beside `pending`), the pass's record names it
+  (`passed.tooLong`), and the next pass tries it again.
+- **One launch at a time**: a night holds the ledger's lock
+  (`mutation-ledger.lock`) from its read to its last write; a second launch
+  beside it touches neither the ledger nor the manifest and reads `not run`
+  (75).
+- **Its report**: the share's survivors merged over every attempt at it, as
+  JSON in `--out` (`complete`, `perFile`, `findings`, `pending`) and printed,
+  each pending file with its reason.
+- **Its exit**: 0 the share finished; 75 (not run) where only the limit or
+  missing coverage left files; 1 where a file of the share is too long for a
+  night or pending for another reason, which the night pushes as red.
+- **One machine runs a night**: splitting a night across the executor's
+  machines needs a mutation mode of the runner's own run (`run-tests.sh`),
+  which is not built; the pass is run in parts by its nights, and a night in
+  parts by its attempts.
+
 ## Where it is on
 
 - **The system's own repository**: `ci/static/system-baseline/mutator.json`,
@@ -150,9 +247,21 @@ paths, its arguments and environment, the tree byte for byte unchanged); not
 applicable and did not run; through the stage, the survivor's place and
 mutation on the rendered report and none of it in the journal's rows; a
 limit reached mid-run, the first file kept, the next two skipped and no test
-process left. Where `mutator` is installed (the runner image), the pinned
+process left; a pass of two nights through the whole-code mode, each night its
+share alone and every source file once, its survivors per file; the reach map
+leaving an unbounded test out of a file it does not reach, and keeping it once
+a file it reads changed since the map. Where `mutator` is installed (the runner image), the pinned
 tool itself over the fixture: the script's, the helper's and the
 environment's mutants killed, one survivor, the tree unchanged, and the same
-limit with the real tool.
+limit with the real tool. The manifest's files, each completed or pending
+with its reason after every file, and the ledgered nights over the whole-code
+mode, a pass of two nights mutating every source file once;
+`ci/test/mutation-nightly.test.mjs` holds the ledger: the share advanced only
+once complete, an interrupted night resumed with the rest of the same share,
+a manifest left by a stopped launcher kept, and each failure's reason and
+exit; with `ci/test/mutation-nightly-2474.test.mjs`, a file too long for a
+night left out of the pass with its reason, red, and tried again the next
+pass. `ci/test/static-mutator-2474.test.mjs` holds a file the reach map
+leaves with no test, chosen again without the map.
 `ci/test/changed-coverage-1755.test.mjs` holds the changed paths: a
 deletion-only edit and a pure rename in, a deleted file out.

@@ -6,10 +6,13 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { PRODUCT_FILE } from '../../lib/settings.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 
 import { CONTEXT_ENV, CONTEXT_FILE, buildContext, formatBaseline, listTools, readBaseline, readContextFile, runContext, verdict, BASELINE_DIRS } from '../static/ratchet.mjs';
 import { summarise } from '../report.mjs';
+import { copySystem } from './fixtures/product.mjs';
 
 const root = productRoot();
 const REPORT = path.join(systemRoot(), 'ci/report.mjs');
@@ -63,15 +66,26 @@ function realSlackStage() {
   throw new Error('no enforced rule above 0 in the real baselines to make slack with');
 }
 
-function withContextAtRoot(fn) {
-  const planted = !fs.existsSync(AT_ROOT);
-  if (planted) fs.writeFileSync(AT_ROOT, `${JSON.stringify({ version: 1, base: { ref: 'origin/main', mergeBase: 'abc' }, files: ['src/b.js'], release: true }, null, 2)}\n`);
-  try {
-    return fn({ planted, there: readContextFile(AT_ROOT) });
-  } finally {
-    if (planted) fs.rmSync(AT_ROOT, { force: true });
-  }
+const MARKED = { version: 1, base: { ref: 'origin/main', mergeBase: 'abc' }, files: ['src/b.js'], release: true };
+
+/** A scratch checkout of the system with a marked context at its root, never planted in the system's own tree (#2425). */
+function checkoutWithContext() {
+  const product = scratch('r1392-root-');
+  const system = copySystem(path.join(product, systemPrefix()), { tests: false });
+  const modules = path.join(systemRoot(), 'node_modules');
+  if (fs.existsSync(modules)) fs.symlinkSync(modules, path.join(system, 'node_modules'), 'dir');
+  if (fs.existsSync(path.join(root, PRODUCT_FILE))) fs.copyFileSync(path.join(root, PRODUCT_FILE), path.join(product, PRODUCT_FILE));
+  fs.writeFileSync(path.join(product, CONTEXT_FILE), `${JSON.stringify(MARKED, null, 2)}\n`);
+  return { product, system };
 }
+
+const SUMMARISE = `
+const [report, ratchet, reportDir, env, baselineDir] = process.argv.slice(1);
+const { summarise } = await import(report);
+const { runContext } = await import(ratchet);
+const s = summarise(reportDir, JSON.parse(env), { baselineDir });
+process.stdout.write(JSON.stringify({ context: runContext(process.env), verdict: s.verdict, release: s.staticAnalysis.release, changedKnown: s.staticAnalysis.changedKnown }));
+`;
 
 const laneEnv = (extra = {}) => {
   const env = { ...process.env };
@@ -80,28 +94,34 @@ const laneEnv = (extra = {}) => {
   return { ...env, RT_PRODUCT_FACTS: 'off', ...extra };
 };
 
-test('a marked context at the root reaches no fixture: summarise, report.mjs and the ratchet, naming none, judge the run as a car', () => {
-  withContextAtRoot(({ planted, there }) => {
-    if (planted) assert.deepEqual(there, { changed: { files: ['src/b.js'], base: { ref: 'origin/main', mergeBase: 'abc' } }, release: true }, 'the planted context is marked and names a changed file');
-    assert.deepEqual(runContext(laneEnv()), { changed: null, release: false }, 'the lane names no context: none is read');
+// protects: [2425-6ef915] a context planted at the checkout's own root, which a parallel lane's copy of the tree then loses mid-copy
+test('[2425-6ef915] a marked context at the root reaches no fixture: summarise, report.mjs and the ratchet, naming none, judge the run as a car', () => {
+  const c = checkoutWithContext();
+  const env = (extra = {}) => laneEnv({ RT_PRODUCT_ROOT: c.product, ...extra });
+  const at = (rel) => path.join(c.system, rel);
+  assert.deepEqual(readContextFile(path.join(c.product, CONTEXT_FILE)), { changed: { files: ['src/b.js'], base: { ref: 'origin/main', mergeBase: 'abc' } }, release: true }, 'the planted context is marked and names a changed file');
+  const held = fs.existsSync(AT_ROOT);
 
-    const s = slackStage();
-    const summary = summarise(s.reportDir, s.env, { baselineDir: s.baselineDir });
-    assert.equal(summary.verdict, 'PASSED', 'slack passes a run that is not a release');
-    assert.equal(summary.staticAnalysis.release, false);
-    assert.equal(summary.staticAnalysis.changedKnown, false, "the root's changed files reach no fixture either");
+  const s = slackStage();
+  const probe = spawnSync(process.execPath, ['--input-type=module', '-e', SUMMARISE, pathToFileURL(at('ci/report.mjs')).href, pathToFileURL(at('ci/static/ratchet.mjs')).href, s.reportDir, JSON.stringify(s.env), s.baselineDir], { cwd: c.product, encoding: 'utf8', env: env() });
+  assert.equal(probe.status, 0, probe.stderr);
+  const summary = JSON.parse(probe.stdout);
+  assert.deepEqual(summary.context, { changed: null, release: false }, 'the lane names no context: none is read');
+  assert.equal(summary.verdict, 'PASSED', 'slack passes a run that is not a release');
+  assert.equal(summary.release, false);
+  assert.equal(summary.changedKnown, false, "the root's changed files reach no fixture either");
 
-    const cli = spawnSync(process.execPath, [RATCHET, '--report', s.reportDir, '--baseline', s.baselineDir], { encoding: 'utf8', env: laneEnv() });
-    assert.equal(cli.status, 0, cli.stdout + cli.stderr);
-    assert.match(cli.stdout, /the baseline can be lowered \(duplicated-lines 1080 → 1004\)/);
-    assert.doesNotMatch(cli.stdout, /leaves no slack/);
+  const cli = spawnSync(process.execPath, [at('ci/static/ratchet.mjs'), '--report', s.reportDir, '--baseline', s.baselineDir], { cwd: c.product, encoding: 'utf8', env: env() });
+  assert.equal(cli.status, 0, cli.stdout + cli.stderr);
+  assert.match(cli.stdout, /the baseline can be lowered \(duplicated-lines 1080 → 1004\)/);
+  assert.doesNotMatch(cli.stdout, /leaves no slack/);
 
-    const r = realSlackStage();
-    const run = spawnSync(process.execPath, [REPORT, r.reportDir], { encoding: 'utf8', env: laneEnv(r.env) });
-    assert.equal(run.status, 0, run.stderr);
-    assert.equal(fs.readFileSync(path.join(r.reportDir, 'status'), 'utf8'), '0\n', `${r.tool} · ${r.rule} one below its baseline passes a run that names no context`);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(r.reportDir, 'summary.json'), 'utf8')).staticAnalysis.release, false);
-  });
+  const r = realSlackStage();
+  const run = spawnSync(process.execPath, [at('ci/report.mjs'), r.reportDir], { cwd: c.product, encoding: 'utf8', env: env(r.env) });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(fs.readFileSync(path.join(r.reportDir, 'status'), 'utf8'), '0\n', `${r.tool} · ${r.rule} one below its baseline passes a run that names no context`);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(r.reportDir, 'summary.json'), 'utf8')).staticAnalysis.release, false);
+  assert.equal(fs.existsSync(AT_ROOT), held, "the system's own tree is left as it was");
 });
 
 test("the run's own report gets the mark from the file STATIC_CONTEXT names", () => {
@@ -152,7 +172,7 @@ test('run-tests.sh sets STATIC_CONTEXT on the ratchet and the report alone, neve
   assert.equal(naming.length, 2, naming.join('\n'));
   const assignment = `${CONTEXT_ENV}=$rt/${CONTEXT_FILE.slice(systemPrefix().length)} `;
   const ratchet = 'node $rt/ci/static/ratchet.mjs --report "$src/report"';
-  assert.ok(naming[0].replace(/^RT_GATES=\$\{RUN_GATES:-\} /, '').startsWith(`${assignment}${ratchet}`), naming[0]);
+  assert.ok(naming[0].replace(/^RT_STATIC_MISSING=\$\{RUN_STATIC_MISSING:-\} RT_GATES=\$\{RUN_GATES:-\} /, '').startsWith(`${assignment}${ratchet}`), naming[0]);
   const report = 'node $rt/ci/report.mjs "$src/report"';
   assert.ok(naming[1].includes(` ${assignment}`) && naming[1].indexOf(` ${assignment}`) < naming[1].indexOf(report), naming[1]);
   assert.match(naming[1], /^LINT_STATUS=/, 'the report statement starts with its prefixes, not a command');

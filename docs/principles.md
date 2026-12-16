@@ -20,8 +20,9 @@ one question to the owner, never a silent pass.
   second one never means a rewrite.
 - **Independent of stack and executor.** A Claude Code plugin today, Codex as
   a car's developer where a train names it, more Codex roles and local models
-  later; the system installs by copying the repository, and no
-  product is tied to one language or framework.
+  later; the system installs on the machine from its release, with one
+  command and no administrator rights, each host calls it through one
+  launcher, and no product is tied to one language or framework (#2441).
 - **A graphical interface, so a non-programmer can run the factory.** Every
   decision the owner takes has a place on a page, not only a command.
 - **Pareto first.** The fifth of the work that brings four fifths of the value

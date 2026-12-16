@@ -66,6 +66,11 @@ SELECT
   ARRAY_AGG(files_selected IGNORE NULLS ORDER BY recorded_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS files_selected,
   ARRAY_AGG(tests_retried IGNORE NULLS ORDER BY recorded_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS tests_retried,
   ARRAY_AGG(car_issue IGNORE NULLS ORDER BY recorded_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS car_issue,
+  -- Where the run ran (#2168): NULL for a run before the columns; a price-only row names none, so it never blanks them.
+  ARRAY_AGG(runner IGNORE NULLS ORDER BY recorded_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS runner,
+  ARRAY_AGG(runner_location IGNORE NULLS ORDER BY recorded_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS runner_location,
+  ARRAY_AGG(fell_back_from IGNORE NULLS ORDER BY recorded_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS fell_back_from,
+  ARRAY_AGG(fallback_reason IGNORE NULLS ORDER BY recorded_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS fallback_reason,
   COALESCE(repo, '{{repo}}') AS repo
 FROM `{{project}}.{{dataset}}.test_runs`
 GROUP BY COALESCE(repo, '{{repo}}'), run_id

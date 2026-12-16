@@ -52,9 +52,9 @@ export async function collectors({ staticDir = STATIC_DIR, adapters = productAda
 /**
  * Every collector of one pass once, in report mode, through the stage; `local`: this machine's pass, where a missing
  * FROM_PATH is not applicable; `afterTests`: the AFTER_TESTS collectors, over the LCOV the coverage left in `reportDir`.
- * @param {{ reportDir: string, root?: string, staticDir?: string, appDir?: string, local?: boolean, afterTests?: boolean, has?: (bin: string) => boolean, running?: Set<() => void> | null, log?: (line: string) => void, adapters?: import('./static/registry.mjs').Adapters }} options
+ * @param {{ reportDir: string, root?: string, staticDir?: string, appDir?: string, local?: boolean, afterTests?: boolean, has?: (bin: string) => boolean, running?: Set<() => void> | null, log?: (line: string) => void, adapters?: import('./static/registry.mjs').Adapters, limitMs?: number, scale?: number }} options
  */
-export async function surveyStatic({ reportDir, root = ROOT, staticDir = STATIC_DIR, appDir, local = false, afterTests = false, has = onPath, running = null, log = () => {}, adapters = productAdapters({ root }) }) {
+export async function surveyStatic({ reportDir, root = ROOT, staticDir = STATIC_DIR, appDir, local = false, afterTests = false, has = onPath, running = null, log = () => {}, adapters = productAdapters({ root }), limitMs, scale }) {
   const baselineDir = path.join(reportDir, SURVEY_BASELINES);
   fs.mkdirSync(path.join(reportDir, 'static'), { recursive: true });
   fs.mkdirSync(baselineDir, { recursive: true });
@@ -64,7 +64,7 @@ export async function surveyStatic({ reportDir, root = ROOT, staticDir = STATIC_
   const missing = all.map((c) => ({ tool: c.tool, absent: local ? c.fromPath.filter((bin) => !has(bin)) : [] })).filter((c) => c.absent.length);
   const runnable = all.map((c) => c.tool).filter((tool) => !missing.some((m) => m.tool === tool));
   const concurrency = local ? concurrencyOf() : Infinity;
-  const ran = runnable.length ? await runStage({ root, staticDir, baselineDir, reportDir, appDir, only: runnable, local, afterTests, running, concurrency, changed: null, log, has, gates: null, adapters }) : [];
+  const ran = runnable.length ? await runStage({ root, staticDir, baselineDir, reportDir, appDir, only: runnable, local, afterTests, running, concurrency, changed: null, log, has, gates: null, adapters, limitMs, scale }) : [];
   const absent = await Promise.all(
     missing.map(async (m) => {
       const files = await notApplicable(m.tool, { root, staticDir, appDir, adapters }).catch(() => null);

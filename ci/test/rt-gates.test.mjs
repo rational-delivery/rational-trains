@@ -199,8 +199,8 @@ test('#73 the launcher resolves RT_GATES and the build hands it to the static st
   assert.match(build, /^ {2}_GATES: ''$/m);
   const runner = read('ci/run-tests.sh');
   assert.equal(runner.split('RT_GATES=${RUN_GATES:-}').length - 1, 4);
-  assert.match(runner, /RT_GATES=\$\{RUN_GATES:-\} timeout -k 10 330 node \$rt\/ci\/static\/run\.mjs --report "\$src\/report" > /);
-  assert.match(runner, /RT_GATES=\$\{RUN_GATES:-\} timeout -k 10 330 node \$rt\/ci\/static\/run\.mjs --report "\$src\/report" --after-tests/);
+  assert.match(runner, /RT_GATES=\$\{RUN_GATES:-\} timeout -k 10 "\$static_seconds" node \$rt\/ci\/static\/run\.mjs --report "\$src\/report" > /);
+  assert.match(runner, /RT_GATES=\$\{RUN_GATES:-\} timeout -k 10 "\$after_seconds" node \$rt\/ci\/static\/run\.mjs --report "\$src\/report" --after-tests/);
   assert.match(runner, /RT_GATES=\$\{RUN_GATES:-\} STATIC_CONTEXT=\S+ node \$rt\/ci\/static\/ratchet\.mjs --report/);
   assert.match(runner, /RT_GATES=\$\{RUN_GATES:-\} VITEST_STATUS=\$vitest [^\n]*\\\n {2}node \$rt\/ci\/report\.mjs "\$src\/report"/);
   assert.doesNotMatch(runner, /export RT_GATES|^\s*RT_GATES=[^ ]*$/m, 'never exported, never set for the lanes');

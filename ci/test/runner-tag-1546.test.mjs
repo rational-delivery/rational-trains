@@ -34,9 +34,9 @@ const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
 // The Dockerfile origin/main (7636ff13) rendered for the first product's shape before #1936. The tag, by the system's
 // prefix, is this shape's under the neutral names (#2084): the same code gave 7636ff13's tag for the first product's
-// names until then, so a tag that moves here is one that would move there.
-const GOLDEN_DOCKERFILE_SHA256 = 'd8495d5536fb2addf16276d401ffea8368c7eaceb73aa5565f3de76b2a3b3b87';
-const GOLDEN_TAG = Object.freeze({ '': '1511d8ec4ea0a741', 'rational-trains/': 'ec0d14186121876f' });
+// names until then, so a tag that moves here is one that would move there. Moved on purpose by #2205's grammar step, #2227's oras and #2231's pins per architecture.
+const GOLDEN_DOCKERFILE_SHA256 = '9ae378350461749102ba6fb1241892174a393dc48db16f523320f917b6c92bea';
+const GOLDEN_TAG = Object.freeze({ '': '1d422e50fb554c39', 'rational-trains/': '3e9b688ace6373bb' });
 
 /** The first product's shape: a pnpm workspace pinning pnpm 10.33.0, its app and agent selected by the old filters, a site and a shared package. */
 function firstShaped() {

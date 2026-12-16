@@ -262,7 +262,7 @@ test('a tool that broke is "did not run", with the reason, and fails nothing', a
   assert.deepEqual([v.counts.didNotRun, v.counts.ok, v.counts.increases], [6, 0, 0]);
   assert.ok(v.tools.every((t) => t.state === 'did not run' && t.failed === false && t.total === null));
   const lines = logLines(v).join('\n');
-  assert.match(lines, /^== static analysis: PASSED: 6 did not run$/m);
+  assert.match(lines, /^== static analysis: PASSED: 6 did not run \(enforced: exiter, nocmd, nothing, orphan, shapeless, thrower\)$/m);
   assert.match(lines, /^ {3}thrower {4}enforce {2}DID NOT RUN \(\d+\.\d s\) the OSV database could not be reached \(fails nothing\)$/m);
 
   const env = greenReport(s.reportDir);
@@ -414,7 +414,7 @@ test("a tool's own LIMIT_MS is its limit alone, and one the stage cannot use is 
     const ms = await limitOf(tool);
     assert.ok(ms >= LIMIT_MS && ms <= MAX_LIMIT_MS, `${tool}'s limit ${ms} is not between ${LIMIT_MS} and ${MAX_LIMIT_MS}`);
   }
-  const stageSeconds = Number(/timeout -k 10 (\d+) node \$rt\/ci\/static\/run\.mjs/.exec(read(`${systemPrefix()}ci/run-tests.sh`))?.[1]);
+  const stageSeconds = Number(/^\[ "\$static_seconds" -lt (\d+) \] && static_seconds=\1$/m.exec(read(`${systemPrefix()}ci/run-tests.sh`))?.[1]);
   assert.ok(stageSeconds >= MAX_LIMIT_MS / 1000 + 20, `the stage's timeout (${stageSeconds} s) is not above the largest tool limit (${MAX_LIMIT_MS / 1000} s) with room`);
 });
 
@@ -805,7 +805,7 @@ test('the tree: one file per tool and no shared list, the stage beside Vitest, e
     assert.ok(i >= 0, `rational-trains/ci/run-tests.sh has no "${text}"`);
     return i;
   };
-  assert.match(run, /^\(\n {2}(?:RT_GITHUB_ALERTS_TOKEN=\$\{alerts_token:-\} )?RT_IMPORT_ROOTS=\$\{RUN_IMPORT_ROOTS:-\} (?:RT_PRODUCT_ADAPTER=\$\{RUN_PRODUCT_ADAPTER:-\} )?(?:RT_GATES=\$\{RUN_GATES:-\} )?timeout -k 10 \d+ node \$rt\/ci\/static\/run\.mjs --report "\$src\/report" > "\$src\/report\/static\.txt" 2>&1\n[^)]*\) &\nstatic=\$!$/m);
+  assert.match(run, /^\(\n {2}(?:RT_GITHUB_ALERTS_TOKEN=\$\{alerts_token:-\} )?RT_STATIC_LIMIT_MS=\$\{RUN_STATIC_LIMIT_MS:-\} RT_IMPORT_ROOTS=\$\{RUN_IMPORT_ROOTS:-\} (?:RT_PRODUCT_ADAPTER=\$\{RUN_PRODUCT_ADAPTER:-\} )?(?:RT_GATES=\$\{RUN_GATES:-\} )?timeout -k 10 "\$static_seconds" node \$rt\/ci\/static\/run\.mjs --report "\$src\/report" > "\$src\/report\/static\.txt" 2>&1\n[^)]*\) &\nstatic=\$!$/m);
   assert.ok(at('rm -rf "$src/report/static"') < at('node $rt/ci/static/run.mjs --report'));
   assert.ok(at('static=$!') < at('"${vitest_bin[@]}" "${vitest_mode[@]}"'), 'the stage starts before Vitest, not after it');
   assert.ok(at('"${vitest_bin[@]}" "${vitest_mode[@]}"') < at('wait "$static"'));
@@ -817,9 +817,9 @@ test('the tree: one file per tool and no shared list, the stage beside Vitest, e
   assert.match(image, /^ARG SEMGREP_VERSION=\d+\.\d+\.\d+$/m);
   assert.match(image, /^ARG SEMGREP_RULES_COMMIT=[0-9a-f]{40}$/m);
   assert.match(image, /^ARG OSV_SCANNER_VERSION=\d+\.\d+\.\d+$/m);
-  assert.match(image, /^ARG OSV_SCANNER_SHA256=[0-9a-f]{64}$/m);
+  assert.match(image, /^ARG OSV_SCANNER_SHA256_AMD64=[0-9a-f]{64}$/m);
   assert.match(image, /^ARG GITLEAKS_VERSION=\d+\.\d+\.\d+$/m);
-  assert.match(image, /^ARG GITLEAKS_SHA256=[0-9a-f]{64}$/m);
+  assert.match(image, /^ARG GITLEAKS_SHA256_AMD64=[0-9a-f]{64}$/m);
   assert.match(image, /semgrep==\$\{SEMGREP_VERSION\}/);
   assert.match(image, /^ARG CRAPPER_COMMIT=[0-9a-f]{40}$/m);
   assert.match(image, /^ARG MUTATOR_COMMIT=[0-9a-f]{40}$/m);
@@ -827,7 +827,7 @@ test('the tree: one file per tool and no shared list, the stage beside Vitest, e
   assert.match(image, /"mutator @ git\+https:\/\/github\.com\/unclebob\/mutator@\$\{MUTATOR_COMMIT\}"/);
   assert.match(image, /^ENV TREE_SITTER_LANGUAGE_PACK_CACHE_DIR=\/opt\/unclebob\/grammars$/m);
   assert.match(image, /TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL=http:\/\/127\.0\.0\.1:9 crapper --no-coverage/, 'the build fails when a parse would download a grammar');
-  assert.equal(image.match(/sha256sum -c -/g)?.length, 2, 'both downloaded binaries are checked against their checksums');
+  assert.equal(image.match(/sha256sum -c -/g)?.length, 3, "every downloaded binary, oras's (#2227) included, is checked against its checksum");
 });
 
 // protects: the product's app pins the npm tools exactly and its lockfile holds them; its docs index links the page

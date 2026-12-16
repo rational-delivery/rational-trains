@@ -9,9 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 import { stateDir, tickLock } from '../../lib/files.mjs';
 import { tryHold } from '../../lib/lock.mjs';
-import { PENDING_NAMES } from '../../lib/settings.mjs';
+import { PENDING_NAMES, PRODUCT_FILE } from '../../lib/settings.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
-import { contextOf, keepRolledBack, ledgerFile, LEVELS_BRIDGE, NAME_BRIDGE, namesIn, readLedger, restoreOwned, writeLedger } from '../../lib/update-migrations.mjs';
+import { bridgedDown, bridgeRefusal, contextOf, keepRolledBack, ledgerFile, LEVELS_BRIDGE, MIGRATIONS, migrateText, NAME_BRIDGE, namesIn, readLedger, restoreOwned, RUNNER_BRIDGE, valueBridges, writeLedger } from '../../lib/update-migrations.mjs';
 import { activate, readActivation } from '../../train/activate.mjs';
 import { PAUSED } from '../../train/dispatch-pause.mjs';
 import { compareVersions } from '../../ci/copy-refresh.mjs';
@@ -20,7 +20,7 @@ import { factoryRules, sameSettings } from '../../train/setup/claude-settings.mj
 import { catalog, CLAUDE_SETTINGS, pluginEntries, ruledIn, skillsIn, VERSIONS_ITEM, withoutPlugin, writeClaudeSettings } from '../../train/setup/plugin-settings.mjs';
 import { ROLLBACK_FLOOR, whereItStands } from '../../train/update-changes.mjs';
 import { migrateMachine } from '../../train/update-migrate.mjs';
-import { runCommand, settingsStep, trialFolder } from '../../train/update-trial.mjs';
+import { LOCAL_SETTINGS, runCommand, settingsStep, trialFolder } from '../../train/update-trial.mjs';
 import { MACHINE_AGAIN, update } from '../../train/update.mjs';
 import { copySystem } from './fixtures/product.mjs';
 
@@ -606,4 +606,95 @@ test("#2156 under none N → N+1 adds the factory's rules through the queue; --t
   assert.equal(git(p.origin, 'show', `main:${SYSTEM_FOLDER}/VERSION`), N);
   assert.deepEqual(leftOf(down), ['  nothing'], down.text);
   assert.ok(down.out.some((l) => /^ {2}PR #7: the factory's \d+ allow rule\(s\) the update to 0\.9\.1 added taken out, released through the queue ahead of the rollback$/.test(l)), down.text);
+});
+
+/** #2168: 0.8.5, whose loader takes RT_LOCAL_RUNNER host or image alone, and 0.8.6, which brings image,host and its bridge. */
+const UNBRIDGED = '0.8.5';
+const RUNNERS = copySystem(path.join(dir, 'runners'), { tests: false });
+const RUNNERS_TEXT = String(read(path.join(RUNNERS, 'lib/settings.mjs')));
+git(RUNNERS, 'init', '-q', '-b', 'main');
+for (const [version, list] of [[UNBRIDGED, []], [RUNNER_BRIDGE, MIGRATIONS.filter((m) => m.version === RUNNER_BRIDGE)]]) {
+  fs.writeFileSync(path.join(RUNNERS, 'lib/settings.mjs'), version === UNBRIDGED ? RUNNERS_TEXT.replace("['host', 'image', 'image,host']", "['host', 'image']") : RUNNERS_TEXT);
+  edit(path.join(RUNNERS, 'lib/update-migrations.mjs'), (t) => t.replace(/^export const MIGRATIONS = .*$/m, `export const MIGRATIONS = Object.freeze(${JSON.stringify(list)});`));
+  fs.writeFileSync(path.join(RUNNERS, 'VERSION'), `${version}\n`);
+  fs.writeFileSync(path.join(RUNNERS, 'CHANGELOG.md'), `# Changelog\n\n## ${version} — 2026-12-14\n\n- **Release ${version}** (#2168).\n`);
+  git(RUNNERS, 'add', '-A');
+  git(RUNNERS, 'commit', '-qm', version);
+  git(RUNNERS, 'tag', '-a', `v${version}`, '-m', version);
+}
+const FALLBACK_ENV = '# this machine runs this deployment\nRT_PRIMARY_FOLLOWS_MAIN=yes\nRT_GCP_PROJECT=none\nRT_LOCAL_RUNNER=image,host   # mine\n';
+const BRIDGED_LINE = 'RT_LOCAL_RUNNER=image  # rollback bridge: image,host until the update back';
+
+// protects: [2168-08dcaa] a bridge that misses a rollback below 0.8.6, writes where a loader never reads, or restores a line the operator changed
+test('[2168-08dcaa] the value bridge: a rollback below 0.8.6, to 0.8.3 too, marks each image,host line of a machine file image, never the product file or the project part; the update back restores the marked lines alone', () => {
+  assert.deepEqual(valueBridges(RUNNER_BRIDGE, UNBRIDGED), [{ version: RUNNER_BRIDGE, name: 'RT_LOCAL_RUNNER', value: 'image,host', older: 'image' }]);
+  assert.deepEqual([valueBridges(RUNNER_BRIDGE, '0.8.3').length, valueBridges(UNBRIDGED, RUNNER_BRIDGE).length, valueBridges(UNBRIDGED, '0.8.4').length], [1, 0, 0], 'below it from it alone, never forward');
+  const bridges = valueBridges(RUNNER_BRIDGE, '0.8.3');
+  const text = 'export RT_LOCAL_RUNNER="image,host" # mine\nRT_X=1\n# RT_LOCAL_RUNNER=image,host\n# project\nRT_LOCAL_RUNNER=image,host\n';
+  const down = bridgedDown(text, 'rational-trains.env', bridges);
+  assert.equal(down?.text, `export ${BRIDGED_LINE}\nRT_X=1\n# RT_LOCAL_RUNNER=image,host\n# project\nRT_LOCAL_RUNNER=image,host\n`);
+  assert.equal(bridgedDown('RT_LOCAL_RUNNER=image,host\n', PRODUCT_FILE, bridges), null, 'a bridged name is a machine\'s');
+  assert.equal(bridgedDown('RT_LOCAL_RUNNER=host\n', 'dispatch.env', bridges), null, 'another value stays');
+  const entry = /** @type {import('../../lib/update-migrations.mjs').Migration} */ (MIGRATIONS.find((m) => m.version === RUNNER_BRIDGE));
+  const up = migrateText(`${BRIDGED_LINE}\nRT_LOCAL_RUNNER=image\nRT_LOCAL_RUNNER=image  # rollback bridge: image,host until the update back, said I\n`, 'dispatch.env', entry.settings);
+  assert.deepEqual([up.text, up.changed], ["RT_LOCAL_RUNNER=image,host\nRT_LOCAL_RUNNER=image\nRT_LOCAL_RUNNER=image  # rollback bridge: image,host until the update back, said I\n", ['RT_LOCAL_RUNNER → image,host: a rollback\'s bridge wrote image here']]);
+  assert.equal(migrateText(BRIDGED_LINE, PRODUCT_FILE, entry.settings).text, BRIDGED_LINE);
+  assert.equal(bridgeRefusal({ RT_LOCAL_RUNNER: 'image' }, bridges, '0.8.3'), null);
+});
+/** RT_LOCAL_RUNNER as a copy's own loader reads it in `root`, `local` its folder of the machine's files. @param {ReturnType<typeof product>} p @param {string} root @param {string | null} [local] */
+const runnerIn = (p, root, local = null) => {
+  const r = runCommand(process.execPath, [path.join(root, SYSTEM_FOLDER, 'lib/settings.mjs'), 'RT_LOCAL_RUNNER'], { env: { HOME: p.home, RT_PRODUCT_ROOT: root, RT_LOCAL_RUNNER: '', ...(local ? { [LOCAL_SETTINGS]: local } : {}) } });
+  return r.status === 0 ? r.stdout.trim() : `refused: ${r.stderr.trim().split('\n')[0]}`;
+};
+/** The product's queue on its PR: the trial's copy reads the settings as update.mjs hands them, then merges. @param {ReturnType<typeof product>} p @param {ReturnType<typeof github>} g @param {string[]} seen */
+const runnersQueue = (p, g, seen) => async (/** @type {{ worktree: string, pr: string, local?: string | null }} */ o) => {
+  seen.push(`${read(path.join(o.worktree, SYSTEM_FOLDER, 'VERSION'))?.trim()}: ${runnerIn(p, o.worktree, o.local)}`);
+  g.gh(['pr', 'merge', o.pr]);
+  return { status: 0 };
+};
+const runnersGo = async (/** @type {ReturnType<typeof product>} */ p, /** @type {string} */ to, /** @type {string[]} */ seen, over = {}) => {
+  const g = github(p, RUNNERS);
+  return go(p, g, { yes: true, to: `v${to}`, from: RUNNERS, queue: runnersQueue(p, g, seen), tests: () => ({ status: 0 }), ...over });
+};
+
+// protects: [2168-08dcaa] a rollback whose older loader refuses image,host on every tool, or an update back that loses it or overrides the operator's own change
+test(`[2168-08dcaa] ${RUNNER_BRIDGE} rolled back to ${UNBRIDGED} and updated again: image,host reads image in the trial, the queue and the machine's file that holds it, marked, and comes back where the operator left the line`, async () => {
+  const PLAIN_ENV = FALLBACK_ENV.replace('RT_LOCAL_RUNNER=image,host   # mine\n', '');
+  for (const home of ['env', 'dispatch']) {
+    const p = product({ seed: seedAt(RUNNER_BRIDGE, 'RT_COPY_UPDATE_RELEASE=none\n', RUNNERS), envText: home === 'env' ? FALLBACK_ENV : PLAIN_ENV });
+    if (home === 'dispatch') fs.appendFileSync(p.files.dispatch, 'RT_LOCAL_RUNNER=image,host\n');
+    const file = p.files[home];
+    const was = String(read(file));
+    assert.equal(runnerIn(p, p.wt), 'image,host', home);
+    const seen = [];
+    const down = await runnersGo(p, UNBRIDGED, seen);
+    assert.equal(down.code, 0, down.text);
+    assert.deepEqual(seen, [`${UNBRIDGED}: image`], `the rollback's queue, on the older loader, reads image (${home})`);
+    const bridged = was.replace(/^RT_LOCAL_RUNNER=image,host.*$/m, BRIDGED_LINE);
+    assert.equal(read(file), bridged, down.text);
+    assert.equal(runnerIn(p, p.wt), 'image', `the dispatcher's ${UNBRIDGED} copy reads its settings (${home})`);
+    const said = down.out.filter((l) => l.includes(`the rollback's bridge (${RUNNER_BRIDGE}): `));
+    assert.ok(said.some((l) => l.includes('read by the trial')) && said.some((l) => l.includes(`${file}: RT_LOCAL_RUNNER=image in place of image,host`)), `the trial's copy and the activation's live file, each said: ${down.text}`);
+    assert.ok(!git(p.origin, 'ls-tree', '-r', '--name-only', 'main').split('\n').includes('rational-trains.env'), "the PR carries no machine's file");
+    assert.deepEqual(leftOf(down), ['  nothing'], down.text);
+
+    git(p.repo, 'pull', '-q', '--ff-only', 'origin', 'main');
+    const mine = home === 'dispatch' ? bridged.replace(BRIDGED_LINE, 'RT_LOCAL_RUNNER=host') : bridged;
+    fs.writeFileSync(file, mine);
+    const up = await runnersGo(p, RUNNER_BRIDGE, seen);
+    assert.equal(up.code, 0, up.text);
+    assert.equal(read(file), home === 'dispatch' ? mine : bridged.replace(BRIDGED_LINE, 'RT_LOCAL_RUNNER=image,host'), `the marked line back, an operator's own change kept (${home}): ${up.text}`);
+    assert.equal(runnerIn(p, p.wt), home === 'dispatch' ? 'host' : 'image,host', home);
+    assert.deepEqual(leftOf(up), ['  nothing'], up.text);
+  }
+});
+
+// protects: [2168-08dcaa] a rollback that changes the machine and then stops on an environment its older loader refuses
+test(`[2168-08dcaa] RT_LOCAL_RUNNER=image,host in the environment stops the rollback to ${UNBRIDGED} before anything changes, naming the repair`, async () => {
+  const p = product({ seed: seedAt(RUNNER_BRIDGE, '', RUNNERS), envText: FALLBACK_ENV });
+  const before = stateOf(p);
+  const r = await runnersGo(p, UNBRIDGED, [], { env: { ...p.env, RT_LOCAL_RUNNER: 'image,host' } });
+  assert.equal(r.code, 2, r.text);
+  assert.ok(r.out.includes(`RT_LOCAL_RUNNER=image,host is set in the environment, and v${UNBRIDGED}'s loader refuses it: unset it, or set RT_LOCAL_RUNNER=image, which v${UNBRIDGED} reads, then run the rollback again; nothing was changed`), r.text);
+  assert.deepEqual(stateOf(p), before, 'the files, the ledger, main and the worktrees as they were');
 });

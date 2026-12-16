@@ -14,6 +14,7 @@ import { config } from '../lib/config.mjs';
 import { readJson } from '../lib/files.mjs';
 import { ConfigError, loadSettings, REPO_ROOT } from '../lib/settings.mjs';
 import { tableProblems } from '../lib/seams/validate.mjs';
+import { refusalOf } from './needs-preflight.mjs';
 import { ghJson } from '../quality/gh.mjs';
 
 const CI = 'ci:';
@@ -32,8 +33,9 @@ const SELF_HOSTED = 'self-hosted';
 /** @typedef {'passed' | 'failed' | 'pending' | 'not run'} Seen */
 /**
  * `workflow` its producer, `run` its check suite, `attempt` its workflow run's attempt (Actions alone), `job` its check run (#1823);
- * `noRunner`, on a queued job, why the host proved no online runner can take it (#2155).
- * @typedef {{ name: string, sha: string, state: Seen, conclusion: string, url: string, workflow?: string, run?: number, attempt?: number | null, job?: number, noRunner?: string }} HostCheck
+ * `noRunner`, on a queued job, why the host proved no online runner can take it (#2155); `refused`, the needs its job's
+ * preflight refused on this commit, run and attempt, which make it not run, never red (#2169).
+ * @typedef {{ name: string, sha: string, state: Seen, conclusion: string, url: string, workflow?: string, run?: number, attempt?: number | null, job?: number, noRunner?: string, refused?: string[] }} HostCheck
  */
 /** @typedef {{ name: string, online: boolean, labels: string[] }} Runner */
 /** @typedef {{ name: string, required: boolean, state: Seen | 'missing', conclusion: string, url: string, noRunner?: string }} Check */
@@ -131,6 +133,22 @@ function markRunnerless(runs, gh, repo) {
 }
 
 /**
+ * A failed job whose own preflight refused a need on this very commit, workflow run and attempt was not run (#2169): the
+ * marker is read from the job's check run alone, so another job's or an earlier attempt's refusal never classifies it, and
+ * annotations that cannot be read leave it red.
+ * @param {HostCheck} c @param {{ id: number }} flow @param {(args: string[]) => any} gh @param {string} repo @returns {HostCheck}
+ */
+function refusedOrRed(c, flow, gh, repo) {
+  try {
+    const found = (gh(['api', `repos/${repo}/check-runs/${c.job}/annotations?per_page=100`]) ?? []).map(refusalOf);
+    const r = found.find((x) => x && x.sha === c.sha && x.run === Number(flow.id) && x.attempt === c.attempt);
+    return r ? { ...c, state: 'not run', conclusion: r.why, refused: r.needs } : c;
+  } catch {
+    return c;
+  }
+}
+
+/**
  * GitHub's combined status and every check run of one commit, each with its run, attempt and job, through gh's own login:
  * the one host function, so another host's commit-status API is one more of these.
  * @param {string} sha @param {{ gh?: (args: string[]) => any, repo?: string }} [o] @returns {HostCheck[]}
@@ -144,7 +162,9 @@ export function github(sha, { gh = ghJson, repo = config().repo } = {}) {
   const runs = pagesOf(gh, `${at}/check-runs?filter=all`, 'check_runs').flatMap((p) => (p?.check_runs ?? []).map((r) => {
     const flow = flows.get(r.check_suite?.id);
     const attempt = !flow ? null : flow.run_attempt > 1 ? (attempts.get(r.id) ?? 0) : 1;
-    return { name: r.name, sha: r.head_sha, state: runState(r), conclusion: r.conclusion ?? r.status, url: r.html_url ?? r.details_url ?? '', workflow: flow ? `workflow:${flow.workflow_id}` : `app:${r.app?.slug ?? ''}`, run: Number(r.check_suite?.id) || 0, attempt, job: Number(r.id) || 0 };
+    /** @type {HostCheck} */
+    const c = { name: r.name, sha: r.head_sha, state: runState(r), conclusion: r.conclusion ?? r.status, url: r.html_url ?? r.details_url ?? '', workflow: flow ? `workflow:${flow.workflow_id}` : `app:${r.app?.slug ?? ''}`, run: Number(r.check_suite?.id) || 0, attempt, job: Number(r.id) || 0 };
+    return flow && r.conclusion === 'failure' && r.output?.annotations_count > 0 ? refusedOrRed(c, flow, gh, repo) : c;
   }));
   return [...statuses, ...markRunnerless(runs, gh, repo)];
 }
@@ -238,17 +258,18 @@ export function patient(reader, minutes, { now = Date.now, sleep = delay, pollMs
 
 /**
  * The record a cloud run leaves for its branch (cloud-test.sh's cache file), from a CI reading: queue-skip's carLastRun and
- * car-report's test line read it as they read a run's. Its run id carries milliseconds and a random suffix: two readings of
- * one commit in the same second are two rows, never one insert id (#1307).
- * @param {CiResult} result @param {string} branch @param {Date} [at] @param {string} [suffix]
+ * car-report's test line read it as they read a run's, and the journal's row its runner, ci, on the declared forge (#2168).
+ * Its run id carries milliseconds and a random suffix: two readings of one commit in the same second are two rows, never one
+ * insert id (#1307).
+ * @param {CiResult} result @param {string} branch @param {{ host?: string | null, at?: Date, suffix?: string }} [o] host: the CiSource's
  */
-export function cacheRecord(result, branch, at = new Date(), suffix = randomBytes(3).toString('hex')) {
+export function cacheRecord(result, branch, { host = null, at = new Date(), suffix = randomBytes(3).toString('hex') } = {}) {
   const [verdict, exit] = VERDICTS[result.state];
   const linked = result.checks.filter((c) => c.required && c.url);
   const shown = linked.find((c) => c.state !== 'passed') ?? linked[0];
   const tag = branch.replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 100);
   const run = `${at.toISOString().slice(0, 23).replace(/[:.]/g, '-')}Z_${tag}_${result.sha.slice(0, 7)}_ci_${suffix}`;
-  return { source: 'ci', run, commit: result.sha, branch, coverageBuild: false, verdict, exit, report: shown?.url || null, ci: result };
+  return { source: 'ci', run, commit: result.sha, branch, coverageBuild: false, verdict, exit, report: shown?.url || null, runner: 'ci', runnerLocation: host, ci: result };
 }
 
 /** @param {string} branch */
@@ -289,7 +310,7 @@ export async function main(argv, { print = (s) => process.stdout.write(`${s}\n`)
   if (args.branch) {
     const file = await cacheOf(args.branch);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `${JSON.stringify(cacheRecord(result, args.branch), null, 2)}\n`);
+    fs.writeFileSync(file, `${JSON.stringify(cacheRecord(result, args.branch, { host: ci.host }), null, 2)}\n`);
   }
   print(JSON.stringify(result));
   return result.state === 'passed' ? 0 : 1;

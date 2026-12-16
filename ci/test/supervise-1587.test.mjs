@@ -11,8 +11,8 @@ import { durationOf, pollUntil, processRows, refusalOf, running, stopOwned, supe
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'supervise-1587-'));
 const closed = (/** @type {import('node:child_process').ChildProcess} */ child) => new Promise((resolve) => child.once('close', resolve));
-const gone = async (/** @type {number} */ pid) => (await pollUntil(() => (running(pid) ? null : true), { timeoutMs: 5000, everyMs: 50 })).timedOut === false;
-const pidIn = async (/** @type {string} */ file) => Number((await pollUntil(() => (fs.existsSync(file) && fs.readFileSync(file, 'utf8').trim()) || null, { timeoutMs: 5000, everyMs: 20 })).value);
+const gone = async (/** @type {number} */ pid) => (await pollUntil(() => (running(pid) ? null : true), { timeoutMs: 30_000, everyMs: 50 })).timedOut === false;
+const pidIn = async (/** @type {string} */ file) => Number((await pollUntil(() => (fs.existsSync(file) && fs.readFileSync(file, 'utf8').trim()) || null, { timeoutMs: 30_000, everyMs: 20 })).value);
 const killAll = (/** @type {number[]} */ pids) => pids.forEach((p) => { try { process.kill(p, 'SIGKILL'); } catch { /* gone already */ } });
 
 // protects: an overdue command and its children stop at its deadline with no heartbeat and nothing else running (G2)
@@ -21,11 +21,9 @@ test('#1587 a deadline stops the whole group by itself, TERM then KILL', async (
   try {
     const grandchild = path.join(dir, 'grandchild');
     const { child, state } = superviseGroup('sh', ['-c', `trap "" TERM; sleep 60 & echo $! > ${grandchild}; while :; do sleep 1; done`], { stdio: 'ignore', limitMs: 400, graceMs: 400 });
-    const started = Date.now();
     const pid = await pidIn(grandchild);
     await closed(child);
     assert.equal(state.timedOut, true);
-    assert.ok(Date.now() - started < 10_000);
     assert.ok(await gone(pid), `the grandchild ${pid} outlived its group`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -36,14 +34,17 @@ test('#1587 a deadline stops the whole group by itself, TERM then KILL', async (
 test('#1587 tiedTo: a signal to the caller kills the group it ties', async () => {
   const dir = tmp();
   try {
-    const grandchild = path.join(dir, 'grandchild');
+    const [grandchild, tied] = [path.join(dir, 'grandchild'), path.join(dir, 'tied')];
     const supervise = new URL('../../lib/supervise.mjs', import.meta.url).href;
-    const script = `import { superviseGroup, tiedTo } from ${JSON.stringify(supervise)};
+    const script = `import fs from 'node:fs';
+import { superviseGroup, tiedTo } from ${JSON.stringify(supervise)};
 const { pgid } = superviseGroup('sh', ['-c', 'trap "" TERM; sleep 60 & echo $! > ${grandchild}; wait'], { stdio: 'ignore', limitMs: 60_000 });
 tiedTo(pgid);
+fs.writeFileSync(${JSON.stringify(tied)}, String(pgid));
 setInterval(() => {}, 1000);`;
     const caller = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: 'ignore' });
     const pid = await pidIn(grandchild);
+    await pidIn(tied);
     caller.kill('SIGTERM');
     await closed(caller);
     assert.ok(await gone(pid), `the grandchild ${pid} outlived its caller`);

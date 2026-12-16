@@ -7,6 +7,7 @@ import { boundaryPaths } from '../../../move/paths.mjs';
 import { SYSTEM_TEST_DIRS } from '../../../lib/product.mjs';
 import { ENV_FILE, loadSettings, PRODUCT_FILE } from '../../../lib/settings.mjs';
 import { productRoot, SYSTEM_FOLDER, systemPrefix, systemRoot } from '../../../lib/system-root.mjs';
+import { LAUNCHER_FILES, SYSTEM_DIR } from '../../copy-integrity.mjs';
 import { alias, quiet } from '../../reach-trace.mjs';
 
 export const PRODUCT = fileURLToPath(new URL('product', import.meta.url));
@@ -55,9 +56,12 @@ export function unnamedCopy(dir, files) {
 /** At the repository's root the system shares its folder with the repository's own entries, which no product's copy holds. */
 const REPOSITORY_OWN = new Set(['.git', ENV_FILE, PRODUCT_FILE, ...boundaryPaths().flatMap((p) => (p.path.startsWith(`${SYSTEM_FOLDER}/`) ? [] : [p.path.split('/')[0]]))]);
 
+/** One run's inputs the cloud wrapper lays in the tree, not the system: a copy that read one could lose it mid-copy (#2425). */
+const LAUNCHER = new Set(LAUNCHER_FILES.map((f) => f.slice(`${SYSTEM_DIR}/`.length)));
+
 /**
- * The system copied to `to` as a product's `rational-trains/` holds it: never node_modules, nor the repository's own
- * entries when the system is the root (rt#2189); `tests: false` leaves out SYSTEM_TEST_DIRS.
+ * The system copied to `to` as a product's `rational-trains/` holds it: never node_modules, LAUNCHER_FILES, nor the
+ * repository's own entries when the system is the root (rt#2189); `tests: false` leaves out SYSTEM_TEST_DIRS.
  * @param {string} to @param {{ tests?: boolean, skip?: (rel: string) => boolean }} [options] `skip` takes a path relative to the system
  */
 export function copySystem(to, { tests = true, skip = () => false } = {}) {
@@ -73,7 +77,7 @@ export function copySystem(to, { tests = true, skip = () => false } = {}) {
         if (rel.split('/').includes('node_modules')) return false;
         if (atRoot && REPOSITORY_OWN.has(rel)) return false;
         if (!tests && SYSTEM_TEST_DIRS.includes(rel)) return false;
-        return !skip(rel);
+        return !skip(rel) && !LAUNCHER.has(rel);
       },
     }),
   );

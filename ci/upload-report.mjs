@@ -1,6 +1,7 @@
 //   node rational-trains/ci/upload-report.mjs <report dir> <bucket | folder:<dir>> <run folder> [<evidence folder>]
 //   node rational-trains/ci/upload-report.mjs --evidence <label> <run>   (prints the evidence folder, or an empty line)
 // Through the storage JSON API with the build's metadata token: a gcloud step cost about a minute a run.
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
@@ -91,6 +92,14 @@ export async function upload(dir, bucket, folders, { fetchImpl = fetch, token: g
   await inBatches(names.filter((n) => n !== 'summary.json'), CONCURRENCY, put);
   if (names.includes('summary.json')) await put('summary.json');
   return names;
+}
+
+/** #2226: the run's one write. @param {string} dir the report folder @param {string} url its presigned PUT */
+export async function putArchive(dir, url, { fetchImpl = fetch } = {}) {
+  const packed = spawnSync('tar', ['-czf', '-', '-C', dir, '.'], { maxBuffer: 2 ** 30 });
+  if (packed.status !== 0) throw new Error(`the report could not be packed: ${String(packed.stderr).trim()}`);
+  const res = await fetchImpl(url, { method: 'PUT', body: packed.stdout });
+  if (!res.ok) throw new Error(`the report did not go up: HTTP ${res.status}`);
 }
 
 if (isMain(import.meta.url) && process.argv[2] === '--evidence') {

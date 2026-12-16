@@ -318,7 +318,6 @@ ratchet holds. More: [Static analysis](designs/static-analysis.md).
 
 **Avoid:** "baseline" for a train issue's `Baseline:` line: that is the
 train's start commit; say "start commit".
-
 ## Defined on their own pages
 
 These words have their home on the page that designs them:

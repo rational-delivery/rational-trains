@@ -105,7 +105,7 @@ test('every cloud-only script stops at its first project with the line, before a
     fs.mkdirSync(bin);
     fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\necho "${dir}"\n`, { mode: 0o755 });
     const log = path.join(dir, 'calls');
-    for (const [script, ...args] of [['ci/cloud-e2e.sh'], ['ci/cloud-sweep.sh'], ['ci/coverage-daily.sh', 'run'], ['cloud-reviewer/deploy.sh', 'gemini'], ['quality/probe.sh', 'deploy']]) {
+    for (const [script, ...args] of [['ci/cloud-e2e.sh'], ['ci/cloud-sweep.sh'], ['cloud-reviewer/deploy.sh', 'gemini'], ['quality/probe.sh', 'deploy']]) {
       const r = spawnSync('bash', [path.join(dir, 'rational-trains', script), ...args], { cwd: dir, encoding: 'utf8', timeout: 60_000, env: offEnv({ RT_STUB_LOG: log, RT_PROBE_TARGETS: '.rational/probes.json', PATH: `${bin}${path.delimiter}${process.env.PATH}` }) });
       assert.notEqual(r.status, 0, script);
       assert.ok(r.stderr.includes(OFF_LINE), `${script}: ${r.stderr}`);

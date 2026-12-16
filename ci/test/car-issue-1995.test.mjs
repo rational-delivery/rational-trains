@@ -18,6 +18,7 @@ import { append } from '../../quality/journal.mjs';
 import { IDENTITY, installTables, LEGACY_KEY } from '../../quality/journal-install.mjs';
 import { record, recordEach, recordLate } from '../../quality/record.mjs';
 import { ensureTables, journalTables, SCHEMA_DIR, tableSchema } from '../../quality/sqlite-schema.mjs';
+import { RUNNER_COLUMNS } from '../../quality/testRuns.mjs';
 import { rowsFor, testRunEnvelope, writeTestRun } from '../../quality/write-test-run.mjs';
 import { fakeTables, withRows } from './fixtures/bigquery-tables.mjs';
 
@@ -94,9 +95,12 @@ const handBack = (/** @type {Record<string, unknown>} */ o) => carResult({ car: 
 const station = (/** @type {string} */ dir, /** @type {typeof fetch} */ fetchImpl) => ingestInbox({ box: inbox(folderTransport(dir), { warn: () => {} }), max: 50, token: () => 't', fetchImpl, cfg: { deployment: null, repo: REPO }, now: () => NOW });
 
 // protects: a car the journal can only reach through its PR, or a column that rewrites the shared journal's rows to be added
-test('[1995-316fe8] each of the eight PR-keyed tables ends with a nullable INTEGER car_issue that says what NULL is; no other table gains one', () => {
+test('[1995-316fe8] each of the eight PR-keyed tables ends with a nullable INTEGER car_issue that says what NULL is, or with the columns a later car appended after it; no other table gains one', () => {
   for (const table of CAR_ISSUE_TABLES) {
-    const last = tableSchema(table).at(-1);
+    const fields = tableSchema(table);
+    const at = fields.findIndex((f) => f.name === CAR_ISSUE);
+    assert.deepEqual(fields.slice(at + 1).map((f) => f.name), table === 'test_runs' ? [...RUNNER_COLUMNS] : [], `${table}: after it, only #2168's runner columns`);
+    const last = fields[at];
     assert.deepEqual([last?.name, last?.type, last?.mode], [CAR_ISSUE, 'INTEGER', 'NULLABLE'], table);
     assert.match(String(last?.description), /#1995[\s\S]*NULL[\s\S]*never a guess/, table);
   }

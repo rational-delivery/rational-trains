@@ -726,7 +726,11 @@ is on the car's PR.
 folder is the repository, and a whole copy would carry its `.git`, its product
 file and the hosted entries, so the copy would read itself as the product and
 run its own lanes inside the test. The helper leaves those out, as a product's
-`rational-trains/` never holds them.
+`rational-trains/` never holds them. It leaves out the launcher's files too
+(`LAUNCHER_FILES` in `ci/copy-integrity.mjs`, #2425): they are one run's
+inputs, and one removed between the copy's directory read and its `lstat`
+crashed a lane on `ENOENT`. No test writes such a file into the system's own
+tree: `release-mark-1392.test.mjs` plants its marked context in a scratch copy.
 
 ## The export to the public repository (#1970)
 

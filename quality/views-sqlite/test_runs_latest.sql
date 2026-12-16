@@ -1,4 +1,4 @@
--- twin of quality/views/test_runs_latest.sql 1a5e660b4b15
+-- twin of quality/views/test_runs_latest.sql ab699fb4c604
 -- bool: dirty, from_summary, coverage_build, survey, reviewer_lane_present, runner_lane_present, typing_failed
 -- array: failed_gates
 CREATE VIEW test_runs_latest AS
@@ -62,6 +62,10 @@ SELECT
   newest_nonnull(files_selected, recorded_at) AS files_selected,
   newest_nonnull(tests_retried, recorded_at) AS tests_retried,
   newest_nonnull(car_issue, recorded_at) AS car_issue,
+  newest_nonnull(runner, recorded_at) AS runner,
+  newest_nonnull(runner_location, recorded_at) AS runner_location,
+  newest_nonnull(fell_back_from, recorded_at) AS fell_back_from,
+  newest_nonnull(fallback_reason, recorded_at) AS fallback_reason,
   COALESCE(repo, '{{repo}}') AS repo
 FROM test_runs
 GROUP BY COALESCE(repo, '{{repo}}'), run_id

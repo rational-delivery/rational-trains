@@ -64,7 +64,7 @@ if (isMain(import.meta.url)) {
     const share = Number(values['fallback-share'] ?? Number.NaN);
     checkShare(share);
     const root = path.resolve(values.root ?? productRoot());
-    const read = (/** @type {string} */ f) => (fs.existsSync(path.join(root, f)) ? fs.readFileSync(path.join(root, f), 'utf8') : null);
+    const read = (/** @type {string} */ f) => (fs.statSync(path.join(root, f), { throwIfNoEntry: false })?.isFile() ? fs.readFileSync(path.join(root, f), 'utf8') : null);
     const reach = values.reach ? readReach({ file: path.resolve(values.reach), git: gitIn(root) }) : undefined;
     const proof = proveSelection({ files: treeFiles(root), read, share, modules: values.module ?? REPRESENTATIVE, reach });
     for (const line of proofLines(proof)) console.log(line);

@@ -107,6 +107,27 @@ export function mergeLcov(texts, measured, appDir = '.') {
   return { text: out.length ? `${out.join('\n')}\n` : '', files: files.size };
 }
 
+/**
+ * The parts' LCOV of a run as one file a lane (#2225), each by mergeLcov over every source its records name, so a reader's
+ * merge of it reads as it reads the single run's.
+ * @param {string[]} reportDirs @param {string} outDir @returns {string[]} the lanes written
+ */
+export function mergeLaneLcov(reportDirs, outDir) {
+  /** @type {Map<string, string[]>} */
+  const lanes = new Map();
+  for (const file of reportDirs.flatMap(lcovFiles)) {
+    const lane = laneOf(file);
+    if (lane) lanes.set(lane, [...(lanes.get(lane) ?? []), fs.readFileSync(file, 'utf8')]);
+  }
+  for (const [lane, texts] of lanes) {
+    const named = new Set(texts.flatMap((t) => [...t.matchAll(/^SF:(.+)$/gm)].map((m) => segments(m[1].trim()).join('/'))));
+    fs.mkdirSync(path.join(outDir, 'coverage'), { recursive: true });
+    // v8-lcov.mjs's header: a lane that measured nothing is still a lane that ran.
+    fs.writeFileSync(path.join(outDir, 'coverage', `system-${lane}.lcov`), `TN:\n${mergeLcov(texts, named).text}`);
+  }
+  return [...lanes.keys()].sort();
+}
+
 const count = (into, hits) => {
   into.total += 1;
   if (hits > 0) into.covered += 1;

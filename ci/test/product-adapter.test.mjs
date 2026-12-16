@@ -16,7 +16,6 @@ import { questions, step } from '../../train/setup/steps/40-product.mjs';
 import { main } from '../../train/setup/wizard.mjs';
 import { installVerdict } from '../../train/deployment.mjs';
 import { DOCKERFILE, managerOf, runnerTag } from '../runner-tag.mjs';
-import { LAUNCHER_FILES, SYSTEM_DIR } from '../copy-integrity.mjs';
 import { copySystem } from './fixtures/product.mjs';
 import { lockfileAt, lockfilePackages, lockfilesNamed, run as osv, scannedLockfile } from '../static/osv.mjs';
 
@@ -198,7 +197,7 @@ test("[1935-8add1b] each lockfile declares its format and OSV's reading of it; O
 // protects: a declared adapter's lockfile outside the reference's names skipped by the static stage, so OSV scans nothing (#1935 R1 C1)
 test("#1935 the static stage's OSV applicability reads the declared adapter's lockfiles, wherever they sit", () => {
   const dir = root({ 'frontend/package-lock.json': NPM_LOCK, 'adapters/front.json': JSON.stringify({ ...JS, id: 'front', lockfiles: [{ file: 'frontend/package-lock.json', manager: 'npm', format: 'npm-lock', osv: true, installs: true }] }) });
-  copySystem(path.join(dir, 'rational-trains'), { tests: false, skip: (rel) => LAUNCHER_FILES.includes(`${SYSTEM_DIR}/${rel}`) });
+  copySystem(path.join(dir, 'rational-trains'), { tests: false });
   const probe = `node --input-type=module -e "Promise.all([import('./rational-trains/ci/static/osv.mjs'), import('./rational-trains/ci/static/run.mjs')]).then(async ([o, r]) => process.stdout.write(JSON.stringify([o.FROM_ROOT, await r.notApplicable('osv', { root: process.cwd(), appDir: '.' }), o.scannedLockfile(process.cwd())])))"`;
   const out = bash(dir, { RT_PRODUCT_ROOT: dir, RT_PRODUCT_ADAPTER: 'adapters/front.json' }, probe, 'rational-trains');
   assert.equal(out.status, 0, out.stderr);
@@ -264,11 +263,11 @@ test('#1935 an environment value that disagrees with the product file: image ren
   const handed = [...RUN_TESTS, ...LOCAL_RUN.split('\n')].filter((l) => !l.trimStart().startsWith('#') && l.includes('RT_PRODUCT_ADAPTER'));
   assert.equal(handed.length, 5, 'the words, both static stages, the held lockfiles and the image');
   for (const line of handed) assert.match(line, /(?:^|[\s(])RT_PRODUCT_ADAPTER=\$\{RUN_PRODUCT_ADAPTER:-\} /, line);
-  const stage = /^\s*((?:[A-Z_]+=\S* )*)timeout -k \d+ \d+ node \$rt\/ci\/static\/run\.mjs /m.exec(RUN_TESTS.join('\n'));
+  const stage = /^\s*((?:[A-Z_]+=\S* )*)timeout -k \d+ \S+ node \$rt\/ci\/static\/run\.mjs /m.exec(RUN_TESTS.join('\n'));
   assert.ok(stage?.[1].includes('RT_PRODUCT_ADAPTER=${RUN_PRODUCT_ADAPTER:-} '), 'the static stage reads it');
 
   const dir = RD();
-  copySystem(path.join(dir, 'rational-trains'), { tests: false, skip: (rel) => LAUNCHER_FILES.includes(`${SYSTEM_DIR}/${rel}`) });
+  copySystem(path.join(dir, 'rational-trains'), { tests: false });
   const own = fs.readFileSync(path.join(dir, PRODUCT_FILE), 'utf8');
   const reader = `node --input-type=module -e "import('./rational-trains/ci/static/osv.mjs').then((m) => process.stdout.write(JSON.stringify(m.scannedLockfile(process.cwd()))))"`;
   /** @param {string | null} declared the product file's RT_PRODUCT_ADAPTER @param {Record<string, string>} env where the run is launched */

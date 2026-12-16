@@ -180,9 +180,9 @@ export function lightBoard(answer) {
 
 /** train/ops/core/road.mjs's pairing: a start and its end share their id but for the stage. @param {Row} e */
 const pairOf = (e) => String(e.id ?? '').replace(`:${e.stage}`, ':');
-const ENDS = Object.freeze({ tests_end: 'tests_start', review_landed: 'review_start' });
-/** What road.mjs reads of each stage it reads; a known issue's filing is kept whole (cars.mjs). */
-const ROAD = Object.freeze({ tests_start: ['id', 'stage', 'at', 'pr'], tests_end: ['id', 'stage', 'at', 'pr'], review_start: ['id', 'stage', 'at', 'pr', 'reviewer'], review_landed: ['id', 'stage', 'at', 'pr'], handed_back: ['stage', 'at', 'pr'], queue_stopped: ['stage', 'at', 'pr', 'detail'] });
+const ENDS = Object.freeze({ tests_end: 'tests_start', tests_wait_expired: 'tests_start', review_landed: 'review_start' });
+/** What road.mjs reads of each stage it reads, a run's wait with its reason (#2230); a known issue's filing is kept whole (cars.mjs). */
+const ROAD = Object.freeze({ tests_start: ['id', 'stage', 'at', 'pr'], tests_end: ['id', 'stage', 'at', 'pr'], tests_waiting: ['id', 'stage', 'at', 'pr', 'detail'], tests_resumed: ['id', 'stage', 'at', 'pr'], tests_wait_expired: ['id', 'stage', 'at', 'pr', 'detail'], review_start: ['id', 'stage', 'at', 'pr', 'reviewer'], review_landed: ['id', 'stage', 'at', 'pr'], handed_back: ['stage', 'at', 'pr'], queue_stopped: ['stage', 'at', 'pr', 'detail'] });
 
 /** The events road.mjs and cars.mjs read, in their order: an end only where a start of its own pairs with it. @param {Row} c */
 function roadEvents(c) {

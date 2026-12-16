@@ -5,12 +5,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { envReads, main, outsideHomes, PAGE, readProblems, renderPage } from '../../lib/settings-page.mjs';
+import { envReads, FORGE_RUNNER, main, outsideHomes, PAGE, readProblems, renderPage } from '../../lib/settings-page.mjs';
 import { LOCAL_FILES, NOT_SETTINGS, REGISTRY } from '../../lib/settings.mjs';
 import { SYSTEM_FOLDER, productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { notHeld } from './fixtures/product.mjs';
 
 const root = productRoot();
+const hasWorkflows = fs.existsSync(path.join(systemRoot(), '.github/workflows'));
+const noWorkflows = !hasWorkflows && 'skip: no .github/workflows, which the published tree leaves out (#2200)';
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 const checkoutFile = (rel) => (rel.startsWith(`${SYSTEM_FOLDER}/`) ? path.join(systemRoot(), rel.slice(SYSTEM_FOLDER.length + 1)) : path.join(root, rel));
 function cli(argv, io = {}) {
@@ -27,6 +29,7 @@ function sandbox() {
     `${systemPrefix()}train/systemd/rt-train-watchdog.timer`,
     `${systemPrefix()}cloud-reviewer/deploy.sh`,
     `${systemPrefix()}ci/coverage-daily.sh`,
+    ...(hasWorkflows ? [`${systemPrefix()}${FORGE_RUNNER.workflow}`] : []),
     ...fs.readdirSync(path.join(systemRoot(), 'ci')).filter((f) => /\.(?:ya?ml|json)$/.test(f)).map((f) => `${systemPrefix()}ci/${f}`),
   ];
   for (const f of files) {
@@ -44,6 +47,7 @@ test('#990 the settings page is current', () => {
   assert.match(r.out, /is current, and every name the code reads from the environment is accounted for/);
 });
 
+// protects: [2476-10bbca] a page that changes, or throws, with the workflow changed, malformed or absent, as in the published tree
 test('#990 a stale page fails --check, and the page follows the registry and the committed files', () => {
   const dir = sandbox();
   try {
@@ -71,6 +75,13 @@ test('#990 a stale page fails --check, and the page follows the registry and the
     assert.match(changed, /\| `RT_NIGHTLY_CRON` \| env, local, project, system \| `30 4 \* \* \*` \(system\) \|/);
     assert.match(changed, /\| `RT_GCP_REGION` \| env, local, project, system \| `europe-west9` \(system\) \|/);
     assert.match(changed, /Cloud Run job `gemini-reviewer` \(`<RT_GCP_REGION>`\)/);
+    const flow = path.join(dir, systemPrefix(), FORGE_RUNNER.workflow);
+    fs.mkdirSync(path.dirname(flow), { recursive: true });
+    for (const text of ["runs-on: ${{ vars.RT_RUNNER_MACOS_X64 && fromJSON(vars.RT_RUNNER_MACOS_X64) || 'macos-13' }}\n", 'jobs: [malformed\n', null]) {
+      if (text === null) fs.rmSync(path.dirname(flow), { recursive: true });
+      else fs.writeFileSync(flow, text);
+      assert.equal(renderPage({ root: dir }), changed, `the workflow ${text === null ? 'absent' : `as ${JSON.stringify(text)}`} leaves the page as it was`);
+    }
     edit(`${systemPrefix()}cloud-reviewer/deploy.sh`, 'gcloud run jobs deploy gemini-reviewer', 'gcloud run jobs replace gemini-reviewer');
     assert.throws(() => renderPage({ root: dir }), /deploy\.sh's job name is no longer where the page reads it/);
   } finally {
@@ -149,10 +160,19 @@ test('#990 the homes outside the repository are named, each with a read and a se
   }
   const text = homes.map((h) => `${h.home} ${h.holds} ${h.read} ${h.set}`).join('\n');
   for (const f of LOCAL_FILES) assert.ok(text.includes(`~/.config/rt-train/${f}`), f);
+  for (const s of ['RT_RUNNER_MACOS_ARM64', 'a JSON label list', 'hosted `macos-latest`', 'gh variable get RT_RUNNER_MACOS_ARM64', 'gh variable set RT_RUNNER_MACOS_ARM64 --body', 'gh variable delete RT_RUNNER_MACOS_ARM64', "the forge's repository variables"]) assert.ok(text.includes(s), `#2169: ${s}`);
   for (const s of ['rt-train-watchdog.service', 'crontab -l', 'gcloud run jobs describe gemini-reviewer', 'gcloud scheduler jobs describe', 'github-reviewer-token', 'ci-app-env', 'gh project field-list', '`Status`', '`Ready for Deployment`', 'dispatch.sh --install', 'deploy.sh gemini']) assert.ok(text.includes(s), s);
   const known = new Set([...REGISTRY.map((e) => e.variable), ...NOT_SETTINGS.flatMap((g) => g.names)]);
   for (const m of read(`${systemPrefix()}train/systemd/rt-train-watchdog.service`).matchAll(/^Environment=([A-Z_][A-Z0-9_]*)=/gm)) assert.ok(known.has(m[1]), `the watchdog unit sets ${m[1]}, which neither list names`);
   for (const e of REGISTRY.filter((x) => /_FILE$/.test(x.variable) && x.levels.includes('system'))) assert.ok(homes.some((h) => h.source === `\`${e.variable}\``), e.variable);
+});
+
+// protects: [2476-c546e1] the page's fixed runner variable or hosted default drifting from the workflow's
+test("[2476-c546e1] the page's forge runner variable and hosted default are the ones macos-smoke runs on", { skip: noWorkflows }, () => {
+  const flow = fs.readFileSync(path.join(systemRoot(), FORGE_RUNNER.workflow), 'utf8');
+  const runsOn = /^ {4}runs-on: \$\{\{ vars\.(\w+) && fromJSON\(vars\.(\w+)\) \|\| '([^']+)' \}\}$/m.exec(flow);
+  assert.ok(runsOn, "macos-smoke's runs-on names a variable and a hosted default");
+  assert.deepEqual(runsOn.slice(1), [FORGE_RUNNER.variable, FORGE_RUNNER.variable, FORGE_RUNNER.hosted]);
 });
 
 test('#990 the page is linked, and the rule is in the always-loaded file', { skip: notHeld('docs/README.md', 'AGENTS.md') }, () => {

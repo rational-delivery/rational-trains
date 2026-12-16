@@ -15,6 +15,7 @@ import { systemRoot } from '../../lib/system-root.mjs';
 import { readRuns, runRow, runSnapshot, syncGeminiRuns } from '../../quality/gemini-runs.mjs';
 import { append, PROVENANCE_COLUMNS, REPO_COLUMN, SYSTEM_VERSION_COLUMN, SYSTEM_VERSION_TABLES, trainStateRow, writersColumns } from '../../quality/journal.mjs';
 import { record } from '../../quality/record.mjs';
+import { RUNNER_COLUMNS } from '../../quality/testRuns.mjs';
 import { imageLayout } from './image-layout.mjs';
 
 const AT = '2026-11-11T12:00:00.000Z';
@@ -49,7 +50,7 @@ test('#939 every journal table carries the three nullable provenance columns, an
       assert.deepEqual(col.map((c) => [c.type, c.mode]), [['STRING', 'NULLABLE']], `${file}: ${name}`);
       assert.match(col[0].description, /#939[\s\S]*NULL/, `${file}: ${name} says what NULL is`);
     }
-    assert.deepEqual(fields.map((f) => f.name).filter((name) => name !== CAR_ISSUE).slice(-3), PROVENANCE_COLUMNS, `${file}: appended, as setup.sh --tables adds them, before car_issue (#1995)`);
+    assert.deepEqual(fields.map((f) => f.name).filter((name) => name !== CAR_ISSUE && !(file === 'test_runs.json' && RUNNER_COLUMNS.includes(name))).slice(-3), PROVENANCE_COLUMNS, `${file}: appended, as setup.sh --tables adds them, before car_issue (#1995) and test_runs' runner columns (#2168)`);
     assert.ok(!writersColumns(fields).some((c) => PROVENANCE_COLUMNS.includes(c)), file);
   }
   const base = { kind: 'car-result', repo: 'example-owner/example-repo', subject: { car: 939, pr: 1 }, producer: 'x', version: '0.7.25', now: new Date(AT) };

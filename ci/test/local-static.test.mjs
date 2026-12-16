@@ -141,7 +141,7 @@ test('the wrapper runs the check before the upload and the car report shows its 
   assert.match(WRAPPER, /--no-local-static\) local_static=0; shift ;;/);
   const check = at('node $rt/ci/static/local.mjs --context "$tmp/extra/$rt/ci/static-context.json" --out "$tmp/local-static.json"');
   assert.ok(at('ratchet.mjs --changed') < check && at('--mark-release') < check, 'after the context');
-  assert.ok(check < at('pack_source "$tmp"') && check < at('gcloud beta builds submit'), 'before the upload');
+  assert.ok(check < at('pack_source "$tmp"') && check < at('select.mjs --launch cloud-build'), 'before the upload');
   assert.match(WRAPPER, /if \[ "\$coverage" = 0 \] && \[ "\$release" = 0 \] && \[ "\$local_static" = 1 \]; then\n {2}set \+e\n.*\n {2}local_rc=\$\?\n {2}set -e\n {2}if \[ "\$local_rc" = 1 \] && \[ -s "\$tmp\/local-static\.json" \]; then\n.*\n {4}exit 1\n/);
   const start = at('if [ "$coverage" = 0 ] && [ "$release" = 0 ]');
   const block = WRAPPER.slice(start, WRAPPER.indexOf('\nfi\n', start) + 4);
@@ -152,8 +152,8 @@ test('the wrapper runs the check before the upload and the car report shows its 
     assert.equal(r.status, status, `exit ${rc}: ${r.stderr}`);
     assert.equal(r.stdout.includes('went-up'), up, `exit ${rc}${wrote ? ' with a verdict' : ''}`);
   }
-  assert.match(WRAPPER, /"\$provision_seconds" "\$tmp\/local-static\.json"\n/);
-  assert.match(WRAPPER, /, localStatic \}, null, 2\)\);/);
+  assert.match(WRAPPER, /"\$provision_seconds" "\$tmp\/local-static\.json" "\$tmp\/outcome\.json"\n/);
+  assert.match(WRAPPER, /, localStatic, \.\.\.notRun \}, null, 2\)\);/);
 
   const usage = spawnSync(process.execPath, [LOCAL, '--bogus'], { encoding: 'utf8' });
   assert.equal(usage.status, 2, 'a usage error is not the ratchet failing');

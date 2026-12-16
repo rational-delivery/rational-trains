@@ -27,13 +27,14 @@ export const CANDIDATE = Object.freeze({
 const NEAR_MS = 48 * 3600 * 1000;
 
 /**
+ * The suite's files alone, the empty identity: a lane's (#459, #2223) is no file Vitest's selection could pick.
  * A journal whose views predate `scope` (setup.sh --views not run) has no affected run to leave out.
  * @param {number} limit @param {{ scoped?: boolean }} [o]
  */
 export const redRunsSql = (limit, { scoped = true } = {}) => `
 SELECT r.run_id, r.started_at, r.branch, r.\`commit\`, r.car_pr AS pr, ARRAY_AGG(f.path ORDER BY f.path) AS failed
 FROM ${Q}.test_runs_cars\` AS r
-JOIN ${Q}.test_files_latest\` AS f ON f.repo = r.repo AND f.run_id = r.run_id AND f.status = 'failed'
+JOIN ${Q}.test_files_latest\` AS f ON f.repo = r.repo AND f.run_id = r.run_id AND f.status = 'failed' AND IFNULL(f.suite, '') = ''
 WHERE ${ofRepo('r')} AND r.verdict = 'FAILED' AND NOT IFNULL(r.dirty, FALSE) AND NOT IFNULL(r.coverage_build, FALSE)
   AND r.car_pr IS NOT NULL AND r.\`commit\` IS NOT NULL AND r.branch != 'main' AND NOT STARTS_WITH(r.branch, 'train/')${scoped ? " AND IFNULL(r.scope, 'full') = 'full'" : ''}
 GROUP BY 1, 2, 3, 4, 5

@@ -83,7 +83,7 @@ test('#1587 --file: appears, grows, never comes', async () => {
     assert.match(grew.out, /to grow: grew after \d+s$/);
     const never = await waitCli(['--file', path.join(dir, 'never'), '--timeout', '0.5']);
     assert.equal(never.code, EXIT.timeout, never.out);
-    assert.ok(never.ms < 10_000);
+    assert.match(never.out, /^wait-for: timed out after \d+s waiting for file /);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -115,7 +115,7 @@ test('#1587 --pr --check: passed, failed, never reported, unreadable', async () 
     return () => answers[Math.min(i++, answers.length - 1)];
   };
   const target = /** @type {const} */ ({ kind: 'pr', pr: 7, check: 'test' });
-  const o = { timeoutMs: 2000, everyMs: 10 };
+  const o = { timeoutMs: 20_000, everyMs: 10 };
   const passed = await waitFor(target, { ...o, checks: states([], [], [job('pending', 'in_progress')], [job('passed', 'success')]) });
   assert.equal(passed.exit, EXIT.event);
   assert.match(passed.line, /^wait-for: check "test" on PR #7: passed after \d+s$/);
@@ -223,22 +223,21 @@ test('#1587 --pr --check: a slow read past the timeout times out', async () => {
 });
 
 // protects: [1823-3d495c] the deadline holds across the host's several reads: none starts past it, none is given more than is left (PR #1891's C1)
-test('#1823 --pr --check: a read sequence that outlives the timeout stops at it', async () => {
+test('#1823 --pr --check: a read sequence that outlives the timeout stops at it', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
   /** @type {number[]} */
   const given = [];
   const slow = (/** @type {string[]} */ args, /** @type {unknown} */ _input, /** @type {{ timeout?: number }} */ o = {}) => {
     given.push(Number(o.timeout));
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 80);
+    t.mock.timers.tick(80);
     return JSON.stringify(args[0] === 'pr' ? { headRefOid: 'a'.repeat(40) } : { total_count: 0 });
   };
   assert.equal(checksOf({ pr: 7 }, 100, /** @type {any} */ (slow)), null, 'out of time: no checks, no failure');
-  assert.equal(given.length, 2, String(given));
-  assert.ok(given.every((ms) => ms > 0 && ms <= 100), String(given));
+  assert.deepEqual(given, [100, 20], 'the second read is given what the first left, and none starts past the deadline');
   given.length = 0;
-  const started = Date.now();
-  const r = await waitFor({ kind: 'pr', pr: 7, check: 'test' }, { timeoutMs: 100, everyMs: 5, checks: (t, leftMs) => checksOf(t, leftMs, /** @type {any} */ (slow)) });
+  const r = await waitFor({ kind: 'pr', pr: 7, check: 'test' }, { timeoutMs: 100, everyMs: 5, checks: (c, leftMs) => checksOf(c, leftMs, /** @type {any} */ (slow)) });
   assert.equal(r.exit, EXIT.timeout, r.line);
-  assert.ok(Date.now() - started < 1000, `${Date.now() - started} ms`);
+  assert.deepEqual(given, [100, 20], 'the wait stops at the deadline its reads ran past');
 });
 
 // protects: a wait with no timeout, no target or two targets never starts

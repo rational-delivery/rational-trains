@@ -10,6 +10,7 @@ import { parseArgs } from 'node:util';
 import { PlatformError, platformOf, standIn } from '../lib/platform.mjs';
 import { checkoutRoot, ConfigError, isMainModule, loadSettings, parseEnvLines, PRODUCT_FILE, REPO_ROOT } from '../lib/settings.mjs';
 import { SYSTEM_FOLDER } from '../lib/system-root.mjs';
+import { chosenExecutor } from '../lib/test-executor/select.mjs';
 import { defaultIo, localAnalysers } from './deployment.mjs';
 
 /** The collectors a JavaScript app installs in its own tree: their packages are each adapter's FROM_APP. */
@@ -95,16 +96,16 @@ export async function appCollectors({ root, appDir, eslintConfig = null, pins = 
 export async function analyserCommands(io) {
   let settings;
   let platform;
-  let runner;
+  let executor;
   try {
     settings = loadSettings({ env: io.env, root: io.root, repoRoot: io.root ?? REPO_ROOT });
-    runner = String(settings.get('localRunner') ?? 'host');
+    executor = chosenExecutor(settings).choice;
     platform = platformOf(standIn(io.env));
   } catch (error) {
     if (!(error instanceof ConfigError || error instanceof PlatformError)) throw error;
     return { lines: [`not read: ${error.message.split('\n')[0]}`], status: 1 };
   }
-  const v = await localAnalysers(io, platform, runner);
+  const v = await localAnalysers(io, platform, executor);
   const root = io.root ?? REPO_ROOT;
   const where = appOf(settings, root);
   const app = await appCollectors({ root, ...where });

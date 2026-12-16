@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One cloud test run inside the runner image: the source over the image's workspace, every lane beside Vitest.
 # Only report.mjs writes a passing status, after reading every lane: a crash or a missing lane leaves it at 1.
-#   bash rational-trains/ci/run-tests.sh [--workspace <dir>]   (from the unpacked source; the workspace: /app, the image's)
+#   bash rational-trains/ci/run-tests.sh [--workspace <dir>] [--part <i/n>]   (from the unpacked source; the workspace: /app, the image's)
 set -uo pipefail
 # Dependabot's token is read before anything of the product runs, then the run starts again without it (#1420): an
 # unset left it in this process's /proc/<pid>/environ, which the product's tests, the same user's, can read.
@@ -12,10 +12,12 @@ if [ -n "${RT_GITHUB_ALERTS_TOKEN+set}" ]; then
 fi
 ws=/app
 local_run=0
+part=
 while [ $# -gt 0 ]; do
   case "$1" in
     --workspace) ws=${2:?--workspace takes a folder}; local_run=1; shift 2 ;;
-    *) echo "usage: run-tests.sh [--workspace <dir>]" >&2; exit 64 ;;
+    --part) part=${2:?--part takes i/n}; shift 2 ;;
+    *) echo "usage: run-tests.sh [--workspace <dir>] [--part <i/n>]" >&2; exit 64 ;;
   esac
 done
 src=$PWD
@@ -66,6 +68,11 @@ workers=$(node $rt/lib/settings.mjs VITEST_WORKERS) || exit 1
 # Sized for the default 32 vCPUs: a smaller RT_TEST_MACHINE gets one worker a core.
 cores=$(node -p 'require("os").availableParallelism()')
 [ "$cores" -lt "$workers" ] && workers=$cores
+# The static stage's seconds are run.mjs's stageLimits() from the cores, never run.mjs itself, which a test may stand in for:
+# 330 times 32 over the cores, from 330 to 1320.
+static_seconds=$(((330 * 32 + cores - 1) / cores))
+[ "$static_seconds" -lt 330 ] && static_seconds=330
+[ "$static_seconds" -gt 1320 ] && static_seconds=1320
 # A survey (RUN_SURVEY=1): the static stage reads every product collector in report mode, and the suite stops at
 # RUN_SURVEY_MINUTES, its coverage then "not measured: timed out" rather than the build's own timeout.
 limit=()
@@ -131,13 +138,42 @@ else
 fi
 [ "${#related[@]}" -gt 0 ] && vitest_mode=(related ${related[@]+"${related[@]}"} --run)
 
+# A run in parts (#2224): each part works out the same split from the same durations, then runs the lanes' files it holds
+# ($picks) and the static stage, the suite and each extra lane only where it owns them. Plain Vitest is split by its files,
+# listed before anything writes into the tree; any other suite, or a list that failed, runs whole in one part. Each part
+# defers the pass after the tests to the merge (#2225), which runs it once on the whole run's coverage.
+blob=()
+if [ -n "$part" ]; then
+  # The whole run's settings, before this part narrows them: merge-parts.mjs reads them (#2225).
+  whole=("SUITE_COMMAND=$suite_command" "SUITE_REPORT=$suite_report" "PRODUCT_LANES=$product_lanes" "RT_GATES=${RUN_GATES-}")
+  suite_kind=whole
+  if [ "$suite_command" = none ] || { [ -z "$suite_command" ] && [ "$suite_report" = none ]; }; then suite_kind=none
+  elif [ -z "$suite_command" ] && [ "${vitest_mode[0]}" = run ] && (cd "$app" && "${vitest_bin[@]}" list --filesOnly --json="$src/report/vitest-files.json") > "$src/report/vitest-list.txt" 2>&1; then suite_kind=files:$src/report/vitest-files.json
+  fi
+  part_lanes=()
+  [ "$system_lanes" = skip ] || part_lanes=(--lane "reviewer=$rt/cloud-reviewer/test" --lane "ci=$rt/ci/test")
+  plan=$(node $rt/ci/run-parts.mjs --part "$part" --out "$src/report/part.json" --picks "$picks" --durations $rt/ci/test-durations.json --static "$static_seconds" --suite "$suite_kind" --app "$app" --lanes "$product_lanes" --gates "${RUN_GATES:-}" ${part_lanes[@]+"${part_lanes[@]}"}) || exit 1
+  # A part without the static stage judges none of its tools: RT_GATES keeps its gates and leaves every tool out.
+  { IFS= read -r static_note; IFS= read -r suite_note; IFS= read -r product_lanes; IFS= read -r RUN_GATES; } <<< "$plan"
+  part_empty="part $part: no test file of this lane falls in this part"
+  if [ -n "$suite_note" ]; then
+    suite_command=none
+    suite_report=none
+  elif [ -f "$picks/vitest" ]; then
+    while IFS= read -r -d '' p; do vitest_mode+=("$p"); done < "$picks/vitest"
+    blob=(--reporter=blob "--outputFile.blob=$src/report/vitest-blob/blob-${part%/*}.json")
+  fi
+  if [ -n "$product_lanes" ]; then RT_TEST_LANES=$product_lanes node $rt/lib/seams/lanes.mjs > "$lane_list" || exit 1; else : > "$lane_list"; fi
+  echo "== part $part: $(tr -d '\n ' < "$src/report/part.json")"
+fi
+
 system_lane() { # system_lane <name> <test dir>
   local tests=("$2/*.test.mjs" "$2/*.test.ts") p
   if [ -n "${picks:-}" ] && [ -f "$picks/$1" ]; then
     tests=()
     while IFS= read -r -d '' p; do tests+=("$p"); done < "$picks/$1"
     if [ "${#tests[@]}" = 0 ]; then
-      printf '%s\n' "affected: no test file of this lane covers the change" "ℹ tests 0" "ℹ pass 0" "ℹ fail 0" > "$src/report/$1.txt"
+      printf '%s\n' "${part_empty:-affected: no test file of this lane covers the change}" "ℹ tests 0" "ℹ pass 0" "ℹ fail 0" > "$src/report/$1.txt"
       echo 0 > "$src/report/$1.status"
       return
     fi
@@ -153,8 +189,12 @@ system_lane() { # system_lane <name> <test dir>
     if [ ! -f "${picks:-}/$1" ] && [ "${VITEST_COVERAGE:-0}" != 1 ] && [ -f "$rt/ci/reach-trace.mjs" ] && grep -qs '"release": true' "$rt/ci/static-context.json"; then
       reach=(env "RT_TEST_REACH=$src/report/reach-$1" "NODE_OPTIONS=${NODE_OPTIONS:+$NODE_OPTIONS }--import=$PWD/$rt/ci/reach-trace.mjs")
     fi
+    # Each file's seconds and counts for the journal's test_files (#2223), the spec reporter's output as it was; a tree
+    # without the reporter writes none.
+    local reporters=()
+    [ -f "$rt/ci/lane-files.mjs" ] && reporters=(--test-reporter=spec --test-reporter-destination=stdout "--test-reporter=./$rt/ci/lane-files.mjs" "--test-reporter-destination=$src/report/$1-files.jsonl")
     # The image's pnpm has no login, so its own tests run here; every other tool stays a stub (ci/test/fixtures/).
-    RT_TEST_REAL_TOOLS=${RT_TEST_REAL_TOOLS:-pnpm} ${v8[@]+"${v8[@]}"} ${reach[@]+"${reach[@]}"} node --test --import ./$rt/lib/test-names.mjs "${tests[@]}" > "$src/report/$1.txt" 2>&1
+    RT_TEST_REAL_TOOLS=${RT_TEST_REAL_TOOLS:-pnpm} ${v8[@]+"${v8[@]}"} ${reach[@]+"${reach[@]}"} node --test --import ./$rt/lib/test-names.mjs ${reporters[@]+"${reporters[@]}"} "${tests[@]}" > "$src/report/$1.txt" 2>&1
     echo $? > "$src/report/$1.status"
     if [ "${#v8[@]}" -gt 0 ]; then
       node ./$rt/ci/v8-lcov.mjs "$src/report/v8-$1" "$src/report/system-$1.lcov" >> "$src/report/$1.txt" 2>&1
@@ -217,14 +257,20 @@ side=$!
 lanes=$!
 
 # Static analysis beside Vitest; its exit status decides nothing (report.mjs reads the results through the ratchet).
-# `timeout` is above run.mjs's MAX_LIMIT_MS, and the results folder is emptied first: a result is this run's own.
+# `timeout` is above run.mjs's MAX_LIMIT_MS, both scaled to this machine's cores (#2220), and the results folder is emptied
+# first: a result is this run's own. RT_STATIC_LIMIT_MS, set on these command lines only, is the launcher's where it set one.
 rm -rf "$src/report/static"
+if [ -n "${static_note:-}" ]; then
+  echo "$static_note" > "$src/report/static.txt" &
+  static=$!
+else
 (
-  RT_IMPORT_ROOTS=${RUN_IMPORT_ROOTS:-} RT_PRODUCT_ADAPTER=${RUN_PRODUCT_ADAPTER:-} RT_GATES=${RUN_GATES:-} timeout -k 10 330 node $rt/ci/static/run.mjs --report "$src/report" > "$src/report/static.txt" 2>&1
+  RT_STATIC_LIMIT_MS=${RUN_STATIC_LIMIT_MS:-} RT_IMPORT_ROOTS=${RUN_IMPORT_ROOTS:-} RT_PRODUCT_ADAPTER=${RUN_PRODUCT_ADAPTER:-} RT_GATES=${RUN_GATES:-} timeout -k 10 "$static_seconds" node $rt/ci/static/run.mjs --report "$src/report" > "$src/report/static.txt" 2>&1
   echo "the stage's exit status: $?" >> "$src/report/static.txt"
   cpu_mark static end
 ) &
 static=$!
+fi
 
 # No `pnpm test -- ...`: pnpm passes the `--` to vitest as an argument. This machine is the run's alone: VITEST_WORKERS.
 # A coverage build raises the default budget to 15 s, which a test that names its own keeps unscaled, and reruns a
@@ -241,7 +287,16 @@ if [ "${VITEST_COVERAGE:-0}" = 1 ]; then
 fi
 export VITEST_RETRIES=$src/report/vitest-retries.json
 rm -f "$VITEST_RETRIES"
-vitest_args=(--maxWorkers="$workers" --silent=passed-only ${coverage[@]+"${coverage[@]}"} --reporter=default --reporter=json --outputFile.json="$src/report/vitest.json" --reporter="$ws/$rt/ci/vitest-retries.mjs")
+vitest_args=(--maxWorkers="$workers" --silent=passed-only ${coverage[@]+"${coverage[@]}"} --reporter=default --reporter=json --outputFile.json="$src/report/vitest.json" --reporter="$ws/$rt/ci/vitest-retries.mjs" ${blob[@]+"${blob[@]}"})
+# A part's record for the merge (#2225): the whole run's settings and how this part ran Vitest. Without it the merge fails
+# this part as one that left no report.
+if [ -n "$part" ]; then
+  record=(--app "$app")
+  for w in ${vitest_bin[@]+"${vitest_bin[@]}"}; do record+=("--vitest=$w"); done
+  for c in ${coverage[@]+"${coverage[@]}"}; do record+=("--coverage=$c"); done
+  env "${whole[@]}" SYSTEM_LANES="$system_lanes" APP_SRC="$app/src" node $rt/ci/merge-parts.mjs --record "$src/report/part-run.json" "${record[@]}" ||
+    echo "!! part $part: its settings were not recorded, so the merge reads it as a part with no report" >&2
+fi
 # The product's main suite: a command runs with `pnpm run` (`npm run`), pre<script> first; RT_TEST_REPORT=none
 # reads no report, its exit status alone the verdict; RT_TEST_COMMAND=none runs nothing ("no tests ran"); cmd:<command>
 # runs in the shell, its exit the verdict, the selection handed in as RT_SCOPE and RT_CHANGED_FILE (#458).
@@ -249,7 +304,7 @@ if [ -z "$suite_command" ] && [ -z "$suite_report" ]; then
   (cd "$app" && "$pm" run pretest && ${limit[@]+"${limit[@]}"} "${vitest_bin[@]}" "${vitest_mode[@]}" "${vitest_args[@]}") 2>&1 | tee "$src/report/vitest.txt"
   vitest=${PIPESTATUS[0]}
 elif [ "$suite_command" = none ] || { [ -z "$suite_command" ] && [ "$suite_report" = none ]; }; then
-  echo "no tests ran: RT_TEST_COMMAND is ${suite_command:-unset} and RT_TEST_REPORT ${suite_report:-unset}" | tee "$src/report/vitest.txt"
+  echo "no tests ran: ${suite_note:-RT_TEST_COMMAND is ${suite_command:-unset} and RT_TEST_REPORT ${suite_report:-unset}}" | tee "$src/report/vitest.txt"
   vitest=none
 elif [ "${suite_command#cmd:}" != "$suite_command" ]; then
   for p in ${related[@]+"${related[@]}"}; do echo "$p"; done > "$src/report/changed-files.txt"
@@ -271,6 +326,7 @@ else
   vitest=${PIPESTATUS[0]}
 fi
 cpu_mark suite end
+echo "$vitest" > "$src/report/vitest.status"
 wait "$side"
 # The traced lanes' map (#1511), kept in the report; the records go, never the run's verdict.
 reach_dirs=("$src"/report/reach-*)
@@ -286,9 +342,20 @@ wait "$format"
 node $rt/ci/junit.mjs --keep "$src/report" --app "$app" --since "$started" --suite "$suite_report" --lanes "$product_lanes" || echo "!! the JUnit reports were not kept: the report reads them as unavailable"
 # Vitest empties coverage/ as it starts, so the system lanes' LCOV joins it only now.
 for file in "$src"/report/system-*.lcov; do [ -f "$file" ] && mkdir -p "$src/report/coverage" && mv "$file" "$src/report/coverage/"; done
-# The tools that wait for the tests (AFTER_TESTS) read this run's LCOV, in the first pass's budget.
-RT_IMPORT_ROOTS=${RUN_IMPORT_ROOTS:-} RT_PRODUCT_ADAPTER=${RUN_PRODUCT_ADAPTER:-} RT_GATES=${RUN_GATES:-} timeout -k 10 330 node $rt/ci/static/run.mjs --report "$src/report" --after-tests >> "$src/report/static.txt" 2>&1
-echo "the after-tests pass's exit status: $?" >> "$src/report/static.txt"
+# The tools that wait for the tests (AFTER_TESTS) read this run's LCOV, in the first pass's budget; a cloud run's only in
+# what is left of cloudbuild-tests.yaml's 1800 s less 240 s for the report and its upload (#2220), a local run having no limit.
+after_seconds=$static_seconds
+if [ "$local_run" != 1 ]; then
+  after_seconds=$((1800 - 240 - SECONDS))
+  [ "$after_seconds" -gt "$static_seconds" ] && after_seconds=$static_seconds
+  [ "$after_seconds" -lt 30 ] && after_seconds=30
+fi
+if [ -n "$part" ]; then
+  [ -n "${static_note:-}" ] || echo "the pass after the tests waits for the merge of the parts (#2225)" >> "$src/report/static.txt"
+elif [ -z "${static_note:-}" ]; then
+  RT_STATIC_LIMIT_MS=${RUN_STATIC_LIMIT_MS:-} RT_IMPORT_ROOTS=${RUN_IMPORT_ROOTS:-} RT_PRODUCT_ADAPTER=${RUN_PRODUCT_ADAPTER:-} RT_GATES=${RUN_GATES:-} timeout -k 10 "$after_seconds" node $rt/ci/static/run.mjs --report "$src/report" --after-tests >> "$src/report/static.txt" 2>&1
+  echo "the after-tests pass's exit status: $?" >> "$src/report/static.txt"
+fi
 # The readers strip it from an app at `.`'s paths; exported once the lanes, whose tests read the image's /app, have ended.
 export RUN_WORKSPACE=$ws
 
@@ -304,17 +371,22 @@ failed_tail typecheck
 for l in reviewer ci; do echo "== $l lane: $(grep -E '^(ℹ (pass|fail|duration_ms) |skipped: )' "$src/report/$l.txt" | tr '\n' ' ')"; done
 if [ "$system_lanes" = skip ]; then echo "== $(tail -1 "$src/report/smoke.txt")"; echo "== $(head -1 "$src/report/copy.txt")"; fi
 while IFS= read -r -d '' name && IFS= read -r -d '' run; do echo "== product lane $name ($run): exit $(cat "$src/report/lane-$name.status" 2>/dev/null || echo 'not reported')"; failed_tail "lane-$name"; done < "$lane_list"
-# For the log only: report.mjs takes the same reading for the verdict. STATIC_CONTEXT and RT_GATES are set on these
-# command lines ONLY, never exported: a lane's fixture that read the release mark or the gates would judge otherwise.
-RT_GATES=${RUN_GATES:-} STATIC_CONTEXT=$rt/ci/static-context.json node $rt/ci/static/ratchet.mjs --report "$src/report" || true
+# For the log only: report.mjs takes the same reading for the verdict. STATIC_CONTEXT, RT_GATES and RT_STATIC_MISSING are
+# set on these command lines ONLY, never exported: a lane's fixture that read the release mark or the gates would judge otherwise.
+RT_STATIC_MISSING=${RUN_STATIC_MISSING:-} RT_GATES=${RUN_GATES:-} STATIC_CONTEXT=$rt/ci/static-context.json node $rt/ci/static/ratchet.mjs --report "$src/report" || true
 
 cpu_mark report start
 LINT_STATUS=$(cat "$src/report/lint.status") FORMAT_STATUS=$(cat "$src/report/format.status") TYPECHECK_STATUS=$(cat "$src/report/typecheck.status") REVIEWER_STATUS=$(cat "$src/report/reviewer.status") CI_STATUS=$(cat "$src/report/ci.status") \
   SUITE_COMMAND=$suite_command SUITE_REPORT=$suite_report PRODUCT_LANES=$product_lanes SYSTEM_LANES=$system_lanes \
-  APP_SRC=$app_src TYPING_CONTEXT=$rt/ci/typing-context.json CHANGED_LINES=$rt/ci/changed-lines.json STATIC_CONTEXT=$rt/ci/static-context.json RT_GATES=${RUN_GATES:-} VITEST_STATUS=$vitest RUN_SECONDS=$(($(date +%s) - started)) RUN_VERSION=$(cat VERSION 2>/dev/null) \
+  APP_SRC=$app_src TYPING_CONTEXT=$rt/ci/typing-context.json CHANGED_LINES=$rt/ci/changed-lines.json STATIC_CONTEXT=$rt/ci/static-context.json RT_STATIC_MISSING=${RUN_STATIC_MISSING:-} RT_GATES=${RUN_GATES:-} VITEST_STATUS=$vitest RUN_SECONDS=$(($(date +%s) - started)) RUN_VERSION=$(cat VERSION 2>/dev/null) \
   node $rt/ci/report.mjs "$src/report" || echo "$rt/ci/report.mjs failed: the run stays FAILED"
 uploaded=1
-node $rt/ci/upload-report.mjs "$src/report" "${REPORTS_BUCKET}" "${RUN_DIR}" || { uploaded=0; echo "== the report did not upload: the verdict stands, but there is no report for this run"; }
+# #2226: a run elsewhere's launcher keeps its report, at the place its links name.
+if [ "${RUN_REPORT_BY:-}" = launcher ]; then
+  echo "== the report goes back to its launcher, which keeps it in ${REPORTS_BUCKET}"
+else
+  node $rt/ci/upload-report.mjs "$src/report" "${REPORTS_BUCKET}" "${RUN_DIR}" || { uploaded=0; echo "== the report did not upload: the verdict stands, but there is no report for this run"; }
+fi
 # The quality data into BigQuery and the inbox (RUN_INBOX; empty puts none): a warning on failure, never the verdict.
 # RUN_JOURNAL=host: an image run on this machine, whose journal local-run.sh writes from the host (rt#823 L10).
 if [ -f $rt/quality/write-test-run.mjs ] && [ "${RUN_JOURNAL:-}" != host ]; then

@@ -65,7 +65,7 @@ async function collect(source, { git = gitOut, prOf = openPr, host, clock, cache
     return 1;
   }
   const result = await patient(ciChecks(source, host), source.timeoutMinutes, clock).read(pr.head);
-  const record = cacheRecord(result, branch);
+  const record = cacheRecord(result, branch, { host: source.host });
   const file = cacheOf(branch);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);

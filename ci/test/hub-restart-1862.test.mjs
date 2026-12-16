@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { pollUntil } from '../../lib/supervise.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { codeOf } from '../../train/ops/code.mjs';
 import { addressFile, handOver, hubAddress, productsOf } from '../../train/ops/hub-address.mjs';
@@ -338,9 +339,14 @@ process.on('SIGTERM', () => { removeAddress(addressFile(), process.pid); process
     const r = await handOver({ home, env, waitMs: 30_000 });
     assert.deepEqual(r, { started: true, url: was.url, products: [path.join(work, 'a'), path.join(work, 'b')], why: null }, JSON.stringify(r));
     await until(() => gone(old), 'the old hub stopped');
-    const now = await hubAddress({ home });
+    const newHub = async () => {
+      const at = await hubAddress({ home });
+      return at && at.pid !== old.pid ? at : null;
+    };
+    const answered = await pollUntil(newHub, { timeoutMs: 30_000, everyMs: 100 });
+    const now = answered.value;
     next = now?.pid ?? null;
-    assert.deepEqual([now?.port, now?.pid !== old.pid], [was.port, true], 'the new hub on the old address');
+    assert.deepEqual([now?.port, answered.timedOut], [was.port, false], 'the new hub answers on the old address');
     const rows = JSON.parse(await get(was.port, '/deployments.json')).deployments;
     assert.deepEqual(rows.map((/** @type {any} */ row) => row.checkout).sort(), [path.join(work, 'a'), path.join(work, 'b')], 'with the old --product checkouts');
     assert.deepEqual(await handOver({ home: path.join(work, 'no-home'), env }), { started: false, url: null, products: [], why: 'no hub answers at the address file: start one with --start, nothing to hand over' });

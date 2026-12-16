@@ -192,12 +192,13 @@ test("the car report: a local run's tests line, and round 1 names the reviewers 
   assert.match(renderCar({ pr: 1, head, tests: { ...tests, runner: undefined }, rows: [], version: null }), /^\*\*Tests in the cloud:\*\* PASSED/m);
 });
 
-// protects: a checkout's RT_STATIC_MISSING=fail, in its ignored rational-trains.env, read by the packed run and not the default warn
-test('#823 C9 the checkout\'s RT_STATIC_MISSING reaches the local run, though its rational-trains.env is not packed', { timeout: 2 * LIMIT_MS }, async () => {
+// protects: a checkout's RT_STATIC_MISSING=fail, in its ignored rational-trains.env, read by the packed run and not the default warn; never by a lane (#2220)
+test('#823 C9 the checkout\'s RT_STATIC_MISSING reaches the local run as RUN_STATIC_MISSING, though its rational-trains.env is not packed, and no lane sees either setting', { timeout: 2 * LIMIT_MS }, async () => {
   const box = product();
-  fs.appendFileSync(path.join(box.dir, 'rational-trains.env'), 'RT_STATIC_MISSING=fail\n');
-  const run = await cloudTest(box);
-  assert.equal(run.seen?.names.RT_STATIC_MISSING, 'fail', run.out);
+  fs.appendFileSync(path.join(box.dir, 'rational-trains.env'), 'RT_STATIC_MISSING=fail\nRT_STATIC_LIMIT_MS=120000\n');
+  const run = await cloudTest(box, [], { RT_STATIC_LIMIT_MS: '120000' });
+  assert.deepEqual([run.seen?.names.RUN_STATIC_MISSING, run.seen?.names.RUN_STATIC_LIMIT_MS], ['fail', '120000'], run.out);
+  assert.deepEqual([run.seen?.names.RT_STATIC_MISSING, run.seen?.names.RT_STATIC_LIMIT_MS], [undefined, undefined], run.out);
 });
 
 const RECORDER = `import fs from 'node:fs';

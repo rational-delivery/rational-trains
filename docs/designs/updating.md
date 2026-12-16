@@ -1171,6 +1171,12 @@ It is the update's own path, downward, and ends with the same summary, its head 
    of the local level names them, so the checks read the deployment as it will run. An override, the environment's
    over every file, and every other line stay; an env file there is none of is made. The update back moves none of
    them: they stay this machine's lines until an operator moves them again by a pull request.
+   **Below 0.8.6, the bridge of a value** (#2168, this newer updater's): `RT_LOCAL_RUNNER=image,host`, which no loader
+   before 0.8.6 takes (an entry's `bridged`, `valueBridges` in `lib/update-migrations.mjs`), reads `image` in the
+   trial's own `rational-trains.env` and in a copy of the machine's files the trial, its checks and its queue read
+   (`RT_LOCAL_SETTINGS_DIR`); the live files wait for the activation, and the PR carries nothing of them. The same
+   value set in the environment stops the rollback before anything changes, naming the repair: unset it, or set
+   `image`, whose older meaning runs on the host when no engine answers.
    **The product file's newer lines** (#2073, this newer updater's, from 0.8.0's on): before the trial's settings
    migration and its checks, each line of `rational-trains.product.conf` naming a setting this release reads and the
    previous release's registry does not know (its `lib/settings.mjs --names`) goes, or takes back the name the previous
@@ -1199,6 +1205,10 @@ It is the update's own path, downward, and ends with the same summary, its head 
      restore could not put it back, or a fresh install never had one), the installed release's product file's value
      goes into `rational-trains.env` above its project part, so the deployment keeps it under the older loader, on
      every machine that rolls back; a failed activation puts the file back with the rest;
+   - below 0.8.6, last (#2168): each line of `rational-trains.env` and of the machine's files that reads
+     `RT_LOCAL_RUNNER=image,host` is written `RT_LOCAL_RUNNER=image  # rollback bridge: image,host until the update
+     back`; an environment that sets it stops the activation first. The update to 0.8.6 again writes `image,host` back
+     on each line that still reads exactly so (its entry's `bridged`), and leaves a line the operator changed since;
    - then activates the previous release as any activation does: its staged migration, check, smoke, switch and its
      own machine step, or the whole rollback of all of it, the restored files and the ledger included;
    - records the ledger's `migrated` at the target, every entry newer than it unapplied, so the next update applies

@@ -64,6 +64,9 @@ meaning, in [the glossary](glossary.md).
 - [The executor contract](designs/executor-contract.md): each role (conductor,
   developer, reviewer, verifier, test author) with its input, output and
   limits.
+- [Install and update from the release](designs/binary-install.md): the
+  design of the one-command install and update, the `rt` launcher, and the
+  Orca adapter, approved and not built yet.
 - [The code-host port](designs/code-host-port.md): the release queue's reads,
   checks and merge behind one interface.
 - [The train dispatcher](designs/train-dispatcher.md): the signal, and the

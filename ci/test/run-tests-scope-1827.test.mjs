@@ -173,7 +173,7 @@ function cacheOf(summary, selection) {
   const selectionFile = path.join(dir, 'test-selection.json');
   if (selection) fs.writeFileSync(selectionFile, JSON.stringify(selection));
   const cache = path.join(dir, 'cache.json');
-  const args = ['0.080496', selectionFile, cache, 'run-1', '1', '0', '', 'abc1234', 'feat/1827-x', '0', 'bucket', '', path.join(dir, 'local-static.json')];
+  const args = ['0.080496', selectionFile, cache, 'run-1', '1', '0', '', 'abc1234', 'feat/1827-x', 'cloud-build', 'E2_HIGHCPU_8', '', '', '0', 'bucket', '', path.join(dir, 'local-static.json')];
   const r = spawnSync(process.execPath, ['-e', script, ...args], { input: summary ? JSON.stringify(summary) : '', encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(fs.readFileSync(cache, 'utf8'));

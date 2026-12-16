@@ -9,10 +9,10 @@
 # node:24-bookworm-slim, then the new reference in every file naming the image (node rational-trains/ci/image-pins.mjs holds them).
 FROM node:24-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9ed5ab39e11cf6c70e9
 
-# git: the reviewer lane's tests build throwaway repositories.
+# git: the reviewer lane's tests build throwaway repositories; openssh-client: a clone over ssh as well as HTTPS (#2231).
 # curl, python3 and python3-venv: the static-analysis tools below (#670).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git ca-certificates curl python3 python3-venv \
+ && apt-get install -y --no-install-recommends git openssh-client ca-certificates curl python3 python3-venv \
  && rm -rf /var/lib/apt/lists/*
 
 # ---- Static analysis (#670): the tools that are not npm packages ----
@@ -66,6 +66,8 @@ RUN mkdir -p /tmp/semgrep-rules /opt/semgrep-rules \
 # crapper and mutator (#742, #690), one venv: mutator imports crapper from it.
 # Pinned by commit, they have no releases. Their grammars are fetched here, so a
 # run never downloads; the probe's dead manifest URL fails the build if one would.
+# A run is not root (#2205): the grammars are made readable by every user, and the
+# probe runs as nobody.
 ARG CRAPPER_COMMIT=6fd92c4c9bcc56efb64a2f8743d5a2993bcfd42d
 ARG MUTATOR_COMMIT=a5a0cb803b66e0cdb8bf471b3b08af701d424a41
 ENV TREE_SITTER_LANGUAGE_PACK_CACHE_DIR=/opt/unclebob/grammars
@@ -75,20 +77,27 @@ RUN python3 -m venv /opt/unclebob \
       "crapper @ git+https://github.com/unclebob/crapper@${CRAPPER_COMMIT}" \
       "mutator @ git+https://github.com/unclebob/mutator@${MUTATOR_COMMIT}" \
  && /opt/unclebob/bin/python -c "import tree_sitter_language_pack as p; p.download(['javascript', 'typescript', 'tsx', 'python'])" \
+ && chmod -R a+rX /opt/unclebob/grammars \
  && ln -s /opt/unclebob/bin/crapper /usr/local/bin/crapper \
  && ln -s /opt/unclebob/bin/mutator /usr/local/bin/mutator \
  && crapper --help > /dev/null \
  && mutator --help > /dev/null \
  && mkdir /tmp/unclebob-probe \
  && printf 'export const f = (a) => (a ? 1 : 2);\n' > /tmp/unclebob-probe/probe.js \
- && TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL=http://127.0.0.1:9 crapper --no-coverage --root /tmp/unclebob-probe /tmp/unclebob-probe/probe.js \
+ && chown -R 65534:65534 /tmp/unclebob-probe \
+ && setpriv --reuid=65534 --regid=65534 --clear-groups env TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL=http://127.0.0.1:9 crapper --no-coverage --root /tmp/unclebob-probe /tmp/unclebob-probe/probe.js \
+ && setpriv --reuid=65534 --regid=65534 --clear-groups env TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL=http://127.0.0.1:9 mutator --scan --root /tmp/unclebob-probe /tmp/unclebob-probe/probe.js \
  && rm -rf /tmp/unclebob-probe
 
 # OSV-Scanner (#676): one binary, checked against the release's own SHA-256.
+# Every download below is the image's own architecture's, amd64 or arm64, each with its own SHA-256 (#2231).
 ARG OSV_SCANNER_VERSION=2.6.0
-ARG OSV_SCANNER_SHA256=ca69b3d3cd08f889a49dc0a383122f71cc528b83803671df5fd874d97485b108
-RUN curl -fsSL --retry 3 "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64" -o /usr/local/bin/osv-scanner \
- && echo "${OSV_SCANNER_SHA256}  /usr/local/bin/osv-scanner" | sha256sum -c - \
+ARG OSV_SCANNER_SHA256_AMD64=ca69b3d3cd08f889a49dc0a383122f71cc528b83803671df5fd874d97485b108
+ARG OSV_SCANNER_SHA256_ARM64=2c71403eb443d05891c4f268c3ad771cf4f16e5443463fd7851ef8f454d3c7e4
+RUN arch=$(dpkg --print-architecture) \
+ && case "$arch" in amd64) sum=${OSV_SCANNER_SHA256_AMD64} ;; arm64) sum=${OSV_SCANNER_SHA256_ARM64} ;; *) echo "no osv-scanner pin for $arch" >&2; exit 1 ;; esac \
+ && curl -fsSL --retry 3 "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_${arch}" -o /usr/local/bin/osv-scanner \
+ && echo "${sum}  /usr/local/bin/osv-scanner" | sha256sum -c - \
  && chmod +x /usr/local/bin/osv-scanner \
  && osv-scanner --version
 
@@ -97,12 +106,29 @@ RUN curl -fsSL --retry 3 "https://github.com/google/osv-scanner/releases/downloa
 # the binary, so the pin fixes the rules too; .gitleaks.toml at the
 # repository's root adds only what is not a leak.
 ARG GITLEAKS_VERSION=8.30.1
-ARG GITLEAKS_SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-RUN curl -fsSL --retry 3 "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tgz \
- && echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tgz" | sha256sum -c - \
+ARG GITLEAKS_SHA256_AMD64=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+ARG GITLEAKS_SHA256_ARM64=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
+RUN case "$(dpkg --print-architecture)" in amd64) file=x64 sum=${GITLEAKS_SHA256_AMD64} ;; arm64) file=arm64 sum=${GITLEAKS_SHA256_ARM64} ;; *) echo "no gitleaks pin for $(dpkg --print-architecture)" >&2; exit 1 ;; esac \
+ && curl -fsSL --retry 3 "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${file}.tar.gz" -o /tmp/gitleaks.tgz \
+ && echo "${sum}  /tmp/gitleaks.tgz" | sha256sum -c - \
  && tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks \
  && rm -f /tmp/gitleaks.tgz \
  && gitleaks version
+
+# oras (#2227): the OCI client a run elsewhere pulls its source bundle by, one
+# binary from the release's archive, checked against the release's own SHA-256.
+# ci/image-pins.mjs's ORAS holds the same pins, and its scan fails where these
+# lines differ from it; the bootstrap refuses an oras of another version.
+ARG ORAS_VERSION=1.4.0
+ARG ORAS_SHA256_AMD64=d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1
+ARG ORAS_SHA256_ARM64=0791fc200831563e498638d30e8ee8aac20ad1da2610760120fe3f770e12a8a4
+RUN arch=$(dpkg --print-architecture) \
+ && case "$arch" in amd64) sum=${ORAS_SHA256_AMD64} ;; arm64) sum=${ORAS_SHA256_ARM64} ;; *) echo "no oras pin for $arch" >&2; exit 1 ;; esac \
+ && curl -fsSL --retry 3 "https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/oras_${ORAS_VERSION}_linux_${arch}.tar.gz" -o /tmp/oras.tgz \
+ && echo "${sum}  /tmp/oras.tgz" | sha256sum -c - \
+ && tar -xzf /tmp/oras.tgz -C /usr/local/bin oras \
+ && rm -f /tmp/oras.tgz \
+ && test "$(oras version | sed -n 's/^Version: *\([^+]*\).*/\1/p')" = "${ORAS_VERSION}"
 
 # runner-tag.mjs: the package manager Node does not bring, at the version the product pins (#1936)
 

@@ -172,6 +172,41 @@ test('#463 an unavailable analyser is red under either policy, in a car run as a
   assert.ok(logLines(v).some((line) => line.startsWith('!! garbled is unavailable')));
 });
 
+test('[2220-68be3a] a SARIF analyser that ran out of time or wrote no SARIF did not run: warn names it, fail fails it, a release fails it under either', async () => {
+  // protects: a timeout or an absent result judged by RT_STATIC_MISSING, never red as unavailable nor a quiet pass
+  const p = product({
+    silent: { decl: declaration('silent', ['true']) },
+    slow: { decl: declaration('slow', ['sleep', '30']) },
+    unwritten: { decl: declaration('unwritten', ['true'], { sarif: { output: 'never.sarif' } }) },
+  });
+  const reportDir = scratch('rt-sarif-report-');
+  const results = await runStage({ root: p.root, staticDir: p.staticDir, baselineDir: p.baselineDir, reportDir, limitMs: 1500, log: () => {}, changed: null, gates: null, adapters: p.adapters });
+  assert.deepEqual(results.map((r) => [r.tool, r.status, r.cause]), [['silent', 'did not run', 'no result'], ['slow', 'did not run', 'timed out'], ['unwritten', 'did not run', 'no result']]);
+  assert.match(results[2].reason, /^it wrote no result to RT_SEAM_RESULT \(exit 3: it wrote no SARIF to never\.sarif \(ENOENT; exit 0: \)\)$/);
+  const judge = (missing, release = false) => verdict({ reportDir, baselineDir: p.baselineDir, adapters: p.adapters, noBaselines: false, gates: null, missing, release });
+  const warned = judge('warn');
+  assert.deepEqual([warned.verdict, warned.tools.map((t) => t.failed), warned.counts.unavailable], ['PASSED', [false, false, false], undefined]);
+  assert.match(logLines(warned)[0], /^== static analysis: PASSED: 3 did not run \(enforced: silent, slow, unwritten\)$/);
+  const failed = judge('fail');
+  assert.deepEqual([failed.verdict, failed.tools.map((t) => t.failed)], ['FAILED', [true, true, true]]);
+  for (const missing of ['warn', 'fail']) assert.deepEqual([judge(missing, true).verdict, judge(missing, true).tools.map((t) => t.failed)], ['FAILED', [true, true, true]], missing);
+});
+
+test('[2220-68be3a] malformed SARIF, a secret not held and a failed invocation keep their states under either RT_STATIC_MISSING', async () => {
+  // protects: the timeout's policy never softens an analyser that ran and gave no count
+  const p = product({
+    broken: { decl: declaration('broken', ['cat', './failed.sarif']), rules: { B101: 2, B105: 1, B602: 1 } },
+    garbled: { decl: declaration('garbled', ['cat', './notes.txt']) },
+    secretless: { decl: declaration('secretless', ['cat', './notes.txt'], { invoke: { secrets: ['RT_TEST_SARIF_NO_SUCH_SECRET'] } }) },
+  }, { 'notes.txt': 'not SARIF\n', 'failed.sarif': failedLog() });
+  const reportDir = scratch('rt-sarif-report-');
+  await runStage({ root: p.root, staticDir: p.staticDir, baselineDir: p.baselineDir, reportDir, limitMs: 30_000, log: () => {}, changed: null, gates: null, adapters: p.adapters });
+  for (const missing of ['warn', 'fail']) {
+    const v = verdict({ reportDir, baselineDir: p.baselineDir, adapters: p.adapters, noBaselines: false, gates: null, missing });
+    assert.deepEqual(v.tools.map((t) => [t.tool, t.state, t.failed, 'cause' in t]), [['broken', 'failed', true, false], ['garbled', 'unavailable', true, false], ['secretless', 'unavailable', true, false]], missing);
+  }
+});
+
 test('#463 the check before the upload skips an analyser unavailable here, and the cloud run judges it', async () => {
   // protects: a SARIF analyser not installed on this machine never stops a person's upload, as a module's did not run
   const p = product({ missing: { decl: declaration('missing', ['/no/such/analyser']), mode: 'report' } });

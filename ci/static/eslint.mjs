@@ -162,7 +162,7 @@ export function excessFindings(results, rules, rel = (file) => file) {
   }
   return { findings, ...(unread.length ? { reason: `${unread.join(', ')} not measured: a message gave no value and threshold` } : {}) };
 }
-/** The share of run.mjs's LIMIT_MS the second pass must end within, read from its setting: importing run.mjs would deadlock. */
+/** The share of the tool's limit (ctx.limitMs, else its setting: importing run.mjs would deadlock) the second pass must end within. */
 export const COMPLEXITY_SHARE = 0.85;
 
 /**
@@ -294,7 +294,7 @@ export async function run(ctx, pass = complexityPass) {
   const measured = configured.map((r) => r.rule).filter((rule) => rule in MEASURED);
   const excess = excessFindings(results, configured.filter((r) => measured.includes(r.rule)), ctx.rel);
   const kinds = kindsOf(paths, ctx.rel);
-  const measures = measured.includes('complexity') ? await withDeadline(pass(paths, app, measured), COMPLEXITY_SHARE * Number(loadSettings().get('staticLimitMs')) - (performance.now() - started)).catch(() => null) : null;
+  const measures = measured.includes('complexity') ? await withDeadline(pass(paths, app, measured), COMPLEXITY_SHARE * (ctx.limitMs ?? Number(loadSettings().get('staticLimitMs'))) - (performance.now() - started)).catch(() => null) : null;
   return {
     version: [ctx.npmVersion('eslint'), ...pluginsOf(pkg).map((name) => `${name} ${ctx.npmVersion(name)}`)].join(', '),
     // After the real findings, so a rule's severity is the one it reported with.

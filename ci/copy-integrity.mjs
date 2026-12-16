@@ -18,7 +18,7 @@ const USAGE = 'node rational-trains/ci/copy-integrity.mjs --write --source <owne
 const MAX_NAMED = 20;
 
 /** What cloud-test.sh adds to the upload under rational-trains/, which no copy carries. */
-export const LAUNCHER_FILES = Object.freeze(['flag-context.json', 'static-context.json', 'typing-context.json', 'gitleaks-commits.json', 'changed-lines.json', 'test-selection.json', 'public-paths-previous.json', 'static-adapters.json'].map((f) => `${SYSTEM_DIR}/ci/${f}`));
+export const LAUNCHER_FILES = Object.freeze(['flag-context.json', 'static-context.json', 'typing-context.json', 'gitleaks-commits.json', 'changed-lines.json', 'test-selection.json', 'test-durations.json', 'public-paths-previous.json', 'static-adapters.json'].map((f) => `${SYSTEM_DIR}/ci/${f}`));
 /** The product's static adapters as the merge base has them, which cloud-test.sh copies beside its record (#461). */
 const LAUNCHER_DIR = `${SYSTEM_DIR}/ci/static-adapters/`;
 

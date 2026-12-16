@@ -49,9 +49,9 @@ export function dirOf(file, appDir = product().appDir) {
 }
 
 /** v8's per-file data as istanbul's json reporter writes it (coverage-final.json), or null when it was not taken. */
-export const readCoverageFinal = (dir) => readJson(path.join(dir, 'coverage', 'coverage-final.json'));
+const readCoverageFinal = (dir) => readJson(path.join(dir, 'coverage', 'coverage-final.json'));
 
-export const readChangedLines = (file) => (file ? readJson(file) : null);
+const readChangedLines = (file) => (file ? readJson(file) : null);
 
 /**
  * The coverage of the changed lines `context` names, lines and branches by istanbul's rule, over the files measured:
@@ -106,4 +106,16 @@ export function coverageByDir(summary) {
   return [...dirs.values()]
     .map((acc) => ({ dir: acc.dir, files: acc.files, ...Object.fromEntries(METRICS.map((m) => [m, figure(acc[m])])) }))
     .sort((a, b) => (a.dir < b.dir ? -1 : 1));
+}
+
+/** A run summary's coverage fields from its report folder and the summary readCoverage made (null: not taken). */
+export function coverageOf(dir, env, coverageSummary, survey) {
+  return {
+    coverage: coverageTotals(coverageSummary),
+    ...(coverageSummary?.lcov ? { coverageSource: { ...coverageSummary.lcov, not_loaded: coverageSummary.lcov.not_loaded.length }, coverageNotLoaded: coverageSummary.lcov.not_loaded } : {}),
+    // Set by the build, never by a label the caller chose.
+    coverageBuild: env.VITEST_COVERAGE === '1',
+    ...(survey ? { survey: true } : {}),
+    changedCoverage: coverageSummary ? changedCoverage(readCoverageFinal(dir), readChangedLines(env.CHANGED_LINES)) : null,
+  };
 }

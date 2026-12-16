@@ -35,12 +35,13 @@ test('the three builds and their launchers hand the run RT_DEPLOYMENT, empty for
     for (const step of steps) assert.match(step, /\n {6}- 'RT_DEPLOYMENT=\$\{_DEPLOYMENT\}'\n/, `${file}: step ${step.split('\n')[0]}`);
     assert.match(text, /\nsubstitutions:\n[\s\S]*\n {2}_DEPLOYMENT: ''\n/, `${file}: the first deployment's default`);
   }
-  for (const [launcher, config] of [['cloud-test.sh', 'cloudbuild-tests.yaml'], ['cloud-sweep.sh', 'cloudbuild-sweep.yaml'], ['cloud-e2e.sh', 'cloudbuild-e2e.yaml']]) {
+  // #2222: cloud-test.sh submits through the Cloud Build adapter, which puts the ^~^ and _RUNNER in front.
+  for (const [launcher, config, submit] of [['cloud-test.sh', 'cloudbuild-tests.yaml', 'select.mjs --launch cloud-build'], ['cloud-sweep.sh', 'cloudbuild-sweep.yaml', 'gcloud beta builds submit'], ['cloud-e2e.sh', 'cloudbuild-e2e.yaml', 'gcloud beta builds submit']]) {
     const text = read(`ci/${launcher}`);
     assert.match(text, /\ndeployment=\$\(node (?:rational-trains|\$rt)\/lib\/files\.mjs --deployment\) \|\| \{[^\n]*exit 1; \}\n/, `${launcher} reads the name, and stops on one it cannot read`);
     assert.ok(text.includes(`rational-trains/ci/${config}`) || text.includes(`$rt/ci/${config}`), launcher);
-    assert.match(text, /--substitutions "\^~\^[^"\n]*~_DEPLOYMENT=\$deployment"/, `${launcher} hands it in`);
-    assert.ok(text.indexOf('files.mjs --deployment') < text.indexOf('gcloud beta builds submit'), `${launcher}: read before the build is submitted`);
+    assert.match(text, /--substitutions "(?:\^~\^)?[^"\n]*~_DEPLOYMENT=\$deployment"/, `${launcher} hands it in`);
+    assert.ok(text.indexOf('files.mjs --deployment') < text.indexOf(submit), `${launcher}: read before the build is submitted`);
   }
   const coverage = read('ci/coverage-daily-build.json');
   JSON.parse(coverage);

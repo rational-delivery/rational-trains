@@ -22,7 +22,8 @@ const TRAIN = 2149;
 const HEAD = 'a'.repeat(40);
 const AT = HEAD.slice(0, 12);
 const RULE = "Only the owner's `**Allowed red:** <check name>: <why>` line on train #2149 lets one through (#2155)";
-const WORKFLOWS = Object.fromEntries(['macos-smoke.yml', 'sqlite-node.yml'].map((f) => [f, fs.readFileSync(path.join(ROOT, '.github', 'workflows', f), 'utf8')]));
+const noWorkflows = !fs.existsSync(path.join(ROOT, '.github', 'workflows')) && 'skip: no .github/workflows, which the published tree leaves out (#2200)';
+const WORKFLOWS = noWorkflows ? {} : Object.fromEntries(['macos-smoke.yml', 'sqlite-node.yml'].map((f) => [f, fs.readFileSync(path.join(ROOT, '.github', 'workflows', f), 'utf8')]));
 const made = /** @type {string[]} */ ([]);
 after(() => {
   for (const dir of made) fs.rmSync(dir, { recursive: true, force: true });
@@ -185,7 +186,8 @@ const flow = (/** @type {string} */ file, suite = 50, status = 'completed', conc
 const run = (name, id, conclusion, suite = 50) => ({ id, name, head_sha: HEAD, status: conclusion ? 'completed' : 'queued', conclusion, html_url: url(id), check_suite: { id: suite } });
 
 // protects: [2155-4671b3] GitHub's registration read as complete while a workflow the PR starts has not registered, or as pending forever when none applies
-test("[2155-4671b3] on GitHub the commit's workflows are read against the PR's base and files: one it starts unregistered is incomplete, none applying is none, past GitHub's 300 files unknown", () => {
+// protects: a tree without .github/workflows failing at load instead of skipping the one case that reads them
+test("[2155-4671b3] on GitHub the commit's workflows are read against the PR's base and files: one it starts unregistered is incomplete, none applying is none, past GitHub's 300 files unknown", { skip: noWorkflows }, () => {
   const read = (/** @type {Record<string, any>} */ o) => {
     const s = simulated(o);
     const host = githubHost({ sh: s.sh });

@@ -16,7 +16,7 @@ import { due, keepUpdate, ledgerFile, MIGRATIONS, migrateText, NAME_BRIDGE, read
 import { journalTables, tableSchema } from '../../quality/sqlite-schema.mjs';
 import { LOCAL_SETTINGS, runCommand, trialFolder } from '../../train/update-trial.mjs';
 import { update } from '../../train/update.mjs';
-import { DRY_NOTHING, migrateMachine, MIGRATION_FLOOR, migrateOwnMachine, migrateProductFile, migrateSettings } from '../../train/update-migrate.mjs';
+import { DRY_NOTHING, MACHINE, migrateMachine, MIGRATION_FLOOR, migrateOwnMachine, migrateProductFile, migrateSettings } from '../../train/update-migrate.mjs';
 import { copySystem } from './fixtures/product.mjs';
 
 const BLANK = fileURLToPath(new URL('fixtures/blank-product', import.meta.url));
@@ -626,4 +626,21 @@ test('#947 a release whose watchdog would not install stops the trial at the mac
   const said = JSON.parse(child.stdout.trim().split('\n').at(-1));
   assert.deepEqual([child.status, said.ok, said.machine.ok], [1, false, false], child.stdout);
   assert.match(said.why, /^the machine step, dry: the watchdog: not a system folder/, "0.7.25's migrateStep reads exit 1 and this why as its settings migration failing");
+});
+
+// protects: [2468-e4348a] the nightly-schedule step read in-process: its child's exit 0, a dry run's word, exit 75 left for a later run, any other exit thrown
+test("[2468-e4348a] the nightly-schedule machine step returns its child's lines, leaves exit 75 open, and throws any other failure but a dry run's", () => {
+  const step = MACHINE['nightly-schedule'];
+  const child = (code, lines) => {
+    const file = path.join(dir, `nightly-${code}-${lines.length}.mjs`);
+    fs.writeFileSync(file, `${lines.map((l) => `console.log(${JSON.stringify(l)});`).join('\n')}\nprocess.exit(${code});\n`);
+    return { ...process.env, NODE_OPTIONS: `--import=${file}` };
+  };
+  const o = (env, dry = false) => ({ home: dir, deployment: null, env, dry });
+  for (const dry of [false, true]) assert.match(step(o(process.env, dry)), /^the nightly runs: under a test, so no schedule is touched/);
+  assert.deepEqual(step(o(child(75, ['gcloud cannot be read', 'the next update tries again']))), { left: 'gcloud cannot be read; the next update tries again' });
+  assert.throws(() => step(o(child(1, ['crontab - failed', 'coverage-daily.sh schedule failed']))), /^Error: the nightly schedule is not moved \(coverage-daily\.sh schedule failed\): node \S*lib\/test-executor\/schedule\.mjs\S* --migrate, once it is fixed$/);
+  assert.throws(() => step(o(child(1, []))), /^Error: the nightly schedule is not moved \(exit 1\)/);
+  assert.equal(step(o(child(1, ['crontab - failed']), true)), 'crontab - failed');
+  assert.equal(step(o(child(1, []), true)), 'exit 1');
 });

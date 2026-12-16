@@ -195,7 +195,7 @@ test('#1193 queue-skip and car-report read a ci record as a cloud run of the sam
   const at = new Date('2026-11-18T10:00:00Z');
   const report = 'https://ci.example/test';
   const result = await readWith([seen('test', 'passed')]);
-  const ci = cacheRecord(result, 'feat/1193-ci-status', at, 'a1b2c3');
+  const ci = cacheRecord(result, 'feat/1193-ci-status', { at, suffix: 'a1b2c3' });
   assert.deepEqual([ci.run, ci.commit, ci.verdict, ci.exit, ci.report], ['2026-11-18T10-00-00-000Z_feat-1193-ci-status_abc1234_ci_a1b2c3', X, 'PASSED', 0, report]);
   const cloud = { commit: X.slice(0, 7), branch: 'feat/1193-ci-status', coverageBuild: false, run: '2026-11-18T09-00-00Z_feat-1193-ci-status_abc1234_ff', verdict: 'PASSED', exit: 0, report };
   const last = (record) => carLastRun('feat/1193-ci-status', { queryImpl: async () => [], token: () => 't', readCache: () => record });
@@ -203,7 +203,7 @@ test('#1193 queue-skip and car-report read a ci record as a cloud run of the sam
   assert.deepEqual({ ...fromCi, run: '', commit: '' }, { ...fromCloud, run: '', commit: '' });
   assert.deepEqual([passedOnHead(fromCi, X), passedOnHead(fromCloud, X), passedOnHead(fromCi, Y)], [true, true, false]);
   for (const found of [[seen('test', 'failed')], [seen('test', 'pending')], []]) {
-    const record = cacheRecord(await readWith(found), 'feat/1193-ci-status', at);
+    const record = cacheRecord(await readWith(found), 'feat/1193-ci-status', { at });
     assert.equal(passedOnHead(await last(record), X), false, record.verdict);
   }
   const data = (tests) => postedData(renderCar({ pr: 1193, head: X, tests, rows: [], version: null })).tests;
@@ -213,14 +213,14 @@ test('#1193 queue-skip and car-report read a ci record as a cloud run of the sam
   assert.equal(line, `**Tests in CI:** PASSED · test success · [report](${report})`);
   assert.equal(staleness({ ...ci, kind: 'tests' }, X), null);
   assert.match(staleness({ ...ci, kind: 'tests' }, Y), /run on abc1234/);
-  const missing = cacheRecord(await readWith([]), 'feat/1193-ci-status', at);
+  const missing = cacheRecord(await readWith([]), 'feat/1193-ci-status', { at });
   assert.deepEqual([missing.verdict, missing.exit, missing.report, data(missing).verdict], ['MISSING', null, null, 'MISSING']);
 });
 
 // protects: [1833-2f0eed] two CI readings of one commit in one second sharing a run id, so a PASSED row beats a FAILED cache
 test('#1833 two readings of one commit in the same second are two runs, each with its milliseconds', async () => {
   const result = await readWith([seen('test', 'passed')]);
-  const [a, b] = [cacheRecord(result, 'feat/x', new Date('2026-11-18T10:00:00.120Z')), cacheRecord(result, 'feat/x', new Date('2026-11-18T10:00:00.120Z'))];
+  const [a, b] = [cacheRecord(result, 'feat/x', { at: new Date('2026-11-18T10:00:00.120Z') }), cacheRecord(result, 'feat/x', { at: new Date('2026-11-18T10:00:00.120Z') })];
   assert.notEqual(a.run, b.run);
   assert.match(a.run, /^2026-11-18T10-00-00-120Z_feat-x_abc1234_ci_[0-9a-f]{6}$/);
   assert.equal(startedAt(a.run), '2026-11-18T10:00:00.120Z');

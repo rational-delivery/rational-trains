@@ -8,14 +8,16 @@ import { failsRun } from '../ci/static/excess.mjs';
 import { carColumn } from '../lib/car-issue.mjs';
 import { config } from '../lib/config.mjs';
 import { appRelative } from '../lib/product.mjs';
+import { NOT_RUN } from '../lib/test-executor/port.mjs';
 
 export function startedAt(runId) {
   const m = String(runId ?? '').match(/^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})(?:-(\d{3}))?Z/);
   return m ? `${m[1]}T${m[2]}:${m[3]}:${m[4]}${m[5] ? `.${m[5]}` : ''}Z` : null;
 }
 
-/** @param {string} runId @param {string} name */
-export const runFileUrl = (runId, name) => {
+/** #2221: a report folder the run's step names (REPORTS_BUCKET=folder:<dir>) wins over the journal's place. @param {string} runId @param {string} name @param {string} [at] */
+export const runFileUrl = (runId, name, at = process.env.REPORTS_BUCKET) => {
+  if (at?.startsWith('folder:')) return `file://${path.join(at.slice('folder:'.length), runId, name)}`;
   const cfg = config();
   return cfg.cloud ? `https://storage.cloud.google.com/${cfg.reportsBucket}/${runId}/${name}` : `file://${path.join(cfg.reportsDir, runId, name)}`;
 };
@@ -90,7 +92,33 @@ const retriedColumns = (s) => ({ tests_retried: typeof s?.retried === 'number' ?
 
 export const RETRIED_COLUMNS = Object.freeze(Object.keys(retriedColumns(null)));
 
+/** The test executor's names (#2221), `ci` a forge's check: never host. */
+const RUNNERS = Object.freeze(['cloud-build', 'local', 'image', 'kubernetes', 'ci']);
+export const RUNNER_COLUMNS = Object.freeze(['runner', 'runner_location', 'fell_back_from', 'fallback_reason']);
+
+/**
+ * #2168: where the run ran, its fallback and the reason, as the wrapper's cache (`given`) or else its summary names them; none
+ * (NULL) for a run that names no runner, as carColumn's (#2000), never a guess.
+ * @param {Record<string, any> | null | undefined} given @param {Record<string, any> | null} summary
+ */
+function runnerColumns(given, summary) {
+  const s = given ?? summary;
+  if (!RUNNERS.includes(s?.runner)) return {};
+  const text = (/** @type {unknown} */ v) => (typeof v === 'string' && v.trim() ? v.slice(0, 200) : null);
+  return { runner: s?.runner, runner_location: text(s?.runnerLocation), fell_back_from: text(s?.fellBackFrom), fallback_reason: text(s?.fallbackReason) };
+}
+
 const FROM_SUMMARIES = new Set(['lanes', 'suite']);
+
+/**
+ * #2230: a run whose wait for room expired never ran, by its summary or else its launcher's word: no count, no pass, never
+ * FAILED; any other with no summary has its exit code for its verdict, and with neither, FAILED.
+ * @param {Record<string, any> | null} s @param {Record<string, any>} extra @param {number | null} exitCode
+ */
+function verdictOf(s, extra, exitCode) {
+  const notRun = s ? s.verdict === NOT_RUN.verdict : Boolean(extra.notRun);
+  return { notRun, verdict: s?.verdict ?? (notRun ? NOT_RUN.verdict : exitCode === 0 ? 'PASSED' : 'FAILED') };
+}
 
 export function runRow(summary, extra = {}) {
   const s = summary && typeof summary === 'object' && Object.keys(summary).length ? summary : null;
@@ -99,19 +127,20 @@ export function runRow(summary, extra = {}) {
   const commit = s?.commit ?? extra.commit ?? null;
   const buildId = s?.buildId ?? extra.buildId ?? null;
   const exitCode = int(extra.exitCode);
+  const { notRun, verdict } = verdictOf(s, extra, exitCode);
   // Vitest crashed before its report: report.mjs's 0s are not counts, so null, never an empty suite.
-  const counted = s?.vitest?.wroteReport !== false;
+  const counted = s?.vitest?.wroteReport !== false && !notRun;
   const count = (value) => (counted ? int(value) : null);
   // A test whose report names no file (#459) leaves the file counts short: no figure, never a partial one.
   const fileCount = (value) => (s?.files?.unsupported ? null : count(value));
   // Counted from node --test summaries (report.mjs): the lanes where there is no main suite, the suite's own output (#1635).
-  const testCount = (value) => (counted || FROM_SUMMARIES.has(s?.tests?.from) ? int(value) : null);
+  const testCount = (value) => (counted || (!notRun && FROM_SUMMARIES.has(s?.tests?.from)) ? int(value) : null);
   // Likewise a lint or node lane that crashed (non-zero status, nothing counted) has no counts.
   const crashed = (part, a, b) => Number(part?.status) !== 0 && part?.status !== 'absent' && !Number(part?.[a]) && !Number(part?.[b]);
   // An app with no lint script (`present: false`) or a lint with no status was never counted: null, not report.mjs's 0s.
   const lintUncounted = s?.lint?.present === false || s?.lint?.status === null || s?.lint?.status === 'absent' || crashed(s?.lint, 'errors', 'warnings');
   const lintCount = (value) => (lintUncounted ? null : int(value));
-  const laneCount = (lane, value) => (crashed(lane, 'pass', 'fail') ? null : int(value));
+  const laneCount = (lane, value) => (notRun || crashed(lane, 'pass', 'fail') ? null : int(value));
   return {
     run_id: runId,
     recorded_at: extra.recordedAt ?? new Date().toISOString(),
@@ -125,8 +154,7 @@ export function runRow(summary, extra = {}) {
     pr: int(extra.pr),
     version: s?.version ?? null,
     label: s?.label ?? null,
-    // With no summary the exit code is the only verdict there is; with neither, FAILED.
-    verdict: s?.verdict ?? (exitCode === 0 ? 'PASSED' : 'FAILED'),
+    verdict,
     exit_code: exitCode,
     from_summary: Boolean(s),
     tests_total: testCount(s?.tests?.total),
@@ -162,6 +190,7 @@ export function runRow(summary, extra = {}) {
     ...gateColumns(s),
     ...cpuColumns(s),
     ...retriedColumns(s),
+    ...runnerColumns(extra.execution, s),
     // A report the build could not upload is no link: a dead one would outlive the wrapper's null
     // in test_runs_latest, which keeps the newest value that is not null.
     report_url: s && extra.reportUploaded !== false ? reportUrl(runId) : null,
@@ -175,9 +204,9 @@ export function wrapperRow(cache, extra = {}) {
   const { run, exit, wallSeconds, buildSeconds, provisionSeconds, costUsd, report, commit, branch, coverageBuild, ...rest } = cache ?? {};
   const summary = rest.verdict ? { ...rest, run, commit, branch, coverageBuild } : null;
   const ci = rest.source === 'ci';
-  const row = runRow(summary, { ...extra, runId: run, exitCode: exit, wallSeconds, buildSeconds, provisionSeconds, costUsd, commit, branch, coverageBuild, selection: rest.selection, source: extra.source ?? (ci ? 'ci' : 'wrapper') });
-  // A CI reading uploaded no report of ours: its link is the check's own page (#1198).
-  return ci ? { ...row, report_url: report ?? null } : row;
+  const row = runRow(summary, { ...extra, runId: run, exitCode: exit, wallSeconds, buildSeconds, provisionSeconds, costUsd, commit, branch, coverageBuild, selection: rest.selection, execution: rest, notRun: rest.notRun, source: extra.source ?? (ci ? 'ci' : 'wrapper') });
+  // A CI reading uploaded no report of ours: its link is the check's own page (#1198); a run's is where its executor put it (#2221).
+  return { ...row, report_url: report ?? (ci ? null : row.report_url) };
 }
 
 /**
@@ -235,6 +264,37 @@ export function fileRows(vitest, run, extra = {}) {
   });
 }
 
+/**
+ * #2223: a node --test lane's files as ci/lane-files.mjs wrote them, in a Vitest file row's shape, the lane its suite; counts the
+ * reporter did not get are null, never 0.
+ * @param {string | null | undefined} text @param {string} lane @param {{ runId: string, commit?: string | null }} run @param {{ recordedAt?: string, source?: string }} [extra]
+ */
+export function laneFileRows(text, lane, run, extra = {}) {
+  const recordedAt = extra.recordedAt ?? new Date().toISOString();
+  const parsed = String(text ?? '').split('\n').flatMap((line) => {
+    try {
+      return [JSON.parse(line)];
+    } catch {
+      return [];
+    }
+  });
+  return parsed.filter((f) => typeof f?.path === 'string' && f.path).map(({ path: file, passed, ms, counts }) => {
+    const n = (/** @type {string} */ key) => (Number.isInteger(counts?.[key]) && counts[key] >= 0 ? counts[key] : 0);
+    const tests = Number.isInteger(counts?.tests) && counts.tests >= 0 ? counts.tests : null;
+    const skipped = n('skipped') + n('todo');
+    return {
+      ...runColumns(run, { ...extra, recordedAt }),
+      path: file,
+      suite: lane,
+      status: passed !== true ? 'failed' : tests && skipped === tests ? 'skipped' : 'passed',
+      seconds: typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? Math.round(ms / 100) / 10 : null,
+      tests,
+      tests_failed: tests === null ? null : n('failed') + n('cancelled'),
+      tests_skipped: tests === null ? null : skipped,
+    };
+  });
+}
+
 export function coverageRows(summary, run, extra = {}) {
   if (!summary?.total) return [];
   const recordedAt = extra.recordedAt ?? new Date().toISOString();
@@ -287,11 +347,12 @@ export function staticRows(verdict, run, extra = {}) {
   return rows;
 }
 
-// Checked per table: a run whose run row landed but whose file rows did not still gets its files.
+// Checked per table: a run whose run row landed but whose file rows did not still gets its files. A part's folder
+// (<run>-part-<i>, #2236) is never a run: its merge is recorded under the run's own name.
 export function planBackfill(folders, loadedRuns, loadedFiles = loadedRuns) {
   const runs = new Set(loadedRuns);
   const files = new Set(loadedFiles);
   return folders
-    .filter((folder) => folder.hasSummary && (!runs.has(folder.runId) || !files.has(folder.runId)))
+    .filter((folder) => folder.hasSummary && !/-part-\d+$/.test(folder.runId) && (!runs.has(folder.runId) || !files.has(folder.runId)))
     .map((folder) => ({ runId: folder.runId, run: !runs.has(folder.runId), files: !files.has(folder.runId) }));
 }

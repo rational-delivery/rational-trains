@@ -74,6 +74,15 @@ process.on = (event, fn) => {
 };
 `;
 
+// Each try of the lock opens its file, on Linux and on macOS: a line per try is the wait seen, never timed.
+const TRIES_HOOK = `import fs from 'node:fs';
+const open = fs.openSync;
+fs.openSync = (file, ...rest) => {
+  if (file === process.env.LOCK_FILE) fs.appendFileSync(process.env.LOCK_TRIES, 'try\\n');
+  return open(file, ...rest);
+};
+`;
+
 /** A detached `lock.mjs <file> <command>`, once it holds the file. */
 async function holder(file, ...command) {
   const child = spawn(process.execPath, [LOCK, file, ...command], { stdio: 'ignore', detached: true });
@@ -124,14 +133,18 @@ test("tryHold's darwin primitive opens with O_EXLOCK and reads EAGAIN as held", 
 });
 
 test('the CLI: -n exits with -E while another holds the file, -w waits and wins after the holder ends', { skip: LOCKS_HERE }, async () => {
-  const file = path.join(scratch(), 'x.lock');
-  const held = await holder(file, 'sleep', '1');
+  const dir = scratch();
+  const [file, release, tries, hook] = ['x.lock', 'release', 'tries', 'tries.mjs'].map((n) => path.join(dir, n));
+  const held = await holder(file, 'sh', '-c', `until [ -e ${release} ]; do sleep 0.05; done`);
   assert.equal(lockRun('-n', '-o', '-E', '75', file, 'true').status, 75);
   assert.equal(lockRun('-n', file, 'true').status, 1, "flock's default -E");
-  const began = performance.now();
-  const waited = lockRun('-w', '2', '-E', '75', file, 'sh', '-c', 'exit 5');
-  assert.equal(waited.status, 5, waited.stderr);
-  assert.ok(performance.now() - began >= 300, 'it waited for the holder');
+  fs.writeFileSync(hook, TRIES_HOOK);
+  const waiter = spawn(process.execPath, ['--import', pathToFileURL(hook).href, LOCK, '-w', '60', '-E', '75', file, 'sh', '-c', 'exit 5'], { stdio: 'ignore', env: { ...process.env, LOCK_FILE: file, LOCK_TRIES: tries } });
+  const waited = new Promise((r) => waiter.on('exit', (code) => r(code)));
+  await until(() => fs.existsSync(tries) && fs.readFileSync(tries, 'utf8').split('\n').length > 2, 'the waiter tried the held file twice', 1200);
+  assert.equal(waiter.exitCode, null, 'it waits for the holder, its command not run');
+  fs.writeFileSync(release, '');
+  assert.equal(await within(waited, 'the waiter wins once the holder ends', 60_000), 5);
   assert.deepEqual(await held.exited, { code: 0, signal: null });
   assert.equal(lockRun('-x', file, 'true').status, 64);
 });

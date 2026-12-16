@@ -8,7 +8,7 @@ import { CAR_ISSUE, CAR_ISSUE_TABLES } from '../../lib/car-issue.mjs';
 import { BILLING_TYPES } from './costs.mjs';
 import { SYSTEM_VERSION_COLUMN, SYSTEM_VERSION_TABLES } from '../journal.mjs';
 import { LATE_COLUMNS } from '../record.mjs';
-import { CHANGED_COVERAGE_COLUMNS, CPU_COLUMNS, GATE_COLUMNS, RETRIED_COLUMNS, SCOPE_COLUMNS, SURVEY_COLUMNS } from '../testRuns.mjs';
+import { CHANGED_COVERAGE_COLUMNS, CPU_COLUMNS, GATE_COLUMNS, RETRIED_COLUMNS, RUNNER_COLUMNS, SCOPE_COLUMNS, SURVEY_COLUMNS } from '../testRuns.mjs';
 
 const REF = /`\{\{project\}\}\.\{\{dataset\}\}\.([A-Za-z0-9_]+)`/g;
 
@@ -31,6 +31,7 @@ export const PENDING_COLUMNS = Object.freeze([
   { by: '#1283', columns: ['set_size_lines', 'set_size_captured'], tables: ['cars'], views: [] },
   { by: '#1737', columns: ['set_developer_executor'], tables: ['cars'], views: [] },
   { by: '#1995', columns: [CAR_ISSUE], tables: CAR_ISSUE_TABLES, views: [] },
+  { by: '#2168', columns: RUNNER_COLUMNS, tables: ['test_runs'], views: [] },
 ]);
 
 // #1996: the files' car-scoped views take car_issue and train_issue from car_identity where a row names none.

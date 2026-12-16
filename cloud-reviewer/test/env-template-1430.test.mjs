@@ -56,6 +56,7 @@ const NOT_SETTINGS = {
   RT_TEST_REACH_OWNER: 'the trace hands each process it follows the lane test that started it (#1511): never configured',
   RT_TEST_REACH_ALIAS: 'the trace hands each process it follows the copies of the system its test made (#1511): never configured',
   RT_TEST_REACH_QUIET: "the trace hands a fixture's quiet copy's processes their silence (#1511): never configured",
+  RT_RUNNER_MACOS_ARM64: "the forge's repository variable naming macos-smoke's runner, set with gh variable set (#2169, #2476): the settings page names it, never in rational-trains.env",
 };
 const ENV_ONLY = ['RT_CHROMIUM', 'RT_PRODUCT_ROOT', 'RT_TEST_REAL_TOOLS'];
 

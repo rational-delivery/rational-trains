@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// node rational-trains/ci/image-pins.mjs [<file> ...]: every image reference not written <name>:<tag>@sha256:<digest>, exit 1 on any.
+// node rational-trains/ci/image-pins.mjs [<file> ...]: every image reference not written <name>:<tag>@sha256:<digest>, exit 1 on any;
+//   with no file, the runner Dockerfile's per-architecture pins too, oras's off ORAS (#2227, #2231).
 // --check <image> ...: the same rule for values given at run time (ensure_runner's image).
 // --resolve <name>:<tag>[@<digest>]: the tag's multi-platform index digest from its registry, or a pin verified against it.
 import crypto from 'node:crypto';
@@ -12,6 +13,17 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PINNED = /^[^@\s]+@sha256:[0-9a-f]{64}$/;
 // The one substitution a Cloud Build step may name: ensure_runner pins it and --check holds it before the submit (#1502).
 export const RUNTIME = new Set(['${_RUNNER}']);
+/** #2227: the OCI client a run elsewhere's source goes by, one release and its archives' SHA-256, the runner image's ARGs and a launcher's install line alike. */
+export const ORAS = Object.freeze({
+  version: '1.4.0',
+  sha256: Object.freeze({
+    'linux/amd64': 'd8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1',
+    'linux/arm64': '0791fc200831563e498638d30e8ee8aac20ad1da2610760120fe3f770e12a8a4',
+    'darwin/amd64': '17d5c1b435023fe86c3a36bfbf048ac352c61484350c5250ce31131f104a2802',
+    'darwin/arm64': '0a7f499bb28793a97bd0939de8654607e753ff6082fd72697a700868b9cdab53',
+  }),
+});
+const RUNNER_DOCKERFILE = 'ci/test-runner.Dockerfile';
 const INDEX_TYPES = ['application/vnd.oci.image.index.v1+json', 'application/vnd.docker.distribution.manifest.list.v2+json'];
 const MANIFEST_TYPES = ['application/vnd.oci.image.manifest.v1+json', 'application/vnd.docker.distribution.manifest.v2+json'];
 
@@ -236,11 +248,46 @@ function checkCommand(images, err) {
   return bad.length ? 1 : 0;
 }
 
+/** #2231: the architectures the runner image is built for, as dpkg and Docker name them. */
+export const RUNNER_ARCHES = Object.freeze(['amd64', 'arm64']);
+const DOWNLOADED = ['OSV_SCANNER', 'GITLEAKS', 'ORAS'];
+const ONE_ARCH = /amd64|x86_64|x64|arm64|aarch64/;
+
+/** The ARG lines of a Dockerfile, by name. @param {string} text */
+const argsOf = (text) => new Map([...text.matchAll(/^ARG (\w+)=(\S+)$/gm)].map((m) => [m[1], m[2]]));
+
+/** What one pin must be: oras's off ORAS, any other a SHA-256. @param {string} tool @param {string} arch @returns {[string, string]} */
+const wanted = (tool, arch) => (tool === 'ORAS' ? [ORAS.sha256[`linux/${arch}`], `image-pins.mjs's ORAS pins ${ORAS.sha256[`linux/${arch}`]}`] : ['', 'a SHA-256 is 64 hex digits']);
+
+/** The download URLs of the RUN instructions that name one architecture. @param {string} text */
+const oneArchDownloads = (text) =>
+  instructions(text)
+    .filter((i) => /^RUN\s/i.test(i.text))
+    .flatMap(({ text: words, line }) => (words.match(/https?:\/\/[^\s"']+/g) ?? []).filter((url) => ONE_ARCH.test(url)).map((url) => `${RUNNER_DOCKERFILE}:${line}: ${url} is one architecture's download: name the image's own`));
+
+/** Each downloaded tool's SHA-256 for every architecture, oras's off ORAS, and no download named for one architecture. @param {string} text @returns {string[]} */
+export function runnerPinProblems(text) {
+  const args = argsOf(text);
+  const off = (/** @type {string} */ name, /** @type {string} */ want) => `${RUNNER_DOCKERFILE}: ARG ${name} is ${args.get(name) ?? 'missing'}, and ${want}`;
+  const version = args.get('ORAS_VERSION') === ORAS.version ? [] : [off('ORAS_VERSION', `image-pins.mjs's ORAS pins ${ORAS.version}`)];
+  const pins = DOWNLOADED.flatMap((tool) =>
+    RUNNER_ARCHES.flatMap((arch) => {
+      const name = `${tool}_SHA256_${arch.toUpperCase()}`;
+      const [exact, want] = wanted(tool, arch);
+      const got = args.get(name) ?? '';
+      return (exact ? got === exact : /^[0-9a-f]{64}$/.test(got)) ? [] : [off(name, want)];
+    }),
+  );
+  return [...version, ...pins, ...oneArchDownloads(text)];
+}
+
 /** @param {string[]} given @param {(s: string) => void} err */
 function scanCommand(given, err) {
   const root = path.join(HERE, '..');
   const files = given.length ? given : shippedFiles(root);
-  const found = files.flatMap((file) => unpinned(references(fs.readFileSync(given.length ? file : path.join(root, file), 'utf8'), kindOf(file))).map((r) => `${file}:${r.line}: ${r.image} ${r.why}`));
+  const runner = path.join(root, RUNNER_DOCKERFILE);
+  const pins = given.length || !fs.existsSync(runner) ? [] : runnerPinProblems(fs.readFileSync(runner, 'utf8'));
+  const found = [...pins, ...files.flatMap((file) => unpinned(references(fs.readFileSync(given.length ? file : path.join(root, file), 'utf8'), kindOf(file))).map((r) => `${file}:${r.line}: ${r.image} ${r.why}`))];
   for (const line of found) err(line);
   return found.length ? 1 : 0;
 }

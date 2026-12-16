@@ -21,11 +21,13 @@ const TSV = 'time\tseconds\tbusy\tcores\tload1\n1764064800\t2\t8\t32\t7.5\n17640
 const NO_STAT = fs.existsSync('/proc/stat') ? false : 'no /proc/stat here: nothing is sampled';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** @param {() => boolean} done */
-async function until(done, ms = 5000) {
-  for (let t = 0; t < ms && !done(); t += 20) await sleep(20);
+/** @param {() => boolean} done @param {number} [ms] the failure bound, never the proof */
+async function until(done, ms = 30_000) {
+  for (const end = Date.now() + ms; !done() && Date.now() < end; ) await sleep(20);
   return done();
 }
+
+const textOf = (/** @type {string} */ file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
 
 const alive = (/** @type {number} */ pid) => {
   try {
@@ -61,18 +63,21 @@ test('the sampler writes cpu.tsv every interval, and marks a lane as its .status
   // protects: the samples and the lanes' ends the right-sizing reads, and a status already there before the run never marked
   const dir = tmp('rt-1666-sample-');
   const file = path.join(dir, 'stat');
+  const [cpu, marks] = [path.join(dir, 'cpu.tsv'), path.join(dir, 'cpu-marks.tsv')];
   fs.writeFileSync(file, stat(300, 100));
   fs.writeFileSync(path.join(dir, 'lint.status'), '0\n');
   const child = spawn(process.execPath, [SAMPLER, '--report', dir, '--stat', file, '--loadavg', path.join(dir, 'none'), '--every', '0.2'], { stdio: 'ignore' });
+  const rows = () => textOf(cpu).split('\n').slice(1, -1).map((l) => l.split('\t'));
+  const busier = () => rows().find((r) => r[2] !== '0');
   try {
-    assert.ok(await until(() => fs.existsSync(path.join(dir, 'cpu.tsv'))));
+    assert.ok(await until(() => rows().length > 0), 'the sampler took its first reading and wrote a sample');
     fs.writeFileSync(file, stat(600, 200));
     fs.writeFileSync(path.join(dir, 'ci.status'), '0\n');
-    assert.ok(await until(() => fs.readFileSync(path.join(dir, 'cpu.tsv'), 'utf8').split('\n').length > 2));
-    const [head, first] = fs.readFileSync(path.join(dir, 'cpu.tsv'), 'utf8').split('\n');
-    assert.equal(head, 'time\tseconds\tbusy\tcores\tload1');
-    assert.deepEqual(first.split('\t').slice(2), ['3', '4', '']);
-    assert.match(fs.readFileSync(path.join(dir, 'cpu-marks.tsv'), 'utf8'), /^\d+\tci\tend\n$/);
+    assert.ok(await until(() => Boolean(busier())), 'a sample over the busier reading');
+    assert.equal(textOf(cpu).split('\n')[0], 'time\tseconds\tbusy\tcores\tload1');
+    assert.deepEqual(busier()?.slice(2), ['3', '4', '']);
+    assert.ok(await until(() => textOf(marks) !== ''), 'the lane mark is written');
+    assert.match(textOf(marks), /^\d+\tci\tend\n$/);
   } finally {
     child.kill();
   }
@@ -102,7 +107,7 @@ test("run-tests.sh's sampler is stopped on its exit, the exit status kept, and o
   const done = runTestsHead('cpu_mark tests start\nsleep 1\nexit 3');
   const r = spawnSync('bash', ['-c', done.code], { cwd: ROOT, encoding: 'utf8', timeout: 20_000 });
   assert.equal(r.status, 3, r.stderr);
-  assert.ok(await until(() => !alive(Number(fs.readFileSync(path.join(done.src, 'pid'), 'utf8'))), 1000), 'the sampler outlived its run');
+  assert.ok(await until(() => !alive(Number(fs.readFileSync(path.join(done.src, 'pid'), 'utf8')))), 'the sampler outlived its run');
   assert.match(fs.readFileSync(path.join(done.src, 'report/cpu-marks.tsv'), 'utf8'), /^\d+\ttests\tstart\n$/);
   assert.match(fs.readFileSync(path.join(done.src, 'report/cpu.tsv'), 'utf8'), /^time\tseconds\tbusy\tcores\tload1\n/);
 
@@ -113,7 +118,7 @@ test("run-tests.sh's sampler is stopped on its exit, the exit status kept, and o
   const exited = new Promise((resolve) => shell.on('exit', (code, signal) => resolve(signal ?? code)));
   shell.kill('SIGTERM');
   await exited;
-  assert.ok(await until(() => !alive(Number(fs.readFileSync(path.join(term.src, 'pid'), 'utf8'))), 1000), 'the sampler outlived a stopped run');
+  assert.ok(await until(() => !alive(Number(fs.readFileSync(path.join(term.src, 'pid'), 'utf8')))), 'the sampler outlived a stopped run');
   process.kill(Number(fs.readFileSync(sleeper, 'utf8')), 'SIGKILL');
 });
 

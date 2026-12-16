@@ -361,9 +361,11 @@ itself, with each verdict, and the stop when espree is nowhere.
    the background, beside Vitest, lint, the type check and the node lanes, and
    waits for it after Vitest. The stage has 330 seconds in all (`timeout`),
    above the largest limit a tool may set, so a stage that hangs cannot hold
-   the run. The build empties `<report>/static/` once, before it.
+   the run; on a machine of fewer cores the seconds grow with every tool's
+   limit ([Limits that follow the machine](#limits-that-follow-the-machine-2220)).
+   The build empties `<report>/static/` once, before it.
    Once the tests have ended, it starts **the pass after the tests**,
-   `run.mjs --report <report> --after-tests`, with the same 330 seconds: only
+   `run.mjs --report <report> --after-tests`, with the same seconds: only
    the tools whose adapter exports `AFTER_TESTS` ([below](#a-tool-that-waits-for-the-tests-741))
    run there, and none of them in the first pass. Each pass replaces only its
    own tools' results, so the folder ends with both.
@@ -457,11 +459,11 @@ marks no hot file.
 | in `enforce`, every held rule at or below its baseline | passes. A rule below its baseline: "the baseline can be lowered", with the command. **In a release run into `main`** (#1381), a rule below its baseline **fails the run**, naming the rule, both numbers and the command |
 | in `enforce`, a held rule above its baseline | **the run FAILS**, naming the rule, the two numbers and the places |
 | in `enforce`, a held rule above its baseline, every finding of it **drift** (#1781: the adapter marked it outside what the branch changed; only [osv](static-analysis/osv.md#drift-on-a-car-strict-on-a-release-1781) marks any) | **reported, not failed** in a car's run (`change: 'drift'`), and pushed to the phone once per advisory. **In a release run into `main`** it is an increase and **fails the run** |
-| did not run (it threw, crashed, ran out of time, has no adapter, or the stage left no result) | said in red, with the reason. **Fails nothing** in a car's run. **In a release run into `main`** (#1700), a tool in `enforce` that did not run **fails the run**, its reason followed by "a release into main does not open without every enforced tool's result" |
+| did not run (it threw, crashed, ran out of time, has no adapter, or the stage left no result) | said in red, with the reason; a tool in `enforce` is named on the run's first line (#2220). **Fails nothing** in a car's run, but under **`RT_STATIC_MISSING=fail`** a tool in `enforce` that ran out of time, crashed or left no result **fails it** ([below](#a-tool-not-installed-on-the-machine-745)). **In a release run into `main`** (#1700), a tool in `enforce` that did not run **fails the run**, its reason followed by "a release into main does not open without every enforced tool's result" |
 | not installed on this machine (#745: a command of its `FROM_PATH` is not on the `PATH`, or a folder of its `FROM_DIRS` is not there; [below](#a-tool-not-installed-on-the-machine-745)) | a did not run that names what is missing. **`RT_STATIC_MISSING=warn`** (the default): a warning in the log, the wrapper's lines and the report, failing nothing. **`fail`**: the run FAILS. **In a release run into `main`** a tool in `enforce` fails it under either value, as any tool that did not run |
 | not applicable (#1694: the product does not install it; #1753: the repository lacks a file it cannot run without) | said, with the reason. **Fails nothing**, a release's included: it is a result |
 | unreadable (its baseline file is broken), or in `enforce` for a report-only tool (#1756: its adapter's `REPORT_ONLY`; the stage does not run it) | **the run FAILS**, naming the file and what is wrong |
-| a product's SARIF analyser (#463, [the SARIF profile](product-seams.md#the-sarif-profile-a-products-analyser-without-javascript-463)) whose invocation failed (`executionSuccessful: false`), or that is unavailable (no SARIF, a command that cannot start, a time-out) | its own state, never a did not run nor zero findings. **Failed: the run FAILS** in `enforce`, a car's run as a release's; in `report` it is shown, failing nothing. **Unavailable: the run FAILS** in either mode |
+| a product's SARIF analyser (#463, [the SARIF profile](product-seams.md#the-sarif-profile-a-products-analyser-without-javascript-463)) whose invocation failed (`executionSuccessful: false`), or that is unavailable (SARIF that does not read, a command that cannot start, a secret not held) | its own state, never a did not run nor zero findings; one that ran out of time or wrote no SARIF at all did not run (#2220), judged as above. **Failed: the run FAILS** in `enforce`, a car's run as a release's; in `report` it is shown, failing nothing. **Unavailable: the run FAILS** in either mode |
 | a product's declaration that takes a name no product's tool may (`rt-*`, a gate's or a system check's), an `RT_GATES` name with neither an adapter nor a baseline, or a merge-base copy of the product's adapters that is not its record's (#461) | **the run FAILS** under any `RT_GATES`, naming the file or the name; the system's own tool runs as ever |
 
 ## Reading a failure
@@ -692,7 +694,8 @@ released tree, so the next train starts with zero slack. Two pieces hold it:
    files and no release, wherever it runs. The same holds for the changed
    files, which reached the fixtures' place labels the same way on every
    cloud run. `release-mark-1392.test.mjs` plants a marked context at the root
-   and holds both sides.
+   of a scratch copy of the system, never the checkout's own (#2425), and
+   holds both sides.
 
 **Raising stays manual and loud:** `--update <tool> --raise --approved <link>
 --run <folder>`, by hand, with the reason in the baseline's `note` (knip's
@@ -757,9 +760,14 @@ turned on and never measured.
   missing makes it **did not run** with the reason
   `not installed on this machine: <what is missing>`, its result carrying
   `notInstalled`. Its row in the journal stays `did not run`.
-- **`RT_STATIC_MISSING`** (`warn` by default; a project or system level, so it
-  travels into the build) decides what that does to a tool in `report` or
-  `enforce`. `warn`: the log, the wrapper's lines and the report say it as a
+- **`RT_STATIC_MISSING`** (`warn` by default; a project or system level,
+  carried into the build by the launcher as `RUN_STATIC_MISSING`, to the
+  ratchet and the report alone, never to a lane, #2220) decides what that does
+  to a tool in `report` or `enforce`, and to a tool in `enforce` that ran out
+  of time, crashed or left no result (#2220), which `warn` names on the run's
+  first line (`3 did not run (enforced: eslint, rt-tsc)`) and `fail` fails like
+  a tool not installed. An installation that set `fail` before #2220 now fails
+  a car's run on such a timeout too. `warn`: the log, the wrapper's lines and the report say it as a
   warning, naming the tool and what is missing
   (`STATIC semgrep not installed on this machine: semgrep (a warning; RT_STATIC_MISSING=fail fails the run)`),
   and the report's tile counts it. `fail`: the run FAILS, the reason ending
@@ -778,10 +786,11 @@ turned on and never measured.
   that installs it on this OS at the image's pin (#1105: the commands
   themselves were a wall of text in the check). The pins come from
   `ci/test-runner.Dockerfile`'s `ARG` lines through `lib/image-tools.mjs`,
-  never typed twice; it installs nothing. With `docker` or `podman` and
-  `RT_LOCAL_RUNNER=host` it names `RT_LOCAL_RUNNER=image`; with `image` and an
-  engine it reads ✅ in the runner image. In cloud mode it is not this
-  deployment's (➖). For a JavaScript app (#2304) `analysers.mjs` also prints
+  never typed twice; it installs nothing. It follows the test executor
+  (#2221), whatever the journal: with `docker` or `podman` and
+  `RT_TEST_EXECUTOR=local` it names `RT_TEST_EXECUTOR=image`; with `image` and
+  an engine it reads ✅ in the runner image. Where the executor is Cloud Build
+  it is not this deployment's (➖). For a JavaScript app (#2304) `analysers.mjs` also prints
   the collectors the app itself installs: one line adding each package an
   adapter's `FROM_APP` names that the app lacks, at the version the system's
   own `package.json` runs it at, so they are known to work together, by the
@@ -1028,6 +1037,30 @@ seconds are not enough for it. `run.mjs` reads it before it starts the tool.
   replaced by another number.
 - **What it costs a run:** nothing while the tool ends before Vitest, which the
   run waits for anyway. A longer limit is time only for a tool that hangs.
+
+### Limits that follow the machine (#2220)
+
+The 120 seconds, an adapter's own `LIMIT_MS`, `MAX_LIMIT_MS` and the stage's
+330 seconds were set on 32 cores (`RT_TEST_MACHINE`'s `E2_HIGHCPU_32`). A
+machine of fewer stretches them all by the same factor, its cores against 32
+(`os.availableParallelism()`, `REFERENCE_CORES` in `run.mjs`), at least 1 and at
+most `MAX_SCALE`, 4, so the first pass stays inside a build's 1800 seconds: an
+`E2_HIGHCPU_8` car run gives a tool 480 seconds, semgrep 1000, the stage 1320.
+The pass after the tests takes the first pass's seconds at most, and only
+what is left of the 1800 less 240 for the report and its upload, so a run
+never loses its report; a tool it stops reads as did not run.
+
+- **Computed on the worker**, by `stageLimits()` in `run.mjs`, at the start of
+  each pass, a survey's included (its first log line says the factor), and handed to the stage
+  alone: `run-tests.sh` works the stage's seconds out of the machine's cores by
+  the same figure (never by running `run.mjs`, which a test may stand in for), each tool its limit from the stage's argument, the
+  mutator's own budget from `ctx.limitMs`. No limit goes through the
+  environment, and the tests the mutator runs see neither setting.
+- **`RT_STATIC_LIMIT_MS` set at any level above the system's** is the tool
+  limit as written, even at the default's value; the adapters' own limits and
+  the stage still scale. The launcher hands it on as `RUN_STATIC_LIMIT_MS`
+  (empty where only the system's default sets it), and `run-tests.sh` sets it
+  on the static stage's command lines alone.
 
 ## What a tool's car touches
 

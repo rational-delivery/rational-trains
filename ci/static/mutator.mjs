@@ -1,17 +1,22 @@
-// mutator: the mutation score of the source files changed since the coverage build's base, report-only (#744); each
-// file with every test that can notice it (#551), in a copy of the tree under ctx.tmp.
-import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+// mutator: the mutation score of the source files changed since the coverage build's base, report-only (#744), or of a
+// whole-code share a night (#2232); each file with every test that can notice it (#551), in a copy of the tree under ctx.tmp.
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { parseArgs } from 'node:util';
 
+import { isMain } from '../../cloud-reviewer/lib/main.mjs';
 import { coveringTests } from '../covering-tests.mjs';
+import { readReach } from '../reach-map.mjs';
+import { changesSince, gitIn } from '../select-tests.mjs';
 import { measuredSources, stage } from './crapper.mjs';
 import { parseEdn } from './edn.mjs';
-import { SYSTEM_DIR } from './ratchet.mjs';
-import { GROUPS, MAX_LIMIT_MS } from './run.mjs';
+import { ROOT, SYSTEM_DIR } from './ratchet.mjs';
+import { GROUPS, MAX_LIMIT_MS, lcovFiles } from './run.mjs';
+import { stateDir } from '../../lib/files.mjs';
 import { product, testTiers } from '../../lib/product.mjs';
 import { loadSettings } from '../../lib/settings.mjs';
 
@@ -31,6 +36,20 @@ const quote = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export const changedPaths = (context) => [...new Set(Array.isArray(context?.paths) ? context.paths : Object.keys(context?.files ?? {}))];
+
+/** Whole or not at all: a reader never sees half a file. @param {string} file @param {unknown} value */
+export function writeJson(file, value) {
+  fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(value, null, 2)}\n`);
+  fs.renameSync(`${file}.tmp`, file);
+}
+
+/** @param {string} root @returns {string | null} */
+export const headOf = (root) => spawnSync('git', ['-C', root, 'rev-parse', '-q', '--verify', 'HEAD'], { encoding: 'utf8' }).stdout?.trim() || null;
+
+/** A file's night, 0 to `of` - 1, by its path alone: a file added or removed never moves another to a second night of a pass. */
+export const nightOf = (/** @type {string} */ file, /** @type {number} */ of) => createHash('sha256').update(file).digest().readUInt32BE(0) % of;
+/** Tonight's place in a pass of `of`: the days since 1970 in UTC, so `of` nights in a row take every share once. */
+export const tonight = (/** @type {number} */ of, now = Date.now()) => Math.floor(now / 86_400_000) % of;
 
 /** Real files, never links: mutator's overlay copies only the importers it finds as files. @param {string} from @param {string} to @returns {string[]} */
 export function copyTree(from, to, rel = '') {
@@ -159,23 +178,201 @@ export function readSnapshots(dir, file) {
   return { totals, survivors };
 }
 
+/**
+ * The tests' environment: the run's mark, an npm tree's links kept (#744), and none of the stage's own settings, which
+ * a lane's test would read as the machine's (#2220).
+ * @param {Record<string, string | undefined>} from @param {{ own: boolean, token: string }} options
+ * @returns {Record<string, string | undefined>}
+ */
+export function testEnv(from, { own, token }) {
+  const env = {
+    ...from,
+    [MARK]: token,
+    // An npm tree only: a test run through a link stays in the overlay, and so do the scripts it starts (#744).
+    ...(own ? { NODE_OPTIONS: [from.NODE_OPTIONS, '--preserve-symlinks', '--preserve-symlinks-main'].filter(Boolean).join(' '), RT_TEST_REAL_TOOLS: from.RT_TEST_REAL_TOOLS || 'pnpm' } : {}),
+  };
+  // NODE_TEST_CONTEXT: under a test runner's child (this adapter's own tests), a nested `node --test` would report to it and run nothing.
+  for (const name of ['NODE_TEST_CONTEXT', 'RT_STATIC_LIMIT_MS', 'RT_STATIC_MISSING']) delete env[name];
+  return env;
+}
+
+const budgetOf = (/** @type {{ limitMs?: number | null }} */ ctx) => (ctx.limitMs ?? LIMIT_MS) - RESERVE_MS - performance.now();
 const defaultWorkers = () => Math.max(1, Math.min(Number(loadSettings().get('vitestWorkers')) || 1, os.availableParallelism()));
 
 /**
- * @param {{ root: string, tmp: string, lcov: string[] }} ctx
- * @param {{ systemDir?: string, appDir?: string, changedLines?: string, workers?: number, budgetMs?: number, tiers?: { always: string[], triggers: string[] } }} [options]
+ * The files a run mutates and its first words, or why it has none: those changed since the base, or tonight's share of every
+ * source file (`whole`, its `night` from 0) whatever changed (#2232), only its `files` where the ledger names them (#2233).
+ * @param {string} root @param {{ systemDir: string, appDir: string, changedLines?: string, whole?: Whole | null }} options
+ * @returns {{ files: string[], said: string } | { notApplicable: string }}
  */
-export async function run(ctx, { systemDir = SYSTEM_DIR, appDir = product().appDir, changedLines, workers = defaultWorkers(), budgetMs = LIMIT_MS - RESERVE_MS - performance.now(), tiers = testTiers() } = {}) {
-  const until = performance.now() + budgetMs;
-  if (!ctx.lcov.length) throw new Error('no LCOV given: mutator runs only in a coverage build');
-  const contextFile = changedLines ?? path.join(ctx.root, systemDir, 'ci/changed-lines.json');
-  if (!fs.existsSync(contextFile)) return { notApplicable: `no changed lines on this run (${path.relative(ctx.root, contextFile)})` };
+function chosen(root, { systemDir, appDir, changedLines, whole }) {
+  const all = measuredSources(root, { systemDir, appDir });
+  if (whole) {
+    const named = whole.files ? new Set(whole.files) : null;
+    const files = all.filter((f) => nightOf(f, whole.of) === whole.night && (!named || named.has(f)));
+    const night = `night ${whole.night + 1} of ${whole.of}`;
+    const left = named ? ', those its ledger has left' : '';
+    return files.length ? { files, said: `${night}: ${plural(files.length, 'source file')} of ${all.length}${left}` } : { notApplicable: `no source file falls on ${night}${left}` };
+  }
+  const contextFile = changedLines ?? path.join(root, systemDir, 'ci/changed-lines.json');
+  if (!fs.existsSync(contextFile)) return { notApplicable: `no changed lines on this run (${path.relative(root, contextFile)})` };
   const context = JSON.parse(fs.readFileSync(contextFile, 'utf8'));
   if (context.error || !context.base?.commit) return { notApplicable: `the changed lines are not known: ${context.error ?? 'they name no base'}` };
   const since = `${String(context.base.commit).slice(0, 8)} (${context.base.from ?? context.base.ref ?? 'its base'})`;
   const changed = new Set(changedPaths(context));
-  const files = measuredSources(ctx.root, { systemDir, appDir }).filter((f) => changed.has(f));
-  if (!files.length) return { notApplicable: `no source file changed since ${since}` };
+  const files = all.filter((f) => changed.has(f));
+  return files.length ? { files, said: `${plural(files.length, 'source file')} changed since ${since}` } : { notApplicable: `no source file changed since ${since}` };
+}
+
+/**
+ * The reach map (#1511, the machine's by default) against `root` as mutator copies it, as a car's selection reads it (#1512):
+ * what the working tree changed since HEAD, untracked files too, differs since the map as well; `{ none }` saying why there is none.
+ * @param {string} root @param {string} [file]
+ * @returns {import('../covering-tests.mjs').Reach | { none: string }}
+ */
+export function reachFor(root, file) {
+  try {
+    const git = gitIn(root);
+    const map = readReach({ file: file ?? path.join(stateDir(), 'test-reach.json'), git });
+    if ('none' in map) return map;
+    for (const [status, f] of changesSince(git, 'HEAD')) {
+      map.differ.push(f);
+      if (status === 'A' || status === 'D') map.added.add(f);
+    }
+    return map;
+  } catch (error) {
+    return { none: `the map cannot be read: ${error instanceof Error ? error.message : error}` };
+  }
+}
+
+/** What the map left out over a run: its distinct tests, and the files it narrowed. @param {import('../covering-tests.mjs').Reach | { none: string }} reach */
+function reachTally(reach) {
+  const skipped = new Set();
+  let narrowed = 0;
+  return {
+    note: (/** @type {import('../covering-tests.mjs').Covering} */ covering) => {
+      const left = covering.reach?.skipped ?? [];
+      for (const test of left) skipped.add(test);
+      if (left.length) narrowed += 1;
+    },
+    said: (/** @type {number} */ files) => ('none' in reach ? `reach: no map (${reach.none})` : `the reach map of ${reach.commit.slice(0, 8)} skipped ${plural(skipped.size, 'unbounded test')} (for ${narrowed} of ${plural(files, 'file')})`),
+  };
+}
+
+/**
+ * What a file's mutator run came to, or the words of an exit it cannot read: a throw in the stage, a file skipped in the
+ * whole-code mode, whose night goes on past it (#2232).
+ * @param {{ timedOut: boolean, code: number | null, signal?: string | null, output: string }} out @param {string} file @param {boolean} whole
+ */
+function outcomeOf(out, file, whole) {
+  if (out.timedOut) return 'limit';
+  if (out.code === 2 && /Baseline failed/.test(out.output)) return 'baseline';
+  if (out.code === 0 || out.code === 3) return 'done';
+  const why = `mutator exited ${out.code ?? out.signal} on ${file}: ${out.output.split('\n').find((l) => l.trim())?.trim() ?? 'it printed nothing'}`;
+  if (whole) return why;
+  throw new Error(why);
+}
+
+/** @typedef {{ night: number, of: number, files?: string[] }} Whole */
+/** @typedef {{ kind: 'no-test' | 'tool' | 'limit' | 'baseline' | 'exit', reason: string, givenMs?: number }} Pending */
+
+/** A run's counts and each file's end (#2233): completed, or pending with its kind and reason, never read from the totals. @param {string[]} files */
+function tallyOf(files) {
+  const totals = { files: 0, files_skipped: 0, sites: 0, killed: 0, survived: 0, uncovered: 0 };
+  /** @type {{ rule: string, severity: string, file: string, line: number, description: string }[]} */
+  const findings = [];
+  /** @type {Record<string, { sites: number, killed: number, survived: number, uncovered: number }>} */
+  const perFile = {};
+  /** @type {string[]} */
+  const completed = [];
+  /** @type {Record<string, Pending>} */
+  const pending = {};
+  return {
+    failed: /** @type {string[]} */ ([]),
+    outlived: /** @type {string[]} */ ([]),
+    /** @param {string[]} list @param {Pending['kind']} kind @param {string} reason @param {{ givenMs?: number }} [extra] */
+    hold(list, kind, reason, extra = {}) {
+      for (const file of list) pending[file] = { kind, reason, ...extra };
+      totals.files_skipped += list.length;
+    },
+    /** @param {string} file @param {ReturnType<typeof readSnapshots>} snapshot */
+    finish(file, { totals: counts, survivors }) {
+      totals.files += 1;
+      perFile[file] = counts;
+      completed.push(file);
+      for (const [key, n] of Object.entries(counts)) totals[key] += n;
+      for (const s of survivors) findings.push({ rule: RULE, severity: 'warning', file, line: s.line, description: s.description });
+    },
+    view: () => ({ inventory: files, completed, pending, perFile, findings }),
+    metrics() {
+      const ran = totals.killed + totals.survived;
+      return { ...totals, ...(ran ? { score_pct: Math.round((totals.killed * 1000) / ran) / 10 } : {}) };
+    },
+  };
+}
+
+/**
+ * One file's mutator run, its end in the tally; false where the run stops at it: the limit, or (whole) no mutator to start.
+ * @param {string} file @param {string[]} rest the files after it @param {import('../covering-tests.mjs').Covering} covering
+ * @param {{ dir: string, env: Record<string, string | undefined>, workers: number, prefix: string, appDir: string, session: { sessions: string, token: string }, until: number, whole: boolean, said: string[], t: ReturnType<typeof tallyOf> }} s
+ */
+async function mutateOne(file, rest, covering, s) {
+  const command = testCommand(covering, { prefix: s.prefix, appDir: s.appDir, sessions: s.session.sessions });
+  const args = ['--root', s.dir, '--use-existing-coverage', '--max-workers', String(s.workers), '--test-command', command, file];
+  const left = s.until - performance.now();
+  const started = left > 0 ? mutate({ dir: s.dir, args, env: s.env, timeoutMs: left, stop: () => stopAll(s.session), sessions: s.session.sessions }) : Promise.resolve({ timedOut: true, code: null, output: '', left: [] });
+  // Whole: no mutator to start leaves the night's files pending with the reason, never the night thrown away (#2233).
+  const out = await started.catch((/** @type {Error} */ error) => {
+    if (!s.whole) throw error;
+    return { error };
+  });
+  if ('error' in out) {
+    s.t.hold([file, ...rest], 'tool', out.error.message);
+    s.said.push(`${out.error.message}: ${plural(rest.length + 1, 'file')} left`);
+    return false;
+  }
+  s.t.outlived.push(...out.left);
+  const outcome = outcomeOf(out, file, s.whole);
+  if (outcome === 'limit') {
+    s.t.hold([file], 'limit', 'stopped by the limit', { givenMs: Math.max(0, Math.round(left)) });
+    s.t.hold(rest, 'limit', `not started: the limit was reached at ${file}`);
+    s.said.push(`the limit was reached at ${file}: it and ${plural(rest.length, 'file')} after it skipped`);
+    return false;
+  }
+  if (outcome === 'done') s.t.finish(file, readSnapshots(s.dir, file));
+  else if (outcome === 'baseline') {
+    s.t.failed.push(file);
+    s.t.hold([file], 'baseline', 'its tests failed before any mutant');
+  } else {
+    s.said.push(outcome);
+    s.t.hold([file], 'exit', outcome);
+  }
+  return true;
+}
+
+/**
+ * A file's covering tests: where the map cleared its last ones, those it had before the map (#2474); where no test reaches
+ * it, the whole suite, as any doubt is (#750), never node's own search for tests.
+ * @param {string} file @param {(file: string, triggers: string[], mapped?: boolean) => import('../covering-tests.mjs').Covering} choose
+ * @param {string[]} triggers @param {boolean} system
+ */
+function coveringOf(file, choose, triggers, system) {
+  const covering = choose(file, triggers);
+  if (covering.paths.length || !system) return covering;
+  const unmapped = covering.reach?.skipped.length ? choose(file, triggers, false) : covering;
+  return unmapped.paths.length ? unmapped : choose(file, [path.posix.basename(file)]);
+}
+
+/**
+ * @param {{ root: string, tmp: string, lcov: string[], limitMs?: number | null }} ctx
+ * @param {{ systemDir?: string, appDir?: string, changedLines?: string, whole?: Whole | null, reach?: import('../covering-tests.mjs').Reach | { none: string }, token?: string, workers?: number, budgetMs?: number, tiers?: { always: string[], triggers: string[] }, progress?: (view: ReturnType<ReturnType<typeof tallyOf>['view']>) => void }} [options]
+ */
+export async function run(ctx, { systemDir = SYSTEM_DIR, appDir = product().appDir, changedLines, whole, reach, token = randomUUID(), workers = defaultWorkers(), budgetMs = budgetOf(ctx), tiers = testTiers(), progress = () => {} } = {}) {
+  const until = performance.now() + budgetMs;
+  if (!ctx.lcov.length) throw new Error('no LCOV given: mutator runs only in a coverage build');
+  const picked = chosen(ctx.root, { systemDir, appDir, changedLines, whole });
+  if ('notApplicable' in picked) return picked;
+  const { files } = picked;
 
   const dir = path.join(ctx.tmp, 'root');
   const tree = copyTree(ctx.root, dir);
@@ -183,58 +380,85 @@ export async function run(ctx, { systemDir = SYSTEM_DIR, appDir = product().appD
   const own = systemDir === '.';
   const prefix = own ? '' : `${systemDir}/`;
   const read = (f) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), 'utf8') : null);
-  const session = { sessions: path.join(ctx.tmp, GROUPS), token: randomUUID() };
-  /** @type {Record<string, string | undefined>} */
-  const env = {
-    ...process.env,
-    [MARK]: session.token,
-    // An npm tree only: a test run through a link stays in the overlay, and so do the scripts it starts (#744).
-    ...(own ? { NODE_OPTIONS: [process.env.NODE_OPTIONS, '--preserve-symlinks', '--preserve-symlinks-main'].filter(Boolean).join(' '), RT_TEST_REAL_TOOLS: process.env.RT_TEST_REAL_TOOLS || 'pnpm' } : {}),
-  };
-  // Under a test runner's child (this adapter's own tests), a nested `node --test` would report to it and run nothing.
-  delete env.NODE_TEST_CONTEXT;
-
-  const totals = { files: 0, files_skipped: 0, sites: 0, killed: 0, survived: 0, uncovered: 0 };
-  const findings = [];
-  const said = [`${plural(files.length, 'source file')} changed since ${since}`];
+  const session = { sessions: path.join(ctx.tmp, GROUPS), token };
+  const t = tallyOf(files);
+  const said = [picked.said];
   if (covered < files.length) said.push(`${files.length - covered} not in the LCOV, their sites uncovered`);
-  const failed = [];
-  const outlived = [];
   const suite = own ? 'system' : 'app';
-  const choose = (file, triggers) => coveringTests({ file, suite, files: tree, read, appDir, prefix, always: tiers.always, triggers });
+  const map = suite === 'system' ? (reach ?? reachFor(ctx.root)) : null;
+  const tally = reachTally(map ?? { none: '' });
+  const choose = (file, triggers, mapped = true) => coveringTests({ file, suite, files: tree, read, appDir, prefix, always: tiers.always, triggers, reach: mapped && map && 'tests' in map ? map : undefined });
+  const step = { dir, env: testEnv(process.env, { own, token }), workers, prefix, appDir, session, until, whole: Boolean(whole), said, t };
   for (const [i, file] of files.entries()) {
-    let covering = choose(file, tiers.triggers);
-    // No test reaches it: the whole suite, as any doubt is (#750), never node's own search for tests.
-    if (!covering.paths.length && suite === 'system') covering = choose(file, [path.posix.basename(file)]);
-    if (!covering.paths.length && suite === 'system') {
-      totals.files_skipped += 1;
+    const covering = coveringOf(file, choose, tiers.triggers, suite === 'system');
+    const runnable = covering.paths.length > 0 || suite !== 'system';
+    if (runnable) tally.note(covering);
+    else {
+      t.hold([file], 'no-test', 'no lane test in the tree runs it');
       said.push(`no lane test in the tree to run ${file} with`);
-      continue;
     }
-    const command = testCommand(covering, { prefix, appDir, sessions: session.sessions });
-    const args = ['--root', dir, '--use-existing-coverage', '--max-workers', String(workers), '--test-command', command, file];
-    const left = until - performance.now();
-    const out = left > 0 ? await mutate({ dir, args, env, timeoutMs: left, stop: () => stopAll(session), sessions: session.sessions }) : { timedOut: true, code: null, output: '', left: [] };
-    outlived.push(...out.left);
-    if (out.timedOut) {
-      totals.files_skipped += files.length - i;
-      said.push(`the limit was reached at ${file}: it and ${plural(files.length - i - 1, 'file')} after it skipped`);
-      break;
-    }
-    if (out.code === 2 && /Baseline failed/.test(out.output)) {
-      totals.files_skipped += 1;
-      failed.push(file);
-      continue;
-    }
-    if (out.code !== 0 && out.code !== 3) throw new Error(`mutator exited ${out.code ?? out.signal} on ${file}: ${out.output.split('\n').find((l) => l.trim())?.trim() ?? 'it printed nothing'}`);
-    const { totals: counts, survivors } = readSnapshots(dir, file);
-    totals.files += 1;
-    for (const [key, n] of Object.entries(counts)) totals[key] += n;
-    for (const s of survivors) findings.push({ rule: RULE, severity: 'warning', file, line: s.line, description: s.description });
+    const goOn = !runnable || (await mutateOne(file, files.slice(i + 1), covering, step));
+    progress(t.view());
+    if (!goOn) break;
   }
-  if (failed.length) said.push(`the tests failed before any mutant in ${failed.join(', ')}`);
-  if (outlived.length) said.push(`${outlived.length} test process${outlived.length === 1 ? '' : 'es'} outlived the stop: ${outlived.join(', ')}`);
-  const ran = totals.killed + totals.survived;
-  const metrics = { ...totals, ...(ran ? { score_pct: Math.round((totals.killed * 1000) / ran) / 10 } : {}) };
-  return { version: null, findings, metrics, reason: said.join('; ') };
+  if (map) said.splice(1, 0, tally.said(files.length));
+  if (t.failed.length) said.push(`the tests failed before any mutant in ${t.failed.join(', ')}`);
+  if (t.outlived.length) said.push(`${t.outlived.length} test process${t.outlived.length === 1 ? '' : 'es'} outlived the stop: ${t.outlived.join(', ')}`);
+  return { version: null, ...t.view(), metrics: t.metrics(), reason: said.join('; ') };
+}
+
+const USAGE = "node ci/static/mutator.mjs --whole --report <a coverage build's report folder> [--share <nights>] [--night <1 to nights>] [--hours <h>] [--out <file>] [--file <source>]...";
+
+/**
+ * Each finished file's line, its survivors under it, the most survivors first.
+ * @param {{ perFile?: Record<string, { killed: number, survived: number, uncovered: number }>, findings?: { file: string, line: number, description: string }[] }} result
+ */
+export function perFileLines({ perFile = {}, findings = [] }) {
+  const order = Object.entries(perFile).sort(([a, x], [b, y]) => y.survived - x.survived || a.localeCompare(b));
+  return order.flatMap(([file, c]) => [`   ${file}: ${c.survived} survived of ${c.killed + c.survived} run (${c.uncovered} uncovered)`, ...findings.filter((f) => f.file === file).map((f) => `      :${f.line} ${f.description}`)]);
+}
+
+/**
+ * The whole-code mode (#2232): tonight's share of every source file within `--hours`, under a coverage build's LCOV, or of
+ * it the `--file`s alone; the result as JSON in `--out`, and survivors per file printed. `--out` is the night's manifest
+ * (#2233): its commit, share and inventory, each file completed or pending with its reason, rewritten after every file
+ * and `finished` once the run ended, so a run stopped mid-night still says which files it finished.
+ * @param {string[]} argv @param {{ print?: (s: string) => void, now?: number, root?: string, options?: Parameters<typeof run>[1] }} [io]
+ */
+export async function main(argv, { print = console.log, now = Date.now(), root = ROOT, options = {} } = {}) {
+  const { values } = parseArgs({ args: argv, options: { whole: { type: 'boolean' }, report: { type: 'string' }, share: { type: 'string', default: '7' }, night: { type: 'string' }, hours: { type: 'string', default: '8' }, out: { type: 'string' }, file: { type: 'string', multiple: true } } });
+  const of = Number(values.share);
+  const night = values.night === undefined ? tonight(of, now) : Number(values.night) - 1;
+  const hours = Number(values.hours);
+  if (!values.whole || !values.report || !(Number.isInteger(of) && of > 0 && Number.isInteger(night) && night >= 0 && night < of && hours > 0)) {
+    print(`usage: ${USAGE}`);
+    return 64;
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mutator-whole-'));
+  const token = randomUUID();
+  const stop = () => stopAll({ sessions: path.join(tmp, GROUPS), token }).finally(() => process.exit(130));
+  process.once('SIGINT', stop).once('SIGTERM', stop);
+  const manifest = { commit: headOf(root), share: { night, of } };
+  const keep = (/** @type {object} */ view, /** @type {boolean} */ finished) => values.out && writeJson(values.out, { ...manifest, ...view, finished });
+  try {
+    const whole = { night, of, ...(values.file ? { files: values.file } : {}) };
+    const result = await run({ root, tmp, lcov: lcovFiles(path.resolve(values.report)), limitMs: hours * 3_600_000 }, { ...options, whole, token, progress: (view) => keep(view, false) });
+    keep({ inventory: [], completed: [], pending: {}, ...result }, true);
+    if ('notApplicable' in result) print(`== mutator: not applicable: ${result.notApplicable}`);
+    else print([`== mutator: ${result.reason}`, `   score ${result.metrics.score_pct ?? '-'}%, ${result.metrics.files} files finished, ${result.metrics.files_skipped} skipped`, ...perFileLines(result)].join('\n'));
+    return 0;
+  } finally {
+    process.off('SIGINT', stop).off('SIGTERM', stop);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+if (isMain(import.meta.url)) {
+  main(process.argv.slice(2)).then(
+    (code) => (process.exitCode = code),
+    (error) => {
+      console.error(`mutator: ${error instanceof Error ? error.message : error}`);
+      process.exitCode = 1;
+    }
+  );
 }

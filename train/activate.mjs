@@ -22,12 +22,12 @@ import { COPIED, copyDir, withEntry } from '../lib/session-hook-install.mjs';
 import { ENV_FILE, isNewer, ownVersion, PENDING_NAMES, primaryCheckout, PRODUCT_FILE, readIfThere } from '../lib/settings.mjs';
 import { configFolders } from '../lib/skill-pointers.mjs';
 import { productRoot, systemRoot } from '../lib/system-root.mjs';
-import { keepMigrated, keepRolledBack, ledgerFile, namesOut, readLedger, restoreOwned, rollbackBridges } from '../lib/update-migrations.mjs';
+import { bridgedDown, bridgeRefusal, keepMigrated, keepRolledBack, ledgerFile, namesOut, readLedger, restoreOwned, rollbackBridges, valueBridges } from '../lib/update-migrations.mjs';
 import { placesOf } from './dispatch-cron.mjs';
 import { isHealthHold, PAUSED } from './dispatch-pause.mjs';
 import { hubFiles, hubRecord, hubUnits, relaunchHub, restoreHubUnits, retireLegacy, watchdogFiles } from './machine.mjs';
 import { digestOf, REFRESH_UNKILLED } from './update-migrate.mjs';
-import { checkMarks, keepLocally, LOCAL_SETTINGS, markLine, MIGRATE, runCommand, settingsStep, smokeStep } from './update-trial.mjs';
+import { checkMarks, keepLocally, LOCAL_SETTINGS, localFiles, markLine, MIGRATE, runCommand, settingsStep, smokeStep } from './update-trial.mjs';
 
 const USAGE = 'node train/activate.mjs --tick [--deployment <name>] | --check [--tag v<version>]   (--check activates, as a tick does: it is no dry run)';
 const CANDIDATE = 'candidate';
@@ -354,7 +354,11 @@ function restoreDown(x) {
   const above = String(x.target.version);
   const envFile = path.join(primaryCheckout(x.wt) ?? x.wt, ENV_FILE);
   const bridges = rollbackBridges(String(x.installed.version), above);
-  x.restored = [x.ledger, ...(bridges.length ? [envFile] : []), ...readLedger(x.ledger).history.filter((r) => compareVersions(r.entry, above) > 0).map((r) => r.file)];
+  const values = valueBridges(String(x.installed.version), above);
+  const refused = bridgeRefusal(x.env, values, above);
+  if (refused) throw new Error(refused);
+  const machine = values.length ? [envFile, ...localFiles(x.env, x.deployment).map((l) => l.file)] : [];
+  x.restored = [x.ledger, ...(bridges.length || values.length ? [envFile] : []), ...machine.slice(1), ...readLedger(x.ledger).history.filter((r) => compareVersions(r.entry, above) > 0).map((r) => r.file)];
   saveOnce(x, snapshot(x.restored));
   const r = restoreOwned({ ledger: x.ledger, update: null, above });
   if (!r.ok) throw new Error(String(r.why));
@@ -366,6 +370,13 @@ function restoreDown(x) {
   for (const b of bridges) {
     const kept = keepLocally({ values: namesOut(conf, PRODUCT_FILE, b.names).values, read: envFile, write: envFile, deployment: x.deployment, env: x.env });
     if (kept) x.did.push(`the rollback's bridge (${b.version}): ${kept}`);
+  }
+  // #2168: last, over the files as the restore and the bridges above left them, before the older loader reads any.
+  for (const file of machine) {
+    const next = bridgedDown(readIfThere(file) ?? '', file, values);
+    if (!next) continue;
+    put(file, next.text, modeOf(file));
+    x.did.push(...next.changed.map((c) => `the rollback's bridge (${values[0].version}): ${file}: ${c}`));
   }
 }
 

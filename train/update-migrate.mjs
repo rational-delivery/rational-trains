@@ -134,6 +134,16 @@ function journalPull({ env, dry = false }) {
   return why;
 }
 
+/** #2237: the nightly schedule installed here moved to the test executor's, by the copy's own step. @param {{ env: NodeJS.ProcessEnv, dry?: boolean }} o */
+function nightlySchedule({ env, dry = false }) {
+  const tool = path.join(systemRoot(), 'lib', 'test-executor', 'schedule.mjs');
+  const p = runCommand(process.execPath, [tool, '--migrate', ...(dry ? ['--dry-run'] : [])], { env });
+  const said = String(p.stdout || p.stderr || `exit ${p.status}`).trim().split('\n').filter(Boolean);
+  if (p.status === 0 || dry) return said.join('; ');
+  if (p.status === 75) return { left: said.join('; ') };
+  throw new Error(`the nightly schedule is not moved (${said.at(-1)}): node ${quote(tool)} --migrate, once it is fixed`);
+}
+
 /** #1780: the ledger's records, each neighbour's value and a secret's own taken out. @param {{ home: string, deployment: string | null, dry?: boolean }} o */
 function historyRedact({ home, deployment, dry = false }) {
   const file = ledgerFile(home, deployment);
@@ -200,11 +210,11 @@ function dispatcherLock({ home, deployment, env, run = runCommand, dry = false }
 }
 
 /** Each one repeatable; it returns what it did, or what it left for a later run (#2217). @type {Readonly<Record<string, (o: { home: string, deployment: string | null, env: NodeJS.ProcessEnv, run?: Run, held?: boolean }) => string | { left: string }>>} */
-export const MACHINE = Object.freeze({ 'machine-names': machineNames, 'tw-refresh': twRefresh, 'journal-pull': journalPull, 'history-redact': historyRedact, 'push-guard': pushGuard, 'factory-hub': factoryHub, 'factory-hub-repair': factoryHubRepair, 'dispatcher-lock': dispatcherLock });
+export const MACHINE = Object.freeze({ 'machine-names': machineNames, 'tw-refresh': twRefresh, 'journal-pull': journalPull, 'history-redact': historyRedact, 'push-guard': pushGuard, 'factory-hub': factoryHub, 'factory-hub-repair': factoryHubRepair, 'dispatcher-lock': dispatcherLock, 'nightly-schedule': nightlySchedule });
 /** #2011: run once every other part of the machine step passed, so no later failure leaves the switched hub behind. */
 export const LAST = Object.freeze(['factory-hub', 'factory-hub-repair']);
 /** #947: what a step would do, writing nothing; a step with none runs only at the install. @type {Readonly<Record<string, (o: { home: string, deployment: string | null, env: NodeJS.ProcessEnv }) => string>>} */
-const DRY = Object.freeze({ 'machine-names': (/** @type {{ home: string, deployment: string | null }} */ o) => machineNames({ ...o, dry: true }), 'tw-refresh': (/** @type {{ home: string }} */ o) => twRefresh({ ...o, dry: true }), 'journal-pull': (/** @type {{ env: NodeJS.ProcessEnv }} */ o) => journalPull({ ...o, dry: true }), 'history-redact': (/** @type {{ home: string, deployment: string | null }} */ o) => historyRedact({ ...o, dry: true }), 'push-guard': (/** @type {{ env: NodeJS.ProcessEnv }} */ o) => pushGuard({ ...o, dry: true }), 'dispatcher-lock': (/** @type {{ home: string, deployment: string | null, env: NodeJS.ProcessEnv }} */ o) => dispatcherLock({ ...o, dry: true }) });
+const DRY = Object.freeze({ 'machine-names': (/** @type {{ home: string, deployment: string | null }} */ o) => machineNames({ ...o, dry: true }), 'tw-refresh': (/** @type {{ home: string }} */ o) => twRefresh({ ...o, dry: true }), 'journal-pull': (/** @type {{ env: NodeJS.ProcessEnv }} */ o) => journalPull({ ...o, dry: true }), 'history-redact': (/** @type {{ home: string, deployment: string | null }} */ o) => historyRedact({ ...o, dry: true }), 'push-guard': (/** @type {{ env: NodeJS.ProcessEnv }} */ o) => pushGuard({ ...o, dry: true }), 'dispatcher-lock': (/** @type {{ home: string, deployment: string | null, env: NodeJS.ProcessEnv }} */ o) => dispatcherLock({ ...o, dry: true }), 'nightly-schedule': (/** @type {{ env: NodeJS.ProcessEnv }} */ o) => /** @type {string} */ (nightlySchedule({ ...o, dry: true })) });
 
 /**
  * A product file that is not there reads as empty, so a kept value is written all the same (#609); any other file is skipped.
@@ -686,7 +696,7 @@ function roundsStep({ to, passed, journal, env, run, deadline }) {
 }
 
 /** @param {Migration} e */
-const changesSettings = (e) => e.settings.renamed.length > 0 || e.settings.removed.length > 0 || (e.settings.values?.length ?? 0) > 0 || projectNames([e]).length > 0;
+const changesSettings = (e) => e.settings.renamed.length > 0 || e.settings.removed.length > 0 || (e.settings.values?.length ?? 0) > 0 || (e.settings.bridged?.length ?? 0) > 0 || projectNames([e]).length > 0;
 
 /** null: no file. @param {Buffer | null | undefined} bytes */
 export const digestOf = (bytes) => (bytes ? createHash('sha256').update(bytes).digest('hex') : null);

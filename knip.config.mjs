@@ -76,5 +76,5 @@ export default {
     'claude-code',
   ],
   // The machine's commands and the cloud's and the reviewers' CLIs, never npm packages.
-  ignoreBinaries: ['codex', 'crontab', 'flock', 'gcloud', 'gemini', 'mutator', 'plutil', 'script', 'taskset', 'xattr'],
+  ignoreBinaries: ['codex', 'crontab', 'flock', 'gcloud', 'gemini', 'mutator', 'oras', 'plutil', 'script', 'taskset', 'xattr'],
 };

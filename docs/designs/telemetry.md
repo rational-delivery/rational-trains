@@ -546,7 +546,7 @@ sent.
 | `pr`, `branch` | read: they find a run's car (`test_runs_cars`, a run before its PR by its branch) |
 | `coverage_build`, `dirty` | read: a coverage build or a dirty run is not the car's, as `v_cars` counts them |
 | `started_at`, `run_id` | read: the runs' order |
-| `recorded_at`, `source`, `build_id`, `commit`, `version`, `label`, `report_url`, `log_url`, `failed_gates`, `format_status`, `services_status`, `coverage_changed_base`, `repo`, `rt_version`, `plugin_version`, `node_version`, `settings_digest`, `car_issue` | excluded: ids, links, text, exact moments |
+| `recorded_at`, `source`, `build_id`, `commit`, `version`, `label`, `report_url`, `log_url`, `failed_gates`, `format_status`, `services_status`, `coverage_changed_base`, `repo`, `rt_version`, `plugin_version`, `node_version`, `settings_digest`, `car_issue`, `runner`, `runner_location`, `fell_back_from`, `fallback_reason` | excluded: ids, links, text, exact moments; where a run ran names the machine (#2168) |
 | `exit_code`, `from_summary`, `tests_passed`, `tests_skipped`, `files_total`, `files_failed`, `lint_errors`, `lint_warnings`, `reviewer_lane_present`, `reviewer_lane_pass`, `reviewer_lane_fail`, `runner_lane_present`, `runner_lane_pass`, `runner_lane_fail`, `vitest_seconds`, `wall_seconds`, `build_seconds`, `provision_seconds`, `coverage_lines_pct`, `coverage_statements_pct`, `coverage_branches_pct`, `coverage_functions_pct`, `coverage_changed_lines_pct`, `coverage_changed_branches_pct`, `type_checked_pct`, `type_checked_files`, `type_checked_total`, `typing_failed`, `typecheck_errors`, `survey`, `cpu_cores`, `cpu_busy_avg`, `tests_retried` | excluded: figures the envelope leaves out |
 
 ### `gate_runs`

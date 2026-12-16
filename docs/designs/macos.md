@@ -134,7 +134,7 @@ login, the checkout's folder, sleep on AC, and both agents
    -lint`, `/bin/bash` 3.2 and BSD `date`, `ps` and `tar`.
 3. **The `macos-smoke` job in GitHub Actions**, on the owner's word (#231):
    `.github/workflows/macos-smoke.yml` runs the portability test of level 1 and the cases of level 2
-   on `macos-latest`, by hand (`workflow_dispatch`) and on a pull request
+   on `macos-latest` or the runner its setting names (below), by hand (`workflow_dispatch`) and on a pull request
    **into `main`** that touches the platform layer's paths, with no secret, and never the
    suite: #22 keeps Actions for policy. A case that needs a signed-in Claude
    skips itself there. A car's macOS proof is its train PR's run (#990: a
@@ -144,6 +144,43 @@ login, the checkout's folder, sleep on AC, and both agents
    tag in a comment beside it (`ci/test/repository-hygiene-1978.test.mjs`
    holds every workflow to that), and Dependabot's weekly `github-actions`
    update (`.github/dependabot.yml`) moves the pins (#1978).
+
+### The check's runner is a setting, and the check says what it needs (#2169)
+
+- **The runner** is the repository variable `RT_RUNNER_MACOS_ARM64`, named
+  after the need (a macOS arm64 machine), not the check: a JSON label list,
+  `["self-hosted","macOS","ARM64"]` for a lab's own Mac. Unset, the job runs
+  on GitHub's hosted `macos-latest`, as before. A self-hosted runner labelled
+  `macos-latest` takes no job; only the variable moves it. The owner sets it
+  once the runner is registered on the repository:
+  `gh variable set RT_RUNNER_MACOS_ARM64 --body '["self-hosted","macOS","ARM64"]'`,
+  `gh variable delete RT_RUNNER_MACOS_ARM64` to go back
+  ([the settings](rational-trains-settings.md), "the forge's repository variables").
+- **The needs block** is where a check's needs live: the workflow's top-level
+  `env:` line `RT_NEEDS`, one JSON object, `platform` (`darwin` or `linux`),
+  `arch` (as Node names it), `tools` (commands on the `PATH`) and `session`
+  (`gui`, a GUI login session: the `gui/<uid>` domain the launchd test loads
+  its throwaway agent into). A key it does not know is refused, so a
+  misspelt need never passes as met.
+- **The preflight**, `ci/needs-preflight.mjs`, runs before any test. On a
+  hosted runner a missing tool is installed as before (`brew install tmux`);
+  an install that fails is a red step. On a self-hosted runner nothing is
+  installed: a missing tool, another platform or architecture, or no GUI
+  session (a runner started as a system service has none) **refuses** the
+  job with exit 3 and one `::error title=needs refused::` line naming each
+  need. A runner that does not say it is hosted (`RUNNER_ENVIRONMENT`) is
+  taken for self-hosted.
+- **The refusal reads as not run, never red.** Its line carries a marker
+  bound to the PR head, the workflow run and its attempt; GitHub keeps it as
+  an annotation of the job's check run. The code-host adapter
+  (`ci/ci-status.mjs`'s `github()`) reads the annotations of a failed job of
+  a workflow that counts any, and only a marker of that commit, run and attempt makes it
+  `not run`, with the needs in `refused`; annotations it cannot read leave it
+  red. The release gate (`train/queue-red-checks.mjs`, #2155) then holds the
+  merge as `not run: refused: …`, which an `**Allowed red:**` line may let
+  through like any check not run. A test that fails stays red, and an earlier
+  attempt's refusal never classifies a later attempt
+  (`ci/test/needs-refusal-2169.test.mjs`).
 
 ### `ci/macos-check.mjs`: the one acceptance run on a real Mac
 

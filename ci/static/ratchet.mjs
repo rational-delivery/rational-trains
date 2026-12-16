@@ -8,13 +8,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../../lib/config.mjs';
+import { readJson } from '../../lib/files.mjs';
 import { gcloudEnv } from '../../lib/gcloud.mjs';
 import { NONE, OLD_PLACES, productFact, productFacts } from '../../lib/product.mjs';
 import { CONTEXT_FILE, addedAndRemoved, count, isObject, readContextFile } from './context.mjs';
 import { excessLine, excessRow, failsRun, isExcess, setExcess, unnamedLines } from './excess.mjs';
 import { functionList, listFrom, withFunctions } from './functions.mjs';
 import { LOCKFILE, lockfileAt, lockfileChanges } from './osv.mjs';
-import { productAdapters, recordOf, registryProblems } from './registry.mjs';
+import { NOT_RUN, causeOf, productAdapters, recordOf, registryProblems } from './registry.mjs';
 import { NOT_GATED, PRODUCT_FILE, gateOn, loadSettings, parseEnvLines } from '../../lib/settings.mjs';
 import { copyPrefix, inCopy, productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 
@@ -180,19 +181,23 @@ export function formatBaseline(baseline) {
 
 const resultFile = (reportDir, tool) => path.join(reportDir, 'static', `${tool}.json`);
 
+/** #2220: RT_STATIC_MISSING also judges an enforced tool that ran out of time or left no result. */
+const missedBy = (read, enforced) => 'notInstalled' in read || (enforced && 'cause' in read);
+const notRunOf = (read) => ({ ...('notInstalled' in read ? { notInstalled: read.notInstalled } : {}), ...('cause' in read ? { cause: read.cause } : {}) });
+
 /** A tool's result as run.mjs left it: `{ ok: true, result }`, or `{ ok: false, reason }` when there is none to count. */
 function readResult(reportDir, tool) {
   let data;
   try {
     data = JSON.parse(fs.readFileSync(resultFile(reportDir, tool), 'utf8'));
   } catch (error) {
-    return { ok: false, reason: error.code === 'ENOENT' ? 'the stage left no result for it' : `its result cannot be read (${error.message})` };
+    return error.code === 'ENOENT' ? { ok: false, cause: NOT_RUN.noResult, reason: 'the stage left no result for it' } : { ok: false, reason: `its result cannot be read (${error.message})` };
   }
   if (!isObject(data)) return { ok: false, reason: 'its result is not a JSON object' };
   const seconds = Number.isFinite(data.seconds) ? data.seconds : null;
   const version = typeof data.version === 'string' ? data.version : null;
   const reportOnly = typeof data.reportOnly === 'string' && data.reportOnly ? data.reportOnly : null;
-  if (['did not run', 'failed', 'unavailable'].includes(data.status)) return { ok: false, ...(data.status === 'did not run' ? {} : { state: data.status }), reason: String(data.reason || 'no reason given'), ...(typeof data.notInstalled === 'string' && data.notInstalled ? { notInstalled: data.notInstalled } : {}), seconds, version, reportOnly };
+  if (['did not run', 'failed', 'unavailable'].includes(data.status)) return { ok: false, ...(data.status === 'did not run' ? {} : { state: data.status }), reason: String(data.reason || 'no reason given'), ...(typeof data.notInstalled === 'string' && data.notInstalled ? { notInstalled: data.notInstalled } : {}), ...causeOf(data), seconds, version, reportOnly };
   if (data.status === 'not applicable') return { ok: false, notApplicable: true, reason: String(data.reason || 'no reason given'), seconds: null, version: null, reportOnly };
   if (data.status !== 'ok') return { ok: false, reason: `its result says "${data.status}", which is no count`, seconds, version, reportOnly };
   if (!isObject(data.rules)) return { ok: false, reason: 'its result has no rules', seconds, version, reportOnly };
@@ -251,8 +256,9 @@ export function judgeTool(tool, { reportDir, baselineDir = BASELINE_DIRS, change
   // #454's matrix, #463: unavailable is red under either policy; a failed run fails where the baseline enforces it.
   if ('state' in read) return { ...head, state: read.state, reason: read.reason, failed: read.state === 'unavailable' || baseline.mode === 'enforce', ...none, version: read.version ?? null, seconds: read.seconds ?? null };
   if (!read.ok) {
-    const [held, failsHere] = [Boolean(release) && baseline.mode === 'enforce', 'notInstalled' in read && onMissing === 'fail'];
-    return { ...head, state: 'did not run', reason: held ? `${read.reason}, and ${NO_RESULT_AT_RELEASE}` : failsHere ? `${read.reason}, and ${MISSING_FAILS}` : read.reason, failed: held || failsHere, ...('notInstalled' in read ? { notInstalled: read.notInstalled } : {}), ...none, version: read.version ?? null, seconds: read.seconds ?? null };
+    const enforced = baseline.mode === 'enforce';
+    const [held, failsHere] = [Boolean(release) && enforced, missedBy(read, enforced) && onMissing === 'fail'];
+    return { ...head, state: 'did not run', reason: held ? `${read.reason}, and ${NO_RESULT_AT_RELEASE}` : failsHere ? `${read.reason}, and ${MISSING_FAILS}` : read.reason, failed: held || failsHere, ...notRunOf(read), ...none, version: read.version ?? null, seconds: read.seconds ?? null };
   }
 
   const { result } = read;
@@ -296,6 +302,9 @@ export function judgeTool(tool, { reportDir, baselineDir = BASELINE_DIRS, change
   };
 }
 
+/** #2475: a part's report (its part.json) defers the tools the merge of the parts runs after the tests, which have no result here. */
+const deferring = (rows, reportDir, deferred = (reportDir && readJson(path.join(reportDir, 'part.json'), null)?.deferred) || []) => rows.map((t) => (t.state === 'did not run' && deferred.includes(t.tool) ? { tool: t.tool, mode: t.mode, state: 'deferred', reason: 'the merge of the parts runs it after the tests, on the whole run', failed: false, ...uncounted() } : t));
+
 /**
  * The run's verdict, FAILED when any tool's row fails it; `changed` is `{ files }` when the branch's files are known.
  * A release into main also fails on an enforced rule below its baseline: it leaves no slack. `adapters`: the product's,
@@ -312,7 +321,7 @@ export function verdict({ reportDir, baselineDir = BASELINE_DIRS, changed = null
   const registry = registryProblems(adapters, gates, listed).map(({ tool, reason }) => ({ tool, mode: null, state: 'invalid', reason, failed: true, registry: true, ...uncounted() }));
   const recorded = recordOf(adapters, registry.length);
   /** @type {(ReturnType<typeof judgeTool> & { unapproved?: Raise[], registry?: boolean })[]} */
-  const tools = [...folders, ...listed.map((tool) => judgeTool(tool, { reportDir, baselineDir, changed, release, kept, missing: onMissing, gates })), ...deleted, ...registry];
+  const tools = [...folders, ...deferring(listed.map((tool) => judgeTool(tool, { reportDir, baselineDir, changed, release, kept, missing: onMissing, gates })), reportDir), ...deleted, ...registry];
   const of = (state) => tools.filter((t) => t.state === state).length;
   return {
     verdict: tools.some((t) => t.failed) ? 'FAILED' : 'PASSED',
@@ -321,13 +330,11 @@ export function verdict({ reportDir, baselineDir = BASELINE_DIRS, changed = null
     ...recorded.record,
     counts: {
       ...recorded.counts,
-      tools: tools.length,
-      off: of('off'),
-      ok: of('ok'),
-      didNotRun: of('did not run'),
+      tools: tools.length, off: of('off'),
+      ok: of('ok'), didNotRun: of('did not run'),
       ...(tools.some(missing) ? { missing: tools.filter(missing).length } : {}), ...(tools.some((t) => 'notInstalled' in t) ? { notInstalled: tools.filter((t) => 'notInstalled' in t).length } : {}),
       ...(of('not applicable') ? { notApplicable: of('not applicable') } : {}),
-      ...Object.fromEntries([['runFailed', of('failed')], ['unavailable', of('unavailable')]].filter(([, n]) => n)),
+      ...Object.fromEntries([['runFailed', of('failed')], ['unavailable', of('unavailable')], ['deferred', of('deferred')]].filter(([, n]) => n)),
       invalid: of('invalid'),
       ...(tools.some((t) => t.unapproved) ? { unapproved: tools.filter((t) => t.unapproved).length } : {}),
       increases: tools.reduce((n, t) => n + t.increases.length, 0),
@@ -366,7 +373,8 @@ export function placesOf(rule) {
   return { label: 'its places (which of them are new is not known here: the changed files were not given)', text: cut(rule.places) };
 }
 
-const notRunWhy = (c) => [c.missing ? `${c.missing} enforced, which fails a release` : '', c.notInstalled ? `${c.notInstalled} ${NOT_INSTALLED}` : ''].filter(Boolean).join('; ').replace(/.+/, ' ($&)');
+/** #2220: a car's run names the enforced tools that did not run, which a release fails on. */
+const notRunWhy = (v, c = v.counts, named = v.tools.filter((t) => !v.release && t.state === 'did not run' && t.mode === 'enforce').map((t) => t.tool).join(', ')) => [c.missing && v.release ? `${c.missing} enforced, which fails a release` : '', named && `enforced: ${named}`, c.notInstalled ? `${c.notInstalled} ${NOT_INSTALLED}` : ''].filter(Boolean).join('; ').replace(/.+/, ' ($&)');
 
 export function oneLine(v) {
   const c = v.counts;
@@ -379,8 +387,8 @@ export function oneLine(v) {
   if (c.registry) parts.push(`${plural(c.registry, 'adapter')} refused`);
   const unreadable = c.invalid - (c.unapproved ?? 0) - (c.registry ?? 0);
   if (unreadable > 0) parts.push(`${plural(unreadable, 'baseline')} unreadable`);
-  if (c.didNotRun) parts.push(`${c.didNotRun} did not run${notRunWhy(c)}`);
-  parts.push(...[[c.runFailed, 'failed its run'], [c.unavailable, 'unavailable']].filter(([n]) => n).map(([n, words]) => `${n} ${words}`));
+  if (c.didNotRun) parts.push(`${c.didNotRun} did not run${notRunWhy(v)}`);
+  parts.push(...[[c.runFailed, 'failed its run'], [c.unavailable, 'unavailable'], [c.deferred, 'deferred to the merge of the parts']].filter(([n]) => n).map(([n, words]) => `${n} ${words}`));
   if (c.notApplicable) parts.push(`${c.notApplicable} not applicable`);
   if (c.ok) parts.push(`${c.ok} ran`);
   if (c.off) parts.push(c.off === c.tools ? 'every tool is off' : `${c.off} off`);
@@ -407,7 +415,7 @@ export function logLines(v, { run = null } = {}) {
     }
     const seconds = t.seconds == null ? '' : `${t.seconds.toFixed(1)} s`;
     if (t.state !== 'ok') {
-      const said = { failed: 'failed its run', unavailable: 'is unavailable' }[t.state] ?? 'did not run';
+      const said = { failed: 'failed its run', unavailable: 'is unavailable', deferred: 'deferred' }[t.state] ?? 'did not run';
       lines.push(t.notInstalled && !t.failed ? `${head} ${t.reason} (a warning; ${MISSING_FAILS})` : t.failed ? `!! ${t.tool} ${said}${seconds ? ` (${seconds})` : ''}: ${t.reason}` : `${head} ${said.toUpperCase()} ${seconds ? `(${seconds}) ` : ''}${t.reason} (${t.state === 'failed' ? 'reported, not enforced' : 'fails nothing'})`);
       continue;
     }

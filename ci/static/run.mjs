@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// node rational-trains/ci/static/run.mjs [--report <dir>] [--after-tests] [<tool> ...]: every not-off tool of the baseline
+// node rational-trains/ci/static/run.mjs [--report <dir>] [--after-tests] [<tool> ...] | --explicit-limit: every not-off tool of the baseline
 // folders, each in its own process, its result in <report>/static/<tool>.json; the verdict is ratchet.mjs's. A tool whose
 // adapter exports AFTER_TESTS runs only in the --after-tests pass, which run-tests.sh starts once the tests have ended.
 // The adapter's contract (run(ctx), its { notApplicable } return, FROM_APP, FROM_ROOT, FROM_PATH, FROM_DIRS, SYSTEM_ONLY, REPORT_ONLY, NOT_LOCAL, AFTER_TESTS, LIMIT_MS): docs/designs/static-analysis.md.
@@ -15,7 +15,7 @@ import { isExcess } from './excess.mjs';
 import { lcovFiles } from '../lcov.mjs';
 import { onPath } from './on-path.mjs';
 import { BASELINE_DIRS, CONTEXT_FILE, NOT_INSTALLED, ROOT, SYSTEM_DIR, baselineFile, listTools, readBaseline, readContextFile } from './ratchet.mjs';
-import { asExports, invoke, noAdapter, productAdapters, scratchCopy } from './registry.mjs';
+import { NOT_RUN, asExports, invoke, noAdapter, productAdapters, scratchCopy } from './registry.mjs';
 import { product, productFact } from '../../lib/product.mjs';
 import { grantedEnv } from '../../lib/seams/validate.mjs';
 import { NOT_GATED, gateOn, loadSettings } from '../../lib/settings.mjs';
@@ -34,6 +34,27 @@ export const LIMIT_MS = (() => {
   if (!Number.isInteger(ms) || ms <= 0 || ms > MAX_LIMIT_MS) throw new Error(`RT_STATIC_LIMIT_MS is not set, or is not a whole number of milliseconds from 1 to ${MAX_LIMIT_MS}: ${RT}settings.defaults.conf holds its default`);
   return ms;
 })();
+/** The cores the limits above were set for: RT_TEST_MACHINE's E2_HIGHCPU_32 (#2220). */
+export const REFERENCE_CORES = 32;
+/** The most a slow machine stretches them: the first pass stays inside a build's 1800 s; run-tests.sh gives the second what is left. */
+export const MAX_SCALE = 4;
+/** The stage's `timeout` in run-tests.sh at a scale of 1: above MAX_LIMIT_MS, so a tool is stopped by its own timer first. */
+export const STAGE_MS = 330_000;
+
+/** @param {number} [cores] */
+export const scaleOf = (cores = os.availableParallelism()) => Math.min(MAX_SCALE, Math.max(1, REFERENCE_CORES / Math.max(1, cores)));
+
+/**
+ * RT_STATIC_LIMIT_MS set above the system's level is kept as set, its default's value included (#2220).
+ * @param {{ settings?: { get: (key: string) => string | null, sourceOf: (key: string) => { level: string } | null }, cores?: number }} [options]
+ */
+export function stageLimits({ settings = loadSettings(), cores } = {}) {
+  const scale = scaleOf(cores);
+  const explicit = settings.sourceOf('staticLimitMs')?.level !== 'system';
+  const ms = Number(settings.get('staticLimitMs'));
+  return { scale, explicit, limitMs: explicit ? ms : Math.round(ms * scale), stageSeconds: Math.ceil((STAGE_MS * scale) / 1000) };
+}
+
 /**
  * Tools run at once here: half the cores the machine's load leaves free (other lanes, a dev server), at least 1.
  * @param {number} [cores] @param {number} [load] the 1-minute load average @returns {number}
@@ -144,7 +165,7 @@ export function shape(raw, { root = ROOT, copy = copyPrefix() } = {}) {
   return { version, ...tally(findings, { root }), metrics, ...(Array.isArray(raw.functions) ? { functions: raw.functions.map(scored) } : {}), ...(reason ? { reason } : {}) };
 }
 
-export function context({ tool, root, tmp, lcov = [], reportDir = null }) {
+export function context({ tool, root, tmp, lcov = [], reportDir = null, limitMs = null }) {
   const exec = (cmd, args = [], { cwd = '.', env = {}, input = null } = {}) =>
     new Promise((resolve, reject) => {
       const child = spawn(cmd, args, { cwd: path.resolve(root, cwd), env: { ...process.env, ...env }, stdio: [input === null ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
@@ -174,20 +195,20 @@ export function context({ tool, root, tmp, lcov = [], reportDir = null }) {
     });
   const npmVersion = (pkg, { from = product().appDir } = {}) => JSON.parse(fs.readFileSync(path.join(root, from, 'node_modules', pkg, 'package.json'), 'utf8')).version;
   const appBin = (name, { from = product().appDir } = {}) => path.join(root, from, 'node_modules', '.bin', name);
-  return { tool, root, tmp, lcov, reportDir, exec, npmVersion, appBin, rel: (file) => relTo(root, file) };
+  return { tool, root, tmp, lcov, reportDir, limitMs, exec, npmVersion, appBin, rel: (file) => relTo(root, file) };
 }
 
-async function child({ tool, staticDir, root, tmp, out, lcov, declaration, source, rawDir, reportDir }) {
+async function child({ tool, staticDir, root, tmp, out, lcov, declaration, source, rawDir, reportDir, limitMs }) {
   let written;
   try {
-    const ctx = context({ tool, root, tmp, lcov, reportDir });
+    const ctx = context({ tool, root, tmp, lcov, reportDir, limitMs: Number(limitMs) || null });
     const adapter = declaration ? null : await import(pathToFileURL(path.join(staticDir, `${tool}.mjs`)).href);
     if (adapter && typeof adapter.run !== 'function') throw new Error(`${RT}ci/static/${tool}.mjs exports no run(ctx)`);
     const raw = adapter ? await adapter.run(ctx) : await invoke(declaration, { exec: ctx.exec, tmp, source, report: rawDir ?? undefined });
     // An adapter that finds nothing of its kind on this run says so (mutator: no source file changed, #744).
     written = typeof raw?.notApplicable === 'string' && raw.notApplicable.trim() ? { ok: false, notApplicable: true, reason: why(raw.notApplicable) } : { ok: true, ...shape(raw, { root }), ...(raw.state === 'failed' ? { state: 'failed' } : {}) };
   } catch (error) {
-    written = { ok: false, reason: error?.code === 'ERR_MODULE_NOT_FOUND' && !declaration && !fs.existsSync(path.join(staticDir, `${tool}.mjs`)) ? noAdapter(tool) : why(error) };
+    written = { ok: false, reason: error?.code === 'ERR_MODULE_NOT_FOUND' && !declaration && !fs.existsSync(path.join(staticDir, `${tool}.mjs`)) ? noAdapter(tool) : why(error), ...(error?.cause === NOT_RUN.noResult ? { cause: NOT_RUN.noResult } : {}) };
   }
   fs.writeFileSync(out, JSON.stringify(written));
   return written.ok ? 0 : 1;
@@ -206,15 +227,15 @@ async function exportsOf(tool, { staticDir = HERE, adapters = null } = {}) {
   return fs.existsSync(file) ? { file: `${RT}ci/static/${tool}.mjs`, adapter: await import(pathToFileURL(file).href) } : null;
 }
 
-/** A tool's time limit, its adapter's LIMIT_MS or `fallback`; throws on one the stage cannot use, never replacing it. */
-export async function limitOf(tool, { staticDir = HERE, fallback = LIMIT_MS, adapters = null } = {}) {
+/** A tool's time limit, its adapter's LIMIT_MS times `scale` or `fallback`; throws on one the stage cannot use, never replacing it. */
+export async function limitOf(tool, { staticDir = HERE, fallback = LIMIT_MS, adapters = null, scale = 1 } = {}) {
   const found = await exportsOf(tool, { staticDir, adapters });
   if (found?.adapter.LIMIT_MS === undefined) return fallback;
   const ms = found.adapter.LIMIT_MS;
   if (!Number.isInteger(ms) || ms <= 0 || ms > MAX_LIMIT_MS) {
     throw new Error(`${found.file} sets LIMIT_MS ${JSON.stringify(ms)}: a whole number of milliseconds, above 0 and at most ${MAX_LIMIT_MS}`);
   }
-  return ms;
+  return Math.round(ms * scale);
 }
 
 /**
@@ -347,7 +368,7 @@ export function runTool(tool, { root = ROOT, staticDir = HERE, limitMs = LIMIT_M
       return resolve({ ok: false, seconds: 0, reason: why(error) });
     }
     // detached: the adapter leads its own process group, so the limit kills whatever it started too.
-    const proc = spawn(node, [SELF, '--child', tool, '--static-dir', staticDir, '--root', root, '--tmp', tmp, '--out', out, '--lcov', JSON.stringify(lcov), ...(reportDir ? ['--report-dir', reportDir] : []), ...(declaration ? ['--declaration', declaration, '--source', JSON.stringify(source), ...(rawDir ? ['--raw-dir', rawDir] : [])] : [])], { cwd: root, detached: true, env: { ...env, [mark]: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const proc = spawn(node, [SELF, '--child', tool, '--static-dir', staticDir, '--root', root, '--tmp', tmp, '--out', out, '--lcov', JSON.stringify(lcov), '--limit-ms', String(limitMs), ...(reportDir ? ['--report-dir', reportDir] : []), ...(declaration ? ['--declaration', declaration, '--source', JSON.stringify(source), ...(rawDir ? ['--raw-dir', rawDir] : [])] : [])], { cwd: root, detached: true, env: { ...env, [mark]: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
     const killGroup = () => {
       // Never without a pid of its own: a group id of 0 would be this process's group.
       if (!Number.isInteger(proc.pid) || proc.pid <= 1) return;
@@ -382,10 +403,10 @@ export function runTool(tool, { root = ROOT, staticDir = HERE, limitMs = LIMIT_M
       fs.rmSync(work, { recursive: true, force: true });
       // A whole result that landed counts, even one written as the limit struck.
       if (left?.ok === true) return resolve({ ...left, seconds });
-      if (timedOut) return resolve({ ok: false, seconds, reason: `timed out after ${Math.round(limitMs / 1000)} s` });
-      if (left?.ok === false) return resolve({ ok: false, ...(left.notApplicable === true ? { notApplicable: true } : {}), seconds, reason: why(left.reason) });
+      if (timedOut) return resolve({ ok: false, cause: NOT_RUN.timedOut, seconds, reason: `timed out after ${Math.round(limitMs / 1000)} s` });
+      if (left?.ok === false) return resolve({ ok: false, ...(left.notApplicable === true ? { notApplicable: true } : {}), ...(left.cause === NOT_RUN.noResult ? { cause: left.cause } : {}), seconds, reason: why(left.reason) });
       const last = tail.trim().split('\n').slice(-3).join(' | ').slice(-REASON_MAX);
-      resolve({ ok: false, seconds, reason: `it crashed (${how})${last ? `: ${last}` : ''}` });
+      resolve({ ok: false, cause: NOT_RUN.noResult, seconds, reason: `it crashed (${how})${last ? `: ${last}` : ''}` });
     };
     proc.on('error', (/** @type {NodeJS.ErrnoException} */ error) => settle(`could not be started: ${error.code ?? error.message}`));
     proc.on('exit', (code, signal) => settle(signal ? `killed by ${signal}` : `exit ${code}`));
@@ -397,7 +418,7 @@ export function resultOf(tool, mode, run) {
   if (mode === 'off') return { ...base, status: 'off', reason: run?.reason ?? null, version: null, seconds: null, total: null, rules: {}, metrics: {} };
   if (run.notApplicable) return { ...base, status: 'not applicable', reason: run.reason, version: null, seconds: null, total: null, rules: {}, metrics: {} };
   // #745: not installed stays "did not run" in the result and the journal, its missing names beside the reason.
-  if (!run.ok) return { ...base, status: run.state ?? 'did not run', reason: run.reason, ...(run.notInstalled ? { notInstalled: run.notInstalled } : {}), version: null, seconds: run.seconds ?? null, total: null, rules: {}, metrics: {} };
+  if (!run.ok) return { ...base, status: run.state ?? 'did not run', reason: run.reason, ...(run.notInstalled ? { notInstalled: run.notInstalled } : {}), ...(run.cause ? { cause: run.cause } : {}), version: null, seconds: run.seconds ?? null, total: null, rules: {}, metrics: {} };
   return { ...base, status: run.state ?? 'ok', reason: run.reason ?? null, version: run.version, seconds: run.seconds, total: run.total, rules: run.rules, metrics: run.metrics, ...(run.functions ? { functions: run.functions } : {}) };
 }
 
@@ -431,13 +452,15 @@ export async function pool(items, limit, fn) {
   return out;
 }
 
+const sarifState = (run) => (run.ok || run.notApplicable || run.cause ? undefined : 'unavailable');
+
 /**
  * One tool's turn in the stage, its result as runStage writes it: the baseline's mode, RT_GATES, the adapter's declarations,
  * then its run; never rejects. The options are runStage's, each given; `adapters` the registry's product side, none if null.
  * @param {string} tool
- * @param {{ root: string, staticDir: string, baselineDir: readonly string[], limitMs: number, running: Set<() => void> | null, timers: typeof globalThis, appDir?: string, local: boolean, changed?: { files?: string[], removed?: string[] } | null, afterTests: boolean, lcov: string[], has: (bin: string) => boolean, gates: string | null, adapters?: import('./registry.mjs').Adapters | null, reportDir?: string | null }} options
+ * @param {{ root: string, staticDir: string, baselineDir: readonly string[], limitMs: number, scale?: number, running: Set<() => void> | null, timers: typeof globalThis, appDir?: string, local: boolean, changed?: { files?: string[], removed?: string[] } | null, afterTests: boolean, lcov: string[], has: (bin: string) => boolean, gates: string | null, adapters?: import('./registry.mjs').Adapters | null, reportDir?: string | null }} options
  */
-export async function stageTool(tool, { root, staticDir, baselineDir, limitMs, running, timers, appDir, local, changed, afterTests, lcov, has, gates, adapters = null, reportDir = null }) {
+export async function stageTool(tool, { root, staticDir, baselineDir, limitMs, scale, running, timers, appDir, local, changed, afterTests, lcov, has, gates, adapters = null, reportDir = null }) {
   let mode = null;
   let run;
   try {
@@ -451,7 +474,7 @@ export async function stageTool(tool, { root, staticDir, baselineDir, limitMs, r
   let limit = limitMs;
   if (!run && mode !== 'off') {
     try {
-      limit = await limitOf(tool, { staticDir, fallback: limitMs, adapters });
+      limit = await limitOf(tool, { staticDir, fallback: limitMs, adapters, scale });
     } catch (error) {
       run = { ok: false, reason: why(error) };
     }
@@ -485,8 +508,9 @@ export async function stageTool(tool, { root, staticDir, baselineDir, limitMs, r
   }
   if (!run && mode !== 'off') {
     run = await runTool(tool, { root, staticDir, limitMs: limit, running, timers, lcov, declaration: own?.at ?? null, source: adapters?.source ?? null, rawDir: own?.at && reportDir ? path.join(reportDir, 'static', 'raw', tool) : null, reportDir });
-    // #463: a SARIF analyser that ran and gave no count is unavailable, red by the state matrix, never a tool that did not run.
-    if (own?.declaration?.spec.format === 'sarif' && !run.ok && !run.notApplicable) run.state ??= 'unavailable';
+    // #463: a SARIF analyser that ran and gave no count is unavailable, red by the state matrix; one that ran out of time or
+    // left no result did not run (#2220).
+    if (own?.declaration?.spec.format === 'sarif') run.state ??= sarifState(run);
   }
   return { ...resultOf(tool, mode, run), ...(reportOnly ? { reportOnly } : {}) };
 }
@@ -496,9 +520,10 @@ export async function stageTool(tool, { root, staticDir, baselineDir, limitMs, r
  * written as it lands; never rejects for a tool's sake. `local`: the check before an upload, which skips NOT_LOCAL.
  * `afterTests`: the pass after the tests, of the AFTER_TESTS tools alone, each given `lcov`; the first pass runs the rest.
  * `gates`: RT_GATES's value; a tool it leaves out reads as off, its adapter never loaded. `adapters`: the product's (#461).
- * @param {{ root?: string, staticDir?: string, baselineDir?: readonly string[], reportDir?: string, only?: string[] | null, limitMs?: number, log?: (line: string) => void, running?: Set<() => void> | null, timers?: typeof globalThis, appDir?: string, concurrency?: number, local?: boolean, changed?: { files?: string[], removed?: string[] } | null, afterTests?: boolean, lcov?: string[], has?: (bin: string) => boolean, gates?: string | null, adapters?: import('./registry.mjs').Adapters | null }} [options]
+ * `scale`: what the machine stretches each adapter's own limit by (stageLimits); `limitMs` comes already stretched.
+ * @param {{ root?: string, staticDir?: string, baselineDir?: readonly string[], reportDir?: string, only?: string[] | null, limitMs?: number, scale?: number, log?: (line: string) => void, running?: Set<() => void> | null, timers?: typeof globalThis, appDir?: string, concurrency?: number, local?: boolean, changed?: { files?: string[], removed?: string[] } | null, afterTests?: boolean, lcov?: string[], has?: (bin: string) => boolean, gates?: string | null, adapters?: import('./registry.mjs').Adapters | null }} [options]
  */
-export async function runStage({ root = ROOT, staticDir = HERE, baselineDir = BASELINE_DIRS, reportDir, only = null, limitMs = LIMIT_MS, log = console.log, running = null, timers = globalThis, appDir, concurrency = Infinity, local = false, changed = readContextFile(path.join(root, CONTEXT_FILE)).changed, afterTests = false, lcov = afterTests ? lcovFiles(reportDir) : [], has = onPath, gates = null, adapters = productAdapters({ root }) } = {}) {
+export async function runStage({ root = ROOT, staticDir = HERE, baselineDir = BASELINE_DIRS, reportDir, only = null, limitMs = LIMIT_MS, scale, log = console.log, running = null, timers = globalThis, appDir, concurrency = Infinity, local = false, changed = readContextFile(path.join(root, CONTEXT_FILE)).changed, afterTests = false, lcov = afterTests ? lcovFiles(reportDir) : [], has = onPath, gates = null, adapters = productAdapters({ root }) } = {}) {
   const dir = path.join(reportDir, 'static');
   fs.mkdirSync(dir, { recursive: true });
   // An off tool stays in the first pass: its adapter is never loaded.
@@ -515,7 +540,7 @@ export async function runStage({ root = ROOT, staticDir = HERE, baselineDir = BA
   const tools = phase.filter((tool) => !only?.length || only.includes(tool));
   // This pass's earlier results go first, one missing reading "did not run"; the other pass's stay (#741).
   for (const tool of phase) fs.rmSync(path.join(dir, `${tool}.json`), { force: true });
-  const each = { root, staticDir, baselineDir, limitMs, running, timers, appDir, local, changed, afterTests, lcov, has, gates, adapters, reportDir };
+  const each = { root, staticDir, baselineDir, limitMs, scale, running, timers, appDir, local, changed, afterTests, lcov, has, gates, adapters, reportDir };
   return pool(
     tools,
     concurrency,
@@ -549,6 +574,11 @@ export function stopOnSignal() {
   return running;
 }
 
+const limitsLine = (/** @type {ReturnType<typeof stageLimits>} */ l) => `== static: limits x${l.scale.toFixed(2)} for ${os.availableParallelism()} cores (set for ${REFERENCE_CORES}): a tool ${l.limitMs / 1000} s${l.explicit ? ' (RT_STATIC_LIMIT_MS as set)' : ''}, the stage ${l.stageSeconds} s`;
+
+/** The launcher's question, answered before any stage (#2220). */
+const ASKED = { '--explicit-limit': () => ((l) => (l.explicit ? l.limitMs : ''))(stageLimits()) };
+
 function flag(argv, name) {
   const at = argv.indexOf(name);
   return at === -1 ? undefined : argv[at + 1];
@@ -557,24 +587,26 @@ function flag(argv, name) {
 async function main(argv) {
   if (argv[0] === '--child') {
     // Exit once the result is written: whatever the adapter left open must not hold this process until the limit.
-    process.exit(await child({ tool: argv[1], staticDir: flag(argv, '--static-dir'), root: flag(argv, '--root'), tmp: flag(argv, '--tmp'), out: flag(argv, '--out'), lcov: JSON.parse(flag(argv, '--lcov') ?? '[]'), declaration: flag(argv, '--declaration') ?? null, source: JSON.parse(flag(argv, '--source') ?? 'null'), rawDir: flag(argv, '--raw-dir') ?? null, reportDir: flag(argv, '--report-dir') ?? null }));
+    process.exit(await child({ tool: argv[1], staticDir: flag(argv, '--static-dir'), root: flag(argv, '--root'), tmp: flag(argv, '--tmp'), out: flag(argv, '--out'), lcov: JSON.parse(flag(argv, '--lcov') ?? '[]'), declaration: flag(argv, '--declaration') ?? null, source: JSON.parse(flag(argv, '--source') ?? 'null'), rawDir: flag(argv, '--raw-dir') ?? null, reportDir: flag(argv, '--report-dir') ?? null, limitMs: flag(argv, '--limit-ms') }));
   }
   const reportAt = argv.indexOf('--report');
   const reportDir = path.resolve(reportAt === -1 ? path.join(ROOT, 'report') : (argv[reportAt + 1] ?? ''));
   const afterTests = argv.includes('--after-tests');
+  const limits = stageLimits();
+  console.log(limitsLine(limits));
   // A survey's cloud run: every product collector in report mode, whatever its baseline.
   if (process.env.RUN_SURVEY === '1') {
     const { surveyStatic } = await import('../survey.mjs');
-    await surveyStatic({ reportDir, afterTests, running: stopOnSignal(), log: console.log });
+    await surveyStatic({ reportDir, afterTests, running: stopOnSignal(), log: console.log, limitMs: limits.limitMs, scale: limits.scale });
     return 0;
   }
   const only = argv.filter((arg, i) => !arg.startsWith('--') && (reportAt === -1 || i !== reportAt + 1));
   const unknown = [...argv.filter((arg, i) => arg.startsWith('--') && i !== reportAt && arg !== '--after-tests'), ...only.filter((tool) => !listTools().includes(tool))];
   if (unknown.length || (reportAt !== -1 && argv[reportAt + 1] === undefined)) {
-    console.error(`${unknown.length ? `not a tool or an option: ${unknown.join(', ')}` : '--report needs a folder'}\nnode ${RT}ci/static/run.mjs [--report <dir>] [--after-tests] [<tool> ...]   (the tools: ${listTools().join(', ')})`);
+    console.error(`${unknown.length ? `not a tool or an option: ${unknown.join(', ')}` : '--report needs a folder'}\nnode ${RT}ci/static/run.mjs [--report <dir>] [--after-tests] [<tool> ...] | --explicit-limit   (the tools: ${listTools().join(', ')})`);
     return 2;
   }
-  const results = await runStage({ reportDir, only, afterTests, running: stopOnSignal(), gates: productFact('gates') });
+  const results = await runStage({ reportDir, only, afterTests, limitMs: limits.limitMs, scale: limits.scale, running: stopOnSignal(), gates: productFact('gates') });
   for (const r of results.filter((x) => only.includes(x.tool) && x.status === 'off')) {
     console.log(r.reason ? `   ${r.tool} is ${r.reason}` : `   ${r.tool} is off (${path.relative(ROOT, baselineFile(BASELINE_DIRS, r.tool))}): set its mode to report to run it`);
   }
@@ -586,7 +618,8 @@ async function main(argv) {
 
 // Never a top-level await: survey.mjs imports this module back, and a cycle into a pending top-level await never settles.
 if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
-  main(process.argv.slice(2)).then((code) => {
+  const asked = process.argv.length === 3 && Object.hasOwn(ASKED, process.argv[2]) ? ASKED[process.argv[2]] : null;
+  (asked ? Promise.resolve(console.log(asked())).then(() => 0) : main(process.argv.slice(2))).then((code) => {
     process.exitCode = code;
   });
 }

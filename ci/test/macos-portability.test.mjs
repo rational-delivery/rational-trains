@@ -18,6 +18,7 @@ const SIDES = Object.freeze([
   { glob: 'ci/cloud-e2e.sh', side: 'user', why: "a car's flows start here" },
   { glob: 'ci/cloud-sweep.sh', side: 'user', why: "the close-out's sweep starts here" },
   { glob: 'ci/lib.sh', side: 'user', why: 'sourced by the three above' },
+  { glob: 'ci/runner-build.sh', side: 'user', why: "ensure_runner builds RT_RUNNER_REGISTRY's image on the person's machine (#2231)" },
   { glob: 'ci/local-run.sh', side: 'user', why: 'the Cloud Build step on this machine, under RT_GCP_PROJECT=none (#213)' },
   { glob: 'ci/run-tests.sh', side: 'user', why: "the image's step, and a local run's too (ci/local-run.sh), so a Mac's" },
   { glob: 'ci/coverage-daily.sh', side: 'user', why: 'a person schedules the nightly builds from their machine' },

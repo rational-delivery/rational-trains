@@ -4,23 +4,45 @@ const at = (e) => String(e?.at ?? '');
 const newest = (events, stage, who) => events.filter((e) => e.stage === stage && (who === undefined || agentless(e.reviewer) === who)).map(at).sort().at(-1) ?? '';
 /** A start and its end share their event id but for the stage (`<run>:tests_start`, `<run>:tests_end`), as quality/ride.mjs pairs them. */
 const pairOf = (e) => String(e.id ?? '').replace(`:${e.stage}`, ':');
-/** Running: a start with no end of its own, newer than every start that ended; an older one that never ended died. */
-const running = (events, [start, end], who) => {
-  const ended = new Set(events.filter((e) => e.stage === end).map(pairOf));
-  const starts = events.filter((e) => e.stage === start && (who === undefined || agentless(e.reviewer) === who));
-  const open = starts.filter((e) => !ended.has(pairOf(e))).map(at).sort().at(-1) ?? '';
-  return open !== '' && open > (starts.filter((e) => ended.has(pairOf(e))).map(at).sort().at(-1) ?? '');
+/** The running start: one with no end of its own, newer than every start that ended; an older one that never ended died. */
+const openStart = (events, [start, ...ends], who) => {
+  const ended = new Set(events.filter((e) => ends.includes(e.stage)).map(pairOf));
+  const starts = events.filter((e) => e.stage === start && (who === undefined || agentless(e.reviewer) === who)).sort((a, b) => at(a).localeCompare(at(b)));
+  const open = starts.filter((e) => !ended.has(pairOf(e))).at(-1);
+  return open && at(open) > (starts.filter((e) => ended.has(pairOf(e))).map(at).at(-1) ?? '') ? open : null;
 };
+const running = (events, stages, who) => openStart(events, stages, who) != null;
+
+/** #2230: a run's wait for room, in whole minutes to its resumption, its expiry or now; null where it never waited. */
+function waitOf(events, start, now) {
+  const ofRun = (stage) => events.find((e) => e.stage === stage && pairOf(e) === pairOf(start));
+  const since = ofRun('tests_waiting');
+  if (!since) return null;
+  const end = ofRun('tests_resumed') ?? ofRun('tests_wait_expired');
+  return { open: !end, minutes: Math.round(((end ? Date.parse(at(end)) : now) - Date.parse(at(since))) / 60_000) };
+}
 
 function buildOf(c) {
   if (c.state === 'working') return 'doing';
   return c.pr != null ? 'done' : 'todo';
 }
 
-function testsOf(c, events) {
+/** The newest run, waiting or resumed, or ended by its wait's expiry: not run, never failed (#2230); null for any other. */
+function waitedOf(c, events, now) {
+  const open = openStart(events, ['tests_start', 'tests_end', 'tests_wait_expired']);
+  const wait = open && waitOf(events, open, now);
+  if (open) return { name: 'tests', mark: 'doing', count: !wait ? null : wait.open ? `waiting (quota) ${wait.minutes} min` : `waited ${wait.minutes} min` };
+  const last = events.filter((e) => e.stage === 'tests_start').sort((a, b) => at(a).localeCompare(at(b))).at(-1);
+  const expired = last && events.some((e) => e.stage === 'tests_wait_expired' && pairOf(e) === pairOf(last));
+  if (expired || c.tests?.verdict === 'NOT RUN') return { name: 'tests', mark: 'todo', count: `not run (waited too long${expired ? `, ${waitOf(events, last, now)?.minutes ?? '?'} min` : ''})` };
+  return null;
+}
+
+function testsOf(c, events, now) {
   const run = c.tests;
   const count = run?.total != null && run?.passed != null ? `${run.passed}/${run.total}${run.skipped ? `, ${run.skipped} skipped` : ''}` : null;
-  if (running(events, ['tests_start', 'tests_end'])) return { name: 'tests', mark: 'doing', count: null };
+  const waited = waitedOf(c, events, now);
+  if (waited) return waited;
   if (!run?.verdict) return { name: 'tests', mark: 'todo', count: null };
   return { name: 'tests', mark: run.verdict === 'PASSED' ? 'done' : 'failed', count };
 }
@@ -50,14 +72,14 @@ function queueOf(c, events) {
 
 /**
  * #1648: a car's road from what the snapshot read of car_events, test_runs and review_runs; a stage it cannot read is todo.
- * @param {any} c the snapshot's car @param {string[]} reviewers the train's, in their order
+ * @param {any} c the snapshot's car @param {string[]} reviewers the train's, in their order @param {number} [now] a wait's open end
  */
-export function roadOf(c, reviewers) {
+export function roadOf(c, reviewers, now = Date.now()) {
   const events = (c.events ?? []).filter((e) => e.pr == null || e.pr === c.pr);
   const started = events.filter((e) => e.stage === 'review_start').map((e) => agentless(e.reviewer)).filter(Boolean);
   const who = [...new Set(['sonnet', ...reviewers, ...started])];
   return {
-    steps: [{ name: 'build', mark: buildOf(c) }, testsOf(c, events), ...who.map((w) => reviewerOf(c, events, w)), { name: 'gate', mark: gateOf(c) }],
+    steps: [{ name: 'build', mark: buildOf(c) }, testsOf(c, events, now), ...who.map((w) => reviewerOf(c, events, w)), { name: 'gate', mark: gateOf(c) }],
     queue: queueOf(c, events),
   };
 }

@@ -4,6 +4,7 @@ import { timeZone, zoneName } from '../lib/config.mjs';
 import { isProductLive, NO_PREVIEW, NO_PRODUCTION } from '../lib/product.mjs';
 import { BILLING, billingNote, costNote, GATING, NAMES, NON_GATING, RIDE_ORDER } from '../lib/reviewers.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
+import { NOT_RUN } from '../lib/test-executor/port.mjs';
 import { journalName } from './journal.mjs';
 
 export const STATUS_MARK = '<!-- train-status -->';
@@ -29,23 +30,39 @@ const gateWord = (detail) => String(detail ?? '').split(/[\s(]/)[0] || 'landed';
 export const noPreview = (e) => e?.stage === 'preview_verified' && String(e.detail ?? '').endsWith(`: ${NO_PREVIEW}`);
 export const noProduction = (e) => e?.stage === 'production_verified' && String(e.detail ?? '').endsWith(`: ${NO_PRODUCTION}`);
 
+/** #2230: a run's wait for room, from its waiting to its resumption, its expiry or its end, the time it waited in its name. @returns {any[]} */
+function waitBars(start, { sorted, pairOf, now }) {
+  const w = start.stage === 'tests_waiting' ? start : sorted.find((e) => e.stage === 'tests_waiting' && pairOf(e) === pairOf(start));
+  if (!w) return [];
+  const end = sorted.find((e) => ['tests_resumed', 'tests_wait_expired', 'tests_end'].includes(e.stage) && pairOf(e) === pairOf(w));
+  const bar = { head: w.head, name: `waiting (quota) ${span((ms(end?.ts ?? now) - ms(w.ts)) / 1000)}`, start: w.ts, end: end ? end.ts : now, tag: end ? 'done' : 'active', waiting: true };
+  return end?.stage === 'tests_resumed' ? [bar, { head: w.head, name: 'tests resumed', start: end.ts, milestone: true }] : [bar];
+}
+
+/** A run's bar: running, waiting for room, which never reads as running (#2230), or its end's word, not run where its wait expired. */
+function testsBar(e, end, ride) {
+  const held = !end && waitBars(e, ride)[0]?.tag === 'active';
+  const word = end?.stage === 'tests_wait_expired' ? NOT_RUN.words : end ? String(end.detail ?? '') : held ? 'waiting (quota)' : 'running';
+  return { head: e.head, name: `tests ${word}`, start: e.ts, end: end ? end.ts : ride.now, tag: !end ? 'active' : /FAIL/.test(word) ? 'crit' : 'done', ...(held ? { held } : {}) };
+}
+
 // Spans are paired by event id without its stage; the car issue's filing is left out: days before the ride, it would flatten it.
 export function rideBars(events, { now = new Date().toISOString() } = {}) {
   const sorted = [...events].sort((a, b) => ms(a.ts) - ms(b.ts));
   const pairOf = (e) => String(e.event_id).replace(`:${e.stage}`, ':');
-  const ends = new Map(sorted.filter((e) => e.stage === 'tests_end' || e.stage === 'review_landed').map((e) => [pairOf(e), e]));
+  // A wait that expired ends its run as not run, its tests_end, written after it, kept where there is one.
+  const ends = new Map(sorted.filter((e) => ['tests_wait_expired', 'tests_end', 'review_landed'].includes(e.stage)).map((e) => [pairOf(e), e]));
 // The product's own going live is the one that matters; another site's only when it has none.
   const appLive = sorted.some((e) => isProductLive(e));
   const bars = [];
   for (const e of sorted) {
-    if (e.stage === 'tests_start' || e.stage === 'review_start') {
+    if (e.stage === 'tests_start') bars.push(testsBar(e, ends.get(pairOf(e)), { sorted, pairOf, now }));
+    else if (e.stage === 'review_start') {
       const end = ends.get(pairOf(e));
-      const review = e.stage === 'review_start';
-      const word = end ? (review ? gateWord(end.detail) : String(end.detail ?? '')) : 'running';
-      const name = review ? `${NAMES[e.reviewer] ?? 'review'} ${word}` : `tests ${word}`;
-      const failed = /FAIL/.test(word);
-      bars.push({ head: e.head, name, start: e.ts, end: end ? end.ts : now, tag: !end ? 'active' : failed ? 'crit' : 'done' });
-    } else if (e.stage === 'fix_pushed') bars.push({ head: e.head, name: 'fix pushed', start: e.ts, milestone: true });
+      const word = end ? gateWord(end.detail) : 'running';
+      bars.push({ head: e.head, name: `${NAMES[e.reviewer] ?? 'review'} ${word}`, start: e.ts, end: end ? end.ts : now, tag: !end ? 'active' : /FAIL/.test(word) ? 'crit' : 'done' });
+    } else if (e.stage === 'tests_waiting') bars.push(...waitBars(e, { sorted, pairOf, now }));
+    else if (e.stage === 'fix_pushed') bars.push({ head: e.head, name: 'fix pushed', start: e.ts, milestone: true });
     else if (e.stage === 'tests_skipped') bars.push({ head: e.head, name: 'tests skipped, already passed', start: e.ts, milestone: true });
     else if (e.stage === 'round_recorded') bars.push({ head: e.head, name: e.detail ?? 'round', start: e.ts, milestone: true });
     else if (e.stage === 'pr_opened') bars.push({ head: null, name: 'PR opened', start: e.ts, milestone: true, first: true });

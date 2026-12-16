@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { main, references, resolve, RUNTIME, shippedFiles, unpinned } from '../image-pins.mjs';
+import { main, ORAS, references, resolve, RUNNER_ARCHES, runnerPinProblems, RUNTIME, shippedFiles, unpinned } from '../image-pins.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 
 const ROOT = systemRoot();
@@ -176,6 +176,7 @@ test('#1502 ensure_runner hands every launcher <image>:<tag>@<digest>, and stops
   put('ci/image-pins.mjs', fs.readFileSync(path.join(ROOT, 'ci/image-pins.mjs'), 'utf8'));
   put('ci/runner-tag.mjs', "console.log('0123456789abcdef');\n");
   put('lib/gcloud.mjs', '');
+  put('lib/settings.mjs', "console.log('none');\n");
   put('bin/gcloud', `#!/usr/bin/env bash\necho "$*" >> "${box}/gcloud.log"\ncase "$*" in *--format*) printf '%s\\n' "$STUB_DIGEST" ;; esac\n`, 0o755);
   const run = (digest) => spawnSync('bash', ['-c', '. ci/lib.sh && ensure_runner "$0"', box], { cwd: box, encoding: 'utf8', env: { PATH: `${box}/bin:${process.env.PATH}`, HOME: box, RUNNER: 'eu-docker.pkg.dev/p/r/app-test-runner', PROJECT: 'p', STUB_DIGEST: digest } });
   const ok = run(D('c'));
@@ -190,6 +191,128 @@ test('#1502 ensure_runner hands every launcher <image>:<tag>@<digest>, and stops
   for (const launcher of ['ci/cloud-test.sh', 'ci/cloud-e2e.sh', 'ci/cloud-sweep.sh']) {
     const text = fs.readFileSync(path.join(ROOT, launcher), 'utf8');
     assert.match(text, /^image=\$\(ensure_runner "\$tmp"\) \|\| \{/m, launcher);
-    assert.match(text, /--substitutions "\^~\^_RUNNER=\$image~/, launcher);
+    assert.match(text, launcher === 'ci/cloud-test.sh' ? /--launch cloud-build --image "\$image" / : /--substitutions "\^~\^_RUNNER=\$image~/, launcher);
   }
+  assert.ok(fs.readFileSync(path.join(ROOT, 'lib/test-executor/cloud-build.mjs'), 'utf8').includes("`^~^_RUNNER=${spec.image}~_RUN=${spec.run}~${at.substitutions}`"), "#2222: the adapter hands the build the spec's pinned image");
+});
+
+// protects: [2231-02300d] an architecture's download left unpinned, pinned to the other's file, or oras's off ORAS, passing the scan
+test('[2231-02300d] the runner Dockerfile pins each download per architecture, and the scan checks both', () => {
+  const text = fs.readFileSync(path.join(ROOT, 'ci/test-runner.Dockerfile'), 'utf8');
+  assert.deepEqual(runnerPinProblems(text), []);
+  assert.deepEqual(RUNNER_ARCHES, ['amd64', 'arm64']);
+  for (const tool of ['OSV_SCANNER', 'GITLEAKS', 'ORAS']) {
+    const sums = RUNNER_ARCHES.map((arch) => new RegExp(`^ARG ${tool}_SHA256_${arch.toUpperCase()}=([0-9a-f]{64})$`, 'm').exec(text)?.[1]);
+    assert.equal(new Set(sums).size, 2, `${tool}: one SHA-256 per architecture`);
+    assert.match(text, new RegExp(`amd64\\) [^;]*sum=\\$\\{${tool}_SHA256_AMD64\\} ;; arm64\\) [^;]*sum=\\$\\{${tool}_SHA256_ARM64\\} ;; \\*\\) echo`), `${tool}: chosen by the image's own architecture`);
+  }
+  assert.match(text, /apt-get install -y --no-install-recommends git openssh-client /, 'a clone over ssh as well as HTTPS');
+
+  const file = 'ci/test-runner.Dockerfile';
+  assert.deepEqual(runnerPinProblems(text.replace(/^ARG GITLEAKS_SHA256_ARM64=.*\n/m, '')), [`${file}: ARG GITLEAKS_SHA256_ARM64 is missing, and a SHA-256 is 64 hex digits`]);
+  const swapped = text.replace(/^ARG ORAS_SHA256_ARM64=\S+$/m, `ARG ORAS_SHA256_ARM64=${ORAS.sha256['linux/amd64']}`);
+  assert.deepEqual(runnerPinProblems(swapped), [`${file}: ARG ORAS_SHA256_ARM64 is ${ORAS.sha256['linux/amd64']}, and image-pins.mjs's ORAS pins ${ORAS.sha256['linux/arm64']}`]);
+  const oneArch = runnerPinProblems(text.replace('osv-scanner_linux_${arch}', 'osv-scanner_linux_amd64'));
+  assert.equal(oneArch.length, 1);
+  assert.match(oneArch[0], /^ci\/test-runner\.Dockerfile:\d+: https:\/\/github\.com\/google\/osv-scanner\/releases\/download\/v\$\{OSV_SCANNER_VERSION\}\/osv-scanner_linux_amd64 is one architecture's download: name the image's own$/);
+});
+
+/** A box with lib.sh's ensure_runner, its tag and stage stubbed, oras answering for what runner-build.sh published. */
+function registryBox() {
+  const box = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-2231-runner-'));
+  made.push(box);
+  const put = (rel, text, mode = 0o644) => {
+    fs.mkdirSync(path.dirname(path.join(box, rel)), { recursive: true });
+    fs.writeFileSync(path.join(box, rel), text, { mode });
+  };
+  for (const rel of ['ci/lib.sh', 'ci/image-pins.mjs']) put(rel, fs.readFileSync(path.join(ROOT, rel), 'utf8'));
+  put('ci/runner-tag.mjs', "import fs from 'node:fs';\nconst a = process.argv;\nif (a.includes('--stage')) { fs.mkdirSync(a[a.indexOf('--stage') + 1], { recursive: true }); fs.writeFileSync(a[a.indexOf('--dockerfile') + 1], 'FROM x\\n'); }\nconsole.log('0123456789abcdef');\n");
+  put('ci/runner-hermetic.mjs', "import fs from 'node:fs';\nfs.mkdirSync(process.argv[3], { recursive: true });\nfs.writeFileSync(process.argv[3] + '/profile', 'factory\\n');\n");
+  put('ci/runner-build.sh', `echo "$*" >> "${box}/build.log"\ntouch "${box}/published"\n`);
+  put('lib/settings.mjs', 'console.log(process.env.STUB_REGISTRY);\n');
+  put('lib/gcloud.mjs', '');
+  put('bin/gcloud', `#!/usr/bin/env bash\necho "$*" >> "${box}/gcloud.log"\ncase "$*" in *--format*) printf 'sha256:%s\\n' "$(printf 'c%.0s' {1..64})" ;; esac\n`, 0o755);
+  put('bin/oras', `#!/usr/bin/env bash\necho "$*" >> "${box}/oras.log"\n[ "$1 $2" = "resolve ghcr.io/acme/app-test-runner:0123456789abcdef" ] && [ -e "${box}/published" ] || exit 1\nprintf 'sha256:%s\\n' "$(printf 'e%.0s' {1..64})"\n`, 0o755);
+  const plain = path.join(box, 'plain');
+  fs.mkdirSync(plain);
+  for (const [tool, at] of [['node', process.execPath], ...['bash', 'dirname'].map((t) => [t, (process.env.PATH ?? '').split(path.delimiter).map((d) => path.join(d, t)).find((f) => fs.existsSync(f))])]) fs.symlinkSync(at, path.join(plain, tool));
+  const log = (name) => (fs.existsSync(path.join(box, name)) ? fs.readFileSync(path.join(box, name), 'utf8') : '');
+  const run = (registry, PATH = `${box}/bin:${process.env.PATH}`) => spawnSync('bash', ['-c', '. ci/lib.sh && ensure_runner "$0"', path.join(box, 'tmp')], { cwd: box, encoding: 'utf8', env: { PATH, HOME: box, RUNNER: 'eu-docker.pkg.dev/p/r/app-test-runner', PROJECT: 'p', STUB_REGISTRY: registry } });
+  return { box, plain, log, run };
+}
+
+// protects: [2231-1dccb6] a runner registry setting that ensure_runner ignores, or one built through Cloud Build it cannot reach
+test('[2231-1dccb6] ensure_runner reads and publishes the runner image in the registry RT_RUNNER_REGISTRY names', () => {
+  const { box, plain, log, run } = registryBox();
+  const image = 'ghcr.io/acme/app-test-runner:0123456789abcdef';
+  const first = run('ghcr.io/acme/app-test-runner');
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(first.stdout, `${image}@sha256:${'e'.repeat(64)}\n`);
+  assert.equal(log('build.log'), `${image} ${path.join(box, 'tmp/runner')}\n`, 'built here, by the same script Cloud Build runs');
+  assert.ok(fs.existsSync(path.join(box, 'tmp/runner/probe/profile')), 'the probe staged beside the build');
+  assert.equal(log('gcloud.log'), '', 'neither Artifact Registry nor Cloud Build is asked');
+
+  const again = run('ghcr.io/acme/app-test-runner');
+  assert.equal(again.stdout, first.stdout);
+  assert.equal(log('build.log').split('\n').length - 1, 1, 'a tag that is there is not built again');
+  assert.equal(log('oras.log'), `resolve ${image}\n`.repeat(4));
+
+  const noOras = run('ghcr.io/acme/app-test-runner', plain);
+  assert.equal(noOras.status, 1);
+  assert.equal(noOras.stdout, '');
+  assert.match(noOras.stderr, /^!! RT_RUNNER_REGISTRY \(ghcr\.io\/acme\/app-test-runner\) is read with oras, and this machine has none on its PATH/m);
+
+  const artifact = run('none');
+  assert.equal(artifact.status, 0, artifact.stderr);
+  assert.equal(artifact.stdout, `eu-docker.pkg.dev/p/r/app-test-runner:0123456789abcdef@sha256:${'c'.repeat(64)}\n`);
+  assert.equal(log('oras.log').split('\n').length - 1, 4, 'none: oras is never asked');
+});
+
+// protects: an image tagged before its probe passed on every platform, an arm64 left out of the factory's image, or an unpinned build image
+test('#2231 runner-build.sh pushes by digest, probes each platform, and tags only after every probe passes', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-2231-build-'));
+  made.push(dir);
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'docker'), `#!/usr/bin/env bash\necho "$*" >> "$LOG"\ncase "$1 $2" in\n  "buildx build") while [ $# -gt 0 ]; do [ "$1" = --metadata-file ] && printf '{\\n  "containerimage.digest": "sha256:%s"\\n}\\n' "$(printf 'd%.0s' {1..64})" > "$2"; shift; done ;;\n  "pull -q") echo "\${4#linux/}" > "$LOG.pulled" ;;\n  "image inspect") echo "sha256:local-$(cat "$LOG.pulled")" ;;\n  "create --platform") echo "c-\${3#linux/}" ;;\n  "start -a") [ "$3" != "c-\${FAIL_ON:-none}" ] ;;\nesac\n`, { mode: 0o755 });
+  const context = (profile) => {
+    const at = fs.mkdtempSync(path.join(dir, 'context-'));
+    fs.mkdirSync(path.join(at, 'probe'));
+    fs.writeFileSync(path.join(at, 'probe/profile'), `${profile}\n`);
+    return at;
+  };
+  const image = 'reg.example/x/app-test-runner:0123456789abcdef';
+  const pinned = `reg.example/x/app-test-runner@sha256:${'d'.repeat(64)}`;
+  const build = (profile, FAIL_ON = '') => {
+    const LOG = path.join(dir, `${profile}-${FAIL_ON}.log`);
+    const at = context(profile);
+    const r = spawnSync('bash', [path.join(ROOT, 'ci/runner-build.sh'), image, at], { encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}`, LOG, FAIL_ON } });
+    return { ...r, at, calls: fs.readFileSync(LOG, 'utf8').trim().split('\n') };
+  };
+
+  const ok = build('factory');
+  assert.equal(ok.status, 0, ok.stderr);
+  const kinds = ok.calls.map((c) => c.split(' ').slice(0, 2).join(' '));
+  const probe = (arch) => ['image rm', 'pull -q', 'image inspect', 'create --platform', 'cp ' + path.join(ok.at, 'probe'), 'start -a', `rm c-${arch}`];
+  assert.deepEqual(kinds, ['buildx create', 'buildx build', ...probe('amd64'), ...probe('arm64'), 'buildx imagetools', 'buildx rm']);
+  assert.match(ok.calls[1], / --platform linux\/amd64,linux\/arm64 /);
+  assert.match(ok.calls[1], / --output type=image,name=reg\.example\/x\/app-test-runner,push-by-digest=true,push=true /);
+  assert.equal(ok.calls[2], `image rm ${pinned}`);
+  assert.equal(ok.calls[3], `pull -q --platform linux/amd64 ${pinned}`);
+  assert.equal(ok.calls[5], 'create --platform linux/amd64 --network none --user 12345:12345 --entrypoint node sha256:local-amd64 /probe/ci/runner-hermetic.mjs --check /probe');
+  assert.equal(ok.calls[12], 'create --platform linux/arm64 --network none --user 12345:12345 --entrypoint node sha256:local-arm64 /probe/ci/runner-hermetic.mjs --check /probe');
+  assert.match(ok.calls[16], new RegExp(`^buildx imagetools create --builder rt-runner-\\d+ -t ${image.replace(/\./g, '\\.')} ${pinned.replace(/\./g, '\\.')}$`));
+
+  const failed = build('factory', 'arm64');
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /!! the runner image fails its probe on linux\/arm64: reg\.example\/x\/app-test-runner:0123456789abcdef is not tagged/);
+  assert.ok(!failed.calls.some((c) => c.startsWith('buildx imagetools')), 'nothing tagged');
+
+  const custom = build('custom');
+  assert.match(custom.calls[1], / --platform linux\/amd64 /, "a product's own Dockerfile promises amd64 alone");
+  assert.equal(custom.calls.filter((c) => c.startsWith('create --platform')).length, 1);
+
+  const images = ['ci/runner-build.sh', 'ci/cloudbuild-runner.yaml'].flatMap((f) => [...fs.readFileSync(path.join(ROOT, f), 'utf8').matchAll(/(?:tonistiigi\/binfmt|moby\/buildkit)[^\s']*/g)].map((m) => m[0]));
+  assert.equal(images.length, 2, 'QEMU in the build alone, never on a machine ensure_runner builds on');
+  return main(['--check', ...images], { err: (line) => assert.fail(line) }).then((code) => assert.equal(code, 0));
 });

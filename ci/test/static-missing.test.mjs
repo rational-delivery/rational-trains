@@ -64,7 +64,7 @@ test('#745 RT_STATIC_MISSING: warn says it, fail fails the run, an off tool says
   assert.equal(warned.verdict, 'PASSED');
   assert.deepEqual(warned.tools.filter((t) => t.notInstalled).map((t) => [t.tool, t.failed]), [['binary', false], ['rules', false]]);
   const log = logLines(warned).join('\n');
-  assert.match(log, /^== static analysis: PASSED: 2 did not run \(2 not installed on this machine\), 1 not applicable, 1 ran, 1 off$/m);
+  assert.match(log, /^== static analysis: PASSED: 2 did not run \(enforced: rules; 2 not installed on this machine\), 1 not applicable, 1 ran, 1 off$/m);
   assert.match(log, /^ {3}binary {5}report {3}not installed on this machine: rt-745-scanner \(a warning; RT_STATIC_MISSING=fail fails the run\)$/m);
   assert.doesNotMatch(log, /quiet.*installed/);
   const lines = summaryLines({ verdict: 'PASSED', tests: { passed: 1, total: 1, failed: 0 }, files: { failed: 0 }, lint: { errors: 0, warnings: 0 }, seconds: 1, staticAnalysis: brief(warned) });

@@ -44,7 +44,7 @@ import { FACTORY_REPO, systemPrefix, systemRoot } from '../lib/system-root.mjs';
 import { defaultAccount } from './usage.mjs';
 import { dispatcherPushVerdict, pushChannelVerdict, pushOff } from './push-verdict.mjs';
 import { ticksSettings } from './ticks-settings.mjs';
-import { analysersVerdict, engineOf, IMAGE_ADAPTERS, readImagePins } from '../lib/image-tools.mjs';
+import { analysersVerdict, chosenExecutor, elsewhere, engineOf, IMAGE_ADAPTERS, readImagePins } from '../lib/image-tools.mjs';
 import { onPath } from '../ci/static/on-path.mjs';
 import { CLAUDE_SETTINGS, pluginVerdict, VERSIONS_ITEM } from './setup/plugin-settings.mjs';
 import { changeWords, wizardChangesOff } from './wizard-changes.mjs';
@@ -535,7 +535,7 @@ function itemsOf(c, io) {
     { group: 'This machine', label: "the dispatcher's push channel (WATCHDOG_NOTIFY_CMD)", check: () => pushOff(timed()) ?? dispatcherPushVerdict(timed().atLevel('notifyCommand', 'local'), { home: ticks.home, deployment }) },
     { group: 'This machine', label: "the Codex CLI's version (codex --version)", notMine: codexOff, check: () => codexVersionVerdict(io.run('codex', ['--version'])) },
     { group: 'This machine', label: "Codex's sandbox (codex exec -s read-only reads a file)", notMine: codexOff, check: () => sandboxRow((io.codexSandbox ?? sandboxVerdict)()) },
-    { group: 'This machine', label: "this machine's analysers", notMine: c.cloudOff ? null : 'the cloud runs them in the runner image', check: () => localAnalysers(io, c.platform.platform, String(settings.get('localRunner') ?? 'host')) },
+    { group: 'This machine', label: "this machine's analysers", notMine: elsewhere(settings), check: () => localAnalysers(io, c.platform.platform, chosenExecutor(settings).choice) },
     { group: 'This machine', label: `the session hook (the primary checkout follows main, ${SYSTEM_ISSUES}#428)`, check: () => hookVerdict({ env: io.env, home: io.home, checkout, git: (args) => io.run('git', args) }) },
     { group: 'This machine', label: `the conductors' folder, trusted in every Claude account (${SYSTEM_ISSUES}#432)`, check: () => conductorsVerdict({ home: ticks.home, deployment, accounts: accountsIn(timed(), ticks), stateDir: places(ticks).stateDir, git: (args) => io.run('git', args), install: `node ${RT}train/setup/wizard.mjs --only machine-install` }) },
 
@@ -553,13 +553,13 @@ function itemsOf(c, io) {
   ];
 }
 
-/** #747 @param {Io} io @param {string | null} platform @param {string} runner */
-export async function localAnalysers(io, platform, runner) {
+/** #747 @param {Io} io @param {string | null} platform @param {string} executor the test executor's choice (#2221) */
+export async function localAnalysers(io, platform, executor) {
   const has = io.has ?? ((/** @type {string} */ bin) => onPath(bin, io.env));
   const { notInstalled } = await import('../ci/static/run.mjs');
   const missing = Object.fromEntries(await Promise.all(IMAGE_ADAPTERS.map(async (tool) => [tool, await notInstalled(tool, { has, env: io.env })])));
   const answers = (/** @type {string} */ e) => has(e) && io.run(e, ['info']) != null;
-  return analysersVerdict({ runner, engine: engineOf(answers), missing, pins: readImagePins(), platform: platform ?? 'linux', arch: io.arch ?? process.arch, show: `node ${RT}train/analysers.mjs` });
+  return analysersVerdict({ executor, engine: engineOf(answers), missing, pins: readImagePins(), platform: platform ?? 'linux', arch: io.arch ?? process.arch, show: `node ${RT}train/analysers.mjs` });
 }
 
 /** The operator's own sign-in, which a pinned RT_GCP_ACCOUNT does without (#758). @param {boolean} active @param {string | null} account @returns {Verdict} */
