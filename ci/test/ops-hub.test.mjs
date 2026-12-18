@@ -481,6 +481,7 @@ test('#1495 discover finds each deployment once from the schedule and the state 
     const root = path.join(home, '.rational-trains');
     const reserved = RESERVED_DEPLOYMENTS[0];
     for (const d of ['c', 'Not_A_Name', reserved]) fs.mkdirSync(path.join(root, 'deployments', d), { recursive: true });
+    for (const d of ['c', 'Not_A_Name', reserved]) fs.writeFileSync(path.join(root, 'deployments', d, 'install.json'), JSON.stringify({ id: '0c0c0c0c' }));
     fs.writeFileSync(path.join(root, 'snapshot.json'), '{}');
     const at = (/** @type {string} */ dir, /** @type {string} */ tail) => `4-59/20 * * * * ${dir}/train/dispatch.sh --tick >> /dev/null 2>&1  ${TAG}${tail}`;
     const schedule = [at('/sys/a', ', deployment a'), at('/sys/first', ''), at(`/sys/${reserved}`, `, deployment ${reserved}`), at('/sys/b', ', deployment b'), at('/sys/b2', ', deployment b'), 'MAILTO=""'].join('\n');
@@ -632,6 +633,7 @@ test('#1495 the hub survives a bad URL and a dead child, cuts a cut answer short
 test('[1835-3a41e2] a --product entry is listed and asked again at each refresh, a failed ask keeping its name, a discovered project back once no copy overrides it', { timeout: 60_000 }, async () => {
   const home = tmp('hub-refresh');
   fs.mkdirSync(path.join(home, '.rational-trains', 'deployments', 'before'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.rational-trains', 'deployments', 'before', 'install.json'), JSON.stringify({ id: '0b0b0b0b' }));
   const copies = tmp('hub-refresh-copies');
   const dir = path.join(copies, 'updated');
   /** @type {http.Server | null} */

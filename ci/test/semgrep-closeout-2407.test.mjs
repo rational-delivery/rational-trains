@@ -29,7 +29,7 @@ test('[2407-6bf958] a long hostile folder name in Claude Desktop is refused quic
 test('[2407-6bf958] a result file whose kind is an inherited method name is refused as an unknown kind, never run', () => {
   for (const kind of HOSTILE) {
     const problems = validate({ v: ENVELOPE_VERSION, kind, repo: 'acme/shop', subject: {}, event_id: 'x', produced_at: '2026-12-12T10:00:00.000Z', producer: 'test', rt_version: null, rows: { car_events: [{}] } });
-    assert.ok(problems.includes(`kind ${JSON.stringify(kind)} is not one of car-result, car-review, finding-action, owner-message, sweep-run, test-run`), kind);
+    assert.ok(problems.includes(`kind ${JSON.stringify(kind)} is not one of car-result, car-review, finding-action, owner-message, push-request, sweep-run, test-run`), kind);
   }
 });
 

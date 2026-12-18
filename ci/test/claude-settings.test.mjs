@@ -10,7 +10,7 @@ import { systemRoot } from '../../lib/system-root.mjs';
 import { copyAlone, copyUpdateCheck, pluginSettingsAlone } from '../../train/copy-update.mjs';
 import { defaultIo, runChecks } from '../../train/doctor.mjs';
 import { CORE } from '../../train/doctor/core.mjs';
-import { accountSettings, autoModeBlock, autoModeLines, broad, factoryRules, ownedAt, withoutOwned } from '../../train/setup/claude-settings.mjs';
+import { accountSettings, ANNOUNCE_TOOLS, autoModeBlock, autoModeLines, broad, factoryRules, ownedAt, withoutOwned } from '../../train/setup/claude-settings.mjs';
 import { catalog, CLAUDE_SETTINGS, pluginChangeAlone, writeClaudeSettings } from '../../train/setup/plugin-settings.mjs';
 import { allowLines, autoModeLines as stepLines } from '../../train/setup/steps/60-machine-install.mjs';
 import { productFiles } from '../../train/setup/bootstrap.mjs';
@@ -156,8 +156,8 @@ test("[2156-3cf649] the copy update and the wizard's commit take the rules as th
 // protects: an uninstall that leaves the factory's rules naming scripts it removed, or takes a rule of the product's with them
 test("the uninstall takes the factory's rules out with the plugin's entries, a rule of the product's kept", () => {
   const p = product({ ...OWN, ...PLUGIN, permissions: { ...OWN.permissions, allow: ['Bash(npm test)', ...RULES] } });
-  assert.deepEqual(pluginRemoval(p.root)?.value, { model: OWN.model, permissions: { allow: ['Bash(npm test)'], deny: OWN.permissions.deny }, hooks: OWN.hooks });
-  const theirs = product({ permissions: { allow: RULES } });
+  assert.deepEqual(pluginRemoval(p.root)?.value, { model: OWN.model, permissions: { allow: ['Bash(npm test)', ...ANNOUNCE_TOOLS], deny: OWN.permissions.deny }, hooks: OWN.hooks }, 'a bare tool names no script and may be the product\'s own (#2377)');
+  const theirs = product({ permissions: { allow: RULES.filter((r) => !ANNOUNCE_TOOLS.includes(r)) } });
   assert.equal(pluginRemoval(theirs.root)?.value, null, 'a file the rules alone filled goes');
 });
 
@@ -269,7 +269,7 @@ test('[2156-80106c] the doctor warns on a missing factory rule and on each accou
   const was = none.bytes();
   const rows = doctored(none, JSON.stringify({ permissions: { allow: RULES.slice(1) } }));
   assert.deepEqual(rows.map((r) => [r.id, r.level]), [['claude.allow', 'warn'], ['claude.auto-mode', 'warn'], ['claude.auto-mode', 'warn']]);
-  assert.match(rows[0].found, new RegExp(`lacks 1 of the factory's ${RULES.length} allow rules`));
+  assert.match(rows[0].found, new RegExp(`lacks 1 of the factory's ${RULES.length - ANNOUNCE_TOOLS.length} allow rules`));
   assert.match(String(rows[0].fix), /wizard\.mjs --only machine-install writes them, then commit \.claude\/settings\.json/);
   assert.deepEqual(rows.slice(1).map((r) => r.found.split(' has ')[0]), ['~/.claude/settings.json (main)', '~/.claude-work/settings.json (work)']);
   assert.match(String(rows[2].fix), /claude-settings\.mjs --auto-mode` prints to "autoMode": \{ "environment": \[\.\.\.\] \} in ~\/\.claude-work\/settings\.json, after "\$defaults"/);

@@ -78,14 +78,32 @@ async function spendsOf(trains, { file, projects, now, env, deployment }) {
   return read(out);
 }
 
+const STATES = ['on', 'missing', 'unknown'];
+const textOr = (/** @type {unknown} */ v) => (typeof v === 'string' && v ? v : null);
+
+/**
+ * #2256: the remote-access fact the dispatcher's host adapter wrote into the lock, host-neutral; unknown is null with its reason.
+ * @param {string} dir @param {number} n
+ */
+async function remoteOf(dir, n) {
+  const F = await import('../../lib/files.mjs');
+  const lock = /** @type {any} */ (F.readJson(F.trainLock(dir), null));
+  if (Number(lock?.train) !== n) return unread(`no dispatcher's lock of #${n} here: a conductor started by hand says nothing of its remote access`);
+  const r = lock.remote;
+  if (!r || typeof r !== 'object') return unread(`#${n}'s lock carries no remote-access fact: a dispatcher older than #2256 started it`);
+  const applicable = r.applicable === true;
+  return read({ host: textOr(r.host), applicable, state: applicable && STATES.includes(r.state) ? r.state : applicable ? 'unknown' : 'unsupported', label: textOr(r.label), account: textOr(r.account), remedy: textOr(r.remedy), since: isoOf(r.since) });
+}
+
 /** @param {NodeJS.ProcessEnv} env @param {string | null} deployment */
 const spendFile = async (env, deployment) => path.join((await import('../../lib/files.mjs')).cacheDir('quality', { env, deployment }), 'conductor-spend.json');
 
 /**
  * Never throws. `trains` are the running ones whose conductor would run here.
- * @param {{ trains?: number[], dir: string, deployment?: string | null, env?: NodeJS.ProcessEnv, now?: Date, projects?: string, cacheFile?: string }} o
+ * `lockDir`: the dispatcher's state folder, where its lock is (#1857 C3), `dir` where it names none.
+ * @param {{ trains?: number[], dir: string, lockDir?: string | null, deployment?: string | null, env?: NodeJS.ProcessEnv, now?: Date, projects?: string, cacheFile?: string }} o
  */
-export async function localFacts({ trains = [], dir, deployment = null, env = process.env, now = new Date(), projects = path.join(env.HOME || os.homedir(), '.claude', 'projects'), cacheFile }) {
+export async function localFacts({ trains = [], dir, lockDir = null, deployment = null, env = process.env, now = new Date(), projects = path.join(env.HOME || os.homedir(), '.claude', 'projects'), cacheFile }) {
   const windows = await soft(() => windowsOf(env, now), 'the usage windows');
   const reserves = await soft(() => reservesOf(env), 'the reserves');
   const c = { tmux: env.DISPATCH_TMUX || 'tmux', deployment, stateDir: dir };
@@ -94,7 +112,8 @@ export async function localFacts({ trains = [], dir, deployment = null, env = pr
   for (const n of trains) {
     const pane = await soft(() => paneOf(c, n, now), 'the pane');
     const spend = spends.value?.get(n) ?? unread(String(spends.why));
-    conductors.push({ train: n, active_at: pane.value?.active_at ?? null, attached: pane.value?.attached ?? null, active_why: pane.why, spend: spend.value, spend_why: spend.why });
+    const remote = await soft(() => remoteOf(lockDir || dir, n), 'the remote access');
+    conductors.push({ train: n, active_at: pane.value?.active_at ?? null, attached: pane.value?.attached ?? null, active_why: pane.why, spend: spend.value, spend_why: spend.why, remote: remote.value, remote_why: remote.why });
   }
   return { windows: windows.value, windows_why: windows.why, reserves: reserves.value, reserves_why: reserves.why, conductors };
 }

@@ -1,4 +1,4 @@
-import { PANE } from './train-pane.mjs';
+import { cheerRows, cheersOf, PANE, readCheers } from './train-pane.mjs';
 import { esc, factoryOf, hubView, nodeJson, readHub, tag } from './ui-kit.mjs';
 
 /** @typedef {{ glyph: string, tip: string }} Mark */
@@ -13,7 +13,9 @@ export async function readBand($, view) {
   const band = view.cwd ? await nodeJson($, [`${$.plugin.root}/train/watch/trains-line.mjs`, '--band', view.cwd], 10_000) : null;
   view.band = band && typeof band === 'object' && typeof band.title === 'string' ? band : null;
   $.ui.invalidate('ui.render');
-  if (!view.band) return;
+  // #2310: beside the hub's read, never before it: a slow arrivals read holds no link.
+  const cheers = readCheers($, view.hub, view.cwd).catch(() => undefined);
+  if (!view.band) return void (await cheers);
   // #1731: another deployment's band never shows the last one's link while its own is read.
   if (view.hub.key !== view.band.deployment) Object.assign(view.hub, { link: hubView().link, failed: null });
   Object.assign(view.hub, { key: view.band.deployment, checkout: view.band.checkout });
@@ -45,9 +47,17 @@ function nameOf(E, name, tip) {
 /** One row, always: the left side gives way, cut with …, and the right keeps its size. @param {any} $ @param {any} e @param {(e: any) => Promise<unknown>} next @param {BandView} view */
 function drawBand($, e, next, view) {
   const b = view.band;
-  if (!b || e.props?.hasSurvey) return next(e);
+  const cheers = cheersOf(view.hub).arrivals.length > 0;
+  if ((!b && !cheers) || e.props?.hasSurvey) return next(e);
   // #1646: the terminal's Svg draws an empty Box, so its marks go as glyphs.
   const E = e.surface === 'terminal' ? { ...$.ui.resolve(e), Svg: undefined } : $.ui.resolve(e);
+  if (!cheers) return trainRow($, E, view);
+  return E.Box({ key: 'band-cheers', flexDirection: 'column', children: [...cheerRows($, E, view.hub), ...(b ? [trainRow($, E, view)] : [])] });
+}
+
+/** @param {any} $ @param {any} E @param {BandView} view */
+function trainRow($, E, view) {
+  const b = /** @type {Band} */ (view.band);
   const row = { flexDirection: 'row', gap: 'sm', alignItems: 'center', flexWrap: 'nowrap' };
   const left = [
     E.Text({ size: 'caption', weight: 'semibold', color: 'inverseText', backgroundColor: b.badge.color, wrap: 'truncate-end', children: ` ${b.badge.text} ` }),

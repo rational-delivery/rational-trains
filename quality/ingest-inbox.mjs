@@ -5,24 +5,26 @@ import { config } from '../lib/config.mjs';
 import { stateDir } from '../lib/files.mjs';
 import { NotJson, ofKinds, openInbox } from '../lib/inbox.mjs';
 import { provenanceOf } from '../lib/provenance.mjs';
-import { FINDING_ACTION, fileName, KINDS, OWNER_MESSAGE, RETIRED, upgrade, validate } from '../lib/result-file.mjs';
+import { FINDING_ACTION, fileName, KINDS, OWNER_MESSAGE, PUSH_REQUEST, REPLY, RETIRED, upgrade, validate } from '../lib/result-file.mjs';
 import { SNAPSHOT_TABLE, snapshotRows } from '../lib/settings-digest.mjs';
 import { loadSettings } from '../lib/settings.mjs';
 import { bqIso } from '../lib/time.mjs';
 import { rtVersion } from '../lib/version.mjs';
-import { bellOf, ownerRing, ringDoorbell } from '../train/doorbell.mjs';
+import { spoolLine } from '../train/conductor-push.mjs';
+import { bellOf, ownerRing, pushRing, ringDoorbell } from '../train/doorbell.mjs';
 import { applyAction } from '../train/finding-closes.mjs';
 import { append, appendRows, gcloudToken, query, repoStamp, RowsRefused } from './journal.mjs';
-import { LATE_COLUMNS, lateRefused } from './record.mjs';
+import { LATE_COLUMNS, lateRefused, refusedField } from './record.mjs';
 
 /** @typedef {import('../lib/result-file.mjs').Envelope} Envelope */
 /** @typedef {import('../lib/inbox.mjs').Inbox} Inbox */
 /** @typedef {'appended' | 'shadowed' | 'rejected'} Outcome */
 /**
  * @typedef {{ where: string, appended: number, shadowed: number, rejected: { file: string, reason: string }[],
- *   again: number, gone: number, left: number, stopped: { file: string, error: string } | null, rung: number, unrung: string[], foreign: string[] }} Summary
+ *   again: number, gone: number, left: number, stopped: { file: string, error: string } | null, rung: number, pushes: number, unrung: string[], foreign: string[], waiting: string[] }} Summary
  */
 /** @typedef {(row: Record<string, any>, at: string) => boolean} Ring */
+/** @typedef {(subject: Record<string, any>, row: Record<string, any>, at: string) => boolean} PushRing */
 
 export const LEDGER = 'inbox_ledger';
 
@@ -100,17 +102,19 @@ export function ledgerRow(name, outcome, at, { file, reason, landed } = {}) {
 
 /**
  * At most `max` new files in name order. A file the journal refuses is rejected, ledger row first; rows that landed before stay and are named (a retry would meet the same refusal).
+ * A column the journal has no column for yet, and no late one it goes without, leaves the file whole in the inbox for a run after the tables step,
+ * never stopping this one (#2524); refused once part of it landed, it is rejected as above.
  * A held name is only claimed again, unless rejected and listed again by a moving inbox. Other store faults stop the run at that file; throws only before any file.
  * An owner's message rings its train's doorbell before its row is appended; a ring not written leaves the file, no row, for the next run (#1939),
  * and another repository's message is left for that repository's station. So is a finding's action for another installation;
  * this one's is applied into closed-findings.json after its row is appended and before its ledger row (#2207).
  * @param {{ box?: Inbox, max?: number, token?: () => string, fetchImpl?: typeof fetch,
- *   cfg?: Cfg, now?: () => Date, retired?: typeof RETIRED, late?: typeof LATE_COLUMNS, reader?: string | null, ring?: Ring }} [o]  reader: this station's rt_version
+ *   cfg?: Cfg, now?: () => Date, retired?: typeof RETIRED, late?: typeof LATE_COLUMNS, reader?: string | null, ring?: Ring, pushRings?: PushRing }} [o]  reader: this station's rt_version
  * @returns {Promise<Summary>}
  */
-export async function ingestInbox({ box = openInbox(), max = Number(loadSettings().get('inboxMaxFiles')), token = gcloudToken, fetchImpl = fetch, cfg = config(), now = () => new Date(), retired = RETIRED, late = LATE_COLUMNS, reader = rtVersion(), ring } = {}) {
+export async function ingestInbox({ box = openInbox(), max = Number(loadSettings().get('inboxMaxFiles')), token = gcloudToken, fetchImpl = fetch, cfg = config(), now = () => new Date(), retired = RETIRED, late = LATE_COLUMNS, reader = rtVersion(), ring, pushRings } = {}) {
   /** @type {Summary} */
-  const s = { where: box.where, appended: 0, shadowed: 0, rejected: [], again: 0, gone: 0, left: 0, stopped: null, rung: 0, unrung: [], foreign: [] };
+  const s = { where: box.where, appended: 0, shadowed: 0, rejected: [], again: 0, gone: 0, left: 0, stopped: null, rung: 0, pushes: 0, unrung: [], foreign: [], waiting: [] };
   const names = await box.list();
   if (!names.length) return s;
   let auth = '';
@@ -160,9 +164,10 @@ export async function ingestInbox({ box = openInbox(), max = Number(loadSettings
     }
     if (problems.length) return reject(name, problems.join('; '));
     const envelope = /** @type {Envelope} */ (file);
-    const rang = ringFirst(envelope, ring, now().toISOString(), { repo: cfg.repo, own });
+    const rang = ringFirst(envelope, ring, now().toISOString(), { repo: cfg.repo, own, pushRings });
     if (LEFT.has(rang)) return void s[/** @type {'unrung' | 'foreign'} */ (rang)].push(name);
     s.rung += Number(rang === 'rung');
+    s.pushes += Number(rang === 'pushed');
     const repo = stampOf(envelope.repo, cfg, own);
     const outcome = KINDS[envelope.kind].mode === 'append' ? 'appended' : 'shadowed';
     // The producer's, null where the file has none: never this station's (#939).
@@ -190,12 +195,8 @@ export async function ingestInbox({ box = openInbox(), max = Number(loadSettings
         landed[table] = await lenient(withCarIssue(table, rows, envelope.subject.car));
       }
     } catch (error) {
-      if (!(error instanceof RowsRefused)) throw error;
-      // insertRows' own words for a large write refused after an earlier request of it went in.
-      const part = Number(/an earlier request wrote the first (\d+) of/.exec(error.message)?.[1] ?? 0);
-      if (part) landed[current] = part;
-      const kept = Object.entries(landed).map(([t, n]) => `${t} ${n}`).join(', ');
-      return reject(name, `the journal refused its rows${kept ? ` after some landed, which stay in it (${kept})` : ''}: ${messageOf(error)}`, landed);
+      const r = refusal(error, landed, current);
+      return 'wait' in r ? void s.waiting.push(`${name} (${r.wait})`) : reject(name, r.reason, landed);
     }
     await settle(envelope, () => actionsOf(own, opts()));
     const reasons = [
@@ -210,7 +211,7 @@ export async function ingestInbox({ box = openInbox(), max = Number(loadSettings
   };
   const fresh = (/** @type {string} */ n) => !known.has(n) || (box.moves && known.get(n)?.outcome === 'rejected');
   for (const name of names) {
-    if (fresh(name) && taken() >= max) continue;
+    if (fresh(name) && taken() + s.waiting.length >= max) continue;
     try {
       if (fresh(name)) await take(name);
       else if (await box.claim(name)) s.again += 1;
@@ -221,6 +222,23 @@ export async function ingestInbox({ box = openInbox(), max = Number(loadSettings
   }
   s.left = names.filter(fresh).length - taken() - s.foreign.length;
   return s;
+}
+
+/**
+ * A refused write's file: a column the journal has no column for yet, before any of its rows landed, waits whole (#2524); a row refused, or a
+ * refusal after part landed, rejects it, `landed` named; any other fault is thrown. @param {unknown} error @param {Record<string, number>} landed @param {string} table
+ * @returns {{ wait: string } | { reason: string }}
+ */
+function refusal(error, landed, table) {
+  const why = String(/** @type {any} */ (error)?.message ?? error);
+  const behind = /no such field/i.test(why) ? (refusedField(why) ?? 'a column it names') : null;
+  if (!(error instanceof RowsRefused) && !behind) throw error;
+  // insertRows' own words for a large write refused after an earlier request of it went in.
+  const part = Number(/an earlier request wrote the first (\d+) of/.exec(why)?.[1] ?? 0);
+  if (part) landed[table] = part;
+  if (behind && !Object.keys(landed).length) return { wait: `${table}.${behind}` };
+  const kept = Object.entries(landed).map(([t, n]) => `${t} ${n}`).join(', ');
+  return { reason: `the journal refused its rows${kept ? ` after some landed, which stay in it (${kept})` : ''}: ${messageOf(error)}` };
 }
 
 /** A finding's action, the one row of its file; null for another kind. @param {Envelope} envelope */
@@ -242,23 +260,32 @@ async function settle(envelope, rebuild) {
 
 /** @type {Ring} */
 const ringOwner = (row, at) => ringDoorbell(bellOf(), row.train_issue, ownerRing(row, at));
+/** #2378: a push handed to a conductor rings its train's doorbell. @type {PushRing} */
+const ringPush = (subject, row, at) => ringDoorbell(bellOf(), subject.conductor, pushRing(subject.request, row, at));
 
 /** What ringFirst leaves in the inbox, untaken: a message whose ring was not written, and another repository's. @type {Set<string | null>} */
 const LEFT = new Set(['unrung', 'foreign']);
 
 /**
- * #1939: an owner's message rung before its row is appended, which then carries rung_at; a receipt, or another kind, rings nothing.
- * Another repository's message is left for its own station: this host's doorbell is this repository's trains' alone; so is
+ * #1939: an owner's message rung before its row is appended, which then carries rung_at; a receipt, a reply (#2271), or another kind, rings nothing;
+ * a push handed to a conductor rings its train's doorbell (#2378), its receipt nothing.
+ * Another repository's message, receipt or reply is left for its own station, which stamps it as its own: this host's doorbell is this repository's trains' alone; so is
  * another installation's finding action (#2207). @param {Envelope} envelope @param {Ring | undefined} ring @param {string} at
- * @param {{ repo: string, own: string | null }} station its repository and its installation's stamp
- * @returns {'rung' | 'unrung' | 'foreign' | null}
+ * @param {{ repo: string, own: string | null, pushRings?: PushRing }} station its repository, its installation's stamp and its push ring
+ * @returns {'rung' | 'pushed' | 'unrung' | 'foreign' | null}
  */
-function ringFirst(envelope, ring, at, { repo, own }) {
+function ringFirst(envelope, ring, at, { repo, own, pushRings }) {
   const action = actionOf(envelope);
   if (action) return action.install === own ? null : 'foreign';
-  const [message] = envelope.kind === OWNER_MESSAGE ? envelope.rows.owner_messages.filter((r) => r.read_at == null) : [];
-  if (!message) return null;
+  if (envelope.kind === PUSH_REQUEST) {
+    if (envelope.repo !== repo) return 'foreign';
+    if (envelope.subject.receipt !== undefined) return null;
+    return (pushRings ?? ringPush)(envelope.subject, envelope.rows.notifications[0], at) ? 'pushed' : 'unrung';
+  }
+  if (envelope.kind !== OWNER_MESSAGE) return null;
   if (envelope.repo !== repo) return 'foreign';
+  const [message] = envelope.rows.owner_messages.filter((r) => r.read_at == null && r.source !== REPLY);
+  if (!message) return null;
   if (!(ring ?? ringOwner)(message, at)) return 'unrung';
   envelope.rows.owner_messages = [{ ...message, rung_at: at }];
   return 'rung';
@@ -271,6 +298,9 @@ const takenWithout = ({ dropped, ahead, held, version, reader }) => [
   held.length && `taken without ${held.join(', ')}, which the journal has no column for yet (bash rational-trains/quality/setup.sh --tables adds it)`,
 ];
 
+/** @param {string[]} waiting */
+const waitingPart = (waiting) => waiting.length > 0 && `waiting for a column the journal has no column for yet (bash rational-trains/quality/setup.sh --tables adds it): ${waiting.join(', ')}`;
+
 /** The run as one line of the tick's log, each rejected file named with its reason; null when it took nothing. @param {Summary} s */
 function summaryLine(s) {
   const parts = [
@@ -280,18 +310,25 @@ function summaryLine(s) {
     s.again && `${s.again} already in the ledger, claimed again`,
     s.gone && `${s.gone} gone before it was read`,
     s.rung && `${s.rung} owner's message${s.rung === 1 ? '' : 's'} rung`,
+    s.pushes && `${s.pushes} push${s.pushes === 1 ? '' : 'es'} rung for ${s.pushes === 1 ? 'its' : 'their'} conductor`,
     s.unrung.length && `not rung, the doorbell's file not written: ${s.unrung.join(', ')}`,
     s.foreign.length && `another repository's or installation's file, left for its own station: ${s.foreign.join(', ')}`,
+    waitingPart(s.waiting),
     s.stopped && `stopped at ${s.stopped.file}: ${s.stopped.error}`,
     s.left && `${s.left} left for the next tick`,
   ].filter(Boolean);
   return parts.length ? `inbox: ${parts.join(', ')}` : null;
 }
 
-/** `kinds`: only these kinds' files are taken. @param {Parameters<typeof ingestInbox>[0] & { kinds?: string[] }} [o] @returns {Promise<string | null>} */
-export async function ingestLine({ kinds, ...o } = {}) {
+/**
+ * `kinds`: only these kinds' files are taken; where they take push requests, or with none, the pushes handed off are put in the inbox
+ * first (#2378), so this run rings them, a paused tick's too (#2524).
+ * @param {Parameters<typeof ingestInbox>[0] & { kinds?: string[], spool?: () => Promise<string | null> }} [o] @returns {Promise<string | null>}
+ */
+export async function ingestLine({ kinds, spool = () => spoolLine(), ...o } = {}) {
+  const handed = kinds && !kinds.includes(PUSH_REQUEST) ? null : await spool();
   try {
-    return summaryLine(await ingestInbox(kinds ? { ...o, box: ofKinds(o.box ?? openInbox(), kinds) } : o));
+    return [handed, summaryLine(await ingestInbox(kinds ? { ...o, box: ofKinds(o.box ?? openInbox(), kinds) } : o))].filter(Boolean).join('; ') || null;
   } catch (error) {
     const why = messageOf(error);
     return `inbox: nothing taken (${new RegExp(`Not found: Table \\S*${LEDGER}\\b`).test(why) ? `${LEDGER} is not there yet: bash rational-trains/quality/setup.sh --tables makes it` : why}); the tick goes on`;

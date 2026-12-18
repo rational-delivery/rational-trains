@@ -411,9 +411,9 @@ test('[2214-6a69e5] the go waits on the activation, which fails with its whole r
   assert.match(refused.why, new RegExp(`not moved to origin/main: origin/main brings Rational Trains ${NEXT} at ${C1.slice(0, 8)}, whose activation failed at its step check`));
   assert.equal(git(PRIMARY, 'rev-parse', 'HEAD'), C0, 'nothing moved');
   const screen = await upgradeJson();
-  const shown = upgradeOf({ hop: screen.hop, activation: activationStop(record), catchUp: screen.catch_up, runs: screen.runs });
+  const shown = upgradeOf({ hop: screen.hop, activation: activationStop(record), catchUp: screen.catch_up, runs: screen.runs, dir: screen.dir });
   assert.deepEqual(shown?.you.map((s) => [s.id, s.state]), [['activation:0', 'refused'], ['update', 'waiting'], ['catch-up', 'refused']], "the activation's own step first, the catch-up still offered with its refusal");
-  assert.equal(shown?.you[0].command, 'bash rational-trains/quality/setup.sh --tables');
+  assert.equal(shown?.you[0].command, `cd ${PRIMARY} && bash rational-trains/quality/setup.sh --tables`, 'in the primary checkout, from any folder (#2417)');
 
   fs.rmSync(COLUMN_MISSING);
   fs.writeFileSync(BUS_DOWN, '');
@@ -460,6 +460,7 @@ test('[2214-6a69e5] a dry run of the catch-up says what it would do and leaves t
     `the primary checkout ${PRIMARY}: would move to origin/main as last fetched: 1 commit(s), ${C0.slice(0, 7)} → ${C1.slice(0, 7)}`,
     `this project's Factory Center (first): would ask the hub on ${hub.at} to restart it (POST ${hub.at}d/first/restart)`,
     `the Factory Center hub: the hub (pid ${hub.child.pid}, port ${new URL(hub.at).port}) runs ${FROM} (${code}): decided once the checkout holds ${NEXT}, which this dry run does not move it to`,
+    `the plugin: decided once the checkout holds ${NEXT}, which this dry run does not move it to`,
     `the sessions whose status MCP is behind ${NEXT}: 1`,
     `  pid ${mcp.child.pid}, on ${FROM}: ${RECONNECT}`,
   ]);
@@ -474,7 +475,7 @@ test('[2214-6a69e5] the page brings the machine up: the checkout on main, its se
   assert.match(lines[0], new RegExp(`^the primary checkout ${PRIMARY}: moved to origin/main: 1 commit\\(s\\), `));
   assert.equal(lines[1], "this project's Factory Center (first): this page's server runs this step: the hub restarts it on its moved copy within a minute of the step's end");
   assert.match(lines[2], new RegExp(`^the Factory Center hub: the hub \\(pid ${old.child.pid}, port \\d+\\) runs ${FROM} \\(\\w+\\), its checkout ${NEXT} \\(\\w+\\): it restarts on that code by itself once this page's step ends$`));
-  assert.deepEqual(lines.slice(3), [`the sessions whose status MCP is behind ${NEXT}: 1`, `  pid ${mcp.child.pid}, on ${FROM}: ${RECONNECT}`]);
+  assert.deepEqual(lines.slice(3), [`the plugin: the plugin's refresh to v${NEXT}: ${HOME}/.claude: not there`, `the sessions whose status MCP is behind ${NEXT}: 1`, `  pid ${mcp.child.pid}, on ${FROM}: ${RECONNECT}`]);
   assert.equal(git(PRIMARY, 'rev-parse', 'HEAD'), C1);
 
   assert.equal(await old.exited, 75, 'the supervised hub ends on its new code once the step is over, for its service to start it again');

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // @ts-check
 // node <a checkout of the system>/train/uninstall.mjs --root <product> [--dry-run] [--remove-product] [--keep-journal]
+// node <a checkout of the system>/train/uninstall.mjs --root <product> --obsolete <where it moved> [--dry-run]   in place of the removal (#2420)
 //   this machine's side of the product's deployment, then one commit on a branch removing the copy; exit 0 done,
 //   1 a step failed, 2 refused (nothing written), 3 something runs (nothing written), 64 usage
 import { spawnSync } from 'node:child_process';
@@ -12,7 +13,7 @@ import { parseArgs } from 'node:util';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { COPY_FILE, SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { socketsOf } from './arrival.mjs';
-import { firstLine, quote, runner } from './command-result.mjs';
+import { firstLine, quote, runner, withUserBus } from './command-result.mjs';
 import { conductorSessions, socketFor } from './conductor-pane.mjs';
 import { closeFinished } from './dispatch.mjs';
 import { removePull } from './journal-pull-schedule.mjs';
@@ -22,14 +23,16 @@ import { masked } from './watch/schedule-line.mjs';
 import { uninstall as guardOut } from './push-guard.mjs';
 import { sideLabel } from './setup/bootstrap.mjs';
 import { gateAccounts } from './setup/claude-accounts.mjs';
-import { withoutRules } from './setup/claude-settings.mjs';
+import { ANNOUNCE_TOOLS, factoryRules, withoutRules } from './setup/claude-settings.mjs';
 import { catalog, CLAUDE_SETTINGS, changeLines, readClaudeSettings, ruledIn, skillsIn, withoutPlugin, writeClaudeSettings } from './setup/plugin-settings.mjs';
 import { classify, readManifest, TEMPLATE_DIR, TEMPLATES } from './setup/templates.mjs';
 import { defaultAccount } from './usage.mjs';
 import { guardOf, heldBack, lockHeld, SANDBOX, worktreesOf } from './worktree-reaper.mjs';
 import { loadConfig } from '../lib/config.mjs';
+import { markObsolete, movedWords, OBSOLETE_FILE, obsoleteOf, predating, SKIPPERS } from '../lib/deployment-obsolete.mjs';
 import { listed, listPlugins, servesHere } from '../lib/plugin-version.mjs';
 import { activationLock, conductorsDir, DEPLOYMENTS_DIR, dispatcherWorktrees, INSTALL_FILE, installOf, keyed, markRemoved, named, OLD_CACHES, readJson, refuseRealHome, stateDir, stateRoot, whatRuns } from '../lib/files.mjs';
+import { tokenCacheDir } from '../lib/gcloud.mjs';
 import { PROCESSED } from '../lib/inbox.mjs';
 import { agentFile, labelOf, unloadAgent } from '../lib/launchd.mjs';
 import { tryHold } from '../lib/lock.mjs';
@@ -42,6 +45,7 @@ import { ENV_FILE, inboxSpec, LOCAL_FILES, loadSettings, localFilesOf, MACHINE_D
 import { applyPointers, configFolders, dispatcherSystems, MARKER, pointerPlan, writePointers } from '../lib/skill-pointers.mjs';
 import { skillOf, SKILLS_HOST } from '../lib/skills.mjs';
 import { systemRoot } from '../lib/system-root.mjs';
+import { nightlyScripts } from '../lib/test-executor/schedule.mjs';
 import { LOCK as JOURNAL_LOCK } from '../quality/journal-install.mjs';
 import { worktreePrefix } from '../quality/sessions.mjs';
 import { machineFile, outboxDir } from '../quality/telemetry.mjs';
@@ -49,7 +53,7 @@ import { machineFile, outboxDir } from '../quality/telemetry.mjs';
 export const ENV_EXAMPLE = 'rational-trains.env.example';
 export const BRANCH = `${SYSTEM_DIR}/uninstall`;
 /** #436 G1: the journal and the databases stay; only these, never the folder, go. */
-export const DISPOSABLE = /^(?:(?:heartbeat|lanes|doorbell)-\d+\.json|heartbeat-\d+\.done\.json|todo-written\.json|dispatch-(?:paused|state)\.json|dispatch-(?:tick|pause)\.lock|health\.json|host-clock\.json|host-sleeps\.jsonl|train-(?:signal|inputs)\.json|train-inputs\.read|go-config\.json|snapshot\.json|migration-ledger\.json|snapshot\.write\.lock|(?:waits|health)-told\.json|health-memory\.json|session-hook-held\.json|pending-names\.json|update-migrations\.json|activation\.json|setup-answers\.json|settings-digest\.json|review-rounds-active\.json|test-reach\.json|doorbell-\d+\.(?:owner\.json|read\.json|lock)|(?:lane-watch|reviewer-push)-\d+\.json|dispatch-lock\.json|journal-pull\.json|ops-center\.json|cloud-commands\.sh|self-wait-watch\.json)$/;
+export const DISPOSABLE = /^(?:(?:heartbeat|lanes|doorbell)-\d+\.json|heartbeat-\d+\.done\.json|todo-written\.json|dispatch-(?:paused|state)\.json|dispatch-(?:tick|pause)\.lock|health\.json|host-clock\.json|host-sleeps\.jsonl|train-(?:signal|inputs)\.json|train-inputs\.read|go-config\.json|snapshot\.json|migration-ledger\.json|snapshot\.write\.lock|(?:waits|health)-told\.json|health-memory\.json|session-hook-held\.json|pending-names\.json|update-migrations(?:\.left)?\.json|activation\.json|setup-answers\.json|settings-digest\.json|review-rounds-active\.json|test-reach\.json|doorbell-\d+\.(?:owner\.json|read\.json|lock)|(?:lane-watch|reviewer-push)-\d+\.json|dispatch-lock\.json|journal-pull\.json|ops-center\.json|cloud-commands\.sh|self-wait-watch\.json|push-requests)$/;
 /** What the state folder keeps on purpose: every database, the test runs' reports, the session hook's log, the person's diagnostic bundles, and what a reinstall that keeps the records carries on with (#1991: a clean start drops the Codex answer). */
 export const KEPT = /^(?:.+\.db(?:-wal|-shm)?|reports|codex-choice\.json|board-attempt\.json|diagnostic-bundle-.+\.json|primary-after-move\.log)$/;
 /** In the state root, every deployment's: named by the last one's removal (#668). */
@@ -66,7 +70,7 @@ const TW_LOOP = /\bwhile true; do RT_DEPLOYMENT=(\S*) .*\/train\/watch\/train-wa
 const TW_VIEW = /\/train\/watch\/train-watch$/;
 /** train/watch/tw's own tmux server. */
 const TW_SOCKET = 'watch';
-const USAGE = 'usage: node <a checkout of the system>/train/uninstall.mjs --root <product> [--dry-run] [--remove-product] [--keep-journal]';
+const USAGE = 'usage: node <a checkout of the system>/train/uninstall.mjs --root <product> [--dry-run] [--remove-product] [--keep-journal] | --root <product> --obsolete <where it moved> [--dry-run]';
 
 /** @typedef {typeof runner} Run */
 
@@ -410,6 +414,7 @@ function cachesAndSockets({ deployment, home, env, run, dry, say, would, seen })
       else removeOnce(at, { seen, dry, would });
     }
   }
+  removeOnce(tokenCacheDir({ ...env, HOME: home }, deployment), { seen, dry, would });
   for (const socket of socketsOf(deployment)) dropSocket(socket, { env, run, dry, say, would });
 }
 
@@ -543,7 +548,7 @@ function watchdogAndState({ deployment, home, wtThere, run, dry, say, would, see
         else for (const line of unloadAgent({ home, label: labelOf('watchdog', deployment), run: /** @type {any} */ (run) })) say(line);
       } else if (dry) would(`the watchdog's timer ${p.timer}`);
       else {
-        const r = run('systemctl', ['--user', 'disable', '--now', p.timer]);
+        const r = withUserBus(run)('systemctl', ['--user', 'disable', '--now', p.timer]);
         say(r.status === 0 ? `disabled the watchdog's timer ${p.timer}` : `the watchdog's timer ${p.timer}: not disabled (${firstLine(r)})`);
       }
     }
@@ -551,7 +556,7 @@ function watchdogAndState({ deployment, home, wtThere, run, dry, say, would, see
   }
   const dir = stateDir(home, deployment);
   const gone = fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => DISPOSABLE.test(name)) : [];
-  if (!dry) for (const name of gone) fs.rmSync(refuseRealHome(path.join(dir, name)), { force: true });
+  if (!dry) for (const name of gone) fs.rmSync(refuseRealHome(path.join(dir, name)), { force: true, recursive: true });
   if (gone.length) would(`from ${dir}: ${gone.join(', ')} (the journal kept)`);
   // #674: so an install under the name again starts clean, never reading this one's journal, inbox or reviews.
   if (deployment != null && !dry) markRemoved(home, deployment, new Date(), keep);
@@ -771,8 +776,8 @@ export function pluginRemoval(root) {
   if (!before || !git(root, ['ls-files', '--error-unmatch', '--', CLAUDE_SETTINGS]).ok) return null;
   const system = fs.existsSync(path.join(root, SYSTEM_DIR, '.claude-plugin')) ? path.join(root, SYSTEM_DIR) : systemRoot();
   const cat = catalog(system);
-  // #1393: a newer copy's rule a rollback kept, by its exact pair alone.
-  const after = withoutRules(withoutPlugin(before, [...new Set([...skillsIn(system), ...ruledIn(before, cat)])], cat)) ?? {};
+  // #1393: a newer copy's rule a rollback kept, by its exact pair alone. #2377: a bare tool names no script and may be the product's own, so it stays.
+  const after = withoutRules(withoutPlugin(before, [...new Set([...skillsIn(system), ...ruledIn(before, cat)])], cat), factoryRules().filter((r) => !ANNOUNCE_TOOLS.includes(r))) ?? {};
   const lines = changeLines(before, after);
   return lines.length ? { value: Object.keys(after).length ? after : null, lines } : null;
 }
@@ -880,89 +885,193 @@ const tried = (f) => {
   }
 };
 
-/** @param {string[]} argv @param {{ env?: NodeJS.ProcessEnv, home?: string, run?: Run, say?: (line: string) => void, system?: string, list?: import('../lib/plugin-version.mjs').List }} [o] @returns {number} */
-export function main(argv, { env = process.env, home = env.HOME || os.homedir(), run = runner, say = console.log, system = systemRoot(), list = listPlugins } = {}) {
-  /** @type {{ root?: string, 'dry-run'?: boolean, 'remove-product'?: boolean, 'keep-journal'?: boolean }} */
-  let a;
+/**
+ * #2420: the deployment marked obsolete, its state kept here as the backup of one that moved; its journal's pull handed to a
+ * live deployment or taken out, nothing else touched. @param {{ own: any, home: string, run: Run, dry: boolean, say: (line: string) => void, to: string }} o
+ */
+function markMoved({ own, home, run, dry, say, to }) {
+  if (!own.c) return (say(`uninstall: refused, nothing written: this checkout is not a deployment here (${own.away})`), 2);
+  const dir = stateDir(home, own.deployment);
+  const had = obsoleteOf(dir);
+  if (!had && !dry) markObsolete(dir, { to });
+  say(had ? `uninstall: ${dir} is marked obsolete already: it ${movedWords(had)}; its pull is checked again` : `uninstall: ${dry ? 'would mark' : 'marked'} ${own.deployment ?? 'the first deployment'} obsolete, moved to ${to.trim()} (${path.join(dir, OBSOLETE_FILE)}): the hub greys it, ${SKIPPERS} skip it, and its state stays as the backup`);
+  predating({ copies: [own.wt, own.primary], prefix: SYSTEM_DIR, watchdog: watchdogPlaces({ home, deployment: own.deployment }).dir, nightly: nightlyScripts({ crontab: own.c.crontab, run, deployment: own.deployment }) }, path.join(dir, OBSOLETE_FILE)).forEach((line) => say(`  ${line}`));
+  return pullSide({ deployment: own.deployment, home, crontab: own.c.crontab, run, dry, say: (line) => say(`  ${line}`), failed: false }) ? 1 : 0;
+}
+
+/** @typedef {{ env?: NodeJS.ProcessEnv, home?: string, run?: Run, say?: (line: string) => void, system?: string, list?: import('../lib/plugin-version.mjs').List }} Options */
+
+/** @param {Options} o */
+const basicsOf = ({ env = process.env, home = env.HOME || os.homedir(), run = runner, say = console.log }) => ({ env, home, run, say });
+
+/** The arguments, none where they do not parse. @param {string[]} argv @param {Record<string, { type: 'string' | 'boolean' }>} options @returns {Record<string, any>} */
+function parsed(argv, options) {
   try {
-    ({ values: a } = parseArgs({ args: argv, options: { root: { type: 'string' }, 'dry-run': { type: 'boolean' }, 'remove-product': { type: 'boolean' }, 'keep-journal': { type: 'boolean' } } }));
+    return parseArgs({ args: argv, options }).values;
   } catch {
-    a = {};
+    return {};
   }
+}
+
+/** @param {string} root @param {{ env: NodeJS.ProcessEnv, home: string }} o @returns {any} */
+function movedOwn(root, { env, home }) {
+  try {
+    return fs.existsSync(root) ? ownDeployment({ root, env, home }) : { away: `${root} is not there` };
+  } catch (error) {
+    return { away: `its settings cannot be read (${firstOf(error)})` };
+  }
+}
+
+/** 3 where something runs for the deployment, each said; null where nothing does. @param {any} own @param {{ home: string, env: NodeJS.ProcessEnv, say: (line: string) => void }} o */
+function busyHere(own, { home, env, say }) {
+  const busy = own.c ? whatRuns({ home, env, deployment: own.deployment }) : [];
+  for (const r of busy) say(`  ${r}`);
+  return busy.length ? (say('uninstall: nothing written; once it ends, run again'), 3) : null;
+}
+
+/** @param {string[]} argv @param {Options} [o] @returns {number} */
+function moved(argv, o = {}) {
+  const { env, home, run, say } = basicsOf(o);
+  const a = parsed(argv, { root: { type: 'string' }, 'dry-run': { type: 'boolean' }, obsolete: { type: 'string' } });
+  const to = a.obsolete?.trim();
+  if (!a.root || !to) return (say(USAGE), 64);
+  const own = movedOwn(path.resolve(a.root), { env, home });
+  return busyHere(own, { home, env, say }) ?? markMoved({ own, home, run, dry: Boolean(a['dry-run']), say, to });
+}
+
+/** The dry run's offer of the obsolete mark in place of the removal (#2420). @param {any} own @param {boolean} dry @param {(line: string) => void} say */
+function offerMark(own, dry, say) {
+  if (own.c && dry) say('moved to another machine? In place of this removal, --obsolete <where it moved> keeps its state here as the backup, marked obsolete: greyed in the hub, skipped by its tick, watchdog and update');
+}
+
+/** @param {string[]} argv @param {Options} [o] @returns {number} */
+export function main(argv, o = {}) {
+  return argv.some((x) => /^--obsolete(?:=|$)/.test(x)) ? moved(argv, o) : removal(argv, o);
+}
+
+/** @typedef {{ root: string, env: NodeJS.ProcessEnv, home: string, run: Run, say: (line: string) => void, system: string, list: import('../lib/plugin-version.mjs').List, dry: boolean, product: boolean, keepJournal: boolean | undefined }} Removal */
+
+/** @param {string[]} argv @param {Options} [o] @returns {number} */
+function removal(argv, o = {}) {
+  const { env, home, run, say } = basicsOf(o);
+  const { system = systemRoot(), list = listPlugins } = o;
+  const a = parsed(argv, { root: { type: 'string' }, 'dry-run': { type: 'boolean' }, 'remove-product': { type: 'boolean' }, 'keep-journal': { type: 'boolean' } });
   if (!a.root) return (say(USAGE), 64);
-  const root = path.resolve(a.root);
-  const dry = Boolean(a['dry-run']);
+  /** @type {Removal} */
+  const x = { root: path.resolve(a.root), env, home, run, say, system, list, dry: Boolean(a['dry-run']), product: Boolean(a['remove-product']), keepJournal: a['keep-journal'] };
+  const own = removable(x);
+  if (typeof own === 'number') return own;
+  return busyHere(own, x) ?? removeIt(x, own);
+}
+
+/** The deployment this checkout is, or 2 with the refusal said. @param {Removal} x @returns {any} */
+function removable({ root, env, home, say, product }) {
   const refuse = (/** @type {string} */ why) => (say(`uninstall: refused, nothing written: ${why}`), 2);
   if (!fs.existsSync(root)) return refuse(`${root} is not a git checkout's root`);
-  const why = repoRefusal(root, { product: Boolean(a['remove-product']), home });
+  const why = repoRefusal(root, { product, home });
   if (why) return refuse(why);
-  let own;
   try {
-    own = ownDeployment({ root, env, home });
+    return ownDeployment({ root, env, home });
   } catch (error) {
     return refuse(`its settings cannot be read (${String(/** @type {Error} */ (error).message).split('\n')[0]})`);
   }
-  if (own.c) {
-    const runs = whatRuns({ home, env, deployment: own.deployment });
-    if (runs.length) {
-      for (const r of runs) say(`  ${r}`);
-      say('uninstall: nothing written; once it ends, run again');
-      return 3;
-    }
-  }
-  const removals = repoRemovals(root, { product: Boolean(a['remove-product']) });
-  /** @type {ReturnType<typeof pluginRemoval>} */
-  let plugin = null;
-  let unread = null;
+}
+
+/** @param {Removal} x @param {any} own @returns {number} */
+function removeIt(x, own) {
+  const r = readsBefore(x);
+  x.say(`uninstall: ${x.root}${x.dry ? ' (a dry run, nothing written)' : ''}`);
+  const indented = (/** @type {string} */ line) => x.say(`  ${line}`);
+  offerMark(own, x.dry, indented);
+  const machineFailed = machineSideOf(x, own, indented);
+  sayKept(x.root, r.unread, x.say);
+  const repoFailed = repositorySide(x, r);
+  if (x.dry) return 0;
+  sayNext(x, own, r);
+  return machineFailed || repoFailed ? 1 : 0;
+}
+
+/** What the removal reads before it writes anything. @param {Removal} x */
+function readsBefore({ root, env, home, system, product }) {
+  const removals = repoRemovals(root, { product });
+  const { plugin, unread } = pluginRead(root);
+  // The accounts, before the machine side removes the deployment's own settings file, which may name them.
+  return { removals, plugin, unread, cat: catalogRead(root, system), accounts: accountsOf({ root, home, env }), source: copySource(root) };
+}
+
+/** @param {string} root */
+function pluginRead(root) {
   try {
-    plugin = pluginRemoval(root);
+    return { plugin: pluginRemoval(root), unread: null };
   } catch (error) {
-    unread = firstOf(error);
+    return { plugin: null, unread: firstOf(error) };
   }
-  /** @type {import('./setup/plugin-settings.mjs').Catalog | string} read before the commit takes the copy away */
-  let cat;
+}
+
+/** Read before the commit takes the copy away. @param {string} root @param {string} system @returns {import('./setup/plugin-settings.mjs').Catalog | string} */
+function catalogRead(root, system) {
   try {
-    cat = catalog(fs.existsSync(path.join(root, SYSTEM_DIR, '.claude-plugin', 'marketplace.json')) ? path.join(root, SYSTEM_DIR) : system);
+    return catalog(fs.existsSync(path.join(root, SYSTEM_DIR, '.claude-plugin', 'marketplace.json')) ? path.join(root, SYSTEM_DIR) : system);
   } catch (error) {
-    cat = firstOf(error);
+    return firstOf(error);
   }
-  // Read before the machine side removes the deployment's own settings file, which may name them.
-  const accounts = accountsOf({ root, home, env });
-  const copy = path.join(root, COPY_FILE);
-  const source = fs.existsSync(copy) ? (/^source (\S+)$/m.exec(fs.readFileSync(copy, 'utf8'))?.[1] ?? null) : null;
-  say(`uninstall: ${root}${dry ? ' (a dry run, nothing written)' : ''}`);
-  let failed = false;
-  const indented = (/** @type {string} */ line) => say(`  ${line}`);
-  if (own.c) {
-    try {
-      failed = machineSide({ own, root, home, env, run, dry, say: indented, system, keep: keptFor(root, a['keep-journal']) });
-    } catch (error) {
-      indented(`FAILED: the machine side (${firstOf(error)}): fix it, then run the uninstall again`);
-      failed = true;
-    }
-  } else indented(`the machine: skipped, this checkout is not a deployment here (${own.away})`);
+}
+
+/** The copy's source repository, null with no copy file or no source line. @param {string} root */
+const copySource = (root) => (fs.existsSync(path.join(root, COPY_FILE)) ? (/^source (\S+)$/m.exec(fs.readFileSync(path.join(root, COPY_FILE), 'utf8'))?.[1] ?? null) : null);
+
+/** Whether the machine side failed. @param {Removal} x @param {any} own @param {(line: string) => void} indented */
+function machineSideOf({ root, env, home, run, dry, system, keepJournal }, own, indented) {
+  if (!own.c) return (indented(`the machine: skipped, this checkout is not a deployment here (${own.away})`), false);
+  try {
+    return machineSide({ own, root, home, env, run, dry, say: indented, system, keep: keptFor(root, keepJournal) });
+  } catch (error) {
+    indented(`FAILED: the machine side (${firstOf(error)}): fix it, then run the uninstall again`);
+    return true;
+  }
+}
+
+/** @param {string} root @param {string | null} unread @param {(line: string) => void} say */
+function sayKept(root, unread, say) {
   if (unread) say(`  kept: ${CLAUDE_SETTINGS}, with any plugin entries it holds (${unread})`);
   obsoleteSkills(root).kept.forEach((rel) => say(`  kept on purpose: ${rel}, in the folder of a skill the copy once shipped and no longer does, yet no release of the copy held these bytes there: a change or a file of yours`));
-  if (!removals.length && !plugin) say('  the repository: no copy of the system to remove');
-  else {
-    say(`  the repository: one commit on ${BRANCH}, from its HEAD; nothing is pushed`);
-    for (const rel of removals) say(`    - ${rel}`);
-    if (plugin) say(`    ${CLAUDE_SETTINGS}: ${plugin.value ? "the plugin's entries and the factory's allow rules out, every other key kept" : "removed: the plugin's entries and the factory's allow rules were all it held"}:`);
-    for (const line of plugin?.lines ?? []) say(`      ${line}`);
-    say(`    kept: ${a['remove-product'] ? '' : `${PRODUCT_FILE}, `}${ENV_FILE}, .gitignore, .prettierignore and every file of the product, its version and changelog among them`);
-    if (!dry) {
-      const made = commitRemoval(root, removals, say, plugin);
-      if (made) say(`  committed on ${BRANCH}: ${made}`);
-      failed ||= !made;
-    }
-  }
-  if (dry) return 0;
+}
+
+/** The repository's one commit, said; whether it failed. @param {Removal} x @param {ReturnType<typeof readsBefore>} r */
+function repositorySide({ root, dry, product, say }, { removals, plugin }) {
+  if (!removals.length && !plugin) return (say('  the repository: no copy of the system to remove'), false);
+  say(`  the repository: one commit on ${BRANCH}, from its HEAD; nothing is pushed`);
+  for (const rel of removals) say(`    - ${rel}`);
+  sayPluginEntry(plugin, say);
+  say(keptLine(product));
+  return dry ? false : !committedOn(root, removals, say, plugin);
+}
+
+/** @param {boolean} product */
+const keptLine = (product) => `    kept: ${product ? '' : `${PRODUCT_FILE}, `}${ENV_FILE}, .gitignore, .prettierignore and every file of the product, its version and changelog among them`;
+
+/** @param {NonNullable<ReturnType<typeof pluginRemoval>>} plugin */
+const pluginEntryLine = (plugin) => `    ${CLAUDE_SETTINGS}: ${plugin.value ? "the plugin's entries and the factory's allow rules out, every other key kept" : "removed: the plugin's entries and the factory's allow rules were all it held"}:`;
+
+/** @param {ReturnType<typeof pluginRemoval>} plugin @param {(line: string) => void} say */
+function sayPluginEntry(plugin, say) {
+  if (plugin) say(pluginEntryLine(plugin));
+  for (const line of plugin?.lines ?? []) say(`      ${line}`);
+}
+
+/** @param {string} root @param {string[]} removals @param {(line: string) => void} say @param {ReturnType<typeof pluginRemoval>} plugin */
+const committedOn = (root, removals, say, plugin) => saidMade(commitRemoval(root, removals, say, plugin), say);
+
+/** The commit, said where it was made. @param {string | null} made @param {(line: string) => void} say */
+const saidMade = (made, say) => (made ? (say(`  committed on ${BRANCH}: ${made}`), made) : made);
+
+/** The way back, and the plugin's own removal. @param {Removal} x @param {any} own @param {ReturnType<typeof readsBefore>} r */
+function sayNext({ root, env, home, say, system, list }, own, { source, cat, accounts }) {
   say('Next, to reinstall:');
   for (const line of reinstallLines(root, system, source, keptBy(home, own.deployment))) say(`  ${line}`);
   say(`Or, to keep it removed: git -C ${root} push -u origin ${BRANCH}, and open its PR`);
   if (typeof cat === 'string') say(`The plugin: its name could not be read (${cat}): \`claude plugin list\` shows it, and \`claude plugin uninstall <it> --scope project\` from ${root} removes it`);
   else for (const line of [...pluginLines({ root, cat, env, list }), ...accountMarketplaces({ root, home, env, accounts, cat })]) say(line);
-  return failed ? 1 : 0;
 }
 
 if (isMain(import.meta.url)) process.exitCode = main(process.argv.slice(2));

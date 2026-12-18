@@ -128,7 +128,7 @@ test.before(() => {
 test('a fresh installation (the wizard\'s command) and an upgrade (the 0.7.34 machine step) lay one crontab line for the dataset; the check reads it; a local journal takes none', { timeout: LIMIT_MS }, () => {
   const fresh = run('fresh', [path.join(ROOT, 'train', 'journal-pull-schedule.mjs'), '--install']);
   assert.equal(fresh.status, 0, fresh.stderr);
-  assert.match(fresh.stdout, /the pull of example-project\.example_dataset: added to the crontab, every 5 minutes/);
+  assert.match(fresh.stdout, /the pull of example-project\.example_dataset: added to the crontab, every 15 minutes/);
   assert.deepEqual(MIGRATIONS.find((m) => m.version === '0.7.34')?.machine, ['journal-pull']);
   assert.match(MACHINE['journal-pull']({ home: HOME, deployment: 'upgraded', env: envOf('upgraded') }), /recorded this deployment's pull of example-project\.example_dataset[\s\S]*the crontab line is already there$/);
   const off = run('local', [path.join(ROOT, 'train', 'journal-pull-schedule.mjs'), '--install']);
@@ -137,7 +137,7 @@ test('a fresh installation (the wizard\'s command) and an upgrade (the 0.7.34 ma
   assert.deepEqual([recordIn(stateDir(HOME, 'fresh'))?.source, recordIn(stateDir(HOME, 'upgraded'))?.source, recordIn(stateDir(HOME, 'local'))], [sourceOf('fresh'), sourceOf('upgraded'), null]);
   assert.deepEqual(targetsOn(HOME, KEY).map((t) => t.file).sort(), [fileOf('fresh'), fileOf('upgraded')].sort());
   const verdict = scheduleVerdict({ home: HOME, deployment: 'upgraded', key: KEY, mac: false, crontab: () => fs.readFileSync(TAB, 'utf8'), run: () => ({ status: 1 }), fix: 'FIX' });
-  assert.deepEqual([verdict.ok, verdict.warn, verdict.note], [true, undefined, 'every 5 minutes, one pull for 2 deployment(s) of this machine on the same dataset']);
+  assert.deepEqual([verdict.ok, verdict.warn, verdict.note], [true, undefined, 'every 15 minutes, one pull for 2 deployment(s) of this machine on the same dataset']);
 });
 
 // protects: a reader that turns local before any copy exists, or a cold read that hides it is BigQuery's
@@ -244,14 +244,14 @@ test('an unchanged table stays fresh; failed pulls leave the copy stale, and the
   const after = syncedOf('fresh');
   assert.ok(local('fresh', 'SELECT COUNT(*) AS n FROM gemini_runs')[0].n === 0 && after.get('gemini_runs') > (before.get('gemini_runs') ?? ''), 'a table with no rows at all');
   assert.deepEqual(pulledTables().filter((t) => !(String(after.get(t)) > String(before.get(t)))), [], 'every table, changed or not');
-  const old = ago(20);
+  const old = ago(30);
   openDatabase(fileOf('fresh')).prepare('UPDATE _synced SET synced_at = ?').run(old);
   assert.equal(scheduledPull([], { BQ_JOURNAL_REFUSE: '.' }).status, 1);
   assert.deepEqual([...new Set(syncedOf('fresh').values())], [old], 'a failed pull never advances it');
 
   const costs = mcp('fresh', 'cost_per_car', { train: FRESH_TRAIN });
   assert.deepEqual([costs.journal.store, costs.journal.stale, costs.journal.synced_at, costs.cars.map((/** @type {any} */ c) => c.car)], ['bigquery', false, old, [FRESH_TRAIN + 11]]);
-  assert.match(costs.journal.why, /last synced .+, over 15 minutes ago: read from BigQuery/);
+  assert.match(costs.journal.why, /last synced .+, over 25 minutes ago: read from BigQuery/);
   const [, read] = asked(() => snapshot('fresh'));
   assert.ok(read.some((r) => (r.query ?? '').includes('.trains_latest`')), 'the snapshot read BigQuery, not the stale copy');
 

@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { firstLine, quote, runner } from './command-result.mjs';
 import { socketOf } from './arrival.mjs';
 import { clearPendingNames, deploymentOf, dispatcherWorktree, holdLock, named, stateDir, systemNameOf, tickLock, viewName } from '../lib/files.mjs';
 import { ENV_FILE, MACHINE_NAMES, ownVersion, PENDING_NAMES, primaryCheckout, REGISTRY } from '../lib/settings.mjs';
-import { agentFile, agentsOf, agentState, labelOf, loadAgent, looseAgent, minutesOf, renderAgent, unloadAgent } from '../lib/launchd.mjs';
+import { agentFile, agentsOf, agentState, labelOf, loadAgent, looseAgent, minutesOf, readAgent, renderAgent, unloadAgent } from '../lib/launchd.mjs';
 import { jobEnv, platformOf } from '../lib/platform.mjs';
 import { doorbellTrain, processesUnder } from '../lib/processes.mjs';
 import { productRoot, SYSTEM_FOLDER, systemPrefix } from '../lib/system-root.mjs';
@@ -66,13 +67,20 @@ export function placesOf({ env, home, checkout, deployment = undefined }) {
 export { masked, TAG };
 export const SCHEDULE = '4-59/20 * * * *';
 
+/** #2260: a named deployment's tick minute, from its name, never the first's 4; every 20 minutes still. @param {string | null} [deployment] */
+export const scheduleOf = (deployment = null) => {
+  if (deployment == null) return SCHEDULE;
+  const from = (4 + 1 + (createHash('sha256').update(deployment).digest().readUInt32BE(0) % 19)) % 20;
+  return `${from}-59/20 * * * *`;
+};
+
 export const tagOf = (deployment = null) => (deployment == null ? TAG : `${TAG}, deployment ${deployment}`);
 
 /** A named deployment's line is TAG plus `, deployment <name>`; each reader takes only its own deployment's lines. @param {string} line @param {string | null} [deployment] */
 export const ownLine = (line, deployment = null) => line.includes(TAG) && lineDeployment(line) === (deployment ?? null);
 
 /** @param {any} c @param {string} [env] the kept NAME=value text, as the line had it */
-export const cronLine = (c, env = '') => scheduleLine({ schedule: SCHEDULE, env, script: dispatchSh(c.worktree), log: c.cronLog, deployment: c.deployment ?? null });
+export const cronLine = (c, env = '') => scheduleLine({ schedule: scheduleOf(c.deployment), env, script: dispatchSh(c.worktree), log: c.cronLog, deployment: c.deployment ?? null });
 
 /** #2075: the project-level settings the system's own deployment keeps in its schedule, as its product file leaves them out. */
 export const PROCESS_ONLY = Object.freeze(REGISTRY.filter((e) => e.processOnly).map((e) => e.variable));
@@ -93,8 +101,8 @@ function installedAgent(file) {
 
 // Each agent as the line cron would run, so every reader of the crontab reads one shape (rt#191); an unread one as unread (#2127).
 function agentLines(home) {
-  const scheduled = minutesOf(SCHEDULE).join(',');
   return agentsOf(home, 'dispatcher').flatMap(({ deployment, file, agent: strict }) => {
+    const scheduled = minutesOf(scheduleOf(deployment)).join(',');
     let agent = strict;
     try {
       agent ??= installedAgent(file);
@@ -105,7 +113,7 @@ function agentLines(home) {
     if (typeof agent?.log !== 'string' || program.length !== 2 || program[1] !== '--tick' || typeof program[0] !== 'string') return [unreadLine(`the LaunchAgent ${file} runs no dispatch.sh --tick with a log`, deployment)];
     if (agent.minutes?.some((m) => !Number.isInteger(m))) return [unreadLine(`the LaunchAgent ${file} runs on a calendar of more than minutes`, deployment)];
     const minutes = Array.isArray(agent.minutes) ? agent.minutes.join(',') : '-';
-    return [scheduleLine({ schedule: minutes === scheduled ? SCHEDULE : `${minutes} * * * *`, script: program[0], log: agent.log, deployment })];
+    return [scheduleLine({ schedule: minutes === scheduled ? scheduleOf(deployment) : `${minutes} * * * *`, script: program[0], log: agent.log, deployment })];
   });
 }
 
@@ -170,6 +178,58 @@ function writeCrontab(c, run, text) {
   if (r.status !== 0) throw new Error(`crontab - failed (${firstLine(r)})`);
 }
 
+/**
+ * #2260: launchd's half of moveTickMinute; an agent a person stopped stays stopped, and a reload that fails puts the old one back.
+ * @param {string} home @param {string | null} deployment @param {Run} run @param {{ from: string, to: string, dry: boolean }} o
+ */
+function moveAgentMinute(home, deployment, run, { from, to, dry }) {
+  const label = labelOf('dispatcher', deployment);
+  const file = agentFile(home, label);
+  if (!fs.existsSync(file)) return `no LaunchAgent ${label}: nothing to move`;
+  const had = fs.readFileSync(file, 'utf8');
+  const agent = readAgent(had);
+  if (!agent) return { left: `the LaunchAgent ${file} is not read as written: dispatch.sh --install writes its minutes` };
+  if (agent.minutes?.join(',') !== minutesOf(from).join(',')) return `the LaunchAgent ${label} runs at minutes ${agent.minutes?.join(',') ?? '-'}: left as it is`;
+  const asLaunchd = (/** @type {string} */ cmd, /** @type {string[]} */ args) => {
+    const r = /** @type {any} */ (run(cmd, args));
+    return { ...r, error: r.error ? new Error(r.error) : undefined };
+  };
+  const state = agentState({ label, run: asLaunchd });
+  if (!state.loaded || state.disabled) return { left: `the LaunchAgent ${label} is ${state.loaded ? 'disabled' : 'not loaded'}: its minutes move once dispatch.sh --install loads it` };
+  const minutes = minutesOf(to);
+  if (dry) return `would move the LaunchAgent ${label} to minutes ${minutes.join(',')}`;
+  try {
+    loadAgent({ home, label, text: renderAgent({ ...agent, minutes }), run: asLaunchd });
+  } catch (error) {
+    loadAgent({ home, label, text: had, run: asLaunchd });
+    throw error;
+  }
+  return `moved the LaunchAgent ${label} to minutes ${minutes.join(',')}`;
+}
+
+/**
+ * #2260: this deployment's tick moved from the shared 4-59/20 to its own minute (`back`: a rollback's, the other way), the
+ * line's words and the agent's keys kept; the installer and the tick's lock are not touched. Any other schedule stays.
+ * @param {{ home: string, deployment: string | null, crontab: string, run?: Run, dry?: boolean, back?: boolean }} o @returns {string | { left: string }}
+ */
+export function moveTickMinute({ home, deployment, crontab, run = runner, dry = false, back = false }) {
+  const [from, to] = back ? [scheduleOf(deployment), SCHEDULE] : [SCHEDULE, scheduleOf(deployment)];
+  if (from === to) return `the first deployment's tick stays at ${SCHEDULE}`;
+  if (onMac()) return moveAgentMinute(home, deployment, run, { from, to, dry });
+  let before;
+  try {
+    before = readCrontab({ crontab }, run);
+  } catch (error) {
+    return { left: `the crontab is not read (${error instanceof Error ? error.message : error}): the tick's minute is moved by the next update` };
+  }
+  const lines = linesOf(before);
+  const at = lines.findIndex((l) => ownLine(l, deployment) && l.startsWith(`${from} `));
+  if (at < 0) return `no ${from} tick line of this deployment in the crontab: nothing to move`;
+  lines[at] = `${to}${lines[at].slice(from.length)}`;
+  if (!dry) writeCrontab({ crontab }, run, `${lines.join('\n')}\n`);
+  return `${dry ? 'would move' : 'moved'} the crontab's tick line to ${to}`;
+}
+
 const gitIn = (run, dir) => (args) => run('git', ['-C', dir, ...args], { timeout: 120_000 });
 
 /** A commit from #933 on carries the controller, and a rollback to it runs its own installers; an older one moves as before. */
@@ -219,7 +279,7 @@ function installAgent(c, run, names) {
   const { values, notes } = processValues(c, names, had);
   const program = [dispatchSh(c.worktree), '--tick'];
   const env = { ...had, ...values, ...jobEnv({ home: c.home, platform: 'darwin' }), HOME: c.home };
-  const text = renderAgent({ label, program, env, minutes: minutesOf(SCHEDULE), log: c.cronLog, abandonProcessGroup: true, processType: 'Interactive' });
+  const text = renderAgent({ label, program, env, minutes: minutesOf(scheduleOf(c.deployment)), log: c.cronLog, abandonProcessGroup: true, processType: 'Interactive' });
   const lines = loadAgent({ home: c.home, label, text, run });
   return [lines[0].startsWith('already there') ? `== the LaunchAgent is ${lines[0]}` : `== loaded the LaunchAgent ${label}:\n${lines.join('\n')}`, ...notes].join('\n');
 }
@@ -439,6 +499,16 @@ export function uninstall(c, run = runner) {
 }
 
 /** Null when the line is current, or when there is no line or no worktree to tell. @param {object} c @param {string[]} tagged @returns {string | null} */
+/** #2260: a line still at the shared 4-59/20 runs until the update moves it; on macOS a schedule reads as its minutes. @param {string} s */
+const ticksOf = (s) => {
+  try {
+    return minutesOf(s).join(',');
+  } catch {
+    return s;
+  }
+};
+const sameTicks = (/** @type {string} */ had, /** @type {string} */ want) => [ticksOf(want), ticksOf(SCHEDULE)].includes(ticksOf(had));
+
 export function staleLine(c, tagged) {
   if (!tagged.length) return null;
   let want;
@@ -449,7 +519,7 @@ export function staleLine(c, tagged) {
   }
   const read = tagged.map((l) => ({ line: l, r: readScheduleLine(l) }));
   // #2127: its NAME=value words and the shell's quoting are its own; what it runs, when, and where its output goes are not.
-  const runs = (/** @type {any} */ r) => r && !r.unread && r.schedule === want.schedule && r.script === want.script && r.redirections.join('\n') === want.redirections.join('\n');
+  const runs = (/** @type {any} */ r) => r && !r.unread && sameTicks(r.schedule, want.schedule) && r.script === want.script && r.redirections.join('\n') === want.redirections.join('\n');
   if (read.some(({ r }) => runs(r))) return null;
   const script = quote(dispatchSh(c.worktree));
   const [what, it] = onMac() ? ['the LaunchAgent', 'agent'] : ['the crontab line', 'line'];

@@ -5,6 +5,7 @@
 //   --folder in a product's checkout: that product's line alone, the other deployments' waits one mark, `🚅 #16 ▰▱▱▱▱▱ 7/16 +1 👉` (#2012)
 // node trains-line.mjs --name <folder>   the display name of the product whose checkout holds the folder, nothing with none
 // node trains-line.mjs --band <folder>   that product's train as the band above the prompt draws it (#1646), JSON, null with none
+// node trains-line.mjs --arrivals <folder>   that product's arrivals of the last week, each congratulated until seen (#2310), JSON, null with none
 // node trains-line.mjs --events <folder>   that product's trains' milestones for the toasts and the start card (#1652), JSON, null with none
 // It runs each minute in every Claude Code session, so it imports no lib/settings.mjs, whose import asks git: #766
 import fs from 'node:fs';
@@ -49,6 +50,12 @@ const waitsForGo = (t) => {
   const go = String(t?.go ?? '');
   return BEFORE_GO.has(t?.state) && /^[x-]*$/.test(go) && (go.includes('-') || (t.state === 'draft' && go === ''));
 };
+
+/** #2309: a draft whose every go box is ticked: the go is given, the State line still draft. @param {any} t */
+const goGiven = (t) => t?.state === 'draft' && /^x+$/.test(String(t?.go ?? ''));
+
+/** #2309: a reading of `train` by the last tick, or by a move to ready after it. @param {any} signal @param {number} train */
+const freshFor = (signal, train) => signal?.at != null && (signal.at === signal.last_tick || signal.observed === true) && signal.train === train;
 
 /** #1644: about 34 characters after rt-ui-spike's 11 (screenshot 09), rational-trains 4 longer; an emoji counts 2. */
 export const BUDGET = 30;
@@ -98,7 +105,7 @@ export const shortName = (name) => {
   return name.length > 6 ? `${name.slice(0, 5)}…` : name;
 };
 
-/** @typedef {{ bar: string, blink?: string, long: string, short: string, holds?: boolean, blocked?: boolean }} Said */
+/** @typedef {{ bar: string, blink?: string, long: string, short: string, holds?: boolean, blocked?: boolean, why?: string }} Said */
 
 /** @param {Record<string, any>} s @param {any} t @param {number} cells @returns {Said} */
 function riding(s, t, cells) {
@@ -110,7 +117,7 @@ function riding(s, t, cells) {
   // #1644 S2: a gate run speaks for its car only while that car is open; one merged or closed by hand says nothing now.
   const gated = !(Array.isArray(t.cars) ? t.cars : []).some((/** @type {any} */ c) => c?.car === t.gate?.car && (c.state === 'merged' || c.state === 'closed'));
   if (gated && t.gate?.verdict === 'STOP') return { bar: barOf(cells, 'mark'), long: `❌ gate FAIL${car && `, car${car}`}`, short: `❌ FAIL${car}`, holds: true };
-  const stopped = waits.find((/** @type {any} */ w) => w?.train === t.train && (w.kind === 'refused' || w.kind === 'blocked'));
+  const stopped = waits.find((/** @type {any} */ w) => w?.train === t.train && w.car != null && (w.kind === 'refused' || w.kind === 'blocked'));
   if (stopped) return { bar: barOf(cells, 'mark'), long: `❌ car #${stopped.car} ${stopped.kind}`, short: `❌ #${stopped.car}`, holds: true };
   if (gated && t.gate?.verdict === 'WAIT') return { bar: barOf(cells, 'mark'), long: `⏳ gate WAIT${car && `, car${car}`}`, short: `⏳ WAIT${car}` };
   const said = whereOf(t);
@@ -171,7 +178,7 @@ function redOf(first, now) {
 /** A signal missing, not read by the last tick, or about another train is unread, never green. @param {any[]} ready @param {any} signal @param {Date} now @returns {State} */
 function readyOf(ready, signal, now) {
   const t = ready.find((x) => x.train === signal?.train) ?? ready[0];
-  const fresh = signal?.at != null && signal.at === signal.last_tick && signal.train === t.train;
+  const fresh = freshFor(signal, t.train);
   if (fresh && STARTS.has(signal.outcome)) {
     const at = clockOf(signal.next_tick, now);
     const said = at ? `starts ~${at}` : 'starts next tick';
@@ -179,6 +186,12 @@ function readyOf(ready, signal, now) {
   }
   const [long, short, holds] = redOf(fresh && signal.outcome === 'red' ? signal.first : null, now);
   return { t, bar: barOf(cellsOf(t), 'mark'), long, short, holds, blocked: true };
+}
+
+/** #2309: a draft with its go given, never idle; its signal's red when one names it. @param {any} t @param {any} signal @param {Date} now @returns {State} */
+function givenOf(t, signal, now) {
+  const [long, short, holds] = freshFor(signal, t.train) && signal.outcome === 'red' ? redOf(signal.first, now) : ['not ready yet', ''];
+  return { t, bar: barOf(cellsOf(t), 'mark'), long: `GO GIVEN · ${long}`, short: ['GO GIVEN', short].filter(Boolean).join(' · '), holds, blocked: true };
 }
 
 /** #1645 C3: the newest arrival, whatever a closed train with no arrival says. @param {any[]} finished @param {Date} now */
@@ -192,7 +205,7 @@ function idleOf(finished, recent, mode) {
   return { t: null, head: iconOf('standard'), bar: '', long: `idle${was}${last?.version ? ` v${last.version}` : ''}`, short: `idle${was}` };
 }
 
-/** @typedef {Said & { t: any, head?: string, warns?: boolean, stop?: any }} State */
+/** @typedef {Said & { t: any, head?: string, warns?: boolean, stop?: any, cheer?: boolean }} State */
 
 /** @param {Record<string, any>} s @returns {any[]} */
 const trainsIn = (s) => (Array.isArray(s.status?.trains) ? s.status.trains : []).filter((/** @type {any} */ t) => t && typeof t === 'object');
@@ -202,11 +215,25 @@ const trainsIn = (s) => (Array.isArray(s.status?.trains) ? s.status.trains : [])
  * train it holds back, or with none. @param {Record<string, any>} s @param {Date} now @param {string} mode @param {boolean} [band] @returns {State | null}
  */
 function stateOf(s, now, mode, band = false) {
-  const st = trainStateOf(s, now, mode, band);
+  const st = callIn(s, trainStateOf(s, now, mode, band));
   const a = s.status?.deployment?.activation;
   if (!a || typeof a !== 'object' || st?.t?.state === 'running' || st?.warns) return st;
   const t = trainsIn(s).find((x) => x.train === a.train) ?? null;
   return { t, head: iconOf('standard'), bar: t ? barOf(cellsOf(t), 'mark') : '', long: '❌ activation failed', short: '❌ activation', holds: true, stop: a };
+}
+
+/** #2307: a stop that waits for the owner and holds nothing yet: a GitHub limit on any train; on a running one, a stop with no car, a manual step, a parked merge. */
+const CALLS = Object.freeze({ any: ['limit'], running: ['limit', 'refused', 'blocked', 'manual', 'merge'] });
+
+/** #2307: what reads RUNNING, ready, arrived or idle reads 👉 while such a stop stands, the band's mark its words. @param {Record<string, any>} s @param {State | null} st @returns {State | null} */
+function callIn(s, st) {
+  if (st?.holds || st?.warns) return st;
+  const waits = Array.isArray(s.status?.waiting) ? s.status.waiting : [];
+  const t = (st?.cheer ? null : st?.t) ?? trainsIn(s).find((x) => waits.some((/** @type {any} */ w) => w?.train === x.train && w.kind === 'limit'));
+  const kinds = t?.state === 'running' ? CALLS.running : CALLS.any;
+  const w = t ? waits.find((/** @type {any} */ x) => x?.train === t.train && kinds.includes(x.kind)) : null;
+  if (!w) return st;
+  return { ...st, cheer: false, t, bar: barOf(cellsOf(t), 'mark'), blink: undefined, long: '👉 your call', short: '👉 your call', holds: true, why: [w.what, w.action].filter(Boolean).join(' · ') };
 }
 
 /** The riding train, else a silent dispatcher (never the band's), the go, a manual tail, a ready train by the signal, the idle line. @param {Record<string, any>} s @param {Date} now @param {string} mode @param {boolean} band @returns {State | null} */
@@ -218,14 +245,40 @@ function trainStateOf(s, now, mode, band) {
   const signal = s.status?.signal;
   const t = of(waitsForGo)[0] ?? of((x) => x.state === 'arrived' && x.manual?.open?.length > 0).at(-1);
   const ready = of((x) => x.state === 'ready');
+  const given = of(goGiven)[0];
   const finished = of((x) => x.state === 'arrived' || x.state === 'closed');
   const recent = recentOf(finished, now);
   // #1645 S2: in auto a dispatcher silent for days says so only while it has work, never to someone who stopped.
-  if (!band && now.getTime() > Date.parse(String(signal?.silent_after)) && (mode === 'always' || t || ready.length || recent)) return silentOf(signal, now);
-  if (t?.state === 'arrived') return { t, ...arrived(s, t, cellsOf(t)) };
+  if (!band && now.getTime() > Date.parse(String(signal?.silent_after)) && (mode === 'always' || t || ready.length || given || recent)) return silentOf(signal, now);
+  const done = arrivalOf(s, finished, { t, band, next: ready[0] ?? given }, now);
+  if (done) return done;
   if (t) return { t, bar: barOf(cellsOf(t), 'mark'), long: '👉 waits for your go', short: '👉 your go', holds: true };
-  return ready.length ? readyOf(ready, signal, now) : idleOf(finished, recent, mode);
+  if (ready.length) return readyOf(ready, signal, now);
+  return given ? givenOf(given, signal, now) : idleOf(finished, recent, mode);
 }
+
+/** #2310: the newest arrival in its window, unless a go or a manual tail waits, or a successor is ready or given. @param {any[]} finished @param {{ t: any, next: any }} o @param {Date} now @returns {State | null} */
+function cheerOf(finished, { t, next }, now) {
+  if (t || next) return null;
+  const last = finished.filter((x) => inWindow(x, now)).at(-1);
+  return last ? { t: last, bar: barOf(CELLS), long: 'arrived', short: 'arrived', cheer: true } : null;
+}
+
+/** The arrival's congratulation (never the band's), else the manual tail of `t`. @param {Record<string, any>} s @param {any[]} finished @param {{ t: any, band: boolean, next: any }} o @param {Date} now @returns {State | null} */
+function arrivalOf(s, finished, { t, band, next }, now) {
+  const tail = t?.state === 'arrived' ? { t, ...arrived(s, t, cellsOf(t)) } : null;
+  return (band ? null : cheerOf(finished, { t, next }, now)) ?? tail;
+}
+
+/** #2310: the status line's first hour after an arrival, from the journal's arrived_at. */
+const CHEER_MS = 60 * 60_000;
+/** #2310: an arrival not seen in a week is no longer congratulated. */
+const CHEER_KEEP_MS = 7 * DAY_MS;
+/** @param {any} t @param {Date} now @param {number} [ms] */
+const inWindow = (t, now, ms = CHEER_MS) => {
+  const ago = now.getTime() - Date.parse(String(t?.arrived_at));
+  return ago >= 0 && ago < ms;
+};
 
 /** @param {any} signal @param {Date} now @returns {State} */
 function silentOf(signal, now) {
@@ -266,7 +319,7 @@ function rowOf(snap, st, now, { named, budget = BUDGET }) {
   const name = named ? String(d.system_name ?? d.deployment ?? d.repo ?? '') : '';
   const stale = staleOf(snap, now);
   const say = (/** @type {typeof VARIANTS[number][1]} */ v, /** @type {string} */ bar) =>
-    [stale && !st.warns && '⚠', v.name === 'long' ? name : name && shortName(name), st.t ? `${iconOf(st.t.kind)}${v.number ? ` #${st.t.train}` : ''}` : st.head, v.version && st.t?.version && `v${st.t.version}`, bar, st[v.phrase]].filter(Boolean).join(' ');
+    [stale && !st.warns && '⚠', v.name === 'long' ? name : name && shortName(name), st.cheer ? `🎉 #${st.t.train}` : st.t ? `${iconOf(st.t.kind)}${v.number ? ` #${st.t.train}` : ''}` : st.head, (v.version || st.cheer) && st.t?.version && `v${st.t.version}`, st.cheer ? '' : bar, st[v.phrase]].filter(Boolean).join(' ');
   const fit = VARIANTS.find(([, v]) => widthOf(say(v, st.bar)) <= budget);
   const [variant, v] = fit ?? ['cut', VARIANTS.at(-1)[1]];
   const draw = (/** @type {string} */ bar) => (fit ? say(v, bar) : cut(say(v, bar), budget));
@@ -364,6 +417,7 @@ function badgeOf(t, st) {
   if (st.long.startsWith('❌')) return ['CAR STOPPED', 'error'];
   if (st.holds) return ['WAITS FOR YOU', 'warning'];
   if (t.state === 'running') return ['RUNNING', 'success'];
+  if (t.state === 'draft') return ['DRAFT', 'inactive'];
   if (st.long.startsWith('❔')) return ['READY', 'inactive'];
   return st.blocked ? ['READY · BLOCKED', 'warning'] : ['READY', 'success'];
 }
@@ -379,7 +433,7 @@ function marksOf(t, st) {
     const said = rest.join('').trim();
     if (!label) return [];
     const steps = icon === '🔨' && t.state === 'arrived' ? `: ${t.manual.open.map((/** @type {any} */ m) => m?.what).filter(Boolean).join('; ')}` : '';
-    const tip = said === 'waits for your go' ? `Waits for you: tick the go boxes on #${t.train}` : `${label}: ${said}${steps}`;
+    const tip = said === 'waits for your go' ? `Waits for you: tick the go boxes on #${t.train}` : `${label}: ${icon === '👉' && st.why ? st.why : said}${steps}`;
     return [{ glyph: icon === '❌' ? '👉' : icon, tip }];
   });
 }
@@ -460,7 +514,21 @@ export function eventsOf(folder, keyed, lets) {
   return { deployment: own.key, checkout: checkoutsOf(folder).at(-1), at: own.snap.at ?? null, lets: [...lets], trains: trains.map(trainFacts), waits };
 }
 
-if (isMain(import.meta.url) && process.argv[2] === '--band') process.stdout.write(`${JSON.stringify(bandOf(process.argv[3] ?? '.', keyedOn()))}\n`);
+/**
+ * #2310: the folder's product's arrivals of the last week, newest last, whatever train the band shows; the band and the pane
+ * congratulate each until it is seen. null outside a product. @param {string} folder @param {{ key: string, snap: Record<string, any> }[]} keyed @param {Date} [now]
+ */
+export function arrivalsOf(folder, keyed, now = new Date()) {
+  const name = productName(folder);
+  const own = name ? keyed.find(({ snap }) => namesOf(snap).includes(name)) : null;
+  if (!own) return null;
+  const done = trainsIn(own.snap).filter((t) => Number.isInteger(t.train) && (t.state === 'arrived' || t.state === 'closed') && inWindow(t, now, CHEER_KEEP_MS));
+  const arrivals = done.toSorted((a, b) => Date.parse(a.arrived_at) - Date.parse(b.arrived_at)).map((t) => ({ train: t.train, title: `${iconOf(t.kind)} #${t.train}${t.short_name ? ` ${t.short_name}` : ''}`, version: t.version ?? null, arrived_at: t.arrived_at }));
+  return { deployment: own.key, arrivals };
+}
+
+if (isMain(import.meta.url) && process.argv[2] === '--arrivals') process.stdout.write(`${JSON.stringify(arrivalsOf(process.argv[3] ?? '.', keyedOn()))}\n`);
+else if (isMain(import.meta.url) && process.argv[2] === '--band') process.stdout.write(`${JSON.stringify(bandOf(process.argv[3] ?? '.', keyedOn()))}\n`);
 else if (isMain(import.meta.url) && process.argv[2] === '--events') process.stdout.write(`${JSON.stringify(eventsOf(process.argv[3] ?? '.', keyedOn(), LETS_THROUGH[readUi().notifications]))}\n`);
 else if (isMain(import.meta.url)) {
   const folder = process.argv.includes('--folder') ? (process.argv[process.argv.indexOf('--folder') + 1] ?? null) : null;

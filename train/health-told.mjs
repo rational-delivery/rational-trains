@@ -12,7 +12,7 @@ import { ownProvenance } from '../lib/provenance.mjs';
 import { findingActionFile } from '../lib/result-file.mjs';
 import { loadSettings } from '../lib/settings.mjs';
 import { repoStamp } from '../quality/journal.mjs';
-import { closuresOf, MEMORY_FILE, rankOf } from './finding-closes.mjs';
+import { closuresOf, MEMORY_FILE, memoryKeyed, rankOf } from './finding-closes.mjs';
 import { commandPush, levelOf, notify } from './notify.mjs';
 
 export { MEMORY_FILE };
@@ -29,7 +29,7 @@ const OF_TRAIN = new Set(['conductor', 'ride_check']);
 /** @typedef {import('./status/health-view.mjs').Checked} Checked */
 /** @typedef {{ findings: Finding[], checked: Checked[] }} Health */
 /** @typedef {import('./finding-closes.mjs').Close} Close */
-/** @typedef {{ signal: string, severity: string, what: string, train: number | null, link: string | null, at: string, revision?: number, misses?: number, retold_at?: string, follows?: string }} Told  follows: the clearing it came back after */
+/** @typedef {{ signal: string, severity: string, what: string, train: number | null, link: string | null, at: string, revision?: number, misses?: number, retold_at?: string, follows?: string, occurrences?: string[] }} Told  follows: the clearing it came back after; occurrences: #2415's merged ids' */
 /** @typedef {{ revision: number, at: string, retold_at?: string }} Cleared */
 /** @typedef {{ told: Record<string, Told>, cleared: Record<string, Cleared>, observed_at: string | null }} Memory */
 /** @typedef {{ kind: string, severity: 'info' | 'warn' | 'action', train: number | null, text: string, link: string | null }} Notice */
@@ -42,7 +42,7 @@ const mapOf = (/** @type {unknown} */ v) => (v !== null && typeof v === 'object'
 export function memoryOf(dir) {
   /** @type {Record<string, unknown>} */
   const read = readJson(path.join(dir, MEMORY_FILE), null) ?? { told: readJson(path.join(dir, LEGACY_FILE), null)?.told };
-  return { told: mapOf(read.told), cleared: mapOf(read.cleared), observed_at: typeof read.observed_at === 'string' ? read.observed_at : null };
+  return memoryKeyed({ told: mapOf(read.told), cleared: mapOf(read.cleared), observed_at: typeof read.observed_at === 'string' ? read.observed_at : null });
 }
 
 /** @param {Told} t @returns {Notice} */
@@ -153,7 +153,7 @@ export function rulesNow(read = () => loadSettings()) {
 
 /**
  * Its row always; its push through the configured command, red as action, amber as warn, the rest as info, held by the level (#1651).
- * @param {Notice} n @param {{ journal?: import('./notify.mjs').Journal, repo?: Record<string, string | undefined>, env?: NodeJS.ProcessEnv, spawn?: typeof import('node:child_process').spawnSync }} [o] @returns {boolean | null}
+ * @param {Notice} n @param {{ journal?: import('./notify.mjs').Journal, repo?: Record<string, string | undefined>, env?: NodeJS.ProcessEnv, spawn?: typeof import('node:child_process').spawnSync }} [o] @returns {ReturnType<typeof notify>}
  */
 export const recordNotice = (n, o = {}) => notify({ source: 'health-told', ...n }, { push: commandPush(n.text, { env: o.env, spawn: o.spawn, repo: o.repo, noTopic: true }), journal: o.journal, repo: o.repo, level: levelOf(o.env) });
 /** @returns {Promise<Health>} */

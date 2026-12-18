@@ -16,7 +16,7 @@ import { ledgerFile, readLedger, writeLedger } from '../../lib/update-migrations
 import { activate, activationFile, readActivation } from '../../train/activate.mjs';
 import { hubPlaces, main as machineMain } from '../../train/machine.mjs';
 import { SCHEDULE, TAG } from '../../train/dispatch-cron.mjs';
-import { adoptInstalled, installMachine } from '../../train/update-migrate.mjs';
+import { adoptInstalled, installMachine, TICK_READER } from '../../train/update-migrate.mjs';
 import { runCommand } from '../../train/update-trial.mjs';
 import { formatLine, waitsOf } from '../../train/watch/rt-version.mjs';
 import { copySystem } from './fixtures/product.mjs';
@@ -141,6 +141,14 @@ const failing = (why) => (cmd, args, options) => {
   const real = runCommand(cmd, args, options);
   return { status: 1, stdout: `${real.stdout}${JSON.stringify({ ok: false, why })}\n`, stderr: '' };
 };
+
+// protects: an activation whose own check reads the tick minute, its machine step never told, the minute never moved
+test('#2537 the activation tells the machine step it starts that its check reads the tick minute', () => {
+  const told = [];
+  const r = go(deployed(PRODUCT), { smoke: null, intercept: (_cmd, args, options) => (args.includes('--machine') && told.push(options?.env?.[TICK_READER]), null) });
+  assert.equal(r.code, 0, r.text);
+  assert.deepEqual(told, ['1']);
+});
 
 // protects: a release switched to before its migration and check passed, or a candidate checkout left behind
 test('#933 a good candidate: staged, checked against its migrated view, switched, installed and recorded, its checkout gone', () => {

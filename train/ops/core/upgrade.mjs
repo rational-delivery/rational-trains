@@ -1,5 +1,6 @@
 // @ts-check
 /** #2209: the upgrade screen, installed → target, on update-changes.mjs --hop --json (#2208). No DOM, no node. */
+import { shellWord } from './components.mjs';
 
 /**
  * @typedef {import('../../update-changes.mjs').Hop} Hop
@@ -16,16 +17,16 @@ export const STATE_SAID = Object.freeze({ waiting: 'waiting', running: 'running�
 
 /** #2211: the one way to bring this machine up to date, and the parts it moves or lists. */
 export const CATCH_UP = 'catch-up';
-const CAUGHT = new Set(['checkout', 'server', 'mcp']);
+const CAUGHT = new Set(['checkout', 'server', 'mcp', 'plugin']);
 
 /**
- * #2211: Bring this machine to `to` (null: main's release), by the copy in the system's folder `prefix`.
- * @param {string} prefix @param {string | null} to @returns {Step & { to: string | null }}
+ * #2211: Bring this machine to `to` (null: main's release); `command`, the copy text the node side builds with its folder (#2417).
+ * @param {string} command @param {string | null} to @returns {Step & { to: string | null }}
  */
-export const catchUpStep = (prefix, to) => ({
+export const catchUpStep = (command, to) => ({
   id: CATCH_UP,
-  text: "The primary checkout fast-forwarded to main, this page's server restarted on it, and each open session whose status MCP is behind listed with what it needs",
-  command: `node ${prefix}train/catch-up.mjs`,
+  text: "The primary checkout fast-forwarded to main, this page's server restarted on it, the plugin updated in every scope it is installed in, and each open session whose status MCP is behind listed by its name with what it needs",
+  command,
   button: true,
   label: `Bring this machine to ${to ?? "main's release"}`,
   to,
@@ -62,14 +63,17 @@ const titleOf = (out, activation, parts) => (out ? `${out.from} → ${out.to}` :
 
 const NONE = Object.freeze({ you: [], system: [], new: [], more: 0, changelog: null, to: undefined });
 
+/** #2417: a hop's or an activation's command, written for the primary checkout, behind its folder; none where the folder is not read. @param {Row} r @param {string | null | undefined} dir @returns {Row} */
+const inFolder = (r, dir) => ({ ...r, command: r.command && dir ? `cd ${shellWord(dir)} && ${r.command}` : null });
+
 /**
  * The screen, or null when nothing waits: no newer release, no activation waiting, no part behind. A button's run of this
  * hop's step gives it its state. The catch-up comes after the hop's steps while a release is out or a part it moves is behind,
- * and stands for the checkout's own row.
- * @param {{ hop: Hop | null, unread?: string | null, activation?: Stop | null, parts?: Part[], runs?: Record<string, Run>, catchUp?: ReturnType<typeof catchUpStep> | null }} o
+ * and stands for the checkout's own row. `dir`: the primary checkout, which every command of the hop and the activation runs in.
+ * @param {{ hop: Hop | null, unread?: string | null, activation?: Stop | null, parts?: Part[], runs?: Record<string, Run>, catchUp?: ReturnType<typeof catchUpStep> | null, dir?: string | null }} o
  * @returns {Upgrade | null}
  */
-export function upgradeOf({ hop, unread = null, activation = null, parts = [], runs = {}, catchUp = null }) {
+export function upgradeOf({ hop, unread = null, activation = null, parts = [], runs = {}, catchUp = null, dir }) {
   const out = hop && !hop.current ? hop : null;
   if (!out && !activation && !parts.length) return null;
   const h = out ?? NONE;
@@ -88,7 +92,7 @@ export function upgradeOf({ hop, unread = null, activation = null, parts = [], r
     title: titleOf(out, activation, parts.length),
     source: hop ? hop.source : null,
     changelog: h.changelog,
-    you: [...blocked, ...steps.map((s) => ({ ...s, ...ran(s) })), ...catching, ...own('you').filter((p) => !(caught && p.name === 'checkout')).map((p) => ({ ...partRow(p), command: p.command, button: false, state: /** @type {State} */ ('waiting'), why: null }))],
+    you: [...[...blocked, ...steps.map((s) => ({ ...s, ...ran(s) }))].map((r) => inFolder(r, dir)), ...catching, ...own('you').filter((p) => !(caught && p.name === 'checkout')).map((p) => ({ ...partRow(p), command: p.command, button: false, state: /** @type {State} */ ('waiting'), why: null }))],
     system: [...h.system, ...own('system').map(partRow)],
     new: h.new,
     more: h.more,

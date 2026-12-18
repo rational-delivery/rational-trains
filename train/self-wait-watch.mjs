@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { settled } from './push-verdict.mjs';
 import { sessionOf } from './arrival.mjs';
 import { quote } from './command-result.mjs';
 import { loopsOf, socketFor } from './conductor-pane.mjs';
@@ -34,7 +35,7 @@ const whatOf = (n, loop) => `a self-matching wait under #${n}'s conductor (pid $
 function tell(n, loop, was, { notify, say, now }) {
   const what = whatOf(n, loop);
   const commented = Boolean(was.commented || say(n, bodyOf(n, loop, now)));
-  const pushed = Boolean(was.pushed || notify(`⛔ BLOCK #${n}: ${what} never ends: its pgrep -f/pkill -f pattern matches its own shell. Its session stops that task (TaskStop) and waits on a PID.`, { kind: 'stall', severity: 'action' }) !== false);
+  const pushed = Boolean(was.pushed || settled(notify(`⛔ BLOCK #${n}: ${what} never ends: its pgrep -f/pkill -f pattern matches its own shell. Its session stops that task (TaskStop) and waits on a PID.`, { kind: 'stall', severity: 'action' })));
   const step = commented && pushed ? `SAID and pushed ${what}` : `${what}: ${commented ? 'said' : 'not said'}, ${pushed ? 'pushed' : 'not pushed'} (the next poll tries again)`;
   return { mark: { commented, pushed }, step };
 }

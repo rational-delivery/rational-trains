@@ -3,7 +3,12 @@
 
 const DAY_MS = 86_400_000;
 
-/** @typedef {{ id: string, text: string, sent_at: string | null, rung_at: string | null, read_at: string | null }} Said */
+/**
+ * @typedef {{ id: string, train?: number, text: string, sent_at: string | null, rung_at: string | null, read_at: string | null,
+ *   reply_text?: string | null, replied_at?: string | null, reply_url?: string | null }} Said
+ */
+/** @typedef {'answered' | 'read' | 'rung' | 'sent'} Receipt */
+/** @typedef {{ id: string, train: number | null, text: string, state: Receipt, at: string | null, reply: { text: string, at: string | null, url: string | null } | null }} Line */
 /** @typedef {{ ok: true, id: string } | { ok: false, refused: string, proxy?: { status: number, why: string } }} Sent */
 /** @typedef {(url: string, init: RequestInit) => Promise<Response>} Fetch */
 /** @typedef {{ ok: true, body: any } | { ok: false, answered: boolean, off: boolean, status: number, why: string, body: any }} Posted */
@@ -15,24 +20,47 @@ export const ACTIONS = Object.freeze({ refresh: 'Refresh', say: 'Say', restart: 
 /** Send is on for a running train and a text that is not blank. @param {{ state?: string } | null | undefined} train @param {unknown} text */
 export const canSend = (train, text) => train?.state === 'running' && String(text ?? '').trim() !== '';
 
-/** @param {Said} m @returns {'read' | 'rung' | 'sent'} */
-const receiptOf =(m) => (m.read_at ? 'read' : m.rung_at ? 'rung' : 'sent');
+/** @param {Said} m @returns {Receipt} */
+const receiptOf = (m) => (m.reply_text != null ? 'answered' : m.read_at ? 'read' : m.rung_at ? 'rung' : 'sent');
+
+const timeOf = (/** @type {string | null | undefined} */ at) => (at ? Date.parse(at) : NaN);
+
+/** #2273: a conversation's last word, the owner's message or the conductor's answer, whichever is later. @param {Said} m */
+const lastWordOf = (m) => Math.max(...[timeOf(m.sent_at), timeOf(m.replied_at)].filter(Number.isFinite));
+
+/** #2273: the last day's conversations, by their last word, so an answer to an older message keeps it. @param {Said[] | null | undefined} list @param {number} [now] */
+export const recentOf = (list, now = Date.now()) => (list ?? []).filter((m) => now - lastWordOf(m) <= DAY_MS);
 
 /**
- * The card's lines: the last day's messages, newest first, each with its receipt and that receipt's time.
- * @param {Said[] | null | undefined} list @param {number} [now] @returns {{ id: string, text: string, state: 'read' | 'rung' | 'sent', at: string | null }[]}
+ * The card's lines: the last day's conversations, newest first, each with its receipt, that receipt's time and the conductor's answer.
+ * @param {Said[] | null | undefined} list @param {number} [now] @returns {Line[]}
  */
 export function receipts(list, now = Date.now()) {
-  return (list ?? [])
-    .filter((m) => now - Date.parse(String(m.sent_at)) <= DAY_MS)
-    .map((m) => {
-      const state = receiptOf(m);
-      return { id: m.id, text: m.text, state, at: m[`${state}_at`] };
-    });
+  return recentOf(list, now).map((m) => {
+    const state = receiptOf(m);
+    const reply = state === 'answered' ? { text: String(m.reply_text), at: m.replied_at ?? null, url: m.reply_url ?? null } : null;
+    return { id: m.id, train: m.train ?? null, text: m.text, state, at: state === 'answered' ? (m.replied_at ?? null) : m[`${state}_at`], reply };
+  });
 }
 
 /** A receipt still to come, so the card asks again soon. @param {Said[] | null | undefined} list @param {number} [now] */
-export const awaited = (list, now = Date.now()) => receipts(list, now).some((m) => m.state !== 'read');
+export const awaited = (list, now = Date.now()) => receipts(list, now).some((m) => m.state !== 'read' && m.state !== 'answered');
+
+/**
+ * #2273: the answers to tell once, a later answer to the same message again, and what the browser keeps of those told: each message's
+ * id and its answer's time, for two days.
+ * @param {Said[] | null | undefined} list @param {Record<string, string> | null | undefined} told @param {number} [now]
+ * @returns {{ tell: Line[], told: Record<string, string> }}
+ */
+export function toTell(list, told, now = Date.now()) {
+  const kept = Object.fromEntries(Object.entries(told ?? {}).filter(([, at]) => now - timeOf(at) <= 2 * DAY_MS));
+  const tell = receipts(list, now).filter((m) => m.reply && (!Object.hasOwn(kept, m.id) || (m.reply.at != null && kept[m.id] !== m.reply.at)));
+  for (const m of tell) kept[m.id] = m.reply?.at ?? new Date(now).toISOString();
+  return { tell, told: kept };
+}
+
+/** #2273: a reply's link, only a web address. @param {string | null | undefined} url */
+export const replyLink = (url) => (typeof url === 'string' && /^https:\/\//.test(url) ? url : null);
 
 /** A browser's redirect, kept unfollowed, is opaque: status 0. @param {Response} r */
 const whyOf = (r) => (r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400) ? 'a redirect' : `HTTP ${r.status}`);

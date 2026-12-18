@@ -15,6 +15,7 @@ import { KIND_MARKS, MANUAL_MARK, TRAIN_MARK } from '../quality/train-options.mj
 import { ago, utcMinute } from '../lib/time.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { quote } from './command-result.mjs';
+import { PENDING_PUSH } from './push-verdict.mjs';
 
 const RT = systemPrefix();
 
@@ -304,7 +305,7 @@ export const trainArrivalLine = (t, manual, { cars = () => null } = {}) => arriv
 
 /**
  * Never throws; each new arrival is saved before the manual readings, so a killed signal still leaves a push to say.
- * @param {object[] | null} arrivedTrains @param {{ post?: boolean, file?: string, notify?: (line: string) => boolean | null, now?: Date, gh?: typeof import('../quality/gh.mjs').ghText, manualImpl?: typeof arrivalManual, cars?: Parameters<typeof trainArrivalLine>[2]['cars'], manualBudgetMs?: number, closeOut?: CloseOut }} [options]
+ * @param {object[] | null} arrivedTrains @param {{ post?: boolean, file?: string, notify?: (line: string) => boolean | null | 0, now?: Date, gh?: typeof import('../quality/gh.mjs').ghText, manualImpl?: typeof arrivalManual, cars?: Parameters<typeof trainArrivalLine>[2]['cars'], manualBudgetMs?: number, closeOut?: CloseOut }} [options]
  */
 export async function arrivalStep(arrivedTrains, { post = false, file, notify, now = new Date(), gh, manualImpl = arrivalManual, cars = () => null, manualBudgetMs = ARRIVAL_MANUAL_BUDGET_MS, closeOut } = {}) {
   const warnings = [];
@@ -354,10 +355,11 @@ export async function arrivalStep(arrivedTrains, { post = false, file, notify, n
     const delivered = new Set();
     for (const x of p.pushes) {
       const pushed = notify(x.line);
-      if (pushed) {
+      if (pushed === true) {
         delivered.add(x.number);
         warnings.push(`#${x.number}'s arrival pushed: ${x.line}`);
-      } else if (pushed === null) {
+      } else if (pushed === PENDING_PUSH) warnings.push(`#${x.number}'s arrival: handed to the running conductor to push, pending its receipt; the next tick reads it: ${x.line}`);
+      else if (pushed === null) {
         delivered.add(x.number);
         warnings.push(`#${x.number}'s arrival: ${PUSH_OFF}, not pushed and not retried: ${x.line}`);
       } else warnings.push(`#${x.number}'s arrival push reached no channel; the next tick tries again: ${x.line}`);

@@ -1,0 +1,5 @@
+продолжай #{{n}}: {{why}} It is not a fresh start: do not recreate the train branch, do not redo a merged car, do not move #{{n}} again and do not push the start notice or post the start comment again. {{background}}
+- First arm the doorbell again, with run_in_background, and keep it armed until #{{n}} reads arrived: {{doorbell}}
+- Arm the heartbeat's timer again, and post one beat now.
+- Read #{{n}}, its status, its last heartbeat and its open PRs; look in each lost lane's worktree for work not pushed, and start that car's lane again from where it stands.
+- Then carry on with the train from the state #{{n}} shows.

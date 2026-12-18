@@ -6,14 +6,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { cronLine, install, placesOf, readSchedule, staleLine, taggedLines, uninstall } from '../../train/dispatch-cron.mjs';
+import { cronLine, install, placesOf, readSchedule, scheduleOf, staleLine, taggedLines, uninstall } from '../../train/dispatch-cron.mjs';
 import { kick, status } from '../../train/dispatch.mjs';
 import { installWatchdog, main as machine, watchdogPlaces } from '../../train/machine.mjs';
 import { dispatcherCheckout } from '../../train/watch/rt-version.mjs';
 import { SYSTEM_DIR } from '../../ci/copy-integrity.mjs';
 import { copySystem } from '../../ci/test/fixtures/product.mjs';
 import { stateWriters } from '../../lib/files.mjs';
-import { agentFile, labelOf, readAgent, renderAgent } from '../../lib/launchd.mjs';
+import { agentFile, labelOf, minutesOf, readAgent, renderAgent } from '../../lib/launchd.mjs';
 import { ENV_FILE, PRODUCT_FILE, OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
 import { systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 
@@ -256,7 +256,7 @@ test('#610 the darwin walk: dispatch.sh --install, --status naming the LaunchAge
 
     const status = sh(primary, dispatch, ['--status']);
     assert.equal(status.code, 0, status.said);
-    assert.ok(status.out.startsWith(`== installed: LaunchAgent ${dispatcher} (loaded), minutes 4,24,44, log `), status.said);
+    assert.ok(status.out.startsWith(`== installed: LaunchAgent ${dispatcher} (loaded), minutes ${minutesOf(scheduleOf('acme')).join(',')}, log `), status.said);
     assert.doesNotMatch(status.out, /crontab|# #706|^\S+ \* \* \* \*/m, status.said);
 
     const dog = sh(primary, process.execPath, [path.join(SYSTEM_DIR, 'train/machine.mjs'), '--watchdog']);

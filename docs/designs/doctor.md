@@ -134,6 +134,13 @@ file of the doctor's own (`train/doctor.mjs`, `train/doctor/`) names `gh`
   missing, else a `FAIL` naming the groups, its fix `node
   rational-trains/lib/config.mjs --check`, whose lines say what each item
   needs;
+- **on Linux, the conductors' tmux server outside a session**
+  (`conductor.detached`, #2375): for each of the deployment's sockets with a
+  server up, its `/proc/<pid>/cgroup`; one in a session's scope or another
+  user service (an Orca chat's `orca-serve.service`) is a `warn` naming it,
+  one in its own `rt-conductor-…` unit or outside the user's manager is `ok`,
+  and nothing is said where no server runs
+  ([Starting the conductor](train-dispatcher.md#starting-the-conductor));
 - **on macOS, the checkout's folder** (not under `~/Documents`, `~/Desktop`
   or `~/Downloads`) and **sleep on AC** (a `warn`), the deployment check's
   own `folderVerdict` and `sleepVerdict`.

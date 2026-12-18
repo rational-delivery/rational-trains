@@ -10,6 +10,20 @@ export function runner(cmd, args, { input, timeout = 120_000, env } = {}) {
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', error: r.error ? r.error.message : null };
 }
 
+/** #2419: /run/user/<uid>/bus where the environment names no bus; {} where none is there. @param {Record<string, string | undefined>} [env] @param {number | undefined} [uid] */
+export function userBus(env = process.env, uid = process.getuid?.()) {
+  if (env.XDG_RUNTIME_DIR || env.DBUS_SESSION_BUS_ADDRESS || uid == null) return {};
+  const dir = `/run/user/${uid}`;
+  const bus = `${dir}/bus`;
+  return fs.existsSync(bus) ? { XDG_RUNTIME_DIR: dir, DBUS_SESSION_BUS_ADDRESS: `unix:path=${bus}` } : {};
+}
+
+/**
+ * @template {(cmd: string, args: string[], options?: any) => any} R @param {R} run @param {Record<string, string | undefined>} [env] @returns {R}
+ */
+export const withUserBus = (run, env = process.env) =>
+  /** @type {R} */ ((cmd, args, options = {}) => (cmd === 'systemctl' && args[0] === '--user' ? run(cmd, args, { ...options, env: { ...options.env, ...userBus({ ...env, ...options.env }) } }) : run(cmd, args, options)));
+
 export const firstLine = (r) => String(r.error || r.stderr || r.stdout || `exit ${r.status}`).trim().split('\n')[0].slice(0, 160) || `exit ${r.status}`;
 /** @typedef {{ exit: number | null, signal: string | null, seconds: number, log: string | null, report: string | null, tail: string }} Evidence */
 

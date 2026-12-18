@@ -10,7 +10,10 @@ import path from 'node:path';
 
 import { kernelOf } from '../../lib/platform.mjs';
 import { dispatcherSystems } from '../../lib/skill-pointers.mjs';
-import { DEPLOYMENTS_DIR, ENV_FILE, isDeployment, isMainModule, primaryCheckout, REGISTRY, settingsHash, stateFolder, stateRoot } from '../../lib/settings.mjs';
+import { installOf } from '../../lib/files.mjs';
+import { DEPLOYMENTS_DIR, ENV_FILE, isDeployment, isMainModule, machinePath, primaryCheckout, REGISTRY, settingsHash, stateFolder, stateRoot } from '../../lib/settings.mjs';
+import { loadSqlite } from '../../lib/sqlite.mjs';
+import { hubWhy, obsoleteOf } from '../../lib/deployment-obsolete.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
 import { runner } from '../command-result.mjs';
 import { linesOf, readSchedule, TAG } from '../dispatch-cron.mjs';
@@ -39,7 +42,7 @@ const HELD_CAUSES = ['folder', 'broken', 'settings'];
 const ORDINAL = ['', 'first', 'second', 'third'];
 
 /** @typedef {{ id: string, deployment: string | null, checkout: string | null, from: string, system?: string | null }} Project  system: the folder its schedule line runs */
-/** @typedef {Project & { server: string | null, state: 'ready' | 'no-checkout' | 'no-worktree' | 'no-factory-center' | 'older', why: string | null }} Listed */
+/** @typedef {Project & { server: string | null, state: 'ready' | 'no-checkout' | 'no-worktree' | 'no-factory-center' | 'older' | 'obsolete', why: string | null }} Listed */
 
 /** DNS rebinding and cross-site POSTs (#1371): this machine's own names for the bound port, a POST only from the page. @param {http.IncomingMessage} req @param {number} port */
 export const ours = (req, port) => {
@@ -55,6 +58,28 @@ const childEnv = (env) => Object.fromEntries(Object.entries(env).filter(([name])
 function checkoutOf(system, run) {
   const r = run('git', ['-C', system, 'rev-parse', '--show-toplevel'], { timeout: 20_000 });
   return r.status === 0 ? r.stdout.trim() : null;
+}
+
+/** @param {string} file */
+function hasTables(file) {
+  if (!fs.existsSync(file)) return false;
+  try {
+    const db = new (loadSqlite().DatabaseSync)(file, { readOnly: true });
+    try {
+      return db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").get() !== undefined;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+/** #2421: a folder under deployments/ is a deployment by its settings, its install record or a journal with tables, never by its name alone. @param {string} home @param {string} name */
+function isDeploymentFolder(home, name) {
+  const install = installOf(home, name);
+  const installed = install != null && install.removed == null && (install.id != null || install.repo != null);
+  return fs.existsSync(machinePath(home, `dispatch-${name}.env`)) || installed || hasTables(path.join(stateFolder(home, name), 'journal.db'));
 }
 
 /**
@@ -85,7 +110,7 @@ export function discover({ home, env, run = runner }) {
   const root = stateRoot(home);
   if (fs.existsSync(path.join(root, 'snapshot.json'))) add(null, null, 'state');
   const named = path.join(root, DEPLOYMENTS_DIR);
-  for (const name of fs.existsSync(named) ? fs.readdirSync(named) : []) if (isDeployment(name)) add(name, null, 'state');
+  for (const name of fs.existsSync(named) ? fs.readdirSync(named) : []) if (isDeployment(name) && isDeploymentFolder(home, name)) add(name, null, 'state');
   return { projects: [...found.values()], unread };
 }
 
@@ -95,8 +120,10 @@ const goneWhy = (system) => {
   return `its dispatcher's worktree is not there: the schedule runs ${path.join(system, 'train', 'dispatch.sh')}, which is gone, so every tick fails. Run ${prefix}train/dispatch.sh --install from its primary checkout, in manual mode; this list finds it again within a minute`;
 };
 
-/** @param {Project} p @returns {Listed} */
-export function listed(p) {
+/** @param {Project} p @param {string | null} [folder] its state folder, whose obsolete mark (#2420) starts no server @returns {Listed} */
+export function listed(p, folder = null) {
+  const mark = folder ? obsoleteOf(folder) : null;
+  if (mark) return { ...p, server: null, state: 'obsolete', why: hubWhy(/** @type {string} */ (folder), mark) };
   if (!p.checkout && p.system && !fs.existsSync(p.system)) return { ...p, server: null, state: 'no-worktree', why: goneWhy(p.system) };
   if (!p.checkout) return { ...p, server: null, state: 'no-checkout', why: 'its checkout is not known (no dispatcher line names one git reads): start the hub with --product <its checkout>' };
   const server = [path.join(p.checkout, 'rational-trains', 'train', 'ops', 'server.mjs'), path.join(p.checkout, 'train', 'ops', 'server.mjs')].find((f) => fs.existsSync(f)) ?? null;
@@ -303,8 +330,8 @@ export async function productOf(checkout, had = null) {
   return { ...p, id, deployment: deployment || null };
 }
 
-/** The discovered projects, each --product copy over them. @param {Hub} hub */
-const merged = (hub) => new Map([...hub.found, ...hub.asked.map((p) => /** @type {[string, Listed]} */ ([p.id, p]))]);
+/** The discovered projects, each --product copy over them, its state folder's obsolete mark (#2420) read as theirs. @param {Hub} hub */
+const merged = (hub) => new Map([...hub.found, ...hub.asked.map((p) => /** @type {[string, Listed]} */ ([p.id, listed(p, folderOf(p, hub.home))]))]);
 
 /** @param {Hub} hub @param {number} [now] */
 function projectsOf(hub, now = Date.now()) {
@@ -312,9 +339,9 @@ function projectsOf(hub, now = Date.now()) {
   const { projects: seen, unread } = discover({ home: hub.home, env: hub.env, run: hub.run });
   for (const line of unread.filter((l) => !hub.told.has(l))) log(`unread: ${line}`);
   hub.told = new Set(unread);
-  hub.found = new Map(seen.map((p) => [p.id, listed(p)]));
+  hub.found = new Map(seen.map((p) => [p.id, listed(p, folderOf(p, hub.home))]));
   const again = hub.foundAt > 0;
-  hub.asked = hub.asked.map(listed);
+  hub.asked = hub.asked.map((p) => listed(p));
   hub.known = merged(hub);
   hub.foundAt = now;
   if (again) askAgain(hub);

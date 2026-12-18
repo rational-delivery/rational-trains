@@ -160,6 +160,9 @@ const newer = (a, b) => {
 const HOOK_ITEM = 'the session hook (the primary checkout follows main)';
 const HOOK_SKEW = /^not installed as it should be \(its copy is (\d+(?:\.\d+){2}), older than (\d+(?:\.\d+){2})\):/;
 
+/** #2260: a rollback below 0.8.7 finds the tick at its deployment's minute until the activation moves it back. */
+const TICK_ITEMS = Object.freeze(["the dispatcher's crontab line", "the dispatcher's schedule (LaunchAgent)"]);
+
 /**
  * #909: the copy just laid ahead of a user-scope plugin, which follows it only once the update merges; #936: the hook's copy,
  * which the machine step lays; #953: a rollback's copy behind the plugin, which its machine step moves down.
@@ -167,6 +170,7 @@ const HOOK_SKEW = /^not installed as it should be \(its copy is (\d+(?:\.\d+){2}
  */
 const followsCopy = (m, down) => {
   const key = labelKey(m.label);
+  if (down && TICK_ITEMS.includes(key) && /does not run /.test(m.note)) return true;
   const skew = key === VERSIONS_ITEM ? SKEW.exec(m.note) : key === HOOK_ITEM && !down ? HOOK_SKEW.exec(m.note) : null;
   return skew != null && (down ? newer(skew[1], skew[2]) : newer(skew[2], skew[1]));
 };

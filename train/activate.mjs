@@ -23,10 +23,10 @@ import { ENV_FILE, isNewer, ownVersion, PENDING_NAMES, primaryCheckout, PRODUCT_
 import { configFolders } from '../lib/skill-pointers.mjs';
 import { productRoot, systemRoot } from '../lib/system-root.mjs';
 import { bridgedDown, bridgeRefusal, keepMigrated, keepRolledBack, ledgerFile, namesOut, readLedger, restoreOwned, rollbackBridges, valueBridges } from '../lib/update-migrations.mjs';
-import { placesOf } from './dispatch-cron.mjs';
+import { moveTickMinute, placesOf } from './dispatch-cron.mjs';
 import { isHealthHold, PAUSED } from './dispatch-pause.mjs';
 import { hubFiles, hubRecord, hubUnits, relaunchHub, restoreHubUnits, retireLegacy, watchdogFiles } from './machine.mjs';
-import { digestOf, REFRESH_UNKILLED } from './update-migrate.mjs';
+import { digestOf, pullBack, REFRESH_UNKILLED, TICK_READER } from './update-migrate.mjs';
 import { checkMarks, keepLocally, LOCAL_SETTINGS, localFiles, markLine, MIGRATE, runCommand, settingsStep, smokeStep } from './update-trial.mjs';
 
 const USAGE = 'node train/activate.mjs --tick [--deployment <name>] | --check [--tag v<version>]   (--check activates, as a tick does: it is no dry run)';
@@ -61,7 +61,7 @@ const INSTALLERS = Object.freeze(/** @type {[string, string, boolean][]} */ ([['
  * @typedef {{ caller: Caller, run: Run, home: string, deployment: string | null, now: () => Date, wt: string, pauses: string, lines: string[], end: (r: Outcome) => Activation, tag?: string, keepNames?: boolean }} Given  pauses: the dispatcher's state folder; tag: the release tag activated in place of origin/main; keepNames: the pending names are the caller's to clear (#1041)
  * @typedef {Given & { git: (dir: string, args: string[]) => import('./update-trial.mjs').Ran, env: NodeJS.ProcessEnv, claude: NodeJS.ProcessEnv, here: string, head: string,
  *   installed: Release, state: string, record: string, cand: string, ledger: string, target: Release, step: Step, saved: Saved[],
- *   switched: boolean, installing: boolean, stage: string, did: string[], left: string[], down: boolean, restored: string[], hub: import('./machine.mjs').HubUnits }} Pass one activation's state as it goes
+ *   switched: boolean, installing: boolean, stage: string, did: string[], left: string[], down: boolean, tickMoved?: boolean, restored: string[], hub: import('./machine.mjs').HubUnits }} Pass one activation's state as it goes
  *   down: a rollback, the target below the installed release; restored: the files its restore wrote, put back on a failure;
  *   hub: the Factory Center hub's units before the install, put back with its files (#2011)
  *   env: on the ticks' HOME; claude: the Claude installers' env, on the env's own HOME where RT_TICKS_HOME sets the ticks' apart (#1484)
@@ -345,6 +345,40 @@ function holdOf(x) {
   return `${shown(x.installed)} is held, rolled back from v${past}, until a release later than v${past} (#953)`;
 }
 
+const TICK_SINCE = '0.8.7';
+
+/** @param {Pass} x @param {boolean} back */
+const moveTick = (x, back) => moveTickMinute({ home: x.home, deployment: x.deployment, crontab: x.env.DISPATCH_CRONTAB || 'crontab', back });
+
+/** #2260: the tick moved back to 4-59/20, which the older copy's check reads as its own. @param {Pass} x */
+function tickBack(x) {
+  const moved = moveTick(x, true);
+  x.tickMoved = true;
+  if (typeof moved === 'string') x.did.push(`the rollback's tick: ${moved}`);
+  else x.left.push(`the rollback's tick: ${moved.left}`);
+}
+
+/** #2260: a failed activation's tick where the installed release keeps it: a rollback's move undone, an update's 0.8.7 step reversed. @param {Pass} x @returns {string[]} */
+export function tickUndo(x) {
+  const crossed = tickCrossed(x);
+  if (!x.tickMoved && !crossed) return [];
+  const pull = crossed ? pullBack({ home: x.home, deployment: x.deployment, env: x.env }) : [];
+  return [tickPutBack(x), ...pull];
+}
+
+/** #2260: an update from below 0.8.7 to it or later, whose tick step the activation took. @param {Pass} x */
+export const tickCrossed = (x) => !x.down && x.installing && compareVersions(String(x.installed.version), TICK_SINCE) < 0 && compareVersions(String(x.target.version), TICK_SINCE) >= 0;
+
+/** @param {Pass} x */
+export function tickPutBack(x) {
+  try {
+    const moved = moveTick(x, !x.down);
+    return `the tick: ${typeof moved === 'string' ? moved : moved.left}`;
+  } catch (error) {
+    return `the tick is NOT put back (${messageOf(error)}): ${x.wt}/train/dispatch.sh --install`;
+  }
+}
+
 /**
  * #953 G11: the settings records of every entry newer than the target put back, before any older code writes the ledger
  * (#952's bridge); what it writes, and the ledger, are put back as they were if the activation fails. @param {Pass} x
@@ -362,6 +396,10 @@ function restoreDown(x) {
   saveOnce(x, snapshot(x.restored));
   const r = restoreOwned({ ledger: x.ledger, update: null, above });
   if (!r.ok) throw new Error(String(r.why));
+  if (compareVersions(above, TICK_SINCE) < 0) {
+    tickBack(x);
+    x.did.push(...pullBack({ home: x.home, deployment: x.deployment, env: x.env }));
+  }
   x.lines.push(...r.lines.map((l) => `the rollback's restore: ${l}`));
   x.did.push(`the settings newer than ${above}: ${r.restored.length} record(s) restored${r.left.length ? `, ${r.left.length} left` : ''}`);
   x.left.push(...r.left.map((l) => `${l}: put it back by hand, its record is in ${x.ledger}`));
@@ -505,7 +543,7 @@ function install(x, range, there, files) {
     const bytes = fs.readFileSync(f.staged);
     if (!holds(f.live, bytes, modeOf(f.live))) put(f.live, bytes, modeOf(f.live));
   }
-  const m = x.run(process.execPath, [path.join(x.wt, there, MIGRATE), '--machine', '--held', '--from', range.from, '--to', range.to], { cwd: x.wt, env: { ...x.claude, RT_PRODUCT_ROOT: x.wt } });
+  const m = x.run(process.execPath, [path.join(x.wt, there, MIGRATE), '--machine', '--held', '--from', range.from, '--to', range.to], { cwd: x.wt, env: { ...x.claude, RT_PRODUCT_ROOT: x.wt, [TICK_READER]: '1' } });
   const out = lastJson(m);
   x.did.push(...(out?.did ?? []));
   x.left.push(...(out?.left ?? []));
@@ -616,7 +654,7 @@ function rollback(x) {
   const r = restore(x.installing ? x.saved : x.saved.filter((s) => s.file === pending || x.restored.includes(s.file)));
   if (r.put.length) lines.push(`put back as they were: ${r.put.join(', ')}`);
   if (x.installing) lines.push(...hubBack(x, r.put, was));
-  return [...lines, ...r.failed, ...(x.installing ? reinstall(x) : [])];
+  return [...lines, ...r.failed, ...tickUndo(x), ...(x.installing ? reinstall(x) : [])];
 }
 
 /**

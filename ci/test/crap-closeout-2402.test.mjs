@@ -64,10 +64,10 @@ const HOP = Object.freeze({
   from: '0.8.4',
   to: '9.0.0',
   you: [
-    { id: 'update', text: 'Update the copy', command: 'node rational-trains/train/update.mjs --to v9.0.0', button: true },
-    { id: 'journal-tables', text: 'Tables', command: 'bash rational-trains/quality/setup.sh --tables', button: true },
-    { id: 'python', text: 'Not node', command: 'python rational-trains/x.py', button: true },
-    { id: 'odd', text: 'Odd words', command: 'node rational-trains/x.mjs;rm', button: true },
+    { id: 'update', text: 'Update the copy', command: 'node rational-trains/train/update.mjs --to v9.0.0', button: true, argv: ['node', 'rational-trains/train/update.mjs', '--to', 'v9.0.0'] },
+    { id: 'journal-tables', text: 'Tables', command: 'bash rational-trains/quality/setup.sh --tables', button: true, argv: ['bash', 'rational-trains/quality/setup.sh', '--tables'] },
+    { id: 'python', text: 'Not node', command: 'python rational-trains/x.py', button: true, argv: ['python', 'rational-trains/x.py'] },
+    { id: 'odd', text: 'Odd words', command: "node 'rational-trains/x.mjs;rm'", button: true, argv: ['node', 'rational-trains/x.mjs;rm'] },
     { id: 'changelog:abc', text: 'Read the rule', command: null, button: false },
   ],
 });
@@ -103,7 +103,7 @@ test('#2402 the hop: read once per 10 minutes and once at a time, fresh on askin
   assert.equal(h.hops().length, 1, 'two asks at once share one read');
   assert.deepEqual(a, b);
   assert.deepEqual(a.hop.you.map((/** @type {any} */ s) => s.id), ['journal-tables', 'python', 'odd', 'changelog:abc'], 'merged and pulled: the update is no step');
-  assert.deepEqual([a.unread, a.catch_up.to, a.catch_up.command, a.read_at, a.runs, a.running], [null, '9.0.0', 'node rational-trains/train/catch-up.mjs', new Date(h.clock.t).toISOString(), {}, null]);
+  assert.deepEqual([a.unread, a.catch_up.to, a.catch_up.command, a.read_at, a.runs, a.running], [null, '9.0.0', `cd ${h.product} && node ${CATCH_UP_TOOL} --to 9.0.0`, new Date(h.clock.t).toISOString(), {}, null]);
   assert.deepEqual(h.hops()[0].args.slice(1), ['--hop', '--json', '--root', h.product]);
   assert.equal(h.hops()[0].cwd, h.product);
   await h.u.view(false);
@@ -118,7 +118,7 @@ test('#2402 the hop: read once per 10 minutes and once at a time, fresh on askin
     const k = harness({ held });
     assert.equal((await k.u.view(false)).hop.you[0].id === 'update', kept, `held ${held}`);
   }
-  const bare = harness({ hop: { ...HOP, you: [{ id: 'update', text: 'u', command: 'node', button: true }] }, held: '9.0.0' });
+  const bare = harness({ hop: { ...HOP, you: [{ id: 'update', text: 'u', command: 'node', button: true, argv: ['node'] }] }, held: '9.0.0' });
   write(path.join(bare.product, 'VERSION'), '9.0.0\n');
   assert.deepEqual((await bare.u.view(false)).hop.you, [], 'a command of one word reads the root VERSION');
   assert.deepEqual((await harness({ hop: { ...HOP, you: undefined } }).u.view(false)).hop.you, undefined);
@@ -151,16 +151,16 @@ test('#2402 the catch-up runs this copy\'s file in the primary checkout, --in-pa
   assert.equal(h.u.up.running, CATCH_UP);
   assert.equal(h.u.up.runs[CATCH_UP].state, 'running');
   await started.after();
-  const step = h.calls.at(-1);
-  assert.deepEqual([step.command, step.args, step.cwd, step.root, step.timeout], [process.execPath, [CATCH_UP_TOOL, '--in-page', '--to', '9.0.0'], h.product, h.product, 1_800_000]);
+  const step = h.calls.at(-2);
+  assert.deepEqual([step.command, step.args, step.cwd, step.root, step.timeout], [process.execPath, [CATCH_UP_TOOL, '--in-page', '--to', '9.0.0'], h.product, h.product, 0], 'never killed: it runs the plugin\'s refresh (#2417)');
   assert.deepEqual([h.u.up.runs[CATCH_UP].state, h.u.up.runs[CATCH_UP].why, h.u.up.running, h.u.up.at], ['waiting', 'checkout\norigin/main holds 0.8.4', null, 0]);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(h.folder, 'upgrade-runs.json'), 'utf8')), h.u.up.runs, 'kept in the state folder');
-  assert.deepEqual(h.lines, [`upgrade step ${CATCH_UP}: node rational-trains/train/catch-up.mjs in ${h.product}`, `upgrade step ${CATCH_UP} waiting (3): checkout · origin/main holds 0.8.4`]);
+  assert.deepEqual(h.lines, [`upgrade step ${CATCH_UP}: cd ${h.product} && node ${CATCH_UP_TOOL} --to 9.0.0 in ${h.product}`, `upgrade step ${CATCH_UP} waiting (3): checkout · origin/main holds 0.8.4`]);
 
   const alone = harness({ answer: (args) => (args[0] === CATCH_UP_TOOL ? { code: 0, out: '', err: '' } : { code: 1, out: '', err: '' }) });
   const run = await alone.u.start(CATCH_UP);
   await run.after();
-  assert.deepEqual([alone.calls.at(-1).args, alone.u.up.runs[CATCH_UP].to, alone.u.up.runs[CATCH_UP].state, alone.u.up.runs[CATCH_UP].why], [[CATCH_UP_TOOL], null, 'done', 'ended with 0']);
+  assert.deepEqual([alone.calls.at(-2).args, alone.u.up.runs[CATCH_UP].to, alone.u.up.runs[CATCH_UP].state, alone.u.up.runs[CATCH_UP].why], [[CATCH_UP_TOOL], null, 'done', 'ended with 0']);
   assert.match(alone.lines.at(-1) ?? '', /done: ended with 0$/);
 });
 

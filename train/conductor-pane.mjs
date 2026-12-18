@@ -193,6 +193,7 @@ const cleanLine = (l) => l.replace(/^[\s│┃|]+|[\s│┃|]+$/g, '').replace(/
 const LINE_MAX = 120;
 const shortLine = (l) => (l.length > LINE_MAX ? `${l.slice(0, LINE_MAX - 1).trimEnd()}…` : l);
 const BOX_TOP = /^\s*╭/;
+const WORDS = /[\p{L}\p{N}]/u;
 
 const RULE = /^\s*[─━]{8,}/;
 const POINTER = /^\s*❯(\s|$)/;
@@ -216,6 +217,12 @@ export function promptOf(text) {
   return p && { line: p.line, question: p.question };
 }
 
+/** #2517: a permission's own question, under the command it shows, before any prompt-like line of that command. @param {string[]} lines @param {number} from */
+function dialogAt(lines, from) {
+  const asks = lines.findLastIndex((_, i) => i >= from && noUnder(lines, i));
+  return asks >= 0 ? asks : lines.findIndex((l, i) => i >= from && PROMPT_LINE.test(l));
+}
+
 /** `stand` hashes the dialog's own lines, never the text: a command may carry credentials. */
 export function promptAt(text) {
   const lines = String(text ?? '')
@@ -231,7 +238,7 @@ export function promptAt(text) {
   // A draft taller than the pane leaves its `❯` line in the history: a low rule with no prompt line below is the box's.
   const lastRule = lines.findLastIndex((l) => RULE.test(l));
   if (lastRule >= lines.length - 1 - BOX_STATUS_LINES && !lines.slice(lastRule + 1).some((l) => PROMPT_LINE.test(l))) from = Math.max(from, lastRule + 1);
-  const at = lines.findIndex((l, i) => i >= from && PROMPT_LINE.test(l));
+  const at = dialogAt(lines, from);
   if (at < 0) return null;
   const line = cleanLine(lines[at]);
   let asked = -1;
@@ -246,7 +253,64 @@ export function promptAt(text) {
   let top = asked >= 0 ? asked : at;
   if (asked < 0) for (let i = at - 1; i >= Math.max(boxEnd, at - DIALOG_LINES) && !RULE.test(lines[i]) && !BOX_TOP.test(lines[i]); i--) top = i;
   const stand = createHash('sha256').update(lines.slice(top, at + 1).map(cleanLine).join('\n')).digest('hex').slice(0, 16);
-  return { line: shortLine(line), question: asked >= 0 ? shortLine(cleanLine(lines[asked])) : null, stand, permission: asked < 0 ? permissionIn(lines, top, at) : null };
+  const first = lines.slice(top, at + 1).map(cleanLine).find((l) => WORDS.test(l)) ?? line;
+  return { line: shortLine(line), question: asked >= 0 ? shortLine(cleanLine(lines[asked])) : null, first: shortLine(first), stand, permission: asked < 0 ? permissionIn(lines, top, at) : null };
+}
+
+const WATCH_EVERY_MS = 5000;
+/** #2308: reads in a row a screen stands before it counts as a dialog; a spinner never stands. */
+const STANDS = { dialog: 2, still: 3 };
+
+/**
+ * #2308: a start's screen: `ready` once the session has begun (its input box, a call of its own, a permission prompt, which
+ * watchPrompt answers No), `dialog` where promptAt finds one before that, `still` for any other text, which counts only once it
+ * stands; `blank` with none. A command's body is never read for a dialog's first line.
+ * @param {string} text the pane
+ */
+export function startupState(text) {
+  const lines = String(text ?? '')
+    .split('\n')
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim());
+  const p = promptAt(text);
+  if (p?.permission || lines.some((l, i) => TOOL_CALL.test(l) || inputBoxEnd(lines, i) >= 0)) return { state: 'ready' };
+  if (p) return { state: 'dialog', first: p.first, key: p.question ?? p.line, stand: p.stand };
+  const words = lines.map(cleanLine).filter((l) => WORDS.test(l));
+  if (!words.length) return { state: 'blank' };
+  return { state: 'still', first: shortLine(words[0]), key: shortLine(words[0]), stand: createHash('sha256').update(words.join('\n')).digest('hex').slice(0, 16) };
+}
+
+/**
+ * #2308: the dialog watchPrompt reads: promptAt's, else the start watch's own unfamiliar screen (`before`, its record) while it stands;
+ * `kept` is what its record keeps through watchPrompt's own writes.
+ * @param {string} text the pane @param {any} before the question the dispatcher keeps
+ */
+export function standingAt(text, before) {
+  const p = promptAt(text);
+  if (p || !before?.startup) return p;
+  const s = startupState(text);
+  return s.state === 'still' && s.stand === before.stand ? { line: before.key, question: null, first: before.key, stand: s.stand, permission: null, kept: { startup: true } } : null;
+}
+
+/**
+ * #2308: Claude's side of a start's watch, from its first check (`from` ms after the launch) to `until`: `ready` at the input box,
+ * `dialog` at a screen that stands without it, else `slow`, a pane it cannot read too. `at` is when it was read, in ms after the launch.
+ * @param {any} c @param {any} run @param {number} n @param {{ sleep: (ms: number) => void, from: number, until: number }} o
+ */
+export function observeStart(c, run, n, { sleep, from, until }) {
+  let last = null;
+  let count = 0;
+  for (let at = from; ; at += WATCH_EVERY_MS) {
+    const pane = run(c.tmux, ['-L', socketFor(c, n), 'capture-pane', '-p', '-t', `=${sessionOf(n)}:`], { timeout: 30_000 });
+    if (pane.status !== 0) return { applicable: true, state: 'slow', at };
+    const seen = startupState(pane.stdout);
+    if (seen.state === 'ready') return { applicable: true, state: 'ready', at };
+    count = seen.stand && seen.stand === last?.stand ? count + 1 : 1;
+    if (count >= (STANDS[seen.state] ?? Infinity)) return { applicable: true, state: 'dialog', at, first: seen.first, key: seen.key, stand: seen.stand };
+    if (at + WATCH_EVERY_MS > until) return { applicable: true, state: 'slow', at };
+    last = seen;
+    sleep(WATCH_EVERY_MS);
+  }
 }
 
 const PERMISSION_QUESTION = /^Do you want to .+\?$/;
@@ -259,18 +323,21 @@ const SUBCOMMAND = /^[a-z][a-z-]*$/;
 const TOOL_TITLE = /^(?:(?:Edit|Create|Write|Read|Delete|Overwrite) file|(?:Web )?fetch|Web search|Notebook edit|Tool use)$/i;
 const QUESTION_HEAD = /^(Do you want to \w+)\b(.*)\?$/;
 
+const OPTIONS_END = (/** @type {string} */ l) => RULE.test(l) || BOX_TOP.test(l) || PERMISSION_QUESTION.test(l);
+
+/** The "No" of the options right under "Do you want to …?" at q, however far its options wrap; null without one. @param {string[]} lines @param {number} q */
+function noUnder(lines, q) {
+  if (!PERMISSION_QUESTION.test(cleanLine(lines[q] ?? '')) || !OPTION_LINE.test(cleanLine(lines[q + 1] ?? ''))) return null;
+  for (let i = q + 1; i < lines.length && !OPTIONS_END(cleanLine(lines[i])); i++) {
+    const m = cleanLine(lines[i]).match(OPTION_LINE);
+    if (m && /^No\b/.test(m[2])) return { number: m[1], esc: /\(esc\)\s*$/i.test(m[2]) };
+  }
+  return null;
+}
+
 /** Null unless an option right under "Do you want to …?" begins with "No"; arguments and paths are never kept. */
 function permissionIn(lines, top, q) {
-  if (!PERMISSION_QUESTION.test(cleanLine(lines[q] ?? ''))) return null;
-  let no = null;
-  for (let i = q + 1; i < lines.length; i++) {
-    const m = cleanLine(lines[i]).match(OPTION_LINE);
-    if (!m) break;
-    if (/^No\b/.test(m[2])) {
-      no = { number: m[1], esc: /\(esc\)\s*$/i.test(m[2]) };
-      break;
-    }
-  }
+  const no = noUnder(lines, q);
   if (!no) return null;
   const above = lines.slice(top, q).map(cleanLine).filter((l) => l && !BOX_TOP.test(l) && !RULE.test(l));
   const title = above[0] ?? null;

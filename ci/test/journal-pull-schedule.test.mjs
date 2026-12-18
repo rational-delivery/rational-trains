@@ -65,7 +65,7 @@ test('#1340 Linux: two deployments on one dataset share one crontab line, twice 
   reconcile(me(x.home, null), x.m);
   reconcile(me(x.home, 'rd'), x.m);
   assert.deepEqual(lines(x).map(keyOfLine), [null, KEY], 'one line for the dataset, the person\'s own kept');
-  assert.equal(lines(x)[1], cronLine(x.home, { key: KEY, script: SCRIPT, node: process.execPath }));
+  assert.equal(lines(x)[1], cronLine(x.home, { key: KEY, script: SCRIPT, node: process.execPath, every: 5 }));
   assert.match(lines(x)[1], /^\*\/5 \* \* \* \* PATH=\S+ \S+ \S+journal-pull-schedule\.mjs --run example-project\.example_dataset >> /);
   const writes = x.state.writes;
   assert.deepEqual(reconcile(me(x.home, 'rd'), x.m), [`the pull of ${KEY}: the crontab line is already there`]);

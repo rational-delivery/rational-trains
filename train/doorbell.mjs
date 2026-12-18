@@ -14,6 +14,8 @@ import { prompt, promptText } from '../lib/prompts.mjs';
 import { ownerMessageFile } from '../lib/result-file.mjs';
 import { utcMinute } from '../lib/time.mjs';
 import { PUSH_OFF, sessionOf } from './arrival.mjs';
+import { rememberPush } from './conductor-push.mjs';
+import { PENDING_PUSH } from './push-verdict.mjs';
 import { quote } from './command-result.mjs';
 import { doorbellOf, refusalAt, silenceOf, socketFor } from './conductor-pane.mjs';
 import { settingsOf } from './settings.mjs';
@@ -33,21 +35,32 @@ export function doorbellCommand(c, n) {
   return `${dir ? `DISPATCH_STATE_DIR=${quote(dir)} ` : ''}${quote(path.join(HERE, 'dispatch.sh'))} --doorbell ${Number(n)}`;
 }
 
+/** #2378: the conductor's receipt for a push its doorbell handed it. */
+const receiptCommand = (c) => {
+  const dir = c.env?.DISPATCH_STATE_DIR;
+  return `${dir ? `DISPATCH_STATE_DIR=${quote(dir)} ` : ''}node ${quote(path.join(HERE, 'conductor-push.mjs'))} --receipt`;
+};
+
 const RETRY = 'retry';
 /** #1651: the retry's push the level held, or with no channel: said, never tried again. */
 const HELD = 'held';
-const pushSaid = Object.freeze({ true: 'the owner got a push', false: 'the push to the owner went nowhere, and is tried again at the next ring', [HELD]: `not pushed (${PUSH_OFF}), and not tried again` });
-const tickSaid = Object.freeze({ true: 'pushed the owner', false: 'the push went nowhere', [HELD]: PUSH_OFF });
+/** #2378: handed to the running conductor: never tried again, its receipt said by the tick. */
+const HANDED = 'handed';
+const pushSaid = Object.freeze({ true: 'the owner got a push', false: 'the push to the owner went nowhere, and is tried again at the next ring', [HELD]: `not pushed (${PUSH_OFF}), and not tried again`, [HANDED]: 'its push handed to the running conductor, pending its receipt' });
+const tickSaid = Object.freeze({ true: 'pushed the owner', false: 'the push went nowhere', [HELD]: PUSH_OFF, [HANDED]: 'the push handed to the running conductor, pending its receipt' });
 /** @param {boolean | string} pushed @param {number} after */
-const earlierSaid = (pushed, after) => (pushed === HELD ? `not pushed at an earlier ring (${PUSH_OFF})` : pushed ? 'the owner was pushed at an earlier ring' : `no push yet (one at the ${ordinal(after)} ring)`);
+const earlierSaid = (pushed, after) => (pushed === HELD ? `not pushed at an earlier ring (${PUSH_OFF})` : pushed === HANDED ? 'its push handed to the running conductor at an earlier ring' : pushed ? 'the owner was pushed at an earlier ring' : `no push yet (one at the ${ordinal(after)} ring)`);
 
 /** #1651: the owner asked for this push (#1569), so it is action; held or with no channel it is said, never tried again. */
-function retryPush(notify, n, what, count) {
-  const answer = notify(`Train dispatcher: #${n}'s conductor's last call (${what.replace(/"/g, '')}) was refused by auto mode's classifier with no reason, and the dispatcher has rung it ${count} times in this run to run the identical command again (#1569). The rings go on.`, { kind: 'refused', severity: 'action' });
-  return answer === null ? HELD : answer === true;
+function retryPush(notify, n, what, { count, pending }) {
+  const answer = notify(`Train dispatcher: #${n}'s conductor's last call (${what.replace(/"/g, '')}) was refused by auto mode's classifier with no reason, and the dispatcher has rung it ${count} times in this run to run the identical command again (#1569). The rings go on.`, { kind: 'refused', severity: 'action', pending });
+  return answer === null ? HELD : answer === PENDING_PUSH ? HANDED : answer === true;
 }
 
 const OWNER = 'owner';
+/** #2378: a push handed to the conductor; kept and taken as an owner's ring is, by its request id. */
+const PUSH = 'push';
+const KEPT = new Set([OWNER, PUSH]);
 const LOCK_WAIT_MS = 5000;
 const READ_KEPT = 500;
 
@@ -89,15 +102,15 @@ function underLock(c, n, work) {
  * the train's, kept in its own file until taken, and one whose id waits or was taken already is not written again (#1939).
  */
 export function ringDoorbell(c, n, ring) {
-  const file = ring.kind === OWNER ? ownerBellFile(c, n) : doorbellFile(c, n);
+  const file = KEPT.has(ring.kind) ? ownerBellFile(c, n) : doorbellFile(c, n);
   try {
     const done = underLock(c, n, () => {
       const held = ringsIn(file);
-      if (ring.kind === OWNER) {
+      if (KEPT.has(ring.kind)) {
         if (!held.some((r) => r.id === ring.id) && !readIds(c, n).includes(ring.id)) writeJson(file, { train: Number(n), rings: [...held, ring] });
         return true;
       }
-      const kept = held.filter((r) => r.kind === OWNER || (r.startedAt === ring.startedAt && !(ring.kind === RETRY && r.kind === RETRY)));
+      const kept = held.filter((r) => KEPT.has(r.kind) || (r.startedAt === ring.startedAt && !(ring.kind === RETRY && r.kind === RETRY)));
       writeJson(file, { train: Number(n), rings: [...kept, ring] });
       return true;
     });
@@ -135,7 +148,7 @@ export function takeRings(c, n, lock) {
   try {
     rings = underLock(c, n, () => {
       const held = [...ringsIn(ownersFile), ...ringsIn(file)];
-      const owners = held.filter((r) => r.kind === OWNER).map((r) => r.id);
+      const owners = held.filter((r) => KEPT.has(r.kind)).map((r) => r.id);
       if (owners.length) writeJson(readFile(c, n), { train: Number(n), read: [...readIds(c, n), ...owners].slice(-READ_KEPT) });
       fs.rmSync(ownersFile, { force: true });
       fs.rmSync(file, { force: true });
@@ -146,7 +159,7 @@ export function takeRings(c, n, lock) {
   }
   const held = readJson(lock);
   const run = Number(held?.train) === Number(n) ? held.startedAt : undefined;
-  return (rings ?? []).filter((r) => r.kind === OWNER || run === undefined || r.startedAt === run);
+  return (rings ?? []).filter((r) => KEPT.has(r.kind) || run === undefined || r.startedAt === run);
 }
 
 const minuteOf = (iso) => (Number.isFinite(Date.parse(iso)) ? utcMinute(new Date(iso)) : 'an unknown time');
@@ -164,16 +177,21 @@ function doorbellText(c, n, rings) {
   const at = (r) => minuteOf(r.at);
   const what = (r, none) => (r.command ? `"${String(r.command).replace(/"/g, "'")}"` : none);
   const owners = rings.filter((r) => r.kind === OWNER);
+  const pushes = rings.filter((r) => r.kind === PUSH).map((r) => [`- request ${r.id} (${r.severity ?? 'info'}), handed at ${at(r)}:`, ...String(r.text).split('\n').map((line) => `  > ${line}`)].join('\n'));
   const retries = rings.filter((r) => r.kind === RETRY);
-  const nos = rings.filter((r) => r.kind !== RETRY && r.kind !== OWNER).map((r) => `- at ${at(r)}: "${String(r.question ?? 'a permission prompt').replace(/"/g, "'")}", for ${what(r, 'a command it does not name')}, the ${ordinal(Number(r.count) || 1)} No in this run`);
+  const nos = rings.filter((r) => r.kind !== RETRY && !KEPT.has(r.kind)).map((r) => `- at ${at(r)}: "${String(r.question ?? 'a permission prompt').replace(/"/g, "'")}", for ${what(r, 'a command it does not name')}, the ${ordinal(Number(r.count) || 1)} No in this run`);
   const again = retries.map((r) => `- at ${at(r)}: ${what(r, 'your last call (its line is not in the pane)')}, the ${ordinal(Number(r.count) || 1)} ring for it in this run`);
   const slots = (lines) => ({ n: String(Number(n)), rings: lines.join('\n'), again: doorbellCommand(c, n) });
   return [
     ...(owners.length ? [prompt('conductor/owner-message', { n: String(Number(n)), messages: ownerLines(owners).join('\n'), again: doorbellCommand(c, n) })] : []),
+    ...(pushes.length ? [prompt('conductor/push', { n: String(Number(n)), pushes: pushes.join('\n'), receipt: receiptCommand(c), again: doorbellCommand(c, n) })] : []),
     ...(nos.length ? [prompt('conductor/blocked', slots(nos))] : []),
     ...(again.length ? [prompt('conductor/retry', slots(again))] : []),
   ].join('\n\n');
 }
+
+/** The station's ring for a push it hands train `n`'s conductor (#2378). @param {string} id @param {Record<string, any>} row @param {string} at */
+export const pushRing = (id, row, at) => ({ kind: PUSH, id, text: row.text, severity: row.severity ?? null, at });
 
 /** The station's ring for a message row it is about to append (#1939). @param {Record<string, any>} row @param {string} at */
 export const ownerRing = (row, at) => ({ kind: OWNER, id: row.message_id, train: row.train_issue, car: row.car_issue ?? null, sender: row.sender, login: row.sender_login ?? null, text: row.text, sent_at: row.sent_at, at });
@@ -227,10 +245,10 @@ export function ringForRetry(c, run, notify, n, { dry, now, startedAt, files, sa
     const count = (Number(held?.count) || 0) + 1;
     const after = Number(settingsOf(c.env ?? process.env).get('refusalPushAfter'));
     const due = count >= after && !held?.pushed;
-    const pushed = due ? retryPush(notify, n, what, count) : (held?.pushed ?? false);
+    const pushed = due ? retryPush(notify, n, what, { count, pending: (/** @type {string} */ id) => rememberPush(files.state, id, { what: 'refusal retry push', train: n }) }) : (held?.pushed ?? false);
     try {
       fs.mkdirSync(c.stateDir, { recursive: true });
-      fs.writeFileSync(files.state, JSON.stringify({ ...saved, retry: { train: n, startedAt, stand: r.stand, count, pushed, at: now.toISOString() } }));
+      fs.writeFileSync(files.state, JSON.stringify({ ...(readJson(files.state) ?? saved), retry: { train: n, startedAt, stand: r.stand, count, pushed, at: now.toISOString() } }));
     } catch {
       // Unremembered, the next ring counts as a first: a push later, never a ring fewer.
     }
@@ -251,6 +269,7 @@ export function doorbell(c, n, { lock, sleep = sleepMs, waits = Infinity, onOwne
   promptText('conductor/blocked');
   promptText('conductor/retry');
   promptText('conductor/owner-message');
+  promptText('conductor/push');
   for (let i = 0; i < waits; i++) {
     const rings = takeRings(c, n, lock);
     if (rings.length) {

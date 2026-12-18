@@ -22,6 +22,7 @@ import { due, ledgerFile, movedSource, readLedger, sourceMoves } from '../lib/up
 import { ghText } from '../quality/gh.mjs';
 import { changelogAt, copyOf, eligibleTarget, offerStep, publishLine, releasesOf, releaseSource } from './copy-offer.mjs';
 import { isHealthHold } from './dispatch-pause.mjs';
+import { copyText } from './ops/core/components.mjs';
 
 export { releaseSource };
 
@@ -227,17 +228,20 @@ export function changesMarkdown(stand, cap = MARKDOWN_CAP) {
  *   one reviewed changelog line: `match` a part of it in `version`'s entry; a later note of the same id takes its place
  * @typedef {{ system: string, cloud: boolean | null, source?: string }} HopContext  system: the system's folder, '' or 'rational-trains/'; cloud null: unread; source: the one --source gave
  * @typedef {{ id: string, version: string, kind: HopKind, text: string, breaking: boolean, handler?: string, applies?: readonly Applies[], replaces?: string[], removes?: string[] }} Fact
- * @typedef {{ id: string, text: string, command: string | null, button: boolean }} Step
+ * @typedef {{ id: string, text: string, command: string | null, button: boolean, argv?: string[] }} Step  argv: a button's words, which command quotes
  * @typedef {{ source: string, from: string, to: string, latest: string | null, current: boolean, releases: string[], unpublished: number, you: Step[], system: { id: string, text: string }[], new: { id: string, text: string, breaking: boolean }[], more: number, changelog: string }} Hop
  */
 
 export const NEW_CAP = 15;
 
-/** The steps the hub may run as a button, by id: never a changelog line's own words. @type {Readonly<Record<string, (c: HopContext & { to: string }) => string>>} */
+/**
+ * The steps the hub may run as a button, by id, each its words in the primary checkout: never a changelog line's own words,
+ * never words split from copy text (#2417). @type {Readonly<Record<string, (c: HopContext & { to: string }) => string[]>>}
+ */
 export const HOP_HANDLERS = Object.freeze({
-  update: (c) => `node ${c.system}train/update.mjs --to v${c.to}${c.source ? ` --source ${c.source}` : ''}`,
-  'journal-tables': (c) => `bash ${c.system}quality/setup.sh --tables`,
-  'journal-views': (c) => `bash ${c.system}quality/setup.sh --views`,
+  update: (c) => ['node', `${c.system}train/update.mjs`, '--to', `v${c.to}`, ...(c.source ? ['--source', c.source] : [])],
+  'journal-tables': (c) => ['bash', `${c.system}quality/setup.sh`, '--tables'],
+  'journal-views': (c) => ['bash', `${c.system}quality/setup.sh`, '--views'],
 });
 
 const TABLES = /** @type {const} */ ({ id: 'journal-tables', kind: 'you', handler: 'journal-tables', applies: ['cloud'], text: "Add the journal's new tables and columns (BigQuery), before its views" });
@@ -275,7 +279,7 @@ export const HOP_NOTES = Object.freeze([
 const MACHINE_WORDS = Object.freeze({
   'machine-names': "the machine's folders take their rt-* names",
   'tw-refresh': "tw takes the release's copy",
-  'journal-pull': 'the journal is pulled every 5 minutes',
+  'journal-pull': "the journal's pull is laid at RT_JOURNAL_PULL_MIN's cadence",
   'history-redact': "the update ledger's old records are redacted",
   'push-guard': "the push guard is laid in the primary checkout's hooks",
   'factory-hub': "the Factory Center hub runs as the machine's service",
@@ -382,8 +386,8 @@ export function hopOf(stand, ctx, { notes = HOP_NOTES, cap = NEW_CAP } = {}) {
   const holds = { cloud: ctx.cloud !== false, local: ctx.cloud !== true, own, copy: !own };
   const kept = merged([...facts, ...changelogFacts(stand.changes, notes), ...migrationFacts(stand)]).filter((f) => (f.applies ?? []).every((a) => holds[a]));
   const steps = kept.filter((f) => f.kind === 'you').map((f) => {
-    const run = f.handler ? HOP_HANDLERS[f.handler] : undefined;
-    return { id: f.id, text: f.text, command: run ? run({ ...ctx, to }) : null, button: Boolean(run) };
+    const argv = f.handler ? HOP_HANDLERS[f.handler]({ ...ctx, to }) : null;
+    return { id: f.id, text: f.text, command: argv && copyText(argv), button: Boolean(argv), ...(argv ? { argv } : {}) };
   });
   const news = kept.filter((f) => f.kind === 'new').sort((a, b) => Number(b.breaking) - Number(a.breaking));
   const shown = firstNews(news, cap);

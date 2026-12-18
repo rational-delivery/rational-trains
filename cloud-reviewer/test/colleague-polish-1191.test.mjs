@@ -163,7 +163,7 @@ test('#1181 #1183 step 4: on a green check the proof is filed, says how to watch
   // #1191: the stand-in GitHub answers no make-up query, so the go is forced, as by a person who read the lint
   assert.equal(signal(c, train, ['ready', '--force']).status, 0);
   const ready = wizard(c, ['--only', 'proof']);
-  assert.match(said(ready), /^✅ the train: ready\nstart it now, or let the schedule pick it up\? The trains' dispatcher checks the signal 3 times an hour \(:04, :24, :44\); it is \d\d:\d\d now, its next check at \d\d:\d\d\. Now: the tick below runs that check at once; later: the schedule starts it at \d\d:\d\d$/m);
+  assert.match(said(ready), /^✅ the train: ready\nstart it now, or let the schedule pick it up\? The trains' dispatcher checks the signal 3 times an hour \(:\d\d, :\d\d, :\d\d\); it is \d\d:\d\d now, its next check at \d\d:\d\d\. Now: the tick below runs that check at once; later: the schedule starts it at \d\d:\d\d$/m);
   assert.ok(said(ready).endsWith(watch(train)), said(ready));
   const [start] = ready.steps[0].commands;
   assert.deepEqual([start.name, start.kind, start.argv], ['proof.start', 'person', [path.join(c.product, 'rational-trains', 'train', 'dispatch.sh'), '--kick', String(train)]]);

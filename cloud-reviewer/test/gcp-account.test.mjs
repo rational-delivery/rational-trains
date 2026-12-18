@@ -49,6 +49,7 @@ function fakeGcloud() {
 printf '%s|%s\\n' "\${CLOUDSDK_CORE_ACCOUNT:--}" "$*" >> "$FAKE_GCLOUD_LOG"
 case "$*" in
   'auth print-access-token') [ -n "\${FAKE_GCLOUD_NO_TOKEN:-}" ] && exit 1; echo ya29.stand-in-token-0123456789 ;;
+  'config config-helper'*) [ -n "\${FAKE_GCLOUD_NO_TOKEN:-}" ] && exit 1; echo '{"credential":{"access_token":"ya29.stand-in-token-0123456789","token_expiry":"2099-01-01T00:00:00Z"},"configuration":{"active_configuration":"'"\${CLOUDSDK_ACTIVE_CONFIG_NAME:-default}"'","properties":{"core":{"account":"'"\${CLOUDSDK_CORE_ACCOUNT:-${OPERATOR}}"'"}}}}' ;;
   'config get-value account') echo ${OPERATOR} ;;
   'run jobs executions describe'*) echo '{}' ;;
   'logging read'*) echo '[]' ;;
@@ -127,7 +128,7 @@ test('#523 no token: the refusal names the account and its sign-in, --no-activat
     assert.equal(refusal(PERSON), `gcloud gave no access token for ${PERSON}: \`gcloud auth login ${PERSON} --no-activate\``);
     assert.match(refusal(null), /^gcloud gave no access token for the active account \(RT_GCP_ACCOUNT unset\): `gcloud auth login <the account> --no-activate`, then RT_GCP_ACCOUNT=/);
     assert.equal(signInFix('reviewer@another-project.iam.gserviceaccount.com'), '`gcloud auth login reviewer@another-project.iam.gserviceaccount.com --cred-file=<its key file> --no-activate`');
-    assert.deepEqual([...new Set(g.calls().map((c) => c.args))], ['auth print-access-token']);
+    assert.deepEqual([...new Set(g.calls().map((c) => c.args))], ['config config-helper --format=json --min-expiry=15m', 'auth print-access-token']);
     g.untouched();
   } finally {
     g.done();
@@ -233,7 +234,7 @@ test("#523 the deployment check's gcloud children take the target checkout's acc
     assert.equal(io.token(), 'ya29.stand-in-token-0123456789');
     assert.equal(accountVerdict(B_AGENT, io).ok, true);
     const calls = g.calls();
-    assert.equal(calls.length, 3, JSON.stringify(calls));
+    assert.equal(calls.length, 2, JSON.stringify(calls));
     assert.deepEqual(calls.filter((c) => c.account !== B_AGENT), []);
     io.secret('github-reviewer-token', P);
     assert.deepEqual(g.calls().at(-1), { account: '-', args: `secrets versions access latest --secret github-reviewer-token --project ${P}` }, "the reviewer token's value is read as the operator (round 1 A1)");

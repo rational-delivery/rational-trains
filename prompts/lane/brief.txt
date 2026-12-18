@@ -41,4 +41,6 @@ The Done-when IDs (#1510): cite each ID of the car's Done-when list in the test 
 
 The hand-back (#1854), your last act before the report, once the car is at Ready for Deployment or stopped by a block: node {{worktree}}/{{rt}}train/car-result.mjs --car {{car}} --pr <your PR> --status ready|blocked [--block "<why, short>"] [--refused "<a refused command's words>"]... [--running <reviewer key>]... (one --refused per refused command, one --running per round-1 reviewer still running). It puts the car's result into the inbox as a file, and the conductor acts on that file, not on your prose; put the line it prints into your report, which stays a summary for people. A car with no PR yet reports in prose alone; a put that fails is its printed line, never a reason to stop.
 
+A stop before your PR (#2307): a block, or a refused command that stops the car, before any PR or hand-back, is recorded at once, so the owner sees it in the pane, the band and the status line: node {{worktree}}/{{rt}}train/lane-block.mjs --train <the train's issue> --car {{car}} --block "<why, short>" (or --refused "<the refused command's words>"); once it no longer stands, the same command with --clear in place of the words. A hand-back later supersedes it.
+
 {{body}}

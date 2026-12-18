@@ -71,7 +71,7 @@ test("[2209-60f5ee] GET /upgrade.json serves this deployment's hop as update-cha
   assert.equal(cli.status, 0, cli.stderr);
   assert.deepEqual(served.hop, JSON.parse(cli.stdout), 'the same hop the tool prints, never a second reading of the changelog');
   assert.deepEqual([served.hop.from, served.hop.to, served.hop.current, served.unread], [FROM, '9.0.0', false, null]);
-  assert.deepEqual(served.hop.you[0], { id: 'update', text: 'Update the copy to v9.0.0: one pull request, released through your queue', command: 'node rational-trains/train/update.mjs --to v9.0.0', button: true });
+  assert.deepEqual(served.hop.you[0], { id: 'update', text: 'Update the copy to v9.0.0: one pull request, released through your queue', command: 'node rational-trains/train/update.mjs --to v9.0.0', button: true, argv: ['node', 'rational-trains/train/update.mjs', '--to', 'v9.0.0'] });
 
   const origin = new URL(at).origin;
   const post = (body, headers = { origin }) => fetch(`${at}upgrade`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
@@ -116,7 +116,7 @@ test('#2211 the server offers the catch-up beside the hop, runs its own copy of 
   const at = await started(child);
   const origin = new URL(at).origin;
   const served = await (await fetch(`${at}upgrade.json`)).json();
-  assert.deepEqual(served.catch_up, { id: 'catch-up', text: served.catch_up.text, command: 'node rational-trains/train/catch-up.mjs', button: true, label: 'Bring this machine to 9.0.0', to: '9.0.0' });
+  assert.deepEqual(served.catch_up, { id: 'catch-up', text: served.catch_up.text, command: `cd ${dir} && node ${dir}/rational-trains/train/catch-up.mjs --to 9.0.0`, button: true, label: 'Bring this machine to 9.0.0', to: '9.0.0' });
   const probe = (headers) => fetch(`${at}can-post?action=upgrade`, { method: 'POST', headers }).then((r) => r.status);
   assert.deepEqual([await probe({ origin }), await probe({})], [204, 403]);
   assert.equal((await fetch(`${at}upgrade`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ id: 'catch-up' }) })).status, 202);
@@ -144,11 +144,11 @@ const R = (name, version) => ({ name, label: `the ${name}`, version, applies: tr
 
 // protects: [2209-c37c84] what you do first, then what the system does, then what's new; a Run where the hub runs a step, the command and Copy otherwise
 test("[2209-c37c84] the screen's three sections in order, the activation's steps first and refused with its line, a button where the hub runs a step and a command with Copy otherwise", () => {
-  const U = upgradeOf({ hop: HOP, activation: STOP, runs: { update: { to: '0.8.5', state: 'done', why: 'PR #7 left open', at: 'x' }, 'changelog:abc': { to: '0.8.4', state: 'done', why: null, at: 'x' } } });
+  const U = upgradeOf({ hop: HOP, activation: STOP, runs: { update: { to: '0.8.5', state: 'done', why: 'PR #7 left open', at: 'x' }, 'changelog:abc': { to: '0.8.4', state: 'done', why: null, at: 'x' } }, dir: '/srv/p' });
   assert.equal(U.title, '0.8.1 → 0.8.5');
   assert.deepEqual(U.you.map((s) => [s.id, s.state, s.button]), [['journal-tables', 'refused', true], ['activation:1', 'refused', false], ['update', 'done', true], ['changelog:abc', 'waiting', false]], "the activation's steps first; a run of another hop's target is not this one's");
   assert.match(U.you[0].why, /^the activation of 0\.8\.5 stopped at its step check: the journal's tables carry repo/);
-  assert.equal(U.you[1].command, 'node rational-trains/lib/skills.mjs --sync', 'a command the hop lacks comes from the activation');
+  assert.equal(U.you[1].command, 'cd /srv/p && node rational-trains/lib/skills.mjs --sync', 'a command the hop lacks comes from the activation, in its folder');
   assert.deepEqual([U.system.map((s) => s.id), U.new.map((n) => n.id), U.more, U.changelog], [['activation'], ['n1'], 2, HOP.changelog]);
 
   const sections = ['<h3>What you need to do</h3>', '<h3>What the system does itself</h3>', "<h3>What's new</h3>"].map((h) => PAGE.indexOf(h));
@@ -158,9 +158,9 @@ test("[2209-c37c84] the screen's three sections in order, the activation's steps
   const upText = new Function('esc', `return ${source('upText')}`)(esc);
   const stepHtml = new Function('esc', 'upText', 'STATE_SAID', 'UPGRADE', `return ${source('stepHtml')}`)(esc, upText, STATE_SAID, { read: null });
   const [tables, skills, , read] = U.you.map((s) => stepHtml(s, SYSTEM));
-  assert.match(tables, /<button class="btn primary" data-step="journal-tables" type="button" title="Runs bash rational-trains\/quality\/setup\.sh --tables in the primary checkout">Run<\/button>/);
+  assert.match(tables, /<button class="btn primary" data-step="journal-tables" type="button" title="Runs cd \/srv\/p &amp;&amp; bash rational-trains\/quality\/setup\.sh --tables">Run<\/button>/);
   assert.doesNotMatch(tables, /class="copy"/, 'a button, no command to copy');
-  assert.match(skills, /<code>node rational-trains\/lib\/skills\.mjs --sync<\/code><button class="copy" data-copy="node rational-trains\/lib\/skills\.mjs --sync"/);
+  assert.match(skills, /<code>cd \/srv\/p &amp;&amp; node rational-trains\/lib\/skills\.mjs --sync<\/code><button class="copy" data-copy="cd \/srv\/p &amp;&amp; node rational-trains\/lib\/skills\.mjs --sync"/);
   assert.doesNotMatch(skills, /data-step/);
   assert.match(tables, /<span class="ustate">refused<\/span>/);
   assert.match(read, /<a href="https:\/\/github\.com\/example-owner\/example-system\/issues\/13"/, "a #N is the system's issue, never this repository's");
@@ -180,14 +180,14 @@ test('[2209-5f370d] the screen shows when a newer release is out, an activation 
   const parts = partsBehind(C.list);
   assert.equal(C.mark, '⚠ 4 behind');
   assert.deepEqual(parts.map(partLine), [
-    `⚠ the checkout on 0.8.1: ${MOVES.checkout.text}: git pull --ff-only`,
+    `⚠ the checkout on 0.8.1: ${MOVES.checkout.text}`,
     `⚠ the dispatcher on 0.8.1: ${MOVES.dispatcher.text}`,
     `⚠ the mcp on 0.8.1: ${MOVES.mcp.text}`,
     '⚠ the plugin: not read (its manifest is missing)',
   ], 'each part the mark counts, with what moves it');
   const behind = upgradeOf({ hop: CURRENT, parts });
   assert.deepEqual([behind.title, behind.you.map((s) => s.id), behind.system.map((s) => s.id)], ['4 parts behind', ['part:checkout:0.8.1', 'part:mcp:0.8.1', 'part:plugin:-'], ['part:dispatcher:0.8.1']]);
-  assert.equal(behind.you[0].command, 'git pull --ff-only');
+  assert.equal(behind.you[0].command, null, 'no command without its folder');
   assert.ok(!upgradeOf({ hop: HOP, parts }).system.some((s) => s.id.startsWith('part:dispatcher')), "the hop's activation already says the dispatcher's move");
   const two = upgradeOf({ hop: CURRENT, parts: partsBehind(components([R('copy', '0.8.5'), R('mcp', '0.8.1'), R('mcp', '0.8.3')]).list) });
   assert.equal(new Set(two.you.map((s) => s.id)).size, 2, 'two sessions on two releases: two rows, each its own key');

@@ -1,4 +1,4 @@
-import { agentless, centsOf, indexOf, isGrill, num, pctOf, round, STAGE_ORDER, stageOf, sumKnown, trainYield, whole, whoOf, yieldReadOf } from './base.mjs';
+import { agentless, centsOf, indexOf, isGrill, num, pctOf, rosterOf, round, STAGE_ORDER, stageOf, sumKnown, trainYield, whole, whoOf, yieldReadOf } from './base.mjs';
 import { roadOf } from './road.mjs';
 
 const closeoutRow = (r) => ({ who: String(r.reviewer).replace(/\s*close-out\s*/i, '').trim() || r.reviewer, model: r.model ?? null, reviews: num(r.reviews), real: num(r.verified_real), false: num(r.verified_false), unknown: num(r.verdicts_unknown), failed: num(r.failed_runs), cost: num(r.cost_usd) });
@@ -44,8 +44,10 @@ export function reviewerFacts(raw, n) {
 }
 
 function backlogByReviewer(t) {
+  const cars = rosterOf(t);
+  if (!cars) return null;
   const counts = new Map();
-  for (const k of t.cars.flatMap(knownOf)) if (k.reviewer) counts.set(k.reviewer, (counts.get(k.reviewer) ?? 0) + 1);
+  for (const k of cars.flatMap(knownOf)) if (k.reviewer) counts.set(k.reviewer, (counts.get(k.reviewer) ?? 0) + 1);
   return counts;
 }
 
@@ -55,7 +57,7 @@ const reviewRow = (r, toBacklog, facts) => ({
   stage: stageOf(r.reviewer), who: whoOf(r.reviewer), model: r.model ?? null,
   reviews: num(r.reviews), failed: num(r.failed_runs), real: num(r.verified_real), false: num(r.verified_false), unknown: num(r.verdicts_unknown),
   precision: pctOf(r.precision), cost: num(r.cost_usd), cost_unknown: num(r.cost_unknown), per_real: centsOf(r.cost_per_real),
-  ...(facts?.get(`${r.reviewer}|${r.model ?? ''}`) ?? NO_FACTS), to_backlog: toBacklog.get(whoOf(r.reviewer)) ?? 0,
+  ...(facts?.get(`${r.reviewer}|${r.model ?? ''}`) ?? NO_FACTS), to_backlog: toBacklog ? (toBacklog.get(whoOf(r.reviewer)) ?? 0) : null,
 });
 
 /** Every reviewer of a train in one small table, by stage, the close-out first; a plan's grill is not the train's work. */
@@ -240,8 +242,15 @@ function criticalOf(t, railOf, cp) {
   return { path: cp, kind: cp.size ? 'open' : null };
 }
 
+/** #2264: a head-only train's table says its cars were not read; every figure of them unknown, never zero. */
+const unreadTable = (t, cp) => ({ n: t.train, cars: null, cars_unread: true, reviewers: [], backlog: null, columns: carColumns([]), critical: { kind: cp.size ? 'open' : null, cars: [...cp] }, totals: null, merged_price: null, findings_read: false, model: t.roles?.developers?.model ?? null, rail_read: null, board_read: false, facts_read: false });
+
 /** Reviewer columns are named from the data, never a fixed list; a null is unknown, with the board's reason in `why`. */
 export function carTable(raw, t, cp = new Set(t.critical_path ?? []), ix = null) {
+  return rosterOf(t) ? rosterTable(raw, t, cp, ix) : unreadTable(t, cp);
+}
+
+function rosterTable(raw, t, cp, ix) {
   const { q, rail } = railOfTrain(raw, t);
   const idx = ix ?? indexOf(raw);
   const boardCars = new Map((idx.boardOf.get(t.train)?.cars ?? []).map((c) => [c.car, c]));

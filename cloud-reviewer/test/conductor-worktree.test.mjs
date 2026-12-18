@@ -11,6 +11,7 @@ import { conductorPlace, conductorsVerdict, trusts } from '../../lib/conductor-w
 import { conductorsDir, OWN_STATE, stateDir } from '../../lib/files.mjs';
 import { loadSettings } from '../../lib/settings.mjs';
 import { runner } from '../../train/command-result.mjs';
+import { FIRST_RUN } from '../../train/conductor-start.mjs';
 import { config, filesOf, tick } from '../../train/dispatch.mjs';
 import { reap } from '../../train/worktree-reaper.mjs';
 
@@ -232,7 +233,7 @@ test("[1857-c19c3e] a start writes its worktree's own trust in the starting acco
     fs.writeFileSync(profile, JSON.stringify(was), { mode: 0o600 });
     assert.match(w.tick(), new RegExp(`; wrote Claude Code's trust of ${w.shown(w.dir)} for main; its conductor in ${w.shown(w.dir)} at origin/main [0-9a-f]+$`));
     const now = JSON.parse(fs.readFileSync(profile, 'utf8'));
-    assert.deepEqual(now, { ...was, projects: { ...was.projects, [w.dir]: { lastCost: 1.5, hasTrustDialogAccepted: true } } }, 'the exact entry, its own fields and every other key kept');
+    assert.deepEqual(now, { ...was, ...FIRST_RUN, projects: { ...was.projects, [w.dir]: { lastCost: 1.5, hasTrustDialogAccepted: true } } }, 'the exact entry, its own fields and every other key kept, the first-run choices beside them (#2308)');
     assert.equal(fs.statSync(profile).mode & 0o777, 0o600);
     assert.deepEqual(fs.readdirSync(w.home).filter((f) => f.startsWith('.claude.json.')), [], 'no temporary file left');
 

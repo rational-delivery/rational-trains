@@ -34,7 +34,7 @@ import { FIELDS as SIGNAL_FIELDS } from './signal.mjs';
 import { fieldOf } from '../quality/board.mjs';
 import { ghText } from '../quality/gh.mjs';
 import { TABLES } from '../quality/journal-check.mjs';
-import { query, TRAIN_STATES } from '../quality/journal.mjs';
+import { pullMinutes, query, TRAIN_STATES } from '../quality/journal.mjs';
 import { journalFile } from '../quality/sqlite-schema.mjs';
 import { readsVerdict } from '../quality/sqlite-reads.mjs';
 import { BOARD_FIELDS } from '../quality/board-fields.mjs';
@@ -50,6 +50,7 @@ import { CLAUDE_SETTINGS, pluginVerdict, VERSIONS_ITEM } from './setup/plugin-se
 import { changeWords, wizardChangesOff } from './wizard-changes.mjs';
 import { listPlugins, readVersions, versionsVerdict } from '../lib/plugin-version.mjs';
 import { sourceReleaseItems } from './source-release.mjs';
+import { tablesAhead } from './tables-ahead.mjs';
 
 export { changeWords, notesFileOf, wizardChangesOff } from './wizard-changes.mjs';
 
@@ -236,15 +237,14 @@ function itemsOf(c, io) {
       all: new Set(rows.map((r) => String(r.table_name))),
       keyed: new Set(rows.filter((r) => Number(r.repo) > 0).map((r) => String(r.table_name))),
     })));
-  const keyed = async () => (await tablesOf()).keyed;
-  /** @param {(all: Set<string>) => readonly string[]} wanted @param {string} what @param {string} step */
-  const journalItem = (wanted, what, step) => async () => {
+  /** @param {(all: Set<string>) => readonly string[]} wanted @param {string} what @param {string} step @param {(missing: string[], all: Set<string>) => string | null} [ahead] */
+  const journalItem = (wanted, what, step, ahead = () => null) => async () => {
     const { all, keyed: have } = await tablesOf();
     const want = wanted(all);
     const missing = want.filter((t) => !have.has(t));
     if (!missing.length) return ok(`all ${want.length}`);
-    const list = `not yet on ${missing.length} of ${want.length} ${what}`;
-    return isNamed ? bad(`${list}: ${step}, before this deployment's first write`) : notMine(`${list}: the first deployment's writes do not need it; ${step} comes before a second deployment's first write`);
+    const list = `not yet on ${missing.length} of ${want.length} ${what}`, later = ahead(missing, all);
+    return later ? notMine(`${list}: ${later}`) : isNamed ? bad(`${list}: ${step}, before this deployment's first write`) : notMine(`${list}: the first deployment's writes do not need it; ${step} comes before a second deployment's first write`);
   };
   const offBoard = c.boardOff ? 'off (RT_BOARD_NUMBER none or unset: no board)' : null;
   const offCloud = c.cloudOff ? 'off (RT_GCP_PROJECT=none: no Google Cloud)' : null;
@@ -418,7 +418,7 @@ function itemsOf(c, io) {
         try {
           token = io.secret(REVIEWER_SECRET, String(c.project));
         } catch (error) {
-          const runs = await reviewedRuns(c, io, await keyed());
+          const runs = await reviewedRuns(c, io, (await tablesOf()).keyed);
           const why = `its secret is not readable by this account (${firstLine(error)})`;
           return runs > 0 ? ok(`${why}; the job reviewed this repository ${runs} time(s) in ${REVIEWED_DAYS} days, so the token clones it`) : bad(`${why}, and the job has reviewed nothing of this repository in ${REVIEWED_DAYS} days: the token's access must include it, a GitHub setting the owner grants`);
         }
@@ -454,7 +454,7 @@ function itemsOf(c, io) {
         return missing.length ? bad(`missing ${missing.join(', ')}: the wizard's cloud step proposes their grants (${RT}train/setup/wizard.mjs --only cloud)`) : ok(`all ${RUNTIME_PERMISSIONS.length}`);
       },
     },
-    { group: 'Google Cloud', label: "the journal's tables carry repo", needs: ['cloud'], notMine: offCloud, check: journalItem(() => TABLES, 'tables', `bash ${RT}quality/setup.sh --tables (anyone may run it)`) },
+    { group: 'Google Cloud', label: "the journal's tables carry repo", needs: ['cloud'], notMine: offCloud, check: journalItem(() => TABLES, 'tables', `bash ${RT}quality/setup.sh --tables (anyone may run it)`, (missing, all) => tablesAhead({ missing, all, root: io.root ?? REPO_ROOT, trial: onUpdateTrial(io, io.root ?? REPO_ROOT), state: stateDir(ticks.home, deployment) })) },
     {
       group: 'Google Cloud',
       label: 'the views key by repository',
@@ -529,7 +529,7 @@ function itemsOf(c, io) {
       label: "the watchdog's installed copies",
       check: () => watchdogCopiesVerdict({ worktree: places().worktree, home: ticks.home, deployment, mac, exists }),
     },
-    { group: 'This machine', label: `the journal's pull schedule (${SYSTEM_ISSUES}#1340)`, needs: ['cloud'], notMine: offCloud, check: () => scheduleVerdict({ home: ticks.home, deployment, key: `${c.project}.${c.dataset}`, mac, crontab: () => io.run('crontab', ['-l']), run: runOf(ticks), fix: `node ${RT}train/setup/wizard.mjs --only machine-install` }) },
+    { group: 'This machine', label: `the journal's pull schedule (${SYSTEM_ISSUES}#1340)`, needs: ['cloud'], notMine: offCloud, check: () => scheduleVerdict({ home: ticks.home, deployment, key: `${c.project}.${c.dataset}`, mac, crontab: () => io.run('crontab', ['-l']), run: runOf(ticks), fix: `node ${RT}train/setup/wizard.mjs --only machine-install`, want: pullMinutes(timed()) }) },
     { group: 'This machine', label: 'the push channel (NTFY_TOPIC)', check: () => pushOff(timed()) ?? pushChannelVerdict(readText(machinePath(ticks.home, 'notify.env'))) },
     // The files alone: the dispatcher's cron run has no shell's WATCHDOG_NOTIFY_CMD. rt#106
     { group: 'This machine', label: "the dispatcher's push channel (WATCHDOG_NOTIFY_CMD)", check: () => pushOff(timed()) ?? dispatcherPushVerdict(timed().atLevel('notifyCommand', 'local'), { home: ticks.home, deployment }) },

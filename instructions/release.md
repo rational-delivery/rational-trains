@@ -172,6 +172,14 @@ The reasons are the product's Release Process page
 - **After a merge that bumps `VERSION`, announce it to every live peer
   session**, unasked (#485): `ListAgents`, then one `SendMessage` each with
   the PR, the version taken, the main commit and the next free version.
+  **A peer is a session of this repository or deployment** (#2377): one
+  whose directory `ListAgents` shows inside this repository's checkout or
+  its worktrees, and the owner; a session of another product hears nothing.
+  Where `ListAgents` shows no directory, the announcement names this
+  repository in its first line and goes to no other session. An
+  announcement refused (auto mode's classifier) or not delivered is one
+  line on the train issue, or on the findings issue outside a train, never
+  lost.
   **Only that merge** (#779): a car merged into a train branch is announced to
   nobody
   (the cost: Release Process, "Only a version bump is announced").

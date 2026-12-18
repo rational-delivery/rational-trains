@@ -110,7 +110,7 @@
         },
         "dispatch": { "type": ["array", "null"], "items": { "$ref": "#/$defs/dispatch" }, "description": "What holds each forming train, or the next one, from the evidence the station kept (#1113); an unread journal keeps the previous. Absent in a snapshot written before it." },
         "machine": { "type": ["object", "null"], "$ref": "#/$defs/machine", "description": "What only the writer's machine knows (train/status/local-facts.mjs, #1265), read now on both paths, the journal read or not: the usage windows, the gate's reserves, and each running train's conductor pane and spend. A fact not read is null with its reason. Absent in a snapshot written before it." },
-        "signal": { "type": ["object", "null"], "$ref": "#/$defs/signal", "description": "The signal as the dispatcher's last tick read it (signal.mjs through dispatch.mjs, #1645), beside that tick and the schedule's next; null before any tick. A reader never runs the signal: a reading not of the last tick is unread. Absent in a snapshot written before it." }
+        "signal": { "type": ["object", "null"], "$ref": "#/$defs/signal", "description": "The signal as the dispatcher's last tick read it (signal.mjs through dispatch.mjs, #1645), beside that tick and the schedule's next, or a move to ready's observation newer than that tick (`observed`, #2309); null before any tick with no observation. A reader never runs the signal: a reading neither of the last tick nor observed is unread. Absent in a snapshot written before it." }
       }
     },
     "signal": {
@@ -118,7 +118,7 @@
       "required": ["at", "outcome", "train", "first", "last_tick", "next_tick", "silent_after"],
       "additionalProperties": false,
       "properties": {
-        "at": { "type": ["string", "null"], "description": "The tick that read it; one before last_tick is a tick that read none (paused, or a signal unread)." },
+        "at": { "type": ["string", "null"], "description": "The tick that read it, or the observation (`observed`, #2309); one before last_tick is a tick that read none (paused, or a signal unread)." },
         "outcome": { "enum": ["green", "red", "ambulance", "idle", "unread"], "description": "The signal's light; unread for '?' or none." },
         "train": { "type": ["integer", "null"], "description": "The candidate the signal named." },
         "first": {
@@ -134,9 +134,10 @@
             "text": { "type": "string", "description": "The condition's words as the signal said them, cut at 300." }
           }
         },
-        "last_tick": { "type": "string", "description": "The dispatcher's last tick (schema 1's last_tick.at)." },
+        "last_tick": { "type": ["string", "null"], "description": "The dispatcher's last tick (schema 1's last_tick.at); null for an observation before any tick (#2309)." },
         "next_tick": { "type": ["string", "null"], "description": "The first scheduled tick after it (status.deployment.versions.dispatcher.minutes); null without a schedule." },
-        "silent_after": { "type": ["string", "null"], "description": "The second scheduled tick after it, plus five minutes: a reading later than this is a silent dispatcher." }
+        "silent_after": { "type": ["string", "null"], "description": "The second scheduled tick after it, plus five minutes: a reading later than this is a silent dispatcher." },
+        "observed": { "const": true, "description": "#2309: `signal.mjs --set-state <train> ready` read it after the move, posting and dispatching nothing, later than last_tick: read as fresh as a tick's, though last_tick, next_tick and silent_after stay the dispatcher's. Absent on a tick's reading, and in a snapshot written before it." }
       }
     },
     "machine": {
@@ -192,7 +193,24 @@
         "attached": { "type": ["boolean", "null"], "description": "A person's client is attached to the pane." },
         "active_why": { "type": ["string", "null"] },
         "spend": { "type": ["object", "null"], "$ref": "#/$defs/spend" },
-        "spend_why": { "type": ["string", "null"] }
+        "spend_why": { "type": ["string", "null"] },
+        "remote": { "type": ["object", "null"], "$ref": "#/$defs/remote_access", "description": "#2256: the conductor's remote access as the host adapter that started it wrote it into the dispatcher's lock; null, with remote_why, when it is unknown (a start by hand, a lock older than it). Absent in a snapshot written before it." },
+        "remote_why": { "type": ["string", "null"] }
+      }
+    },
+    "remote_access": {
+      "type": "object",
+      "description": "Host-neutral: the adapter supplies each field, and a view renders label, account and remedy without knowing the host.",
+      "required": ["host", "applicable", "state", "label", "account", "remedy", "since"],
+      "additionalProperties": false,
+      "properties": {
+        "host": { "type": ["string", "null"], "description": "The adapter's name." },
+        "applicable": { "type": "boolean", "description": "The host offers remote access at all; false is never a finding." },
+        "state": { "enum": ["on", "missing", "unknown", "unsupported"], "description": "on: started with it; missing: confirmed started without it (a finding); unknown: not read (never a finding); unsupported: not applicable." },
+        "label": { "type": ["string", "null"], "description": "The access's display label, its name in the owner's apps included." },
+        "account": { "type": ["string", "null"], "description": "The account the session lives on, where the owner looks for it; null where the adapter could not read it." },
+        "remedy": { "type": ["string", "null"], "description": "The adapter's fix for missing access, which the health finding names." },
+        "since": { "type": ["string", "null"], "description": "The start the fact was written at." }
       }
     },
     "spend": {
@@ -793,7 +811,7 @@
       "required": ["kind", "train", "car", "what", "since"],
       "additionalProperties": false,
       "properties": {
-        "kind": { "enum": ["go", "manual", "refused", "blocked", "gate", "question", "release_go", "merge"], "description": "go: a draft or ready train's go box unticked, Authority aside (#1981); manual: an open step of its manual tail; refused: a lane's refused command that stopped its car, its newest hand-back not ready and the car not merged (one per car, #994); blocked: a car whose newest hand-back is blocked with no refusal, the block's words; gate: a running train's newest gate run said WAIT; question: the running train's conductor stands at a question its dispatcher found and said (dispatch-state.json, #1857), its words the question's, until a tick reads its pane without it; release_go: a running train's newest release-queue stop is at its go and the go's verdict now still asks the owner for a fresh one (#1875), the digest the plan's now; or a running train stopped there, or a draft or ready one with no stop, whose go RT_OWNERS refuses, naming who ticked it, or unknown (#1979); merge: a running train's car or release that the release queue parked for the owner's merge, its Authority not given (#1981), one per PR from its open journal step, until the station reads Authority given or the PR merged." },
+        "kind": { "enum": ["go", "manual", "refused", "blocked", "gate", "question", "release_go", "merge", "limit"], "description": "go: a draft or ready train's go box unticked, Authority aside (#1981); manual: an open step of its manual tail; refused: a lane's refused command that stopped its car, its newest hand-back not ready and the car not merged (one per car, #994); blocked: a car whose newest hand-back is blocked with no refusal, the block's words; gate: a running train's newest gate run said WAIT; question: the running train's conductor stands at a question its dispatcher found and said (dispatch-state.json, #1857), its words the question's, until a tick reads its pane without it; release_go: a running train's newest release-queue stop is at its go and the go's verdict now still asks the owner for a fresh one (#1875), the digest the plan's now; or a running train stopped there, or a draft or ready one with no stop, whose go RT_OWNERS refuses, naming who ticked it, or unknown (#1979); merge: a running train's car or release that the release queue parked for the owner's merge, its Authority not given (#1981), one per PR from its open journal step, until the station reads Authority given or the PR merged; limit: GitHub's rate limit holds a tool that sleeps through it (quality/gh.mjs, #2307), on its RT_TRAIN, else the running train, else the next ready one, until the call answers or fails or its process dies. A refused or blocked wait with `stop` is a stop recorded before any hand-back (train/lane-block.mjs into lib/stops.mjs, #2307), car null for the conductor's own, on a running train until it is cleared, a newer hand-back or the car's merge." },
         "train": { "type": "integer" },
         "car": { "type": ["integer", "null"] },
         "what": { "type": "string", "description": "Its words, which the notify memory keys a manual or refused wait on: never changed by a field beside it." },
@@ -803,7 +821,8 @@
         "title": { "type": ["string", "null"], "description": "That step's manual_steps_latest title." },
         "blocks": { "type": ["string", "null"], "description": "That step's manual_steps_latest blocks, as declared: it holds nothing (status.dispatch does)." },
         "link": { "type": ["string", "null"], "description": "A release_go wait's stop comment on the train issue; absent on every other wait." },
-        "action": { "type": "string", "description": "What a release_go or merge wait asks of the owner; absent on every other wait." },
+        "action": { "type": "string", "description": "What a release_go, merge or stop wait asks of the owner; absent on every other wait." },
+        "stop": { "type": "string", "description": "#2307: the standing stop it comes from (the state folder's stops/<stop>.json), read at each write and never carried; absent on every other wait." },
         "upgrade": { "type": "string", "description": "#2213: a go wait's advice while a release waits on main, deployment.upgrade's words for this train; absent on every other wait, and when no release waits." }
       }
     },

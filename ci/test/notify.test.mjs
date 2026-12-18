@@ -15,6 +15,7 @@ import { config, HAND } from '../../train/dispatch.mjs';
 import { BUDGET_MS, pushStep, sendPush as gatePush, unreadablePush } from '../../train/gate-row.mjs';
 import { billingPushes } from '../../train/heartbeat.mjs';
 import { commandPush, journalWrite, notificationRow, notify, notifyCmd, PENDING } from '../../train/notify.mjs';
+import { NO_CONDUCTOR } from '../../train/push-handoff.mjs';
 import { decide, sendPush } from '../../train/notify-decisions.mjs';
 import { MAKE_UP } from '../../train/plan-check.mjs';
 import { EXIT, signal, summaryOf, trainOf } from '../../train/signal.mjs';
@@ -86,16 +87,16 @@ test('#1272 notify(): the row first, the outcome second, and a boolean or null, 
 });
 
 // protects: the table missing from a fresh SQLite journal, or a channel's outcome not written beside its notice
-test('#1272 a fresh SQLite journal makes the table; no channel is one row pushed NULL, a channel a row true or false', async () => {
+test('#1272 a fresh SQLite journal makes the table; no channel is one row pushed NULL, a channel a row true or false, no conductor false (#2378)', async () => {
   const was = process.env.RT_QUALITY_OFF;
   process.env.RT_QUALITY_OFF = '0';
   try {
     assert.equal(fs.existsSync(journalFile()), false, 'a fresh journal');
-    const env = (cmd) => ({ PATH: process.env.PATH, HOME: os.homedir(), ...(cmd ? { WATCHDOG_NOTIFY_CMD: cmd } : {}) });
-    assert.deepEqual([notifyCmd('#911 none', { env: env(null), kind: 'stall' }), notifyCmd('#912 sent', { env: env('cat > /dev/null') }), notifyCmd('#913 failed', { env: env('exit 1') })], [null, true, false]);
+    const env = (cmd) => ({ PATH: process.env.PATH, HOME: os.homedir(), ...(cmd == null ? {} : { WATCHDOG_NOTIFY_CMD: cmd }) });
+    assert.deepEqual([notifyCmd('#911 none', { env: env(''), kind: 'stall' }), notifyCmd('#912 sent', { env: env('cat > /dev/null') }), notifyCmd('#913 failed', { env: env('exit 1') }), notifyCmd('#914 no conductor', { env: env(null) })], [null, true, false, false]);
     const rows = await query('SELECT train_issue, pushed, push_error FROM `{{project}}.{{dataset}}.notifications` ORDER BY recorded_at', { token: 'sqlite' });
     const by = (n) => rows.filter((r) => Number(r.train_issue) === n).map((r) => [String(r.pushed), r.push_error]);
-    assert.deepEqual([by(911), by(912), by(913)], [[['null', null]], [['false', PENDING], ['true', null]], [['false', PENDING], ['false', 'exit 1']]]);
+    assert.deepEqual([by(911), by(912), by(913), by(914)], [[['null', null]], [['false', PENDING], ['true', null]], [['false', PENDING], ['false', 'exit 1']], [['false', PENDING], ['false', NO_CONDUCTOR]]], '#2378: an empty command is no channel, an absent one with no conductor is not pushed');
     const t0 = Date.now();
     const hung = journalWrite([{}], { timeoutMs: 300, spawn: (_c, _a, o) => spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], o) });
     assert.deepEqual([hung, Date.now() - t0 < 5000], [false, true], 'a journal that does not answer is cut at its bound');

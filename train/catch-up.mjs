@@ -2,8 +2,9 @@
 // @ts-check
 // node train/catch-up.mjs [--dry-run] [--repo DIR] [--to X.Y.Z]   brings this machine to origin/main's release (#2211), in order,
 //   each step saying what it did or why not: the primary checkout, fast-forward only; this project's Factory Center, restarted
-//   through the hub; the hub itself, by who launched it (#2217); the open sessions whose status MCP is behind, listed with what each
-//   needs. A refused move stops it before the restart. --dry-run fetches, moves, restarts and removes nothing. --to: the release it is asked for, which main may not hold yet.
+//   through the hub; the hub itself, by who launched it (#2217); the plugin in every scope it is installed in, by the refresh plan
+//   the upgrade screen shows (#2417); the open sessions whose status MCP is behind, listed by name with what each needs, never
+//   stopped or restarted. A refused move stops it before the restart. --dry-run fetches, moves, restarts and removes nothing. --to: the release it is asked for, which main may not hold yet.
 //   --in-page: the page's own server runs it, and the hub restarts that server once it ends.
 //   Exit 0 done, 1 a step not done, 2 a usage error, 3 done but origin/main holds no --to yet.
 import fs from 'node:fs';
@@ -11,11 +12,13 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { activationLock, holdActivation } from '../lib/files.mjs';
+import { main as refreshMain, refreshPlan } from '../lib/plugin-refresh.mjs';
 import { guiDomain } from '../lib/launchd.mjs';
 import { platformOf } from '../lib/platform.mjs';
 import { busyRunner, gitRunner, isDeploymentRepo, moveCheckout, moveSettings, primaryOf, servedCopy, startAfterMove, startRefresh } from '../lib/session-hook.mjs';
 import { ConfigError, isMainModule, isNewer, stateFolder, stateRoot } from '../lib/settings.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
+import { runner, withUserBus } from './command-result.mjs';
 import { HUB_UNIT, hubService, hubSource, hubStep } from './machine.mjs';
 import { codeLabel, codeOf } from './ops/code.mjs';
 import { FIRST, handOver, hubAddress, runningHub, servedHub } from './ops/hub-address.mjs';
@@ -65,8 +68,8 @@ async function restartServer({ home, id, dryRun, inPage, hub, post }) {
  * @typedef {NonNullable<Awaited<ReturnType<typeof runningHub>>>} Running
  */
 
-/** @param {{ home: string, env: NodeJS.ProcessEnv, primary: string, deployment: string | null, run: Run }} o @returns {HubOps} */
-const hubOps = ({ home, env, primary, deployment, run }) => ({
+/** @param {{ home: string, env: NodeJS.ProcessEnv, primary: string, deployment: string | null }} o @returns {HubOps} */
+export const hubOps = ({ home, env, primary, deployment }) => ({
   source: () => hubSource({ home, env: { ...env, RT_PRODUCT_ROOT: primary }, deployment }).from,
   running: runningHub,
   served: servedHub,
@@ -82,7 +85,7 @@ const hubOps = ({ home, env, primary, deployment, run }) => ({
   },
   restart: (service) => {
     const [cmd, args] = platformOf() === 'darwin' ? ['launchctl', ['kickstart', '-k', `${guiDomain()}/${service}`]] : ['systemctl', ['--user', 'restart', service]];
-    const r = run(cmd, args, { timeout: 30_000 });
+    const r = withUserBus(runner, env)(cmd, args, { timeout: 30_000, env });
     return r.status === 0 ? null : `${cmd} ${args.join(' ')} failed (${firstLine(r.error || r.stderr || `exit ${r.status}`)})`;
   },
 });
@@ -195,12 +198,44 @@ function needsOf(s, copy, { primary, run }) {
   return `its checkout ${served.root} holds ${served.version}, so a reconnect loads ${served.version}: that checkout reaches ${copy} by its own merge of main`;
 }
 
-/** The sessions' lines: each open session whose status MCP is behind the copy on main, with what it needs. @param {{ home: string, env: NodeJS.ProcessEnv, deployment: string | null, copy: string | null, alive: (pid: number) => string | null, where: (pid: number) => string | null, primary: string, run: Run }} o */
+/**
+ * The sessions' lines: each open session whose status MCP is behind the copy on main, by its name where it has one, with what it needs.
+ * @param {{ home: string, env: NodeJS.ProcessEnv, deployment: string | null, copy: string | null, alive: (pid: number) => string | null, where: (pid: number) => string | null, primary: string, run: Run }} o
+ */
 function sessionLines({ home, env, deployment, copy, alive, where, primary, run }) {
   if (!copy) return ["the sessions: the copy's version on origin/main is not read, so none is listed"];
   const behind = sessionsBehind(sessionsFolder(home, env), stateFolder(home, deployment), copy, { start: alive, where });
   if (!behind.length) return [`the sessions: no open session's status MCP is behind ${copy}`];
-  return [`the sessions whose status MCP is behind ${copy}: ${behind.length}`, ...behind.map((s) => `  pid ${s.pid}${s.version ? `, on ${s.version}` : ''}: ${needsOf(s, copy, { primary, run })}`)];
+  return [`the sessions whose status MCP is behind ${copy}: ${behind.length}`, ...behind.map((s) => `  ${s.name ? `${JSON.stringify(s.name)} (pid ${s.pid})` : `pid ${s.pid}`}${s.version ? `, on ${s.version}` : ''}: ${needsOf(s, copy, { primary, run })}`)];
+}
+
+/** @typedef {(argv: string[]) => Step} Refresh the plugin's refresh by the plan's words, after its file */
+
+/** #2417: lib/plugin-refresh.mjs in this process, its one line. @param {NodeJS.ProcessEnv} env @param {Parameters<typeof refreshMain>[1]} [io] @returns {Refresh} */
+export const pluginRefresh = (env, io = {}) => (argv) => {
+  /** @type {string[]} */
+  const said = [];
+  const code = refreshMain(argv, { env, say: (line) => said.push(line), ...io });
+  return { ok: code === 0, line: said.join('; ') || `ended with ${code}` };
+};
+
+/**
+ * #2417: the plugin in every scope and account it is installed in, by the plan the upgrade screen shows: the moved checkout's pin,
+ * else main's release; a dry run only checks. `pending`: the release a dry run's checkout would move to, whose pin decides it.
+ * @param {{ primary: string, copy: string | null, dryRun: boolean, pending: string | null, refresh: Refresh }} o @returns {Step}
+ */
+function pluginStep({ primary, copy, dryRun, pending, refresh }) {
+  if (pending) return { ok: true, line: `the plugin: decided once the checkout holds ${pending}, which this dry run does not move it to` };
+  let plan;
+  try {
+    plan = refreshPlan({ root: primary, to: copy });
+  } catch (error) {
+    const none = /** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT';
+    return { ok: none, line: none ? `the plugin: none to refresh, this copy names no plugin (${firstLine(error)})` : `the plugin: its refresh is not planned (${firstLine(error)})` };
+  }
+  if (!plan.argv) return { ok: true, line: `the plugin: not refreshed: origin/main's release is not read, and ${plan.why}` };
+  const r = refresh(plan.argv.slice(1).map((w) => (dryRun && w === '--refresh' ? '--check' : w)));
+  return { ok: r.ok, line: `the plugin: ${r.line}` };
 }
 
 /** Main's release against the one asked for: a line and exit 3 while main holds an older one. @param {string | null} copy @param {string | null} to */
@@ -211,7 +246,7 @@ const movedSaid = (moved) => (moved.state === 'current' ? 'holds origin/main alr
 
 /**
  * The catch-up's steps in order: the lines said and the exit. Every effect comes in through `o`, so a test runs it whole.
- * @param {{ env: NodeJS.ProcessEnv, cwd: string, dryRun?: boolean, inPage?: boolean, to?: string | null, run?: Run, busy?: ReturnType<typeof busyRunner>, start?: typeof startAfterMove, refresh?: typeof startRefresh, hub?: HubAt, post?: typeof fetch, alive?: (pid: number) => string | null, where?: (pid: number) => string | null, ops?: Partial<HubOps> }} o
+ * @param {{ env: NodeJS.ProcessEnv, cwd: string, dryRun?: boolean, inPage?: boolean, to?: string | null, run?: Run, busy?: ReturnType<typeof busyRunner>, start?: typeof startAfterMove, refresh?: typeof startRefresh, hub?: HubAt, post?: typeof fetch, alive?: (pid: number) => string | null, where?: (pid: number) => string | null, ops?: Partial<HubOps>, plugin?: Refresh }} o
  * @returns {Promise<{ code: number, lines: string[] }>}
  */
 export async function catchUp({ env, cwd, dryRun = false, inPage = false, to = null, ...seams }) {
@@ -233,16 +268,18 @@ export async function catchUp({ env, cwd, dryRun = false, inPage = false, to = n
   }
   const moved = moveCheckout({ primary, env: there, state: stateRoot(home), settings, run, busy, start: ownStart, refresh, dryRun });
   const said = `the primary checkout ${primary}: ${movedSaid(moved)}`;
-  if (moved.state === 'refused') return { code: 1, lines: [said, "nothing else ran: this project's Factory Center and the sessions are left as they are"] };
+  if (moved.state === 'refused') return { code: 1, lines: [said, "nothing else ran: this project's Factory Center, the plugin and the sessions are left as they are"] };
   const deployment = settings.deployment || null;
   const id = deployment ?? FIRST;
   const server = await restartServer({ home, id, dryRun, inPage, hub, post });
   const copy = copyOnMain(primary, run);
   const pending = moved.state === 'would' ? (copy ?? "origin/main's release") : null;
-  const itself = await bringHub({ home, dryRun, inPage, pending, ops: { ...hubOps({ home, env, primary, deployment, run }), ...seams.ops } });
+  const itself = await bringHub({ home, dryRun, inPage, pending, ops: { ...hubOps({ home, env, primary, deployment }), ...seams.ops } });
+  const plugin = pluginStep({ primary, copy, dryRun, pending, refresh: seams.plugin ?? pluginRefresh(there) });
   const short = shortOf(copy, to);
-  const lines = [said, `this project's Factory Center (${id}): ${server.line}`, ...(itself ? [`the Factory Center hub: ${itself.line}`] : []), ...sessionLines({ home, env, deployment, copy, alive, where, primary, run }), ...short];
-  return { code: !server.ok || itself?.ok === false ? 1 : short.length ? NOT_ON_MAIN : 0, lines };
+  const lines = [said, `this project's Factory Center (${id}): ${server.line}`, ...(itself ? [`the Factory Center hub: ${itself.line}`] : []), plugin.line, ...sessionLines({ home, env, deployment, copy, alive, where, primary, run }), ...short];
+  const failed = [server, itself, plugin].some((s) => s?.ok === false);
+  return { code: failed ? 1 : short.length ? NOT_ON_MAIN : 0, lines };
 }
 
 /** @param {string[]} argv @returns {{ dryRun: boolean, inPage: boolean, repo: string | null, to: string | null } | null} */

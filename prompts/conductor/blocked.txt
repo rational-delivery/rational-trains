@@ -1,6 +1,6 @@
 Your doorbell rang, #{{n}} (#1565): the train dispatcher answered No to a permission prompt in your pane (#1534).
 {{rings}}
 A No from the dispatcher is the standing answer the owner gave it (2026-10-23: "надо отвечать нет диспетчеру, и предлагать найти другое решение, этот путь заблокирован"). This path is blocked: find another way. Nobody else will answer, so do not wait for one.
-- If the refused call was yours: do not run it again, in this shape or another (a variant or a wrapper works around the block). Take another road the train grants, or block the car, say so on #{{n}}, and go on with the train.
+- If the refused call was yours: do not run it again, in this shape or another (a variant or a wrapper works around the block). Take another road the train grants, or block the car, say so on #{{n}}, and go on with the train. A refusal that stops work stands for the owner to see (#2307): the system's train/lane-block.mjs --train {{n}} [--car <the car>] --refused "<the command's words>", and the same with --clear once another road is taken.
 - If it was a lane's: the denial went back to the lane, which reports it to you; then re-route the car or block it.
 Arm the doorbell again now, with run_in_background, and keep it armed until #{{n}} reads arrived: {{again}}

@@ -25,7 +25,7 @@ test("the close-out's last step is the retrospective, opening with the matched h
   const lines = skeleton(text);
   assert.match(lines[0], HEADING);
   assert.equal(lines[0], '## Retrospective: train #<train issue> (<short name>, 0.5.<x>.0)');
-  assert.deepEqual(lines.filter((l) => l.startsWith('#')).slice(1), SECTIONS);
+  assert.deepEqual(lines.filter((l) => l.startsWith('#')).slice(1), [...SECTIONS, '## 🎉 Congratulations: #<train issue> <short name> v<version> arrived'], '#2310: the congratulations close it');
 });
 
 test('the train template and CLAUDE.md point at the retrospective', { skip: notHeld('CLAUDE.md') }, () => {

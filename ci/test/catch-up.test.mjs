@@ -119,7 +119,7 @@ test('[2211-4a3392] catch-up fast-forwards a clean checkout, opted in or not, an
     const before = headOf(primary);
     const stand = hubStandIn();
     const r = await run(w, primary, stand);
-    assert.deepEqual([r.code, r.lines], [1, [`the primary checkout ${primary}: not moved to origin/main: ${why}`, "nothing else ran: this project's Factory Center and the sessions are left as they are"]]);
+    assert.deepEqual([r.code, r.lines], [1, [`the primary checkout ${primary}: not moved to origin/main: ${why}`, "nothing else ran: this project's Factory Center, the plugin and the sessions are left as they are"]]);
     assert.equal(headOf(primary), before);
     assert.deepEqual(stand.posts, [], 'a refusal stops it before the restart');
   }
@@ -252,6 +252,7 @@ test('[2211-2b02cc] --dry-run fetches, moves, restarts and removes nothing, and 
   assert.deepEqual(r, { code: 0, lines: [
     `the primary checkout ${primary}: would move to origin/main as last fetched: 1 commit(s), 1.0.0 → 1.0.1; then ${w.bin('after')} would run in the background`,
     "this project's Factory Center (first): would ask the hub on http://127.0.0.1:1/ to restart it (POST http://127.0.0.1:1/d/first/restart)",
+    "the plugin: decided once the checkout holds 0.8.5, which this dry run does not move it to",
     'the sessions whose status MCP is behind 0.8.5: 1',
     `  pid 108, on 0.8.4: ${RECONNECT}`,
   ] }, 'a session in the primary is told what the run would make true: a reconnect loads main\'s copy');
@@ -273,21 +274,22 @@ const R = (/** @type {string} */ name, /** @type {string} */ version) => ({ name
 
 // protects: the one way to bring this machine up to date missing from the upgrade screen, or offered beside the checkout's own pull
 test("the upgrade screen offers Bring this machine to <version> as one button and its command, after the hop's steps, for a release out or a part it moves behind", () => {
-  const step = catchUpStep('rational-trains/', '0.8.5');
-  assert.deepEqual([step.id, step.command, step.label, step.button], [CATCH_UP, 'node rational-trains/train/catch-up.mjs', 'Bring this machine to 0.8.5', true]);
+  const step = catchUpStep('cd /p && node /p/rational-trains/train/catch-up.mjs --to 0.8.5', '0.8.5');
+  assert.deepEqual([step.id, step.command, step.label, step.button], [CATCH_UP, 'cd /p && node /p/rational-trains/train/catch-up.mjs --to 0.8.5', 'Bring this machine to 0.8.5', true]);
   assert.equal(catchUpStep('', null).label, "Bring this machine to main's release");
   const out = upgradeOf({ hop: HOP, catchUp: step, runs: { [CATCH_UP]: { to: '0.8.5', state: 'done', why: 'moved', at: 'x' } } });
   assert.deepEqual(out?.you.map((s) => [s.id, s.state, s.label]), [['update', 'waiting', undefined], [CATCH_UP, 'done', 'Bring this machine to 0.8.5']]);
   const current = { ...HOP, from: '0.8.5', current: true, you: [] };
   const parts = partsBehind(components([R('copy', '0.8.5'), R('checkout', '0.8.1'), R('plugin', '0.8.1')]).list);
   assert.deepEqual(upgradeOf({ hop: current, parts, catchUp: catchUpStep('', '0.8.5') })?.you.map((s) => s.id), [CATCH_UP, 'part:plugin:0.8.1'], "the checkout's row is the catch-up's");
-  assert.deepEqual(upgradeOf({ hop: current, parts: partsBehind(components([R('copy', '0.8.5'), R('plugin', '0.8.1')]).list), catchUp: step })?.you.map((s) => s.id), ['part:plugin:0.8.1'], 'no part of its own behind: not offered');
+  assert.deepEqual(upgradeOf({ hop: current, parts: partsBehind(components([R('copy', '0.8.5'), R('hub', '0.8.1')]).list), catchUp: step })?.you.map((s) => s.id), ['part:hub:0.8.1'], 'no part of its own behind: not offered');
   assert.equal(upgradeOf({ hop: current, catchUp: step }), null);
   assert.match(PAGE, /catchUp: UPGRADE\.read\?\.catch_up \?\? null/);
   assert.match(PAGE, /\$\{esc\(s\.label \?\? \(s\.state === 'done' \? 'Run again' : 'Run'\)\)\}<\/button>\$\{s\.label \? `<code>\$\{esc\(s\.command\)\}<\/code><button class="copy" data-copy="\$\{esc\(s\.command\)\}"/, 'a named button shows its command to copy beside it');
   const posts = fs.readFileSync(path.join(systemRoot(), 'train', 'ops', 'node', 'posts.mjs'), 'utf8');
   assert.match(posts, /if \(id === CATCH_UP\) return catchUpRun\(c, hop\);/);
-  assert.match(posts, /const step = catchUpOf\(c, hop\);\n {2}return \{ to: step\.to, step, run: \[process\.execPath, \[CATCH_UP_TOOL, \.\.\.\(c\.hub \? \['--in-page'\] : \[\]\), \.\.\.\(step\.to \? \['--to', step\.to\] : \[\]\)\]\], where: where\(c\), root: c\.product, refused: null \};/, "the server runs its own copy's catch-up for the button's release, never a command from the request");
+  assert.match(posts, /const catchUpWords = \(to\) => \[CATCH_UP_TOOL, \.\.\.\(to \? \['--to', to\] : \[\]\)\];/);
+  assert.match(posts, /const step = catchUpOf\(c, hop\);\n {2}const \[file, \.\.\.rest\] = catchUpWords\(step\.to\);\n {2}return \{ to: step\.to, step, run: \[process\.execPath, \[file, \.\.\.\(c\.hub \? \['--in-page'\] : \[\]\), \.\.\.rest\]\], where: where\(c\), root: c\.product, refused: null \};/, "the server runs its own copy's catch-up for the button's release, never a command from the request");
   const many = Array.from({ length: 12 }, (_, i) => `  pid ${i + 1}, on 0.8.4: reconnect`).join('\n');
   assert.deepEqual(caughtUp(0, `checkout\nserver\nheader\n${many}\n`, ''), { state: 'done', why: `checkout\nserver\nheader\n${many}` }, 'every line, never the last eight');
   assert.deepEqual(caughtUp(3, 'checkout\norigin/main holds 0.8.4, not 0.8.5\n', ''), { state: 'waiting', why: 'checkout\norigin/main holds 0.8.4, not 0.8.5' });

@@ -190,11 +190,11 @@ test("#1669: the conductor's start line names the deployment's repository in GH_
   const second = dispatcherOf({ RT_DEPLOYMENT: D, RT_REPO_NAME: D, RT_SYSTEM_NAME: D });
   try {
     const envWords =(/** @type {string[]} */ args) => args.slice(args.indexOf('env') + 1, args.indexOf('/home/x/.local/bin/claude'));
-    assert.deepEqual(envWords(conductorCommand(first.c, 708, '🟢')), ['-u', 'ANTHROPIC_API_KEY', `CLAUDE_CODE_SUBAGENT_MODEL=${first.c.roles.subagentModel}`, `GH_REPO=${REPO}`]);
+    assert.deepEqual(envWords(conductorCommand(first.c, 708, '🟢')), ['-u', 'ANTHROPIC_API_KEY', `CLAUDE_CODE_SUBAGENT_MODEL=${first.c.roles.subagentModel}`, 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false', `GH_REPO=${REPO}`]);
     assert.equal(REPO, cfgOf().repo, "the first deployment's: config().repo, the repository every gh call already reached");
     assert.equal(repoOf(process.env), config().repo, "a tick's: this process's config()");
     const named = conductorCommand(second.c, 53, '🟢');
-    assert.deepEqual(envWords(named), ['-u', 'ANTHROPIC_API_KEY', `CLAUDE_CODE_SUBAGENT_MODEL=${second.c.roles.subagentModel}`, `GH_REPO=${NAMES_ENV.RT_REPO_OWNER}/${D}`]);
+    assert.deepEqual(envWords(named), ['-u', 'ANTHROPIC_API_KEY', `CLAUDE_CODE_SUBAGENT_MODEL=${second.c.roles.subagentModel}`, 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false', `GH_REPO=${NAMES_ENV.RT_REPO_OWNER}/${D}`]);
     assert.ok(named.includes(`🚅 #53 ${D}`), 'and its own Remote Control name, as before');
   } finally {
     for (const d of [first, second]) fs.rmSync(d.home, { recursive: true, force: true });

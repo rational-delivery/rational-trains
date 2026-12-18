@@ -131,16 +131,16 @@ test('[1940-6950c7] POST /say refuses another Origin, none, a missing or broken 
   assert.doesNotMatch(code, /\b(?:putResult|openInbox|append|appendRows|ringDoorbell|ownerMessageFile)\(|\.put\(/, 'never a second writer');
 });
 
-// protects: a card that cannot tell sent, rung and read apart, shows an older day's message, or draws the receipts on a train not running
-test("[1940-ba7f46] the running train's card shows each message of the last day as sent, rung or read, from owner_messages_latest's rows", () => {
+// protects: a card that cannot tell sent, rung and read apart, shows an older day's message, or loses them once its train is not running
+test("[1940-ba7f46] a train's card shows each message of the last day as sent, rung or read, from owner_messages_latest's rows, running, arrived or closed", () => {
   const now = Date.parse('2026-12-03T12:00:00.000Z');
   const m = (/** @type {string} */ id, /** @type {string} */ sent, rung = null, read = null) => ({ id, text: `text ${id}`, sent_at: sent, rung_at: rung, read_at: read });
   const list = [m('c', '2026-12-03T11:00:00.000Z'), m('b', '2026-12-03T10:00:00.000Z', '2026-12-03T10:01:00.000Z'), m('a', '2026-12-03T09:00:00.000Z', '2026-12-03T09:01:00.000Z', '2026-12-03T09:20:00.000Z'), m('z', '2026-12-02T11:59:00.000Z', '2026-12-02T12:00:00.000Z', '2026-12-02T12:30:00.000Z')];
   assert.deepEqual(receipts(list, now).map((r) => [r.id, r.state, r.at]), [['c', 'sent', '2026-12-03T11:00:00.000Z'], ['b', 'rung', '2026-12-03T10:01:00.000Z'], ['a', 'read', '2026-12-03T09:20:00.000Z']]);
   assert.deepEqual([awaited(list, now), awaited(list.slice(2), now), awaited(null, now)], [true, false, false], 'asked again soon only while a receipt is to come');
-  assert.match(PAGE, /\$\{t\.state === 'running' \? saidHtml\(t\.n\) : ''\}/);
-  assert.match(PAGE, /receipts\(s\?\.list\)\.map\(\(m\) => `[^`]*st-\$\{m\.state\}[^`]*>\$\{m\.state\} /);
-  assert.match(PAGE, /fetch\(`messages\.json\?train=\$\{n\}`/);
+  assert.match(PAGE, /\$\{saidHtml\(t\.n\)\}/, "#2273: every train's card, whatever its state; ci/test/owner-reply-page-2273.test.mjs draws arrived and closed ones");
+  assert.match(PAGE, /receipts\(SAID\.list\)\.filter\(\(m\) => m\.train === n\)\.map\(\(m\) => \{[\s\S]*?`<div class="msg"[^`]*st-\$\{m\.state\}[^`]*>\$\{m\.state\} /);
+  assert.match(PAGE, /fetch\('messages\.json\?recent'/);
   assert.doesNotMatch(PAGE, /not built yet|which is planned/, 'the hint and the fold say what the button does');
 });
 

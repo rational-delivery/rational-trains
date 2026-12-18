@@ -13,7 +13,7 @@ import { ghWithin } from './gh-bounded.mjs';
 import { TRAIN_STATES } from '../quality/journal.mjs';
 import { querySync } from '../quality/journal-sync.mjs';
 import { qualityOff, record } from '../quality/record.mjs';
-import { goInputsSync, OWNERS_UNSET, ownersNow, recordedGo, refreshAfter } from './plan-digest.mjs';
+import { goInputsSync, observationOf, OWNERS_UNSET, ownersNow, recordedGo, refreshAfter } from './plan-digest.mjs';
 import { authorityTicked, goComplete, goCount, isAuthority } from './authority.mjs';
 import { boardOn } from '../quality/board.mjs';
 import { planOrder, shortNameOf } from '../quality/project-fields.mjs';
@@ -976,7 +976,7 @@ if (isMain(import.meta.url)) {
       process.exit(EXIT.usage);
     }
     // The dispatcher stops --set-state at 5 minutes: the board's rate-limit waits end well inside them.
-    const r = await moveAnswer(Number(a['set-state']), () => setState(Number(a['set-state']), state, { gh: ghWithin(2 * 60_000), force: a.force, lint: (n) => makeUpRefusal(n) }), { refresh: refreshAfter(Number(a['set-state']), state) });
+    const r = await moveAnswer(Number(a['set-state']), () => setState(Number(a['set-state']), state, { gh: ghWithin(2 * 60_000), force: a.force, lint: (n) => makeUpRefusal(n) }), { refresh: refreshAfter(Number(a['set-state']), state, { observe: (at = new Date()) => observationOf(tick({ post: false, gh: ghWithin(2 * 60_000), now: at }), at) }) });
     console.log(r.line);
     process.exit(r.code);
   }

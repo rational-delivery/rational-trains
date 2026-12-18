@@ -1,8 +1,12 @@
 import '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-import { bounded, CALLS_AT_ONCE, heavyPlan, refreshHeavy } from '../../train/ops/core/refresh.mjs';
+import { lineView } from '../../train/ops/core/model.mjs';
+import { bounded, CALLS_AT_ONCE, heavyPlan, refreshHeavy, refreshQuick } from '../../train/ops/core/refresh.mjs';
 
 const NOW = Date.parse('2026-11-19T12:00:00Z');
 const BOARD = { calls: { board: { ok: true } }, heavy_at: new Date(NOW - 60_000).toISOString() };
@@ -59,6 +63,33 @@ test('#1408 the first screen first: health, notifications and board handed over 
   const same = await refreshHeavy(big.callTool, big.raw, { now: NOW });
   assert.deepEqual([big.seen.most, big.seen.started[0], big.seen.started.length], [CALLS_AT_ONCE, 'health', lite.seen.started.length]);
   assert.deepEqual(Object.keys(same.calls).sort(), Object.keys(patch.calls).sort());
+});
+
+const FIXTURE = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/ops/raw.json'), 'utf8'));
+const PANE_LIKE = { tools: ['status', 'depot', 'health', 'board'], shown: () => 9103 };
+
+// protects: [2422-ab2478] an excluded read kept from an older record, shown as pending, or asked by a selection's full refresh
+test('[2422-ab2478] a selection holds for the reads, the kept and pending calls and the plan; an unknown shown train reads no figures', async () => {
+  const asked = [];
+  const call = async (name, args = {}) => {
+    asked.push(args.train == null ? name : `${name}#${args.train}`);
+    if (name === 'train_figures') return { ok: true, ms: 1, data: { board: { trains: [] }, ride_check: { rungs: [] }, cost_per_car: { cars: [] }, review_yield: { reviewers: [] }, railgun: { trains: [] }, car_facts: { cars: [] } } };
+    return FIXTURE.calls[name]?.ok ? FIXTURE.calls[name] : { ok: true, ms: 1, data: { rungs: [], findings: [] } };
+  };
+  const raw = await refreshQuick(call, FIXTURE, { mode: 'full', now: NOW, reads: PANE_LIKE });
+  assert.deepEqual(asked, ['status', 'depot']);
+  assert.deepEqual(Object.keys(raw.calls).filter((k) => 'ok' in raw.calls[k]).sort(), ['board', 'depot', 'health', 'status'], 'nothing excluded kept from the record before');
+  assert.deepEqual(raw.heavy_due.reads, { tools: PANE_LIKE.tools, trains: [9103] });
+  const fresh = await refreshQuick(call, null, { now: NOW, reads: PANE_LIKE });
+  assert.deepEqual(lineView(fresh).meta.pending.sort(), ['board', 'health'], 'only a selected read waits');
+  asked.length = 0;
+  await refreshHeavy(call, raw, { now: NOW });
+  assert.deepEqual(asked.sort(), ['board', 'findings#9103', 'health', 'ride_check#9102', 'train_figures#9103']);
+
+  asked.length = 0;
+  const none = await refreshQuick(call, null, { now: NOW, reads: { ...PANE_LIKE, shown: () => null } });
+  await refreshHeavy(call, none, { now: NOW });
+  assert.deepEqual(asked.sort(), ['board', 'depot', 'health', 'ride_check#9102', 'status'], 'no train shown, no figures');
 });
 
 // protects: a bound that starts more than it allows, or loses the order a job was asked in

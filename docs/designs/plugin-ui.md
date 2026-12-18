@@ -295,42 +295,47 @@ issue address, and are plain text where it is not read. Render tests: `cloud-rev
 (1, 6 and 16 cars at 40, 56 and 72 columns); the parts' in `cloud-reviewer/test/train-pane-1647.test.mjs`, the core's in
 `ci/test/ops-cars-1648.test.mjs`.
 
-**Telemetry** is a tab of the same pane, in the same layout (the trend bars, `barsSvg`, move into it).
+**The pane is the train's view only** (#2422, the owner, 2026-12-13): no tab row and no Telemetry tab. The telemetry (the
+trends, the models over the trains, the trains side by side, a train in numbers) is the Factory Center's Telemetry tab, in
+a browser, where it is read; the pane's foot keeps its **Factory Center ↗** link, the way there. Its Telemetry tab
+(#1649, `hooks/train-telemetry.mjs`) is gone with its reads.
 
-**How it is built** (#1649): `hooks/train-telemetry.mjs` draws the tab from the same `allViews` as the page's Telemetry
-tab: the trends of the last ten finished trains (`quality_trends`), each an `Svg` of bars (`barsSvg`, oldest to newest, the
-newest solid, a dash for an unknown, never a bar of 0) with its words beside it, a line of block characters before the
-words where the surface has no `Svg`; the models over the trains (`reviewer_trends`); the trains side by side (`quality`)
-and one train in numbers (`quality_detail`), each train or car two lines, its name and state, then every figure named
-(`lead 6 h · lines/h 150 · rounds 4 · …`), so no column is aligned with spaces and a narrow pane wraps instead of
-cutting. A dash is unknown, never 0. Its texts share the 100,000 characters a tree draws, cut with `…` where the room
-ends. Under it the tool lines and the freshness line, as on the train tab.
+**The pane reads only what it draws** (#2422). The shared refresh scheduler (`train/ops/core/refresh.mjs`) takes a
+selection, `reads: { tools, shown }`; left out, every read is made, so the Factory Center reads as before. The pane's
+(`PANE_READS` in `hooks/train-pane.mjs`) names the tools it draws, `status`, `depot`, `health` and `board` (whose closed
+trains `paneTrain` may show), and `shown`, the train it shows: only that train's figures are read (`findings` and
+`train_figures`), and the newest arrived train's ride check, whose failed rungs the **Waits for you** box draws. The
+Telemetry-only tools (the aggregate `railgun` and `review_yield`, `scorecard`, `compute_costs`, the tests' and the static
+tools' reads, `notifications`, `waiting`, `manual_tail`, `telemetry`), the trend trains' reads and every other train's
+figures, costs and running ride checks are left out, but for a train that moved and that the pane still draws something
+of: one the status dropped is read again so its board row turns closed (#1856), and the newest arrived one so its ride
+check is fresh, both before the next full refresh. The selection holds for the quick reads, the heavy plan
+(`heavy_due.reads`), the calls kept from the record before and the pending ones, so a read it leaves out neither runs nor
+shows as pending; a change of the shown train reads the new one's figures in the same tick. Its tests:
+`ci/test/train-pane-one-view-2422.test.mjs` and `ci/test/ops-refresh-changed.test.mjs`.
 
 ### One entry point
 
-The pane opens from the band's **Details**. `/trains-dispatcher` and `/trains-telemetry` stay as aliases that open the same
-pane at its tab; no command opens a second pane, and nothing needs a new, empty session.
+The pane opens from the band's **Details** and `/trains-dispatcher`; no command opens a second pane, and nothing needs a
+new, empty session. `/trains-telemetry` is no longer registered (#2422).
 
-**How it is built** (#1649): one pane id, `trains-dispatcher`, its tabs a row of two `Button`s on top, **Train** and
-**Telemetry**, the open one `primary`; a press switches the tab without a new read. `/trains-dispatcher` opens it at Train,
-`/trains-telemetry [train]` at Telemetry with that train in numbers (none: the newest arrived), and **Details** opens it as
-it was left. Both tabs draw one record, read every 30 s while the pane is open and drawn, nothing while it is closed
-(#1275). A Telemetry pane opened before #1649 (`trains-telemetry`) closes on its next draw and opens the one pane at its
-Telemetry tab, so no pane is left without a drawer; a close the host refuses is tried once, leaves that pane unretired
-and says why in it (#1812). The host, from the MCP's answer to the ticks, is in
-`hooks/train-pane.mjs`; `hooks/ops-pane.mjs` is gone. Render tests: `cloud-reviewer/test/plugin-ui/train-telemetry.test.ts`
-(both aliases, both tabs, at 40 and 100 columns); the host's and the tab's on the Factory Center's fixture in
-`cloud-reviewer/test/train-pane-1649.test.mjs`.
+**How it is built** (#1649, #2422): one pane id, `trains-dispatcher`, one view, read every 30 s while the pane is open
+and drawn, nothing while it is closed (#1275). A Telemetry pane an older plugin left open (`trains-telemetry`) closes on
+its next draw and opens the Train pane, so no pane is left without a drawer; a close the host refuses is tried once,
+leaves that pane unretired and says why in it, pointing to `/trains-dispatcher` (#1812). A pane remembered at its
+Telemetry tab (`{ tab: 'telemetry' }` in `$.store`) opens the Train view. The host, from the MCP's answer to the ticks, is
+in `hooks/train-pane.mjs`; `hooks/ops-pane.mjs` is gone. Tests on the Factory Center's fixture:
+`cloud-reviewer/test/train-pane-1649.test.mjs` and `ci/test/train-pane-one-view-2422.test.mjs`.
 
 ### Fresh after a pause or a sleep
 
 - At a session's start the status line and the band are drawn at once from the last snapshot saved on disk, then read fresh.
-- The open pane and its tab are remembered (`$.store`) and opened again after the session's process restarts.
+- The open pane is remembered (`$.store`) and opened again after the session's process restarts.
 - A pane that comes back on screen (`isPlaced` again, or drawn after a gap longer than a tick) reads at once, never waits for
   the next tick.
 - Built in #1650: `hooks/train-pane.mjs` (`reopenPane`, the draw's read) and `hooks/trains-status.mjs` (the order at
   `session.start`); the pane is remembered per folder the session runs in (`pane:<cwd>`), reopened only in an
-  interactive session, and remembered only by one: a `-p` run's `/trains-dispatcher` or `/trains-telemetry` keeps
+  interactive session, and remembered only by one: a `-p` run's `/trains-dispatcher` keeps
 nothing (#1812). The person's close forgets it, an unload keeps it. Its tests, on a fake clock and a fake
   `$.ui.panes()`: `cloud-reviewer/test/train-pane-1649.test.mjs` and the render test in `plugin-ui/train-pane.test.ts`.
 
@@ -347,15 +352,36 @@ status and the board were both above it and cut, and the pane read "IDLE · No t
   the ends that pair with one of the car's own starts, the hand-backs and queue stops, with the fields the road reads, and
   every `known_issue_filed` whole. A car's newest moment stays (the liveness of a train with no heartbeat), its test runs
   and diff go. The light board (`lightBoard`) carries each car's values of the fields the core reads in one order and
-  each reason once for the whole answer; the pane widens it back (`widenBoard` in `hooks/train-pane.mjs`), so both tabs
-  draw the same as from the whole answer, closed journal trains included. `train_figures` passes the argument to its
+  each reason once for the whole answer; the pane widens it back (`widenBoard` in `hooks/train-pane.mjs`), so the pane
+  draws the same as from the whole answer, closed journal trains included. `train_figures` passes the argument to its
   board.
+- **The light status carries one train's cars** (#2255). On a real product it was still over the call (218,553
+  characters on 2026-12-09) because it carried every car of every train. The pane names the train it shows,
+  `status { light: true, train }` (`paneTrain`: the running one, else the next formed, else the newest arrived or
+  closed), and only that train keeps its car rows and their costs; every other train is a head-only train (below), its
+  go check and ride left out, which the pane never reads. With no `train` the light answer carries the running trains'
+  cars, so the first read shows the running train at once; where the shown train came back head-only (the first read
+  with no train riding, a new train), the pane asks for it again in the same tick, and a failed second read keeps the
+  first. A car row keeps only what the core reads of it, and only the road events `road.mjs` draws from: the newest tests
+  run while it is open or its wait expired (with the wait's reason, #2230), each reviewer's newest review while open or
+  where the car holds no verdict of it, a queue stop newer than every hand-back of an unmerged car, each run under a
+  short id; every known issue's filing stays. An ended run decides nothing the road draws, so a train of 40 cars fits.
+  Without `light`, `train` changes nothing: the Factory Center and every other reader keep the whole status.
 - **A cut or failed answer is never "no trains".** `answerOf` names the CLI's replacement (`too large for the plugin's
   call: N characters`). While `status` has not read, the head says **UNREAD** (a warning badge) with the reason, the last
   good reading kept and drawn as the heavy parts keep theirs (`the reading of 12:00:30 is shown`); with none, the head is
   the system's name and UNREAD, never a board's closed train. IDLE shows only when `status` read and holds no train.
 - **The heavy parts show as they arrive**: the pane's heavy read passes `onPart`, as `train/ops/server.mjs` does, so
-  health and railgun are drawn before the scorecard's read ends.
+  health and the board are drawn before the shown train's figures end.
+- **A head-only train is never a train of no cars** (#2264). A train in the status may carry
+  `head_only: { done, total, last_at, change }` in place of its `cars` (the light answer's other trains, #2255): the
+  core (`rosterOf` in `train/ops/core/base.mjs`) never reads its roster, and a train with no `cars` at all is unread, never
+  empty. Its summary takes the totals and the last activity and says `cars_unread`; its car table (`cars.mjs`) has
+  `cars: null` and no totals, backlog or price; its quality table says the same, a gate's STOP is never read as past
+  (the badge stays GATE FAIL), the running train's backlog per car counts its done cars alone, and the pane's cars block
+  reads `Cars 1/3 merged · not read in this answer`. `change` is the roster's own identity (`carsChange`), so a refresh
+  (`changedTrains`) compares a train read with its cars and then without them, the page's flashes (`movedKeys`) compare
+  two head-only reads by it, and a full status renders as before.
 
 The test is `ci/test/train-pane-size-2010.test.mjs`: a fixture of a real product's size through a fake `$.mcp.call` that
 behaves as the CLI does.
@@ -521,8 +547,8 @@ The smoke (#1655, `cloud-reviewer/test/plugin-ui-smoke-1655.test.mjs`) walks one
 start card, two merges, a gate FAIL (`❌`, `⏥`), the arrival with a blocking tail (`🔨 3 · ⛔ #22`) and idle past a day
 under `auto` (no line, no band). The line, band and events scripts run for real against a temporary HOME. The hub, the
 release check and the star are read in-process, with `fetch` answering only the fake hub's port. It also checks: the
-Factory Center link following the hub's address file, `important` letting only `action` toasts through, both pane
-aliases and Telemetry, a read at once after ten minutes unplaced, the pane and its tab reopened in the next process, and
+Factory Center link following the hub's address file, `important` letting only `action` toasts through, the pane's
+one view (#2422), a read at once after ten minutes unplaced, the pane reopened in the next process, and
 no star `PUT` until the press, then exactly one. The hub's address file being written and removed is tested in
 `ci/test/hub-address-1643.test.mjs`, and the push's level filter in `ci/test/notify-level-1651.test.mjs`.
 

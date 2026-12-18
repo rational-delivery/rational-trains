@@ -83,22 +83,54 @@ export function indexOf(raw) {
   return ix;
 }
 
-const carsDone = (t) => t.cars.filter((c) => c.state === 'merged').length;
-const lastAt = (t) => t.heartbeat?.at ?? t.cars.flatMap((c) => [c.workflow?.at, ...(c.moments ?? []).map((m) => m.at)]).filter(Boolean).sort().at(-1) ?? null;
+/**
+ * #2264: a head-only train (the pane's light status, #2255) carries `head_only: { done, total, last_at, change }` in place of
+ * its roster; its `cars` are never read. Null for a head-only train or one with no roster: an omitted roster, never an empty one.
+ * @param {any} t @returns {any[] | null}
+ */
+export const rosterOf = (t) => (t?.head_only || !Array.isArray(t?.cars) ? null : t.cars);
+/** The change identity of a roster, the one a head-only train carries, so a train read either way compares. @param {any[]} cars */
+export const carsChange = (cars) => hash(cars.map((c) => `${c.car}:${c.state}`).join(','));
+/** @param {any} t @returns {string | null} */
+export const changeOf = (t) => {
+  const cars = rosterOf(t);
+  return cars ? carsChange(cars) : t?.head_only?.change ?? null;
+};
+const carsDone = (t) => rosterOf(t)?.filter((c) => c.state === 'merged').length ?? num(t.head_only?.done);
+const carsTotal = (t) => rosterOf(t)?.length ?? num(t.head_only?.total);
+const newestOf = (cars) => cars.flatMap((c) => [c.workflow?.at, ...(c.moments ?? []).map((m) => m.at)]).filter(Boolean).sort().at(-1);
+const unreadOf = (t) => (rosterOf(t) ? {} : { cars_unread: true, change: changeOf(t) });
+const lastAt = (t) => {
+  const cars = rosterOf(t);
+  return t.heartbeat?.at ?? (cars ? newestOf(cars) : t.head_only?.last_at) ?? null;
+};
 export const nowOf = (ix) => Date.parse(ix.raw?.fetched_at ?? '') || Date.now();
 
 /** #1990: where the State line and the journal disagree, which state is shown and why; null in a snapshot written before it. */
 const checkOf = (t) => t.state_check ?? null;
 
+/**
+ * #2256: the running train's remote-access line, drawn from the host adapter's fact alone; null where none was read or the host has none.
+ * @returns {{ state: string, md: string } | null}
+ */
+function remoteLineOf(ix, t) {
+  const r = t.state === 'running' ? (ix.S?.machine?.conductors ?? []).find((c) => c?.train === t.train)?.remote : null;
+  if (!r?.applicable || !r.label) return null;
+  if (r.state === 'missing') return { state: 'missing', md: `started without ${r.label}${r.remedy ? `; the fix: ${r.remedy}` : ''}` };
+  return r.state === 'on' ? { state: 'on', md: `${r.label} on account ${r.account ? `\`${r.account}\`` : 'not read'}` } : null;
+}
+
 export function trainSummary(ix, t) {
   const disp = (ix.S?.dispatch ?? []).find((d) => d.train === t.train);
   return {
     n: t.train, kind: t.kind ?? 'standard', icon: iconOf(t.kind), state: t.state, state_check: checkOf(t), tail: t.state === 'arrived' && ix.tailOpen(t),
-    version: t.version ?? null, name: t.short_name ?? '', cars_done: carsDone(t), cars_total: t.cars.length, last_at: lastAt(t),
+    version: t.version ?? null, name: t.short_name ?? '', cars_done: carsDone(t), cars_total: carsTotal(t), last_at: lastAt(t),
+    ...unreadOf(t),
     go_all: allBoxes(t.go, t.go_boxes), go: t.go ?? null, waits_for: disp?.previous ?? null, held_by: disp?.holds?.length ?? 0,
     manual_open: t.manual?.open?.length ?? 0,
     pct: t.progress?.pct ?? null,
     liveness: livenessOf(t, nowOf(ix), ix.S?.waiting ?? []),
+    remote: remoteLineOf(ix, t),
   };
 }
 

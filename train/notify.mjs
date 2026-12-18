@@ -14,10 +14,13 @@ import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { config } from '../lib/config.mjs';
 import { namesOf } from '../lib/settings.mjs';
 import { qualityOff, record } from '../quality/record.mjs';
+import { channelOf, handOff } from './push-handoff.mjs';
+import { PENDING_PUSH } from './push-verdict.mjs';
 import { notifyCommandOf } from './settings.mjs';
 import { letsThrough, readUi } from './watch/ui-settings.mjs';
 
 export const PENDING = 'not pushed yet';
+export { PENDING_PUSH };
 const RECORD_MS = 25_000;
 const SELF = fileURLToPath(import.meta.url);
 export const NO_TOPIC = 2;
@@ -25,9 +28,9 @@ export const NO_TOPIC = 2;
 const SEVERITY = Object.freeze({ report: 'action', question: 'action', waits: 'action', billing: 'action', health: 'action', stall: 'warn', refused: 'warn', pause: 'warn', unreadable: 'warn' });
 
 /** @typedef {{ source?: string, kind?: string, severity?: 'info' | 'warn' | 'action', train?: number | null, car?: number | null, text: string, link?: string | null, finding_id?: string | null }} Notice */
-/** @typedef {{ pushed: boolean | null, error?: string | null }} Outcome */
+/** @typedef {{ pushed: boolean | null, error?: string | null, pending?: string, again?: boolean }} Outcome */
 /** @typedef {(rows: Record<string, unknown>[]) => unknown} Journal */
-/** @typedef {(severity: 'info' | 'warn' | 'action') => Outcome | boolean | null} Push */
+/** @typedef {(severity: 'info' | 'warn' | 'action', row: Record<string, any>) => Outcome | boolean | null} Push */
 
 /** #1651: the machine's notifications level, from the HOME the push runs under. @param {NodeJS.ProcessEnv} [env] */
 export const levelOf = (env = process.env) => readUi(env.HOME || os.homedir()).notifications;
@@ -64,7 +67,7 @@ function outcomeOf(push) {
   try {
     const r = push();
     const o = /** @type {Outcome} */ (typeof r === 'boolean' || r === null ? { pushed: r } : r);
-    return o && [true, false, null].includes(o.pushed) ? o : { pushed: false, error: 'the push gave no answer, and a promise is no delivery' };
+    return o && [true, false, null].includes(o.pushed) && (o.pending == null || (o.pushed === false && typeof o.pending === 'string')) ? o : { pushed: false, error: 'the push gave no answer, and a promise is no delivery' };
   } catch (error) {
     return { pushed: false, error: String(/** @type {Error} */ (error)?.message ?? error).split('\n')[0] };
   }
@@ -72,11 +75,12 @@ function outcomeOf(push) {
 
 /**
  * The notice's row is written, or its bounded write given up, before the push goes. True delivered, false not, null no
- * channel or a push the level holds (#1651): anything else a push returns is no delivery, so a caller's memory moves only on a real boolean.
- * @param {Notice} notice @param {{ push: Push | null, journal?: Journal, now?: () => Date, repo?: Record<string, string | undefined>, level?: string }} o
- * @returns {boolean | null}
+ * channel or a push the level holds (#1651), PENDING_PUSH handed to a conductor (#2378), its id to `pending`: anything else a
+ * push returns is no delivery, so a caller's memory moves only on a real boolean.
+ * @param {Notice} notice @param {{ push: Push | null, journal?: Journal, now?: () => Date, repo?: Record<string, string | undefined>, level?: string, pending?: (id: string) => unknown }} o
+ * @returns {boolean | null | typeof PENDING_PUSH}
  */
-export function notify(notice, { push, journal = journalWrite, now = () => new Date(), repo = repoEnv(), level = levelOf() }) {
+export function notify(notice, { push, journal = journalWrite, now = () => new Date(), repo = repoEnv(), level = levelOf(), pending }) {
   const row = notificationRow(notice, { now: now(), repo });
   const write = (/** @type {Record<string, unknown>} */ r) => {
     try {
@@ -90,8 +94,13 @@ export function notify(notice, { push, journal = journalWrite, now = () => new D
     return null;
   }
   write({ ...row, pushed: false, push_error: PENDING });
-  const out = outcomeOf(() => push(/** @type {'info' | 'warn' | 'action'} */ (row.severity)));
+  const out = outcomeOf(() => push(/** @type {'info' | 'warn' | 'action'} */ (row.severity), row));
   const after = new Date(Math.max(now().getTime(), Date.parse(row.recorded_at) + 1)).toISOString();
+  if (out.pending) {
+    if (!out.again) write({ ...row, recorded_at: after, pushed: false, push_error: `handed to the running conductor, pending its receipt (${out.pending})` });
+    pending?.(out.pending);
+    return PENDING_PUSH;
+  }
   write({ ...row, recorded_at: after, pushed: out.pushed, push_error: out.pushed === false ? (words(out.error, 300) ?? 'not delivered') : null });
   return out.pushed;
 }
@@ -109,15 +118,18 @@ export function journalWrite(rows, { timeoutMs = RECORD_MS, spawn = spawnSync } 
 }
 
 /**
- * The configured command as a push (#597): null is no channel, never retried; a setting that cannot be read, a failed try.
+ * The deployment's one channel as a push (#597, #2378): its command; with none, the hand-off to the running conductor; null where
+ * the owner said no (an empty WATCHDOG_NOTIFY_CMD), never retried; a setting that cannot be read, a failed try.
  * `noTopic` reads notify.sh's own exit 2 as no channel too; `urgent`, what waits for the owner, reaches the command as RT_NOTIFY_URGENT=1 (#1545),
- * and the notice's severity as RT_NOTICE_SEVERITY (#1651).
- * @param {string} message @param {{ env?: NodeJS.ProcessEnv, spawn?: typeof spawnSync, repo?: Record<string, string | undefined>, noTopic?: boolean, urgent?: boolean }} [o]
+ * and the notice's severity as RT_NOTICE_SEVERITY (#1651); `notTo`, the train whose own conductor is never handed it (#2519).
+ * @param {string} message @param {{ env?: NodeJS.ProcessEnv, spawn?: typeof spawnSync, repo?: Record<string, string | undefined>, noTopic?: boolean, urgent?: boolean, notTo?: number | null }} [o]
  * @returns {Push | null}
  */
-export function commandPush(message, { env = process.env, spawn = spawnSync, repo = repoEnv(), noTopic = false, urgent = false } = {}) {
+export function commandPush(message, { env = process.env, spawn = spawnSync, repo = repoEnv(), noTopic = false, urgent = false, notTo = null } = {}) {
+  const channel = channelOf(env);
+  if (channel === 'off') return null;
+  if (channel === 'conductor') return (_severity, row) => handOff(row, { env, spawn, notTo });
   const cmd = notifyCommandOf(env);
-  if (cmd === null || (typeof cmd === 'string' && !cmd.trim())) return null;
   return (severity) => {
     if (!cmd) return { pushed: false, error: 'the push command setting could not be read' };
     const r = spawn('sh', ['-c', String(cmd)], { input: message, env: { ...repo, ...env, ...(urgent ? { RT_NOTIFY_URGENT: '1' } : {}), ...(severity ? { RT_NOTICE_SEVERITY: severity } : {}) }, stdio: ['pipe', 'ignore', 'ignore'], timeout: 60_000 });
@@ -128,11 +140,11 @@ export function commandPush(message, { env = process.env, spawn = spawnSync, rep
 
 /**
  * Null: no push channel, by choice, never retried (#597); false: a channel that failed. Runs in `env`: a test's HOME must never reach the real phone.
- * @param {string} message @param {{ env?: NodeJS.ProcessEnv, spawn?: typeof spawnSync, repo?: Record<string, string | undefined>, kind?: string, severity?: Notice['severity'], journal?: Journal }} [o]
- * @returns {boolean | null}
+ * @param {string} message @param {{ env?: NodeJS.ProcessEnv, spawn?: typeof spawnSync, repo?: Record<string, string | undefined>, kind?: string, severity?: Notice['severity'], journal?: Journal, pending?: (id: string) => unknown, notTo?: number | null }} [o]
+ * @returns {boolean | null | typeof PENDING_PUSH}
  */
-export function notifyCmd(message, { env = process.env, spawn = spawnSync, repo = repoEnv(), kind, severity, journal } = {}) {
-  return notify({ kind, severity, text: message }, { push: commandPush(message, { env, spawn, repo }), journal, repo, level: levelOf(env) });
+export function notifyCmd(message, { env = process.env, spawn = spawnSync, repo = repoEnv(), kind, severity, journal, pending, notTo = null } = {}) {
+  return notify({ kind, severity, text: message }, { push: commandPush(message, { env, spawn, repo, notTo }), journal, repo, level: levelOf(env), pending });
 }
 
 if (isMain(import.meta.url)) {

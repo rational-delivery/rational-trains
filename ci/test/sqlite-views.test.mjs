@@ -34,7 +34,7 @@ const rowOf = (table, extra = {}) => Object.fromEntries([...tableSchema(table).f
 // protects: a generated twin keeping an old write of a key, or filing a row with no repo under another repository
 test('each generated twin folds two rows of a key into the newest, keeps another key, and serves a NULL repo as the checkout\'s', () => {
   const generic = Object.entries(LATEST_TWINS).filter(([view]) => view !== 'probe_runs_latest');
-  assert.equal(generic.length, 20);
+  assert.equal(generic.length, 19);
   for (const [view, { table, keys }] of generic) {
     const other = { [keys[0]]: tableSchema(table).find((f) => f.name === keys[0]).type === 'STRING' ? 'k2' : 2 };
     const db = fixtureJournal({ rows: { [table]: [rowOf(table, { recorded_at: T0 }), rowOf(table, { recorded_at: T1 }), rowOf(table, { ...other, recorded_at: T0, repo: 'other/repo' })] } });

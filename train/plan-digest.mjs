@@ -275,13 +275,54 @@ export function freshGo(train, { env = process.env, run = runner, read = (n) => 
   }
 }
 
+/** #2309: the state folder's file of the signal a move to ready read, which the snapshot writer reads beside the ticks'. */
+export const OBSERVED_FILE = 'signal-observed.json';
+
+/**
+ * #2309: a tick's result without --post (nothing posted, saved or dispatched), in dispatch.mjs parseSignal's shape.
+ * @param {{ outcome: string, train?: number | null, line?: string }} r @param {Date} at
+ */
+export function observationOf(r, at) {
+  const line = String(r.line ?? '');
+  const own = /^#(\d+) (🟢|🔴|🚑) /u.exec(line);
+  return { at: at.toISOString(), train: own ? Number(own[1]) : null, light: own?.[2] ?? (r.outcome === 'idle' ? 'idle' : '?'), reason: line.slice(own?.[0].length ?? 0) };
+}
+
+/** freshGo's words for a go it did not read into the journal. */
+const NOT_READ = 'not read';
+
+/** @param {string} dir */
+function unobserved(dir) {
+  fs.rmSync(path.join(dir, OBSERVED_FILE), { force: true });
+  return 'not read: the go was not read into the journal, so the next tick reads it';
+}
+
+/**
+ * #2309: the signal read now and kept in the state folder, nothing posted or dispatched; never throws.
+ * @param {() => { at: string, train: number | null, light: string | null, reason: string | null }} observe @param {string} dir
+ */
+function observed(observe, dir) {
+  try {
+    const seen = observe();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, OBSERVED_FILE), `${JSON.stringify(seen)}\n`);
+    return `${seen.light ?? '?'} ${seen.reason ?? ''}`.trim();
+  } catch (error) {
+    return `not read now (${String(/** @type {any} */ (error)?.message ?? error).split('\n')[0]}): the next tick reads it`;
+  }
+}
+
 /**
  * #1855: `--set-state`'s refresh once its row is written: a move to ready reads the go just given into the journal and
- * says it, then (#1846) the snapshot is rewritten from it. The dispatcher's own `running` holds the tick lock.
- * @param {number} train @param {string} state @param {{ go?: (train: number) => string, snapshot?: typeof snapshotNow, say?: (line: string) => void }} [o]
+ * says it, then (#2309) the signal on it, then (#1846) the snapshot is rewritten from both. The dispatcher's own `running` holds the tick lock.
+ * @param {number} train @param {string} state
+ * @param {{ go?: (train: number) => string, observe?: Parameters<typeof observed>[0] | null, dir?: string, snapshot?: typeof snapshotNow, say?: (line: string) => void }} [o]
  */
-export const refreshAfter = (train, state, { go = freshGo, snapshot = snapshotNow, say = (w) => process.stderr.write(`== ${w}\n`) } = {}) => async () => {
-  if (state === 'ready') say(`#${train}'s go, read from GitHub into the journal first: ${go(train)}`);
+export const refreshAfter = (train, state, { go = freshGo, observe = null, dir = stateDir(), snapshot = snapshotNow, say = (w) => process.stderr.write(`== ${w}\n`) } = {}) => async () => {
+  const said = state === 'ready' ? go(train) : null;
+  if (said != null) say(`#${train}'s go, read from GitHub into the journal first: ${said}`);
+  // #2309: a go not read would read red G as fresh: an older observation goes too, and the next tick reads it.
+  if (said != null && observe) say(`the signal, read now (no tick, nothing posted): ${said.startsWith(NOT_READ) ? unobserved(dir) : observed(observe, dir)}`);
   return snapshot({ say });
 };
 

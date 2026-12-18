@@ -176,6 +176,32 @@ when it is there (#759).
   `RT_CLAUDE_ACCOUNTS` folder's): the uninstall never edits that file, so it names the entry with the command that
   removes it, to run with Claude Code closed; until then a reinstall under the same name does not ask again (#759).
 
+## A deployment that moved to another machine: obsolete (#2420)
+
+When a deployment now runs on another machine, its state folder here can stay as that deployment's backup instead of
+being removed. The dry run offers it; the command marks it and removes nothing else:
+
+```bash
+node <system>/train/uninstall.mjs --root <product> --obsolete "<where it moved>" [--dry-run]
+```
+
+- It writes `obsolete.json` in the deployment's state folder: where it moved, when, and by whom.
+- The Factory Center hub lists the deployment greyed, "Moved, backup", with where and when, and starts no server for it.
+- Its tick (`dispatch.sh --tick` and `dispatch.mjs --tick`), its watchdog and `update.mjs` do nothing and say why in one
+  line. The tick takes no lock and runs no fetch, activation, ingestion or snapshot. The installed watchdog reads the
+  mark itself, without a checkout.
+- Its nightly test runs (`lib/test-executor/schedule.mjs --run night`, `coverage` or `train`) run nothing and say why in
+  one line: no fetch, no test run, no journal collection (#2525).
+- The marking names each of these, and checks that the installed copy reads the mark: the dispatcher's worktree (else
+  the checkout) for the tick and the update, the launcher each of the deployment's running nightly crontab lines calls,
+  and the installed watchdog. Where one predates the mark, it names that reader and its file, and says to update
+  first, then mark again. Nights run by Cloud Scheduler's jobs are not this machine's, and the mark does not stop them.
+- The shared journal pull leaves its journal as it is. Its dataset's pull is handed to another live deployment here,
+  or removed with the last one.
+
+To bring the deployment back to life here, delete `obsolete.json` and lay its pull again
+(`train/journal-pull-schedule.mjs --install`).
+
 ## A reinstall under the same name starts clean (#674)
 
 A repository deleted and made again under its old name, or a deployment removed and installed again, finds the

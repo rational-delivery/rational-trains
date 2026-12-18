@@ -659,9 +659,10 @@ Excluded whole: the words the system says to the owner (#1272), naming trains, c
 
 ### `owner_messages`
 
-Excluded whole: the owner's own words to a train's conductor (#1939), with the operator's id and GitHub login.
-Columns: `message_id`, `train_issue`, `car_issue`, `sender`, `sender_login`, `text`, `sent_at`, `recorded_at`, `source`,
-`rung_at`, `read_at`, `read_run`, `repo`, `rt_version`, `plugin_version`, `node_version`, `settings_digest`.
+Excluded whole: the owner's own words to a train's conductor (#1939), with the operator's id and GitHub login, and the
+conductor's answer to them (#2271). Columns: `message_id`, `train_issue`, `car_issue`, `sender`, `sender_login`, `text`,
+`sent_at`, `recorded_at`, `source`, `rung_at`, `read_at`, `read_run`, `repo`, `rt_version`, `reply_text`, `replied_at`,
+`reply_url`, `plugin_version`, `node_version`, `settings_digest`.
 
 ### `finding_actions`
 

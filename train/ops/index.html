@@ -68,19 +68,26 @@ header .srcs{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
 #openOut{display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;padding:3px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--mute);font-size:12px;line-height:18px;white-space:nowrap}
 #openOut:hover{color:var(--ink);border-color:var(--accent)}
 #openOut svg{width:14px;height:14px}
+#openOut[hidden]{display:none}
+#upLink{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:28px;height:26px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--mute)}
+#upLink:hover{color:var(--ink);border-color:var(--accent)} #upLink svg{width:15px;height:15px}
+#upLink.due{color:var(--accent)} #upLink.due::after{content:"";position:absolute;top:2px;right:2px;width:7px;height:7px;border-radius:50%;background:#f4a325}
 #hrLogo{display:none}
 #hrLogo svg{width:26px;height:15px;flex:none}
 #hrLogo .hrn{font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;min-width:0}
 #hrLogo.nofit .hrn{display:none}
 #hrLogo .switch{flex:none;cursor:default}
-/* #1537: at 1280 px and narrower one small panel, always pinned: logo, Usage, the lamp and Open in browser, then the sources */
+/* #1537: at 1280 px and narrower one small panel, always pinned: logo, Usage and the lamp, then the sources, Upgrade and (in a frame) Open in browser */
 @media (max-width:1280px){
   header .hid,header .hgrp > .hl,#openOut .ol{display:none}
   header .hright{flex:1 1 100%;justify-content:flex-start}
   #hrLogo{display:inline-flex;align-items:center;gap:8px;flex:1 1 0;min-width:0;padding:0 2px;cursor:help}
   #usageBox{flex:0 1 auto;min-width:0;margin-left:auto}
   #openOut{padding:4px 6px}
-  #sourcesBox{order:1;flex:1 1 100%}
+  #openOut,#upLink{min-width:44px;min-height:44px;justify-content:center}
+  /* #2515: Upgrade and Open in browser end the sources' row, never a row of their own */
+  #sourcesBox{order:1;flex:1 1 calc(100% - 60px)} #upLink,#openOut{order:1}
+  header .hright:has(#openOut:not([hidden])) #sourcesBox{flex-basis:calc(100% - 112px)}
   .topbar{padding-top:8px} header{margin-bottom:8px} header .hright{gap:8px}
   .tabfresh .tfleft{line-height:18px}
 }
@@ -202,6 +209,7 @@ nav.tabs .dot-new{display:inline-block;width:7px;height:7px;border-radius:50%;ba
 .tr{background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow)}
 .tr .sum{display:grid;grid-template-columns:auto auto 1fr auto auto;gap:10px;align-items:center;padding:8px 12px;cursor:pointer;border-radius:10px}
 .tr .sum .ver{font-family:var(--font-mono);font-size:12.5px;color:var(--mute)}
+.tr .sum .tno{white-space:nowrap;font-weight:600}
 .tr .sum .name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tr .sum .when{color:var(--faint);font-size:12px;white-space:nowrap}
 .tr.quiet{opacity:.78}
@@ -322,6 +330,8 @@ details > summary{cursor:pointer}
 .said .txt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tag.st-rung{background:color-mix(in srgb,var(--amber) 20%,transparent);color:var(--amber)}
 .tag.st-read{background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--green)}
+.tag.st-answered,.tag.st-conductor{background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent)}
+.said .reply{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;margin-left:18px}
 .ctab td.jw{opacity:.45}
 .side{display:flex;flex-direction:column;gap:12px;position:sticky;top:12px}
 .wl{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:6px}
@@ -480,7 +490,7 @@ details.more{margin-top:4px;font-size:12px;color:var(--mute)}
 .st-plan{background:transparent;border:1px dashed var(--faint);color:var(--mute)}
 .tdTrains{container-type:inline-size}
 @container (max-width:620px){
-  .tdTrains .tr .sum{grid-template-columns:22px auto 1fr;row-gap:4px}
+  .tdTrains .tr .sum{grid-template-columns:auto auto 1fr;row-gap:4px}
   .tdTrains .tr .sum > span:nth-child(3){display:none}
   .tdTrains .tr .sum .name{white-space:normal}
   .tdTrains .est{grid-column:2 / -1;justify-content:flex-start}
@@ -593,7 +603,8 @@ table.t > tbody > tr.qopen > td{background:var(--bg);padding:10px 12px 14px;whit
       <div class="hgrp" id="usageBox"><span class="hl">Usage</span><div class="hmain usage" id="usage"></div></div>
       <div class="hgrp" id="sourcesBox"><span class="hl">Sources</span><div class="hmain srcs" id="sources"></div></div>
       <span id="lamp" role="img" aria-label="the data's state"></span>
-      <a id="openOut" href="#" target="_blank" rel="noopener" title="Open in browser: this page and this tab, in a browser tab of its own"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg><span class="ol">Open in browser</span></a>
+      <a id="upLink" href="#upgrade" title="Upgrade: the upgrade screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.5-9 6 6 0 0 1 11.5 1.5A3.75 3.75 0 0 1 17.5 18"/><path d="M12 20v-8"/><path d="m9 15 3-3 3 3"/></svg></a>
+      <a id="openOut" hidden href="#" target="_blank" rel="noopener" title="Open in browser: this page and this tab, in a browser tab of its own"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg><span class="ol">Open in browser</span></a>
     </div>
   </header>
   <div class="cstrip" id="compStrip" role="status" hidden></div>
@@ -655,7 +666,7 @@ import { adopt, exportState, importState, keyOf as stateKey, LEGACY_KEY, moveLeg
 import { components, liveReadings, serverGap, stripOf, withLive } from './core/components.mjs';
 import { partLine, partsBehind } from './core/components.mjs';
 import { STATE_SAID, upgradeOf } from './core/upgrade.mjs';
-import { actOnFinding, awaited, canSend, offLine, posted, probes, receipts, refusedReport, sendMessage } from './core/messages.mjs';
+import { actOnFinding, awaited, canSend, offLine, posted, probes, receipts, refusedReport, replyLink, sendMessage, toTell } from './core/messages.mjs';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -691,7 +702,7 @@ const LS = (() => { try { return localStorage; } catch { return null; } })();
 const KEY = stateKey(PID);
 const hubList = () => fetch('../../deployments.json', { cache: 'no-store', signal: AbortSignal.timeout(5000) }).then(async (r) => { const L = r.ok ? await r.json().catch(() => null) : null; return Array.isArray(L?.deployments) ? L : { failed: r.ok ? 'an answer that is not the list' : `HTTP ${r.status}` }; }).catch((e) => ({ failed: e.message }));
 const projectsMissing = (why) => `the hub's list, ../../deployments.json, could not be read (${why}): a proxy in front of the hub must pass /deployments.json`;
-const BASE = { qOpen: {}, lane: {}, order: [], notes: [], doneMine: {}, seen: null, seenAt: null, fresh: [], gone: [], open: {}, pulled: {}, guard: null };
+const BASE = { qOpen: {}, lane: {}, order: [], notes: [], doneMine: {}, seen: null, seenAt: null, fresh: [], gone: [], open: {}, pulled: {}, guard: null, told: {} };
 const store = adopt({}, LS, KEY, structuredClone(BASE));
 const save = () => writeState(LS, KEY, store);
 
@@ -714,7 +725,7 @@ const mine = (k) => `${PID ?? ''}|${k}`;
 const stopHtml = (s) => `<div class="cstop">${s.lines.map((l) => `<div>${esc(l)}</div>`).join('')}${s.commands.map((c) => `<div class="ccmd"><code>${esc(c)}</code><button class="copy" data-copy="${esc(c)}" title="Copy the command">⧉ Copy</button></div>`).join('')}</div>`;
 function renderStrip(C, activation) {
   const seen = shown();
-  const s = stripOf({ gap: serverGap(LIVE.served), since: LIVE.since, now: Date.now(), hub: Boolean(LIVE.hub), list: C?.list ?? [], reference: C?.reference ?? null, seen: (k) => k !== LIVE.strip?.key && seen.has(mine(k)), activation });
+  const s = stripOf({ gap: serverGap(LIVE.served), since: LIVE.since, now: Date.now(), hub: Boolean(LIVE.hub), list: C?.list ?? [], reference: C?.reference ?? null, seen: (k) => k !== LIVE.strip?.key && seen.has(mine(k)), activation, dir: UPGRADE.read?.dir });
   if (s && s.key !== LIVE.strip?.key) try { LS?.setItem(STRIPS_KEY, JSON.stringify([...seen, mine(s.key)].slice(-50))); } catch { /* the strip shows once in this page only */ }
   LIVE.strip = s;
   const el = $('#compStrip');
@@ -737,8 +748,10 @@ $('#compStrip').addEventListener('click', async (e) => {
 });
 
 // ---------- the upgrade screen, installed → target, at #upgrade (#2209) ----------
+const upLinkSaid = (U, behind) => (U ? { due: true, title: `Upgrade: ${U.title}` } : behind ? { due: true, title: `Upgrade: ${behind} part${behind === 1 ? '' : 's'} behind` } : { due: false, title: 'Upgrade: all is current; the upgrade screen' });
+const framed = (w) => w.top !== w;
 const UPGRADE = { read: null, parts: [] };
-const upgradeNow = () => upgradeOf({ hop: UPGRADE.read?.hop ?? null, unread: UPGRADE.read?.unread ?? null, activation: V?.line.meta.activation ?? null, parts: UPGRADE.parts, runs: UPGRADE.read?.runs ?? {}, catchUp: UPGRADE.read?.catch_up ?? null });
+const upgradeNow = () => upgradeOf({ hop: UPGRADE.read?.hop ?? null, unread: UPGRADE.read?.unread ?? null, activation: V?.line.meta.activation ?? null, parts: UPGRADE.parts, runs: UPGRADE.read?.runs ?? {}, catchUp: UPGRADE.read?.catch_up ?? null, dir: UPGRADE.read?.dir ?? null });
 async function readUpgrade(fresh = false) {
   const r = await fetch(`upgrade.json${fresh ? '?fresh=1' : ''}`, { cache: 'no-store', signal: AbortSignal.timeout(150_000) }).then((x) => (x.ok ? x.json() : { unread: `its server answered HTTP ${x.status}` })).catch((e) => ({ unread: `its server did not answer (${e.message})` }));
   UPGRADE.read = r.hop || !UPGRADE.read?.hop ? r : { ...UPGRADE.read, ...r, hop: UPGRADE.read.hop };
@@ -748,7 +761,7 @@ async function readUpgrade(fresh = false) {
 /** The hop's words are the system's: its #N are its source's issues, never this repository's. */
 const upText = (t, source) => esc(t).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/(^|[\s(])#(\d{2,5})\b/g, (m, p, n) => (source ? `${p}<a href="https://github.com/${esc(source)}/issues/${n}" target="_blank" rel="noopener">#${n}</a>` : m));
 const stepHtml = (s, source) => `<li class="ustep st-${esc(s.state)}" data-key="u:${esc(s.id)}"><span class="ustate">${esc(STATE_SAID[s.state])}</span><div class="ubody"><div>${upText(s.text, source)}</div>${s.button
-  ? `<div class="ccmd"><button class="btn primary" data-step="${esc(s.id)}" type="button" title="${esc(`Runs ${s.command} in the primary checkout`)}"${s.state === 'running' || UPGRADE.read?.running ? ' disabled' : ''}>${esc(s.label ?? (s.state === 'done' ? 'Run again' : 'Run'))}</button>${s.label ? `<code>${esc(s.command)}</code><button class="copy" data-copy="${esc(s.command)}" title="Copy the command">⧉ Copy</button>` : ''}</div>`
+  ? `<div class="ccmd"><button class="btn primary" data-step="${esc(s.id)}" type="button" title="${esc(`Runs ${s.command}`)}"${s.state === 'running' || UPGRADE.read?.running ? ' disabled' : ''}>${esc(s.label ?? (s.state === 'done' ? 'Run again' : 'Run'))}</button>${s.label ? `<code>${esc(s.command)}</code><button class="copy" data-copy="${esc(s.command)}" title="Copy the command">⧉ Copy</button>` : ''}</div>`
   : s.command ? `<div class="ccmd"><code>${esc(s.command)}</code><button class="copy" data-copy="${esc(s.command)}" title="Copy the command">⧉ Copy</button></div>` : ''}${s.why ? `<div class="faint uwhy">${upText(s.why).replace(/https:\/\/[^\s<]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`)}</div>` : ''}</div></li>`;
 function renderUpgrade() {
   const U = upgradeNow(), r = UPGRADE.read;
@@ -814,12 +827,13 @@ function patchChildren(a, b) {
 // ---------- toasts: the answer to a person's own refresh, and failures ----------
 function toast(text, { bad = false, ms = 3000 } = {}) {
   const el = document.createElement('div');
-  el.className = `toast${bad ? ' bad' : ''}`;
+  el.className = `toast${bad ? ' bad' : ''}${ms ? '' : ' keep'}`;
   el.innerHTML = `${text}<span class="x" title="Dismiss">×</span>`;
   const gone = () => { el.classList.remove('in'); setTimeout(() => el.remove(), 250); };
   el.querySelector('.x').onclick = gone;
   $('#toasts').appendChild(el);
-  while ($('#toasts').children.length > 3) $('#toasts').firstElementChild.remove();
+  const passing = () => [...$('#toasts').children].find((t) => !t.classList.contains('keep'));
+  while ($('#toasts').children.length > 3 && passing()) passing().remove();
   requestAnimationFrame(() => el.classList.add('in'));
   if (ms) setTimeout(gone, ms);
 }
@@ -1123,9 +1137,10 @@ function trainCard(t, cls = '') {
   const moved = store.moved?.[t.n];
   const said = { next: 'queued', running: 'running', tail: 'arrived, its tail open', arrived: 'arrived', none: 'not on the line' };
   return `<div class="tr ${cls}${open ? ' open' : ''}" data-key="t:${t.n}" data-tr="${t.n}">
-    <div class="sum"><span>${t.icon}</span><span class="nw">${stateTag(t)}${lagTag(t)}${heldTag(t)}</span><span class="name">${link(t.n)} <span class="ver">${esc(t.version ?? '')}</span> ${esc(t.name)}${moved ? ` <span class="tag moved" title="${esc(`${said[moved.from] ?? moved.from} → ${said[moved.to] ?? moved.to} at ${hm(moved.at)}; the mark goes when you leave this tab, or open or close the train`)}">${esc(moved.to === 'running' ? 'started' : moved.to === 'arrived' && moved.from === 'tail' ? 'tail closed' : moved.to === 'tail' || moved.to === 'arrived' ? 'arrived' : moved.to === 'next' ? 'queued' : 'moved')} ${esc(hm(moved.at).split(', ').pop())}</span>` : ''}</span><span class="when">${extra}</span><span class="when">${t.state === 'running' ? aliveHtml(t.liveness) : t.state === 'arrived' ? ago(t.last_at) : ''}</span></div>
+    <div class="sum"><span class="tno">${t.icon} ${link(t.n)}</span><span class="nw">${stateTag(t)}${lagTag(t)}${heldTag(t)}</span><span class="name"><span class="ver">${esc(t.version ?? '')}</span> ${esc(t.name)}${moved ? ` <span class="tag moved" title="${esc(`${said[moved.from] ?? moved.from} → ${said[moved.to] ?? moved.to} at ${hm(moved.at)}; the mark goes when you leave this tab, or open or close the train`)}">${esc(moved.to === 'running' ? 'started' : moved.to === 'arrived' && moved.from === 'tail' ? 'tail closed' : moved.to === 'tail' || moved.to === 'arrived' ? 'arrived' : moved.to === 'next' ? 'queued' : 'moved')} ${esc(hm(moved.at).split(', ').pop())}</span>` : ''}</span><span class="when">${extra}</span><span class="when">${t.state === 'running' ? aliveHtml(t.liveness) : t.state === 'arrived' ? ago(t.last_at) : ''}</span></div>
     ${t.state === 'running' || t.tail ? progressLine(t, d ? d.progress : t.pct == null ? null : { pct: t.pct, done: 0, of: 0, current: null }) : ''}
-    ${t.state === 'running' ? saidHtml(t.n) : ''}
+    ${saidHtml(t.n)}
+    ${t.remote ? `<div class="pline small faint"><span>${md(t.remote.md)}</span></div>` : ''}
     <div class="det">${open && d ? detailHtml(d) : ''}</div></div>`;
 }
 
@@ -1154,7 +1169,7 @@ function renderHeader() {
   const rt = vv?.rt ?? vv?.main?.version ?? null;
   const C = vv?.components ? components(withLive(vv.components, liveReadings(LIVE.served, LIVE.hub, PID != null))) : null;
   const mark = C && `<span class="comp ${C.behind || C.reference == null ? 'warn' : 'ok'}">${esc(C.mark)}</span>`;
-  UPGRADE.parts = C ? partsBehind(C.list) : [];
+  UPGRADE.parts = C ? partsBehind(C.list, UPGRADE.read?.commands) : [];
   const U = upgradeNow();
   const said = C ? (UPGRADE.parts.length ? `<a class="upl" href="#upgrade" title="${esc([...UPGRADE.parts.map(partLine), 'Open the upgrade screen'].join('\n'))}">${mark}</a>` : mark) : `v${esc(rt ?? m.version ?? '?')}${vv?.dispatcher?.version && vv.dispatcher.version !== rt ? ` · dispatcher v${esc(vv.dispatcher.version)}` : ''}`;
   const vline = `${$('#logoSvg').innerHTML}<span>Rational Trains<sup class="tm">™</sup> ${said}${U ? ` · <a class="upl up" href="#upgrade" title="The upgrade screen: what you do, what the system does, what's new">⬆ ${esc(U.title)}</a>` : ''}</span>`;
@@ -1163,6 +1178,8 @@ function renderHeader() {
   $('#meta').title = $('#meta > div:nth-child(2)').textContent;
   $('#hrLogo').title = `${$('#meta .prodline').textContent} · ${document.title}\nsnapshot of ${hm(m.snapshot_at)}`;
   $('#hrLogo .hrn').textContent = document.title;
+  const ul = upLinkSaid(U, UPGRADE.parts.length);
+  $('#upLink').classList.toggle('due', ul.due); $('#upLink').title = ul.title;
   $('#upNarrow').hidden = !U;
   $('#upNarrow').textContent = U ? `⬆ ${U.title}` : '';
   const SAID = {
@@ -1241,8 +1258,9 @@ const more = { arrived: 0, next: 0 }; // how many closed trains (newest first) a
 function renderLine() {
   const L = V.line;
   const closed = L.closed ?? [];
-  const hiddenClosed = closed.slice(more.arrived);
-  const shown = [...closed.slice(0, more.arrived).reverse(), ...L.arrived];
+  const talked = new Set(receipts(SAID.list).map((m) => m.train));
+  const hiddenClosed = closed.filter((t) => !talked.has(t.n)).slice(more.arrived);
+  const shown = [...closed.filter((t) => !hiddenClosed.includes(t)).reverse(), ...L.arrived];
   const hiddenNext = L.next.slice(LINE_SHOWN + more.next);
   const parts = [];
   const step = (n) => Math.min(LINE_SHOWN, n);
@@ -1254,7 +1272,7 @@ function renderLine() {
   if (hiddenNext.length) parts.push(`<button class="btn older" data-key="more:next" data-more="next" title="${hiddenNext.length} more in the queue not shown">Show ${step(hiddenNext.length)} next after these</button>`);
   morph($('#timeline'), parts.join(''));
   const r = L.running[0];
-  if (r) askSaid(r.n);
+  askSaid();
   composer();
   const sig = L.signal;
   const name = (n) => { const t = [...L.running, ...L.next, ...L.arrived, ...closed].find((x) => x.n === n); return t ? trainName(t) : '#' + n; };
@@ -1266,43 +1284,60 @@ function renderLine() {
   ].join(''));
 }
 
-// ---------- the owner's message (#1940): Send through say.mjs on the server, its receipts on the running train's card ----------
-const SAID = new Map();
+// ---------- the owner's message (#1940): Send through say.mjs on the server; every train's last day of conversations on its card, the conductor's answer under its message (#2273) ----------
+const SAID = { at: 0, list: [], error: null, asking: false };
 const SAID_AGAIN_MS = { waiting: 20_000, quiet: 300_000 };
 const SAID_WORDS = {
   sent: "In the inbox: the station rings the conductor's doorbell at its next tick",
   rung: "Rung on the conductor's doorbell: it prints the message when the conductor arms it again",
   read: "Read: the conductor's doorbell printed it, within the train's Authority",
+  answered: "Answered: the conductor's answer is under it, and a comment on the train's issue",
 };
-function askSaid(n, now = false) {
-  const s = SAID.get(n);
-  if (s?.asking || (!now && s && Date.now() - s.at < SAID_AGAIN_MS[awaited(s.list) ? 'waiting' : 'quiet'])) return;
-  SAID.set(n, { at: 0, list: [], ...s, asking: true });
-  fetch(`messages.json?train=${n}`, { cache: 'no-store', signal: AbortSignal.timeout(30_000) })
+function askSaid(now = false) {
+  if (SAID.asking || (!now && Date.now() - SAID.at < SAID_AGAIN_MS[awaited(SAID.list) ? 'waiting' : 'quiet'])) return;
+  SAID.asking = true;
+  fetch('messages.json?recent', { cache: 'no-store', signal: AbortSignal.timeout(30_000) })
     .then((x) => x.json())
     .catch((e) => ({ error: e.message }))
     .then((got) => {
-      SAID.set(n, { at: Date.now(), list: got.messages ?? s?.list ?? [], error: got.messages ? null : got.error ?? 'not read' });
+      Object.assign(SAID, { at: Date.now(), asking: false, list: got.messages ?? SAID.list, error: got.messages ? null : got.error ?? 'not read' });
+      tellAnswers();
       if (V) renderLine();
     });
 }
+/** A new answer's toast, once in this browser: kept as told when a person can see it, so a reload or another tab does not raise it again. */
+function tellAnswers() {
+  if (document.visibilityState !== 'visible') return;
+  const { tell, told } = toTell(SAID.list, store.told);
+  if (!tell.length) return;
+  store.told = told;
+  save();
+  for (const m of tell) {
+    const url = replyLink(m.reply.url);
+    toast(`#${esc(m.train)}'s conductor answered your message: ${esc(m.reply.text.length > 160 ? `${m.reply.text.slice(0, 159)}…` : m.reply.text)}${url ? ` <a href="${esc(url)}" target="_blank" rel="noopener">comment</a>` : ''}`, { ms: 0 });
+  }
+}
+document.addEventListener('visibilitychange', tellAnswers);
 function saidHtml(n) {
-  const s = SAID.get(n);
-  const lines = receipts(s?.list).map((m) => `<div class="msg" data-key="m:${esc(m.id)}"><span class="tag st-${m.state}" title="${esc(SAID_WORDS[m.state])}">${m.state} ${esc(hm(m.at).split(', ').pop())}</span><span class="txt" title="${esc(m.text)}">${esc(m.text)}</span><code class="faint">${esc(m.id)}</code></div>`);
-  if (s?.error) lines.push(`<div class="faint" title="${esc(s.error)}">Your messages' receipts could not be read: ${esc(s.error.slice(0, 120))}</div>`);
-  return lines.length ? `<div class="said" title="Your messages to this train's conductor over the last day, newest first">${lines.join('')}</div>` : '';
+  const lines = receipts(SAID.list).filter((m) => m.train === n).map((m) => {
+    const url = replyLink(m.reply?.url);
+    const reply = m.reply ? `<div class="reply" data-key="r:${esc(m.id)}"><span class="tag st-conductor" title="The conductor's answer to the message above">conductor ${esc(hm(m.reply.at).split(', ').pop())}</span><span class="txt" title="${esc(m.reply.text)}">${esc(m.reply.text)}</span>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener" title="The answer's comment on #${esc(n)}">comment</a>` : '<span></span>'}</div>` : '';
+    return `<div class="msg" data-key="m:${esc(m.id)}"><span class="tag st-${m.state}" title="${esc(SAID_WORDS[m.state])}">${m.state} ${esc(hm(m.at).split(', ').pop())}</span><span class="txt" title="${esc(m.text)}">${esc(m.text)}</span><code class="faint">${esc(m.id)}</code></div>${reply}`;
+  });
+  if (SAID.error && V?.line.running[0]?.n === n) lines.push(`<div class="faint" title="${esc(SAID.error)}">Your messages' receipts could not be read: ${esc(SAID.error.slice(0, 120))}</div>`);
+  return lines.length ? `<div class="said" title="Your messages to this train's conductor and its answers over the last day, newest first">${lines.join('')}</div>` : '';
 }
 let sending = false;
 let sayNote = '';
 function composer() {
   const r = V?.line.running[0];
   $('#composerTo').innerHTML = r ? `To the conductor of ${trainName(r)}` : 'No train is running: nothing to talk to';
-  $('#composerHint').innerHTML = sayNote || (r ? `Send puts it in the inbox; the station rings #${r.n}'s doorbell and the conductor reads it within the train's Authority. Its receipt shows on the train's card: sent, rung, read.` : 'A message goes only to a running train.');
+  $('#composerHint').innerHTML = sayNote || (r ? `Send puts it in the inbox; the station rings #${r.n}'s doorbell and the conductor reads it within the train's Authority. Its receipt shows on the train's card: sent, rung, read, and the conductor's answer under it.` : 'A message goes only to a running train.');
   $('#send').disabled = sending || !canSend(r, $('#msg').value);
   $('#send').title = r ? `Send to #${r.n}'s conductor now: the click is the confirmation` : 'No train is running';
   if (OFF.has('say')) { $('#send').disabled = true; $('#send').title = offSaid(); }
 }
-setInterval(() => { const r = V?.line.running[0]; if (r && document.visibilityState === 'visible') askSaid(r.n); }, SAID_AGAIN_MS.waiting);
+setInterval(() => { if (document.visibilityState === 'visible') askSaid(); }, SAID_AGAIN_MS.waiting);
 
 // ---------- health and the inbox (#1275) ----------
 const placeOf = (l) => (!l ? '' : /^https?:\/\//.test(l) ? `<a href="${esc(l)}" target="_blank" rel="noopener">open</a>` : `<code class="faint" title="${esc(l)}">${esc(l.split('/').pop())}</code>`);
@@ -1557,7 +1592,7 @@ $('#send').onclick = async () => {
   sending = false;
   if (sent.ok && $('#msg').value === text) $('#msg').value = '';
   sayNote = sent.ok ? `Sent: message <code>${esc(sent.id)}</code> is in the inbox; its receipt shows on #${r.n}'s card.` : `Not sent: ${esc(sent.refused)}`;
-  if (sent.ok) askSaid(r.n, true);
+  if (sent.ok) askSaid(true);
   if (!sent.ok && sent.proxy) turnOff([{ action: 'say', ...sent.proxy }]);
   composer();
 };
@@ -2027,6 +2062,7 @@ $('#tabRf').onclick = () => {
 }
 {
   const out = $('#openOut'), here = () => { out.href = location.href; };
+  out.hidden = !framed(window);
   here(); out.addEventListener('click', here); addEventListener('hashchange', here);
 }
 

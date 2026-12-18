@@ -42,12 +42,17 @@ sink of the other".
   writes into a file that carries `pulled_copy`: `insertRows` refuses it in the rows' own transaction (`INTO_COPY`),
   and `journal.mjs` says where the none came from, "this process's environment" or the settings file and its line.
 - **Who pulls.** `train/journal-pull-schedule.mjs --install` records the pull on this machine: one crontab entry per
-  dataset, every 5 minutes, and its `--run` pulls every deployment here on that dataset under a per-dataset lock.
+  dataset, every `RT_JOURNAL_PULL_MIN` minutes (15; 5, 10, 15, 20 or 30), and its `--run` pulls every deployment here
+  on that dataset under a per-dataset lock. Each deployment's record keeps the cadence it asks (`every`); the
+  dataset's one entry runs at the shortest a live deployment here asks, and a record written before the setting
+  asks 5 (#2261), so a deployment of an older release sharing the dataset is never pulled less often than it reads.
   Every table is read on every run: there is no unchanged-table skip yet (left for a probe on a real dataset).
 - **Freshness (#1336).** `syncedAt()` is the oldest `synced_at` of the copy's pulled tables; `freshness()` marks a read
-  of the copy stale past 15 minutes (`STALE_MS`). BigQuery read directly, or a journal written here, is never behind.
-  A read sent to BigQuery past a stale copy keeps the copy's `synced_at`, is `stale: false`, and its `why` says
-  "the local copy was last synced <at>, over 15 minutes ago: read from BigQuery" (#1486); the snapshot's
+  of the copy stale past the one freshness limit, `staleMs()`: the cadence and 10 minutes for a pull's own run and the
+  schedule's lateness (#2261), 25 minutes at the default 15, so a healthy schedule never reads stale. `readStore()`,
+  the health view's `journal_pull` and the snapshot take the same limit. BigQuery read directly, or a journal written
+  here, is never behind. A read sent to BigQuery past a stale copy keeps the copy's `synced_at`, is `stale: false`,
+  and its `why` says "the local copy was last synced <at>, over 25 minutes ago: read from BigQuery" (#1486); the snapshot's
   `sources.journal` takes its staleness from `synced_at` only for a read of the copy, so such a read decides pushes.
 - **The inbox with the sink next (step 2).** The station's inbox writing rows, and BigQuery fed from it, is the next
   step, not the state. Today the direct writers (`journal.mjs`'s `append`, and `quality/record.mjs`'s `record()` over

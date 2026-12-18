@@ -79,7 +79,7 @@ test('validate names what is wrong: an unknown table, kind or field, a forged id
   ]);
   assert.deepEqual(validate({ ...file, rows: { secrets: [{ a: 1 }] } }), ['rows.secrets: a test-run file carries rows for test_runs, test_files, coverage_dirs, static_findings, car_events only']);
   assert.throws(() => testRun({ rows: { nonsense: [{ a: 1 }] } }), /rows\.nonsense: a test-run file carries rows for/);
-  assert.match(validate({ ...file, kind: 'mystery' }).join('\n'), /kind "mystery" is not one of car-result, car-review, finding-action, owner-message, sweep-run, test-run/);
+  assert.match(validate({ ...file, kind: 'mystery' }).join('\n'), /kind "mystery" is not one of car-result, car-review, finding-action, owner-message, push-request, sweep-run, test-run/);
   assert.deepEqual(validate({ ...file, event_id: `${file.event_id}:2026-10-30` }), [`event_id "${file.event_id}:2026-10-30" is not the one its kind, repo and subject make`]);
   assert.deepEqual(validate({ ...file, rows: { test_runs: [{ run_id: RUN, recorded_at: AT, source: 'build', from_summary: true }] } }), ['rows.test_runs[0] lacks verdict, which test_runs requires']);
   assert.deepEqual(validate({ ...file, rows: { test_runs: [] } }), ['rows holds no row']);

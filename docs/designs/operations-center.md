@@ -486,10 +486,18 @@ so while they run a quick read waits behind them too.
   answers only a request whose `Origin` is the page's own (never none) and whose body is JSON, and sends it through
   `train/say.mjs`'s `say()`, the one writer of the
   [owner's message](train-dispatcher.md#the-owners-message-is-the-doorbells-third-ring-1939): its id back, or say's
-  refusal as it is (a train not running, an empty text, a secret's shape). The running train's card lists the last
-  day's messages, newest first, each `sent` (in the inbox), `rung` (on the doorbell) or `read` (printed to the
-  conductor), from `GET /messages.json?train=N`, `say.mjs --status`'s reader of `owner_messages_latest`; it asks
-  again every 20 seconds while a receipt is to come, every 5 minutes otherwise.
+  refusal as it is (a train not running, an empty text, a secret's shape). Each train's card, running, arrived or
+  closed, lists its conversations of the last day, newest first, each message `sent` (in the inbox), `rung` (on the
+  doorbell), `read` (printed to the conductor) or `answered` (#2273), from `GET /messages.json?recent`, every train's
+  messages through `say.mjs --status`'s reader of `owner_messages_latest`, kept by their last word, the later of
+  `sent_at` and `replied_at`: an answer of the day keeps its message, however old, and a train that arrives or closes
+  keeps its conversations, which the server finds itself, never from the running train or the browser's memory. A
+  closed train with one is never folded under "Show earlier". The conductor's answer (#2271: `reply_text`,
+  `replied_at`, `reply_url`) is drawn under its message, marked `conductor`, with a link to its comment; a message
+  without one, an older conductor's, reads as before. A new answer raises a toast that stays until it is dismissed,
+  once: the browser keeps the answers it told, for two days, with the page's own state, so a reload or another tab
+  does not raise it again. The page asks again every 20 seconds while a receipt is to come, every 5 minutes
+  otherwise; `GET /messages.json?train=N` still gives one train's messages.
 - **My triage**: everything that waits for a person (the MCP's `waiting`, `depot` and `ride_check`, the to-do list's
   "Waits for you", items pulled from the list, the person's notes) as a drag-and-drop board, "new" and "gone" marked.
 - **To-do**: the list by its own sections; above the next trains, **Close the tails**: every manual step an arrived
@@ -642,6 +650,11 @@ strip; it comes back on its own when it changes.
   recovery is confirmed, or its severity rose, `tellHealth` puts a `retire` action, one per close, naming the close it
   ends (`ends`): it ends that close whenever it is folded, and never a newer close of the same finding, so a retirement
   told again on the next read cannot undo the owner's later close.
+- **A usage window is one id.** The usage endpoint gives one window's reset with another millisecond on each read, so a
+  usage finding's id carries the reset to the nearest 10 minutes, as the gate reads a reset moved (#2415). A close and a
+  health memory written under the old millisecond ids are read under the window's one id: its newest action wins, its
+  memory keeps the window's first occurrence, and such a close ends only on a recovery, a return after one, a rise or
+  its 7 days.
 - **Show closed.** "Show N closed" under the strip lists each closed finding with its severity, when it was closed, its
   reason, and **Reopen**, which posts `{ action: "reopen", id }` the same way: the finding shows and counts again.
 - **Behind a proxy that refuses POST** (#2091), Close and Reopen are disabled and say why, as Send does.
@@ -653,7 +666,7 @@ The hop an operator makes, `<installed> → <target>`, on one screen: what to do
 the header's hop link and from the `⚠ N behind` mark.
 
 - **Its data is the hop, never a second reading of the changelog.** The page's server serves `GET /upgrade.json`:
-  `{ hop, unread, read_at, runs, running }`, where `hop` is `update-changes.mjs --hop --json --root <its product>`
+  `{ hop, unread, catch_up, dir, commands, read_at, runs, running }`, where `hop` is `update-changes.mjs --hop --json --root <its product>`
   (#2208), and `unread` why it could not be read (no copy record, GitHub not answering). While this deployment's
   activation (`activation.json`'s `version`) has not reached the copy's release, the hop starts there (`--from`), as
   the #2210 notice's does; once the primary checkout holds the target, the copy's update is merged and no step. It asks GitHub,
@@ -670,9 +683,15 @@ the header's hop link and from the `⚠ N behind` mark.
     and the parts the system moves (this page's server, the watchdog, the dispatcher where the hop does not say it).
   - **What's new**: the hop's few lines, then "And N smaller changes" with the full changelog as a link. A `#N` there is
     the system's issue, linked on its source.
+- **Every command a person copies runs from any folder** (#2417): `dir` is the primary checkout, and each command of
+  the hop and of a failed activation is shown behind `cd <dir> &&`, the folder single-quoted where it holds a space or
+  a quote; none is shown where the folder is not read. `commands` gives the parts' own, built on the server
+  (`node/posts.mjs`): the checkout's `git -C <dir> pull --ff-only`, and the plugin's refresh (below). A hop step carries
+  its words (`argv`) beside its copy text (`command`, `core/components.mjs`'s `copyText`), and nothing splits copy
+  text into words.
 - **Run.** The button posts `{ id }` alone to `POST /upgrade`, from the page's own address only (as `POST /say`). The
-  server reads the hop, takes that id's step only where it has a button and its command is `node` or `bash` with plain
-  words, and runs that command, never one from the request, in the primary checkout of its product
+  server reads the hop, takes that id's step only where it has a button and its words (`argv`) are `node` or `bash` with plain
+  words, and runs those words, never any from the request, in the primary checkout of its product
   (`primaryCheckout`), as its product (`RT_PRODUCT_ROOT` set to it, not to the dispatcher's worktree the hub serves),
   one step at a time, for 30 minutes at most, its stdin closed: the update opens its pull request and leaves it for you
   to merge, so its step reads `waiting` with update.mjs's whole "What is left for you" block, the pull request's link
@@ -689,15 +708,20 @@ the header's hop link and from the `⚠ N behind` mark.
   checkout, `git pull --ff-only`; the dispatcher, its next tick with no train on its way; this page's server, the hub's
   restart or Restart on the strip; the hub, its service's own restart, or a restart by hand; the watchdog, the next
   activation; a session's status MCP, a reconnect (`/mcp`, then `plugin:rational-trains:trains`, Reconnect), its
-  sessions listed by the catch-up below; the plugin, its update in Claude Code. A part not read says why instead. The
+  sessions listed by the catch-up below; the plugin, its refresh in every scope and account it is installed in
+  (`node <this copy>/lib/plugin-refresh.mjs --refresh --root <dir>`, with `--to <origin/main's release>` where the
+  product pins none: `lib/plugin-refresh.mjs`'s `refreshPlan`, the catch-up's own). A part not read says why instead. The
   strip of a status MCP behind names the catch-up and links to this screen (#2211).
 - **One way to bring this machine up to date** (#2211). `node <system>/train/catch-up.mjs [--dry-run] [--repo DIR]`
   does in order what the tick does not, each step saying what it did or why not: the primary checkout, fast-forward
   only, with the session hook's own checks (`lib/session-hook.mjs`'s `moveCheckout`: on main, not diverged, nothing
   tracked changed, not in use by `RT_PRIMARY_BUSY_COMMAND`, a target carrying the controller activated by this
   deployment), whether or not the hook's `RT_PRIMARY_FOLLOWS_MAIN` is on; then this project's Factory Center, ended by
-  the hub (`POST /d/<id>/restart`) so its next page load starts the moved copy; then the open sessions whose status MCP
-  runs other code than the copy on `origin/main`, each with what it needs by the checkout its server runs in (read
+  the hub (`POST /d/<id>/restart`) so its next page load starts the moved copy; then the plugin, by the refresh plan
+  the screen shows, at the moved checkout's pin, else at `origin/main`'s release, in every scope and account it is
+  installed in (#2417; a dry run only checks); then the open sessions whose status MCP
+  runs other code than the copy on `origin/main`, each by its name, its transcript's last `/rename` title, where it
+  has one, never stopped or restarted, with what it needs by the checkout its server runs in (read
   from the process's folder): a reconnect, which loads that checkout's copy; where that checkout holds another
   release, that a reconnect loads that one until the checkout merges main; a new session where its server never said
   its version. A refused move stops it before the restart, exit 1; `--dry-run` fetches, moves, restarts and removes
@@ -712,14 +736,18 @@ the header's hop link and from the `⚠ N behind` mark.
   one whose launch is not read is left running, said. A hub newer than this copy is never replaced, and a supervised
   hub whose own checkout still holds an older release says so. Under the page, a step that would end the page's server
   says to run the catch-up from a terminal. The screen offers it under
-  what you need to do as one button, **Bring this machine to `<target>`**, with its command and Copy beside it, after
+  what you need to do as one button, **Bring this machine to `<target>`**, with its command (`cd <dir> && node <this
+  copy>/train/catch-up.mjs --to <target>`, the button's own words) and Copy beside it, after
   the hop's steps while a release is out or while the checkout, this page's server or a session's MCP is behind, where
   it stands for the checkout's own row. `GET /upgrade.json` carries it as `catch_up`; its button runs this server's
   own copy of `catch-up.mjs` in the primary checkout, never the primary's, with `--to <target>`, and `--in-page` under
   a hub, which then restarts this server once the step ends rather than under it. That copy runs as its own product
   (`RT_PRODUCT_ROOT` the server's checkout, a dispatcher's linked worktree under a hub), so it loads wherever the
   primary checkout is (#2399). Its row shows the catch-up's whole
-  account, every session line, and reads `waiting` on its exit 3. Each step's result is kept in the deployment's state
+  account, every session line, and reads `waiting` on its exit 3. It runs with no outer time limit, since it runs the
+  plugin's refresh, which no kill may cut between its removal and its restore (#2417). Once it ends, the server writes the snapshot again
+  (`train/snapshot.mjs --now`) before it reads as free, so the page reads every part again and each part it moved turns
+  green with no reload (#2417). Each step's result is kept in the deployment's state
   folder (`upgrade-runs.json`), so the restart a step causes keeps its row; one a restart cut short reads `refused`
   with that reason, never `running` (#2399). A hop step a button runs while the primary checkout
   holds another release says to bring it there first by this button.
@@ -754,6 +782,10 @@ dirty, off-main, diverged, busy or unactivated one refused before any restart, t
 the sessions behind, and `--dry-run` changing nothing (#2211). `ci/test/catch-up-closeout-2399.test.mjs` runs the
 button from a server serving a linked worktree, a step's result across the server's restart and its `busy` while it
 runs, and the hub guard against a real running hub with an older copy's helper (#2399).
+`ci/test/upgrade-commands-2417.test.mjs` pastes every command the screen copies in another folder, against a checkout
+whose path holds a space and a quote, and runs a button there; runs the plugin's shown refresh over two accounts and
+three scopes, pinned and unpinned, and through a folder's marketplace; runs the catch-up's plugin step by the same plan
+and names the sessions behind; and checks the parts read again once the catch-up ends (#2417).
 
 ### The layout check (`ci/ops-layout.mjs`, #1261)
 

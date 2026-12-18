@@ -7,12 +7,17 @@ import { runtimeVerdict } from '../../lib/runtime.mjs';
 import { API_KEY, claudeAccess, ENV_FILE, overridesOf, PRODUCT_FILE } from '../../lib/settings.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 import { folderVerdict, sleepVerdict } from '../deployment.mjs';
-import { PUSH_ON, pushesOffWhy } from '../push-verdict.mjs';
+import { namesNotifySh, PUSH_ON, pushesOffWhy, sendersVerdict } from '../push-verdict.mjs';
+import { conductorPush, deploymentIn } from '../push-handoff.mjs';
+import { pushDeclined } from '../watchdog.mjs';
 import { subscriptionAt } from '../setup/claude-accounts.mjs';
-import { accountSettings, CLAUDE_SETTINGS, factoryRules, FACTORY, knowsFactory, missingRules } from '../setup/claude-settings.mjs';
+import { accountSettings, ANNOUNCE_TOOLS, CLAUDE_SETTINGS, factoryRules, FACTORY, knowsFactory, missingRules } from '../setup/claude-settings.mjs';
+import { CLAUDE_ANNOUNCE } from '../../lib/conductor-worktree.mjs';
 import { sessionListing } from '../setup/plugin-settings.mjs';
 import { masked, readScheduleLine } from '../watch/schedule-line.mjs';
 import { defaultAccount } from '../usage.mjs';
+import { socketsOf } from '../arrival.mjs';
+import { deploymentOf } from '../../lib/files.mjs';
 
 const CLAUDE_INSTALL = 'curl -fsSL https://claude.ai/install.sh | bash';
 
@@ -52,6 +57,7 @@ export const INSTALL = Object.freeze({
  * @property {() => boolean} login  `claude auth status`: the subscription, for ~/.claude
  * @property {() => { lines: string[], status: number }} checkSettings
  * @property {boolean} [fresh]  --fresh: a probe asks again whatever its cache holds (#2099)
+ * @property {{ announce: (o: { home: string, env: Record<string, string | undefined>, root: string | null, system: string, accounts: { name: string, dir: string }[], read: (file: string) => string | null }) => { applicable: boolean, rows?: { ok: boolean, found: string, fix?: string }[] } }} [conductorHost]  another host's in place of Claude's (#2377)
  * @typedef {'core' | 'code-host' | 'product'} Source
  * @typedef {{ id: string, label: string, required: boolean, platforms: string[], setup?: boolean, source?: Source, run: (io: Io) => Result | Result[] | null }} Check  run: null prints nothing, a list a row each
  */
@@ -178,10 +184,11 @@ const jsonAt = (io, file) => {
   }
 };
 
-/** #2156: the product's settings hold each of the factory's allow rules; the system's own root has none to hold. @param {Io} io @returns {Result | null} */
+/** #2156: the product's settings hold each of the factory's allow rules but the announcements' (#2377's row); the system's own root has none to hold. @param {Io} io @returns {Result | null} */
 function allowCheck(io) {
   if (!io.root || path.resolve(io.root) === path.resolve(io.system)) return null;
-  const [all, missing] = [factoryRules(), missingRules(jsonAt(io, path.join(io.root, CLAUDE_SETTINGS)))];
+  const all = factoryRules().filter((r) => !ANNOUNCE_TOOLS.includes(r));
+  const missing = missingRules(jsonAt(io, path.join(io.root, CLAUDE_SETTINGS)), all);
   if (!missing.length) return ok(`${all.length} rules in ${CLAUDE_SETTINGS}`);
   return warn(`${CLAUDE_SETTINGS} lacks ${missing.length} of the factory's ${all.length} allow rules (${missing[0]}${missing.length > 1 ? ', …' : ''}), so those commands wait on a prompt or on auto mode`, `node ${systemPrefix()}train/setup/wizard.mjs --only machine-install writes them, then commit ${CLAUDE_SETTINGS}; an update adds them too`);
 }
@@ -193,6 +200,13 @@ function autoModeCheck(io) {
   const lacking = read.filter((a) => !a.knows);
   if (!lacking.length) return ok(read.map((a) => a.file).join(', '));
   return lacking.map((a) => warn(`${a.file} (${a.name}) has no autoMode.environment line naming ${FACTORY}, so auto mode refuses the trains' releases and reviews as unsanctioned`, `add the lines \`node ${systemPrefix()}train/setup/claude-settings.mjs --auto-mode\` prints to "autoMode": { "environment": [...] } in ${a.file}, after "$defaults", or in a session of that account: /permissions, its Auto mode tab; your own step, which no session takes`));
+}
+
+/** #2377: the conductor host's announcement permissions, rendered as it reports them; a host they do not apply to has no row. @param {Io} io @returns {Result[] | null} */
+function announceCheck(io) {
+  const seen = (io.conductorHost ?? CLAUDE_ANNOUNCE).announce({ home: io.home, env: io.env, root: io.root, system: io.system, accounts: io.accounts(), read: io.read });
+  if (!seen.applicable || !seen.rows?.length) return null;
+  return seen.rows.map((r) => (r.ok ? ok(r.found) : warn(r.found, String(r.fix))));
 }
 
 /** #2159: each account's session in this checkout lists a skill once, by the plugin's listing rule; a row for each account that does not. @param {Io} io @returns {Result | Result[] | null} */
@@ -231,12 +245,23 @@ function sleepCheck(io) {
   return v.ok ? ok(String(v.note)) : warn(String(v.note).replace(/ \(System Settings[^)]*\)$/, ''), NO_SLEEP);
 }
 
-/** #2104: files only, as the deployment check's two push rows read them: the dispatcher's cron run has no shell's command. @param {Io} io @returns {Result} */
+/** #2104: files only, as the deployment check's two push rows read them: the dispatcher's cron run has no shell's command; #2378: then each sender's channel. @param {Io} io @returns {Result[]} */
 function pushCheck(io) {
   const s = io.settings();
   const why = pushesOffWhy({ settings: s && { get: (key) => s.atLevel(key, 'local') }, home: io.home, read: io.read });
-  return why ? warn(why, PUSH_ON) : ok('WATCHDOG_NOTIFY_CMD set, NTFY_TOPIC in notify.env');
+  const command = s?.atLevel('notifyCommand', 'local')?.trim() || null;
+  const senders = sendersVerdict({ command, off: !command && pushDeclined(deploymentIn(io.env), io.home), conductor: conductorPush({ host: 'claude', state: s && accessOf(s) === API_KEY ? 'missing' : 'on' }) });
+  return [why ? warn(why, PUSH_ON) : ok(command && !namesNotifySh(command) ? 'WATCHDOG_NOTIFY_CMD set' : 'WATCHDOG_NOTIFY_CMD set, NTFY_TOPIC in notify.env'), senders.ok ? ok(senders.found) : warn(senders.found, PUSH_ON)];
 }
+
+/** @param {import('../../lib/settings.mjs').Settings} s */
+const accessOf = (s) => {
+  try {
+    return claudeAccess(s);
+  } catch {
+    return null;
+  }
+};
 
 /** #2158: a warn for each team key this machine overrides, the key, both values and where it is set; nothing where the settings are not read. @param {Io} io @returns {Result | Result[] | null} */
 function overrideCheck(io) {
@@ -265,6 +290,29 @@ function scheduleCheck(io) {
   return ok(`${read} deployment${read === 1 ? '' : 's'} read`);
 }
 
+/**
+ * #2375: each of this deployment's conductor servers (its tmux socket's) by the cgroup it sits in: one in a session's scope
+ * or another user service ends with it; nothing where no server runs or its cgroup is not read. @param {Io} io @returns {Result[] | null}
+ */
+function detachedCheck(io) {
+  let sockets;
+  try {
+    sockets = socketsOf(deploymentOf(io.env));
+  } catch {
+    return null;
+  }
+  const rows = sockets.flatMap((socket) => {
+    const pid = Number(io.run(io.env.DISPATCH_TMUX || 'tmux', ['-L', socket, 'list-sessions', '-F', '#{pid}']).stdout.trim().split('\n')[0]);
+    if (!pid) return [];
+    const group = /^0::(\S+)$/m.exec(io.read(`/proc/${pid}/cgroup`) ?? '')?.[1];
+    if (!group) return [];
+    const unit = group.split('/').at(-1) || group;
+    if (unit.startsWith('rt-conductor-') || !(unit.endsWith('.scope') || /\/user@\d+\.service\//.test(group))) return [ok(`${socket}'s server in ${unit}`)];
+    return [warn(`${socket}'s server (pid ${pid}) sits in ${unit}: when it ends, every conductor on ${socket} ends with it`, `once no train runs, tmux -L ${socket} kill-server; the next start puts the server in its own unit (#2375)`)];
+  });
+  return rows.length ? rows : null;
+}
+
 /** The core list: nothing in it names a vendor; the adapters' checks join the same list (#1506). @type {readonly Check[]} */
 export const CORE = Object.freeze([
   { id: 'platform', label: 'the platform', required: true, platforms: ['any'], run: (io) => (io.platform ? ok(io.platform === 'darwin' ? 'macOS' : io.wsl ? 'Linux (WSL)' : 'Linux') : fail(String(io.platformError), 'run it on Linux, macOS, or WSL on Windows')) },
@@ -279,10 +327,12 @@ export const CORE = Object.freeze([
   { id: 'claude.permissions', label: "Claude Code's permission mode", required: true, platforms: ['any'], run: permissionCheck },
   { id: 'claude.allow', label: "the factory's allow rules", required: false, platforms: ['any'], run: allowCheck },
   { id: 'claude.auto-mode', label: "auto mode's lines for the factory", required: false, platforms: ['any'], run: autoModeCheck },
+  { id: 'conductor.announce', label: "the conductor's announcements allowed", required: false, platforms: ['any'], run: announceCheck },
   { id: 'skills.listed-once', label: "each skill listed once in this checkout's sessions", required: false, platforms: ['any'], run: listingCheck },
   { id: 'settings', label: 'the settings', required: true, setup: true, platforms: ['any'], run: settingsCheck },
   { id: 'push', label: 'the push channel', required: false, platforms: ['any'], run: pushCheck },
   { id: 'settings.overrides', label: "the team's keys this machine overrides", required: false, platforms: ['any'], run: overrideCheck },
+  { id: 'conductor.detached', label: "the conductors' tmux server outside a session", required: false, platforms: ['linux'], run: detachedCheck },
   { id: 'schedule.lines', label: "the dispatcher's schedule lines read", required: false, platforms: ['any'], run: scheduleCheck },
   { id: 'macos.folder', label: "macOS: the checkout's folder", required: true, platforms: ['darwin'], run: folderCheck },
   { id: 'macos.sleep', label: 'macOS: sleep on AC', required: false, platforms: ['darwin'], run: sleepCheck },

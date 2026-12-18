@@ -92,6 +92,10 @@ nobody's plugin until each person moved it by hand, and the gate waited on the c
   `claude plugin marketplace add <repo>@<ref>`, then `claude plugin install rational-trains@rational-delivery
   --scope <its scope> --json` for each installation in its own folder (a disabled one disabled again), and reads
   the versions back. One line; its commands and their exits in `plugin-refresh.log` in the state folder.
+- **`--to <x.y.z>` where the product pins none** (#2417): a user-only installation with no project pin follows the
+  release asked for, on its marketplace's own GitHub repository (`<repo>@v<x.y.z>`), or, for a marketplace that is a
+  folder, by re-adding that folder where it holds that release, else nothing moves and the line says why. A pin, where
+  there is one, wins. `refreshPlan` is the one command the upgrade screen shows and the catch-up runs.
 - **One version per Claude account, the newest pin winning.** A pin older than the account's newest installation
   is left, with the line `left at v<x>: a newer product on this account holds v<x>`. Only `--rollback` moves it
   down, as a rollback's machine step runs it ([Roll back](#roll-back-953)); no session does. A pin equal to the
@@ -279,7 +283,10 @@ This goes to the latest release; `--to v<version>` picks a release. In order, it
    than it when that is its one lack, which the machine step lays (#936; the activation reads the same rule). From
    0.8.5's check on, an older copy that runs and is entered at session start has that one lack, whatever else of the
    newer hook it misses (a file the newer copy carries, the prompt's entry): those follow the check's command, which
-   lays them, so every updater from 0.7.24's on reads it as the update's own skew (#2410). From 0.7.19's updater on, an item is the same item when its
+   lays them, so every updater from 0.7.24's on reads it as the update's own skew (#2410). From 0.8.7's check on, a
+   BigQuery journal that lacks a table the new release's own `quality/journal-install.mjs --tables` makes reads ➖ on
+   the trial and on the activation's candidate: the activation's machine step makes it, and the check after that is ✅.
+   A table there without `repo`, or one that no installer of the release makes, still stops the update (#2414). From 0.7.19's updater on, an item is the same item when its
    label changed only in its issue citation (`(#428)` qualified as `(omicron-soft/rational-trains#428)`, or
    dropped, #734); 0.7.18's updater compares the labels whole. Between the two, from 0.7.17's updater on, the new copy
    **migrates the settings** a release between renames or removes: in the trial's own files and in copies of this
@@ -364,7 +371,11 @@ This goes to the latest release; `--to v<version>` picks a release. In order, it
    `the plugin's pin: v<version> in .claude/settings.json, in PR #<n> with the copy`, and the summary says each
    person's plugin follows it by itself once `main` is pulled: the next session start that moves their checkout, then
    a restart; where this machine's hook does not follow, "What your teammates do" names `plugin-refresh.mjs --refresh`
-   instead (#838, #950, #2073).
+   instead (#838, #950, #2073). The line needs the PR's registration pinned at the target and changed from `main`'s
+   (#2418): a settings change of another kind, the allow rules, is no pin; a registration it cannot pin (a folder's
+   marketplace) gets `the plugin's pin: not written …, since <why>`. Where the project registers no plugin but an
+   account's settings or `.claude/settings.local.json` turn it on, "What is left for you" names that scope and gives
+   #2417's `plugin-refresh.mjs --refresh --root <checkout> --to <version>`, which no session hook runs there: once `main` is pulled, or on a rollback (with `--rollback`) before, while the checkout still holds the newer tool.
 
 It ends with one summary: what needs your action, what it did, what your teammates do on their own machines (only
 where there is such a step, #2073), and what is left for you on this one, each with its command.
@@ -599,7 +610,7 @@ decision 7 of #444), and **so does a setting a deployment needs to work as inten
   was installed (`machine.mjs --tw` does that). 0.7.34's machine step `journal-pull` (#1340) runs the copy's
   `train/journal-pull-schedule.mjs --install`: where the journal is BigQuery, the deployment's pull is recorded in its
   state folder (`journal-pull.json`) and its dataset gets one entry on the machine, a crontab line on Linux or a
-  LaunchAgent on macOS, every 5 minutes, which pulls every live deployment of the machine on that dataset in one run
+  LaunchAgent on macOS, every 5 minutes (since 0.8.7 the shortest `RT_JOURNAL_PULL_MIN` its deployments record, #2261), which pulls every live deployment of the machine on that dataset in one run
   (`--run <project>.<dataset>`, one at a time under a lock); a local journal takes its record out, and an entry no
   live deployment pulls goes; a deployment that moved to another dataset hands its old one's entry to a deployment
   still on it (#1445). A failed install fails the step, so the ledger leaves it to the next update. 0.7.45's machine

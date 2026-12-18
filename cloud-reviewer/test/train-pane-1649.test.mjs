@@ -3,9 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { allViews } from '../../train/ops/core/model.mjs';
 import { answerOf, FRESH_MS, PANE, releaseBox, TELEMETRY, TICK_MS } from '../../hooks/train-pane.mjs';
-import { barsSvg, carWords, spark, telemetryTab, TEXT_LIMIT } from '../../hooks/train-telemetry.mjs';
 import { register } from '../../hooks/trains-status.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -14,7 +12,7 @@ const TABLE = Object.freeze(Object.fromEntries(['Box', 'Text', 'Markdown', 'Link
 const DESKTOP = { ...TABLE, Svg: (props) => ({ type: 'Svg', props }) };
 const textsOf = (n) => (n == null || typeof n !== 'object' ? (n == null ? [] : [String(n)]) : Array.isArray(n) ? n.flatMap(textsOf) : [...(n.props?.text != null ? [n.props.text] : []), ...textsOf(n.props?.children)]);
 const nodesOf = (n) => (n == null || typeof n !== 'object' ? [] : Array.isArray(n) ? n.flatMap(nodesOf) : [n, ...nodesOf(n.props?.children)]);
-const tabOf = (tree) => nodesOf(tree).filter((n) => n.type === 'Button' && n.props.variant === 'primary').map((n) => n.props.label);
+const tabsOf = (tree) => nodesOf(tree).filter((n) => /^tab-/.test(String(n.props?.key ?? '')));
 
 /** The fixture deployment's status MCP as `$.mcp.call` answers: each tool's recorded answer, a per-train one by its train. */
 function fixtureCall(name, args = {}) {
@@ -31,7 +29,7 @@ function session({ panes = [{ id: PANE, isPlaced: true }], connected = true, hol
   const seen = { calls: [], every: [], opened: [], closed: [], invalidated: 0, commands: [], cancelled: 0, now: Date.parse(raw.fetched_at), order: [], store: new Map(Object.entries(kept)) };
   const $ = {
     plugin: { root: '/plugin' },
-    process: { run: async (argv) => (seen.order.push(argv.includes('--band') ? 'band' : argv.includes('--events') ? 'events' : argv.some((a) => a.endsWith('release-check.mjs')) ? 'release' : 'line'), release && argv.some((a) => a.endsWith('release-check.mjs')) ? { exitCode: 0, stdout: JSON.stringify(release), stderr: '' } : { exitCode: 1, stdout: '', stderr: '' }) },
+    process: { run: async (argv) => (seen.order.push(argv.includes('--band') ? 'band' : argv.includes('--arrivals') ? 'arrivals' : argv.includes('--events') ? 'events' : argv.some((a) => a.endsWith('release-check.mjs')) ? 'release' : 'line'), release && argv.some((a) => a.endsWith('release-check.mjs')) ? { exitCode: 0, stdout: JSON.stringify(release), stderr: '' } : { exitCode: 1, stdout: '', stderr: '' }) },
     fs: { exists: async () => false },
     session: { cwd: async () => cwd },
     store: { get: async (k) => seen.store.get(k), set: async (k, v) => void seen.store.set(k, v), delete: async (k) => void seen.store.delete(k) },
@@ -56,9 +54,9 @@ test('#1647 the train pane draws the fixture deployment', async () => {
   const s = session();
   await s.hooks.get('session.start')(s.$, { cwd: '/work/shop' }, async () => 'started');
   await s.settle();
-  assert.deepEqual(s.seen.commands, [PANE, TELEMETRY]);
+  assert.deepEqual(s.seen.commands, [PANE]);
   assert.deepEqual(s.seen.calls, [], 'nothing is read before the pane opens');
-  assert.deepEqual(await s.run(), { text: 'The Train pane is open on Train.' });
+  assert.deepEqual(await s.run(), { text: 'The Train pane is open.' });
   await s.settle();
   assert.deepEqual(s.seen.opened, [PANE]);
   assert.deepEqual([s.seen.every.includes(TICK_MS), s.seen.every.includes(FRESH_MS)], [true, true]);
@@ -68,41 +66,21 @@ test('#1647 the train pane draws the fixture deployment', async () => {
   const tree = await s.render(200);
   const text = textsOf(tree).join('\n');
   for (const want of ['🚅 #9103 Quiet Harbor Express', ' RUNNING ', 'Waits for you', '#9102: **9112:7.1** Device check', 'no red · checked', '🟠 1 amber, 1 info', 'Then #9104: waits for its go boxes, then for #9103', 'read ', 'cars ●◐○']) assert.ok(text.includes(want), want);
-  assert.deepEqual(tabOf(tree), ['Train']);
+  assert.deepEqual(tabsOf(tree), []);
   assert.ok(!JSON.stringify(tree).includes('<div'), 'no HTML');
 });
 
-// protects: #1649 both aliases open the one pane id at their tab, a tab's press switches it, and the Telemetry tab shares the train tab's one read
-test('#1649 both aliases open one pane at their tab', async () => {
-  const s = session();
-  assert.deepEqual(await s.run(TELEMETRY, '#9102'), { text: 'The Train pane is open on Telemetry.' });
-  await s.settle();
-  const telemetry = await s.render(200);
-  assert.deepEqual(tabOf(telemetry), ['Telemetry']);
-  assert.match(textsOf(telemetry).join('\n'), /#9102 0\.9\.2 Gauge Test Run in numbers/);
-  const reads = s.seen.calls.length;
-  assert.deepEqual(await s.run(PANE), { text: 'The Train pane is open on Train.' });
-  await s.settle();
-  assert.deepEqual(s.seen.opened, [PANE, PANE], 'never a second pane');
-  assert.equal(s.seen.every.filter((ms) => ms === TICK_MS).length, 1, 'one timer for both tabs');
-  assert.ok(s.seen.calls.length - reads <= 0, 'switching tabs reads nothing again');
-  const train = await s.render(200);
-  assert.deepEqual(tabOf(train), ['Train']);
-  nodesOf(train).find((n) => n.props?.key === 'tab-telemetry').props.onPress();
-  assert.deepEqual(tabOf(await s.render(200)), ['Telemetry']);
-});
-
-// protects: #1649 a Telemetry pane left open from before closes into the one pane's Telemetry tab, never an orphan pane
-test('#1649 the old Telemetry pane is retired into its tab', async () => {
+// protects: #1649 #2422 a Telemetry pane left open from before closes and opens Train, never an orphan pane
+test('#1649 the old Telemetry pane is retired into the Train pane', async () => {
   const s = session();
   const tree = await s.render(120, TELEMETRY);
   await s.settle();
-  assert.match(textsOf(tree).join('\n'), /Telemetry is now a tab of the Train pane/);
+  assert.match(textsOf(tree).join('\n'), /the Train pane opens in this pane's place/);
   assert.deepEqual([s.seen.closed, s.seen.opened], [[TELEMETRY], [PANE]]);
   await s.render(120, TELEMETRY);
   await s.settle();
   assert.deepEqual(s.seen.closed, [TELEMETRY], 'retired once');
-  assert.deepEqual(tabOf(await s.render(120)), ['Telemetry']);
+  assert.deepEqual(tabsOf(await s.render(120)), []);
 });
 
 // protects: [1812-d5dec9] a refused close of the old Telemetry pane left marked retired, its failure hidden
@@ -115,25 +93,24 @@ test('[1812-d5dec9] a refused close keeps the old pane unretired and says why', 
   await s.render(120, TELEMETRY);
   await s.settle();
   const said = textsOf(await s.render(120, TELEMETRY)).join('\n');
-  assert.match(said, /could not be closed \(the pane is pinned\)/);
+  assert.match(said, /could not be closed \(the pane is pinned\): close it, and open \/trains-dispatcher/);
   assert.deepEqual([s.seen.closed, s.seen.opened], [[TELEMETRY], []], 'tried once, and no pane opened over it');
 });
 
-// protects: [1812-fafcbe] a -p run of /trains-dispatcher or /trains-telemetry remembering a pane the next interactive session opens
+// protects: [1812-fafcbe] a -p run of /trains-dispatcher remembering a pane the next interactive session opens
 test('[1812-fafcbe] a non-interactive run keeps no pane for the next session', async () => {
   const s = session();
   await start(s, false);
   await s.settle();
   await s.run(PANE);
-  await s.run(TELEMETRY);
   await s.render(120);
   await s.settle();
   assert.equal(s.seen.store.has(KEY), false);
   const live = session();
   await start(live, true);
-  await live.run(TELEMETRY);
+  await live.run(PANE);
   await live.settle();
-  assert.deepEqual(live.seen.store.get(KEY), { tab: 'telemetry' });
+  assert.deepEqual(live.seen.store.get(KEY), { tab: 'train' });
 });
 
 // protects: #1277 a closed pane reads nothing and stops its timers; a server that cannot start is said in the pane
@@ -201,83 +178,6 @@ test('#1277 the MCP result in the core shape', () => {
   assert.equal(answerOf({ isError: false, content: [{ type: 'text', text: 'not json' }] }).ok, false);
 });
 
-// protects: #1277 every Telemetry tree under the 100,000 characters a tree draws, however many trains
-test('#1277 the Telemetry tab stops at the tree limit', () => {
-  const views = structuredClone(allViews(raw));
-  views.quality.trains = Array.from({ length: 2000 }, (_, i) => ({ ...views.quality.trains[0], n: i + 1, version: 'y'.repeat(200) }));
-  const all = textsOf(telemetryTab(DESKTOP, views, null)).join('');
-  assert.ok(all.length <= TEXT_LIMIT, String(all.length));
-});
-
-/** The fixture with twelve more arrived trains, 0.8.1 to 0.8.12, each a copy of #9102 whose lead time is its minor version in hours. */
-function manyTrains() {
-  const world = structuredClone(raw);
-  const st = world.calls.status.data.status;
-  const model = st.trains.find((t) => t.train === 9102);
-  model.kind = 'standard';
-  const board = world.calls.board.data.trains.find((t) => t.train === 9102);
-  for (let i = 1; i <= 12; i++) {
-    const n = 9200 + i;
-    st.trains.push({ ...structuredClone(model), train: n, version: `0.8.${i}` });
-    world.calls.board.data.trains.push({ ...structuredClone(board), train: n, label: `0.8.${i}` });
-    world.calls.railgun.data.trains.push({ train_issue: n, cars: 3, hours: i, lines: 100 * i, speed: 100, peak_cars: 2 });
-  }
-  return world;
-}
-
-// protects: #1278 #1649 the Telemetry tab shows the last ten finished trains' trends, barsSvg and its text per trend where the surface has Svg, the text twin where not
-test('#1278 the Telemetry tab shows the last ten trains trends on a fixture', () => {
-  const views = allViews(manyTrains());
-  const desktop = telemetryTab(DESKTOP, views, null);
-  const text = textsOf(desktop).join('\n');
-  assert.match(text, /the last 10 finished trains, 0\.8\.5 → 0\.9\.2/);
-  assert.ok(text.includes('Lead time (first GO → last merge): 6 h · 0.9.2'));
-  const svgs = nodesOf(desktop).filter((n) => n.type === 'Svg');
-  const lead = svgs.find((n) => n.props.alt.startsWith('Lead time'));
-  assert.equal(lead.props.source, barsSvg([5, 6, 7, 8, 9, 10, 11, 12, 4, 6]));
-  assert.equal(svgs.length, views.quality_trends.length + views.reviewer_trends.reviewers.length);
-  const terminal = textsOf(telemetryTab(TABLE, views, null)).join('\n');
-  assert.ok(terminal.includes(`${spark([5, 6, 7, 8, 9, 10, 11, 12, 4, 6])} Lead time`), 'the terminal draws the chart as text');
-  assert.equal((barsSvg([1, null, 2]).match(/<line /g) ?? []).length, 1, 'an unknown is a dash, never a bar of 0');
-  assert.equal(spark([0, null, 8]), '▁·█');
-});
-
-// protects: #1278 #1649 the models, the trains side by side and a train in numbers, each figure named, no column aligned with spaces
-test('#1278 the Telemetry tab draws the models, the trains side by side and a train in numbers', () => {
-  const views = allViews(raw);
-  const text = textsOf(telemetryTab(TABLE, views, 9102)).join('\n');
-  for (const want of ['Models over the trains', 'claude close-out (model-c)', 'Trains side by side', '#9102 0.9.2 Gauge Test Run in numbers', '#9123', 'GO→ready']) assert.ok(text.includes(want), want);
-  assert.match(text, /#9104 · 0\.9\.4 · ready · cars/);
-  assert.ok(!text.split('\n').some((t) => t.trim().includes('  ')), 'no aligning spaces');
-  assert.match(textsOf(telemetryTab(TABLE, views, null)).join('\n'), /#9101 0\.9\.1 .* in numbers/, 'without a number, the newest arrived train, the cart #9102 listed apart (#1864)');
-  assert.match(textsOf(telemetryTab(TABLE, { ...views, quality_trends: [] }, null)).join('\n'), /No train has arrived yet/);
-  assert.match(carWords({ ...views.quality_detail[9102].cars[0], real: 3, false: null })[1], /real\/false 3\/—/, 'an unknown side is a dash, never 0');
-});
-
-// protects: [1829-34209e] "No train has arrived yet" said before the board has been read at all
-test('[1829-34209e] before the first board read the Trends block says it is loading', () => {
-  const views = allViews(raw);
-  const loading = textsOf(telemetryTab(TABLE, { ...views, quality: { ...views.quality, pending: true }, quality_trends: [] }, null)).join('\n');
-  assert.match(loading, /The trends: loading, read with the journal now\./);
-  assert.doesNotMatch(loading, /No train has arrived yet/);
-});
-
-// protects: #1378 C33 C34 a partly priced train says what is unpriced, and one real finding's cost names its train
-test('#1378 the Telemetry tab says what is unpriced', () => {
-  const views = structuredClone(allViews(raw));
-  views.quality.trains[0] = { ...views.quality.trains[0], cost: 2.5, cost_unknown: 1 };
-  views.quality_trends = [
-    { key: 'cost_per_car', label: 'Cost per car', unit: 'USD', points: [{ n: 1, version: '0.9.1', v: 1.25, priced: '2/3', partial: '1 of 3 cars have no price recorded' }] },
-    { key: 'real_per_car', label: 'Real per car', unit: '', points: [{ n: 1, version: '0.9.1', v: 1.5, partial: "the close-out's reviews of this train were not read" }] },
-  ];
-  views.reviewer_trends = { trains: [{ n: 1, version: '0.9.1' }], reviewers: [{ who: 'codex', stage: 'close-out', model: null, total_real: 3, reviews: 4, real: [{ v: 3 }], per_real: [{ n: 1, version: '0.9.1', v: 0.4 }] }] };
-  const text = textsOf(telemetryTab(DESKTOP, views, null)).join('\n');
-  assert.match(text, /\$2\.50 \+1 unknown/);
-  assert.match(text, /Cost per car: \$1\.25 · 0\.9\.1 · 2\/3 priced/);
-  assert.match(text, /Real per car: 1\.5 · 0\.9\.1 · partial$/m, 'a partial figure with no price never reads priced');
-  assert.match(text, /one real \$0\.40 on 0\.9\.1/);
-});
-
 const statusReads = (s) => s.seen.calls.filter(([, n]) => n === 'status').length;
 
 // protects: #1650 #1096 a pane placed again after ten minutes unplaced reads within its first draw, never at the next tick
@@ -317,23 +217,23 @@ test('#1650 a draw after a sleep reads at once', async () => {
 const KEY = 'pane:/work/shop';
 const start = (s, isInteractive = true) => s.hooks.get('session.start')(s.$, { cwd: '/work/shop', isInteractive }, async () => 'started');
 
-// protects: #1650 a restarted process reopens the remembered pane at its tab, after the line and the band are drawn from the snapshot, before the MCP is read
+// protects: #1650 a restarted process reopens the remembered pane, after the line and the band are drawn from the snapshot, before the MCP is read
 test('#1650 a restarted session reopens the remembered pane after the line and the band', async () => {
   const first = session();
-  await first.run(TELEMETRY);
+  await first.run(PANE);
   await first.settle();
-  assert.deepEqual(first.seen.store.get(KEY), { tab: 'telemetry' });
+  assert.deepEqual(first.seen.store.get(KEY), { tab: 'train' });
   const panes = [];
   const s = session({ panes, kept: Object.fromEntries(first.seen.store) });
   await start(s);
   await s.settle();
   assert.deepEqual(s.seen.opened, [PANE]);
-  assert.deepEqual(s.seen.order.sort(), ['band', 'events', 'line', 'release', 'status'], 'the line, the band, the milestones (#1652) and the release (#1653), and no MCP read while the pane waits unplaced');
+  assert.deepEqual(s.seen.order.sort(), ['arrivals', 'band', 'events', 'line', 'release', 'status'], 'the line, the band, its arrivals (#2310), the milestones (#1652) and the release (#1653), and no MCP read while the pane waits unplaced');
   panes.push({ id: PANE, isPlaced: true });
   await s.render(120);
   await s.settle();
   assert.ok(statusReads(s) >= 1, 'read once placed');
-  assert.deepEqual(tabOf(await s.render(120)), ['Telemetry']);
+  assert.match(textsOf(await s.render(120)).join('\n'), /🚅 #9103/);
 });
 
 // protects: #1650 the remembered pane is the folder's own: another repository's session and a -p run open nothing; a pane opened by the band's Details is remembered when drawn
@@ -364,13 +264,10 @@ test('#1650 a closed pane is forgotten and an open one is not reopened', async (
   await close(s.$, { id: PANE, origin: { kind: 'person' } }, async () => undefined);
   await s.settle();
   assert.equal(s.seen.store.has(KEY), false);
-  const reloaded = session({ kept: { [KEY]: { tab: 'telemetry' } } });
+  const reloaded = session({ kept: { [KEY]: { tab: 'train' } } });
   await start(reloaded);
   await reloaded.settle();
   assert.deepEqual(reloaded.seen.opened, [], 'the engine still lists it');
-  await reloaded.render(120);
-  await reloaded.settle();
-  assert.deepEqual(tabOf(await reloaded.render(120)), ['Telemetry']);
 });
 
 const NEWER = { state: 'newer', running: '0.7.37', latest: '0.7.38', summary: 'The pane says a new release, and 1 more change', whatsNew: 'https://github.com/acme/rt/blob/v0.7.38/CHANGELOG.md', update: 'claude plugin marketplace update rational-delivery && claude plugin update rational-trains@rational-delivery', pinned: null };

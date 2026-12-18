@@ -866,7 +866,7 @@ test("#1323 progress on both paths: this write's beat, lanes and versions, a pre
 });
 
 // protects: a journal age taken from the read of an old copy, or a stale copy the snapshot never says is stale (#1336)
-test("#1336 sources.journal: the age is the copy's synced_at, stale past 15 minutes, and a carried read keeps its copy's", async () => {
+test("#1336 sources.journal: the age is the copy's synced_at, stale past the freshness limit, and a carried read keeps its copy's", async () => {
   const dir = tmp('fresh');
   const fx = sqlite();
   const minutes = (/** @type {number} */ m) => new Date(Date.parse(NOW) - m * 60_000).toISOString();
@@ -884,11 +884,11 @@ test("#1336 sources.journal: the age is the copy's synced_at, stale past 15 minu
   assert.deepEqual([cloud.age_s, cloud.store, cloud.stale, past.synced_at, past.age_s, past.stale], [0, 'bigquery', false, minutes(60), 0, false], '#1486: BigQuery past an hour-old copy is current');
   fx.close();
   fs.writeFileSync(path.join(dir, FILE), JSON.stringify(synced));
-  const down = await gather({ by: 'heartbeat', train: 900, queryImpl: async () => { throw new Error('down'); }, ...fixed(dir), now: () => new Date(Date.parse(NOW) + 12 * 60_000), freshnessImpl: () => { throw new Error('read only after rows'); } });
+  const down = await gather({ by: 'heartbeat', train: 900, queryImpl: async () => { throw new Error('down'); }, ...fixed(dir), now: () => new Date(Date.parse(NOW) + 22 * 60_000), freshnessImpl: () => { throw new Error('read only after rows'); } });
   const carried = build(down.rows, down.state);
   assert.deepEqual(validateSnapshot(carried), []);
   const kept = carried.status.sources.journal;
-  assert.deepEqual([kept.ok, kept.synced_at, kept.age_s, kept.stale], [false, minutes(4), 960, true], "an unread journal keeps the last copy's synced_at, its age growing");
+  assert.deepEqual([kept.ok, kept.synced_at, kept.age_s, kept.stale], [false, minutes(4), 1560, true], "an unread journal keeps the last copy's synced_at, its age growing past the 15-minute pull's 25 (#2261)");
 });
 
 // protects: a copy freshness() read as stale turned fresh by a long tick's early start, and waits sent from it (#1444 C5)

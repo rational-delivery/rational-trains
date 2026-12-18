@@ -170,7 +170,7 @@ const markOf = (lines, label) => {
 function withPull(io, home) {
   fs.mkdirSync(stateDir(home, null), { recursive: true });
   fs.writeFileSync(path.join(stateDir(home, null), RECORD), JSON.stringify({ dataset: PULLED, repo: null, first: true, source: PULLED, script: SCRIPT, node: process.execPath }));
-  const line = pullLine(home, { key: PULLED, script: SCRIPT, node: process.execPath });
+  const line = pullLine(home, { key: PULLED, script: SCRIPT, node: process.execPath, every: 5 });
   const run = io.run;
   io.run = (/** @type {string} */ file, /** @type {string[]} */ args) => (file === 'crontab' ? `${run(file, args)}${line}\n` : run(file, args));
 }
@@ -351,6 +351,20 @@ test('a complete named deployment: the repo key, the builds and the board id eac
     [],
   );
   assert.equal(done.status, 0);
+});
+
+// protects: [2414-ed0e8b] the activation's candidate, checked before its machine step, reads a table its installer makes as that step's work
+test('[2414-ed0e8b] the activation candidate: a table the release installer makes is ➖, the installed checkout still ❌', async () => {
+  const keyed = [...TABLES, ...KEYED_VIEWS].filter((t) => t !== 'finding_actions');
+  const placed = deploymentOf({ deployment: D, keyed });
+  const candidate = path.join(stateDir(placed.home, D), 'candidate');
+  fs.mkdirSync(path.dirname(candidate), { recursive: true });
+  fs.cpSync(placed.io.root, candidate, { recursive: true });
+  const installed = markOf((await checkDeployment(placed.io)).lines, "the journal's tables carry repo");
+  assert.equal(installed.mark, MARK.bad, installed.line);
+  const ahead = markOf((await checkDeployment({ ...placed.io, root: candidate })).lines, "the journal's tables carry repo");
+  assert.equal(ahead.mark, MARK.notMine, ahead.line);
+  assert.match(ahead.line, /not yet on 1 of \d+ tables: finding_actions not made yet: the activation's machine step makes it \(quality\/journal-install\.mjs --tables\)/);
 });
 
 test("the reviewer's token: by GitHub's answer, else by the journal's runs, never a value", async () => {

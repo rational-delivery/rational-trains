@@ -20,7 +20,7 @@ import { querySync } from '../../../quality/journal-sync.mjs';
 import { checksOff, offFacts } from '../../../lib/seams/checks.mjs';
 import { checkDeployment, defaultIo, MARK } from '../../deployment.mjs';
 import { pushesOff } from '../../push-verdict.mjs';
-import { SCHEDULE } from '../../dispatch-cron.mjs';
+import { SCHEDULE, scheduleOf } from '../../dispatch-cron.mjs';
 import { releaseFiles } from '../../release-files.mjs';
 import { PROOF_SHORT, WHATS_NEW_PENDING } from '../../plan-lint.mjs';
 import { goTicked } from '../../signal.mjs';
@@ -318,10 +318,19 @@ function saidOff(io) {
   }
 }
 
+/** #2260: this deployment's tick, as --install schedules it; unread settings read as the first's. @param {import('../wizard.mjs').Io} io */
+function tickOf(io) {
+  try {
+    return scheduleOf(io.settings().get('deployment') ?? null);
+  } catch {
+    return SCHEDULE;
+  }
+}
+
 /** #1187: the install's last word, once the proof train has arrived; #2104, #2201: or at once on a green check, the proof declined or still to come. @param {import('../wizard.mjs').Io} io @param {{ train?: number, version?: unknown, riding?: number }} [o] @returns {Line[]} */
 function finale(io, { train, version, riding } = {}) {
   const rt = systemPrefix();
-  const at = minutesOf(SCHEDULE).map((m) => `:${String(m).padStart(2, '0')}`).join(', ');
+  const at = minutesOf(tickOf(io)).map((m) => `:${String(m).padStart(2, '0')}`).join(', ');
   const off = saidOff(io);
   const texts = [
     train == null
@@ -347,9 +356,9 @@ function finale(io, { train, version, riding } = {}) {
 
 const hhmm = (/** @type {Date} */ at) => `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
 
-/** Local time: the crontab line and the LaunchAgent keep the same SCHEDULE. @param {Date} now */
-function nextTick(now) {
-  const minutes = minutesOf(SCHEDULE);
+/** Local time: the crontab line and the LaunchAgent keep the same schedule. @param {Date} now @param {string} schedule */
+function nextTick(now, schedule) {
+  const minutes = minutesOf(schedule);
   const at = new Date(now);
   at.setMinutes(minutes.find((m) => m > now.getMinutes()) ?? minutes[0] + 60, 0, 0);
   return hhmm(at);
@@ -360,7 +369,7 @@ function settled(io, system, now) {
   const r = system ? io.run(path.join(system, 'train', 'dispatch.sh'), ['--kick', '--wait'], { timeoutMs: 10 * 60_000 }) : null;
   if (r?.status === 0) return { mark: MARK.ok, text: "the trains' schedule read your configuration just now, so the go you give is checked against it" };
   const why = r ? `${r.stdout}\n${r.stderr}`.split('\n').map((l) => l.trim()).find(Boolean) ?? `exit ${r.status}` : "your product's folder holds no copy of Rational Trains to run it from";
-  return { mark: MARK.warn, text: `the trains' schedule could not read your configuration now (${why}): a go given before its next run, at ${nextTick(now)}, may have to be given again` };
+  return { mark: MARK.warn, text: `the trains' schedule could not read your configuration now (${why}): a go given before its next run, at ${nextTick(now, tickOf(io))}, may have to be given again` };
 }
 
 /** #1855: a train read ready says the go its records hold, as the start reads it. @param {import('../wizard.mjs').Io} io @param {string} state @param {Map<string, string>} inputs @param {number} train @returns {Line[]} */
@@ -370,10 +379,10 @@ function goHeld(io, state, inputs, train) {
   return [{ mark: v.ok ? MARK.ok : MARK.warn, text: `the go, as the trains' records hold it: ${v.text}` }];
 }
 
-/** #1183: the first ride is the tutorial, so the tick now is a question with the schedule it skips. @param {Date} now */
-function startNow(now) {
-  const at = minutesOf(SCHEDULE).map((m) => `:${String(m).padStart(2, '0')}`);
-  return `start it now, or let the schedule pick it up? The trains' dispatcher checks the signal ${at.length} times an hour (${at.join(', ')}); it is ${hhmm(now)} now, its next check at ${nextTick(now)}. Now: the tick below runs that check at once; later: the schedule starts it at ${nextTick(now)}`;
+/** #1183: the first ride is the tutorial, so the tick now is a question with the schedule it skips. @param {Date} now @param {string} schedule */
+function startNow(now, schedule) {
+  const at = minutesOf(schedule).map((m) => `:${String(m).padStart(2, '0')}`);
+  return `start it now, or let the schedule pick it up? The trains' dispatcher checks the signal ${at.length} times an hour (${at.join(', ')}); it is ${hhmm(now)} now, its next check at ${nextTick(now, schedule)}. Now: the tick below runs that check at once; later: the schedule starts it at ${nextTick(now, schedule)}`;
 }
 
 /** @param {{ read?: Read, check?: (root: string | null) => Promise<{ label: string }[]>, now?: () => Date }} [o] @returns {import('../wizard.mjs').Step} */
@@ -429,7 +438,7 @@ export function proofStep({ read, check = async (root) => failedItems(await chec
       lines.push(...goHeld(io, row.state, inputs, train));
       say(MARK.ok, `the train: ${row.state}`);
       if (row.state === 'ready' && system) {
-        say('', startNow(now()));
+        say('', startNow(now(), tickOf(io)));
         commands.push(...start);
       }
     } else if (!go) lines.push(settled(io, system, now()), { mark: WAIT, text: `the go: yours, and not given yet, as ${live === null ? "the schedule last read it (the train's issue could not be read now)" : "the train's issue reads now"}. ${tickAt(io, train)}` });
@@ -437,7 +446,7 @@ export function proofStep({ read, check = async (root) => failedItems(await chec
     else {
       say(MARK.ok, 'the go: every box ticked');
       commands.push({ id: 'ready', kind: 'yes', argv: [process.execPath, path.join(system ?? systemRoot(), 'train', 'signal.mjs'), '--set-state', String(train), 'ready'], why: 'marks the train ready, reading your go into its records first: your yes is its start', timeoutMs: 10 * 60_000 }, ...start);
-      say('', system ? `once it is ready, ${startNow(now())}` : `once it is ready, the trains' schedule starts it at its next run, at ${nextTick(now())} (${SCHEDULE})`);
+      say('', system ? `once it is ready, ${startNow(now(), tickOf(io))}` : `once it is ready, the trains' schedule starts it at its next run, at ${nextTick(now(), tickOf(io))} (${tickOf(io)})`);
     }
     const car = Number([...inputs.keys()].map((k) => /^car:(\d+):/.exec(k)?.[1]).find(Boolean)) || null;
     if (car) lines.push(...carRungs(journal, car));

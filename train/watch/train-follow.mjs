@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @ts-check
 // node train-follow.mjs --pick [--snapshot <file>] [--window N] [--lock N]   "<train>\t<note>": the train, a note
-// node train-follow.mjs --view [--snapshot <file>] [--train N]               SNAPSHOT, VERSIONS and BEAT lines
+// node train-follow.mjs --view [--snapshot <file>] [--train N]               SNAPSHOT, VERSIONS, BEAT and UNTIL lines
 // snapshot.json is the view's one source for the road: a heartbeat of a train it calls finished never wins.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -136,6 +136,18 @@ export function viewLines(snap, file, train, { now = new Date(), own = ownVersio
   const beat = train && Array.isArray(snap?.beats) ? snap.beats.find((/** @type {any} */ b) => Number(b?.train) === train) : null;
   if (beat && clean(beat.at)) out.push(`BEAT\t${clean(beat.at)}\t${clean(beat.line)}`);
   return [...out, ...ownerLines(snap?.status, train).map((fields) => fields.map(clean).join('\t')), ...machineLines(snap, train).map((fields) => fields.map(clean).join('\t'))];
+}
+
+/**
+ * #2259: when the view's lines may next change with the snapshot unchanged, in epoch seconds: its age crossing the stale
+ * mark, then each minute of the age it says; null for a snapshot with no time.
+ * @param {any} snap @param {Date} [now]
+ */
+export function viewUntil(snap, now = new Date()) {
+  const t = Date.parse(snap?.at ?? '');
+  if (!Number.isFinite(t)) return null;
+  const age = Math.floor((now.getTime() - t) / 60_000);
+  return Math.ceil((t + (Math.max(age, SNAPSHOT_STALE_MIN) + 1) * 60_000) / 1000);
 }
 
 /** #1875: WAIT, what the running train waits for and what to do, then the stop's link; HAND, a train no dispatcher started. @param {any} s @param {number | null} train */
@@ -323,6 +335,8 @@ function main(argv) {
   const snap = readJson(file, null);
   if (values.view) {
     for (const line of viewLines(snap, file, int(values.train))) process.stdout.write(`${line}\n`);
+    const until = viewUntil(snap);
+    if (until != null) process.stdout.write(`UNTIL\t${until}\n`);
     return;
   }
   if (!values.pick) {

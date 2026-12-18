@@ -113,8 +113,10 @@ test('[2210-c20c24] the status line, the band and the pane say the failed activa
 // protects: [2210-c20c24] the Factory Center's strip shows the reason whole and a Copy per command, and stays while the stop stands
 test("[2210-c20c24] the page's strip shows the reason whole, a Copy per command, shown before any other strip and never dismissed for good", () => {
   const stop = activationStop(record());
-  const s = stripOf({ gap: { running: '0.7.47', copy: '0.8.1', version: '0.8.1' }, since: 0, now: 1e9, hub: true, list: [], reference: '0.8.1', seen: () => true, activation: stop });
-  assert.deepEqual([s.key, s.lines, s.commands, s.stays, s.button], [`activation:${stop.key}`, [TABLES, VIEWS], COMMANDS, true, null]);
+  const s = stripOf({ gap: { running: '0.7.47', copy: '0.8.1', version: '0.8.1' }, since: 0, now: 1e9, hub: true, list: [], reference: '0.8.1', seen: () => true, activation: stop, dir: '/srv/p' });
+  assert.deepEqual([s.key, s.lines, s.commands, s.stays, s.button], [`activation:${stop.key}`, [TABLES, VIEWS], COMMANDS.map((c) => `cd /srv/p && ${c}`), true, null], 'each command in the primary checkout (#2417)');
+  const early = stripOf({ gap: null, since: null, now: 0, hub: true, list: [], reference: null, seen: () => false, activation: stop });
+  assert.deepEqual([early?.key, early?.commands], [`activation:${stop.key}:no-folder`, []], 'no command to copy before the folder is read, and its own key, so the strip is drawn again once it is');
   assert.equal(stripOf({ gap: null, since: null, now: 0, hub: false, list: [], reference: null, seen: () => false, activation: null }), null);
 
   const page = fs.readFileSync(path.join(ROOT, 'train/ops/index.html'), 'utf8');
@@ -123,7 +125,7 @@ test("[2210-c20c24] the page's strip shows the reason whole, a Copy per command,
   const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const html = new Function('esc', `return ${source}`)(esc)(s);
   for (const line of [TABLES, VIEWS]) assert.ok(html.includes(`<div>${esc(line)}</div>`), line);
-  for (const c of COMMANDS) assert.ok(html.includes(`<code>${c}</code><button class="copy" data-copy="${c}"`), c);
+  for (const c of s.commands) assert.ok(html.includes(`<code>${esc(c)}</code><button class="copy" data-copy="${esc(c)}"`), c);
   assert.equal(html.split('class="copy"').length - 1, COMMANDS.length, 'a Copy per command');
   assert.match(page, /renderStrip\(C, m\.activation\)/, 'the header hands the stop to the strip');
 });

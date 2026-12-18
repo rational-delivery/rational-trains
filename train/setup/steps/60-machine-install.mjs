@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { COPY_FILE } from '../../../ci/copy-integrity.mjs';
-import { claudeOn, openOnce, trusts } from '../../../lib/conductor-worktree.mjs';
+import { claudeOn, conductorAccounts as launched, openOnce, trusts } from '../../../lib/conductor-worktree.mjs';
 import { conductorsDir, installOf, stateDir } from '../../../lib/files.mjs';
 import { PlatformError, platformOf, standIn } from '../../../lib/platform.mjs';
 import { compareVersions } from '../../../ci/copy-refresh.mjs';
@@ -12,7 +12,8 @@ import { ConfigError, ENV_FILE, googleCloudOff, isValid, localFilesOf, MACHINE_D
 import { heldEntries, holdKeys, olderCopy } from '../../../lib/session-hook-install.mjs';
 import { SYSTEM_FOLDER } from '../../../lib/system-root.mjs';
 import { placesOf } from '../../dispatch-cron.mjs';
-import { EVERY_MINUTES, recordIn } from '../../journal-pull-schedule.mjs';
+import { recordIn } from '../../journal-pull-schedule.mjs';
+import { pullMinutes } from '../../../quality/journal.mjs';
 import { HUB_UNIT, hubFiles, twPlaces, twState } from '../../machine.mjs';
 import { changeWords, checkDeployment, defaultIo, MARK, notesFileOf, wizardChangesOff } from '../../deployment.mjs';
 import { status as guardStatus } from '../../push-guard.mjs';
@@ -20,7 +21,7 @@ import { NOTIFY_ENV, pushChannelVerdict } from '../../push-verdict.mjs';
 import { tilde } from '../../doctor/core.mjs';
 import { directionLaid, FACTS_BRANCH, ignoringRule } from '../../wizard-changes.mjs';
 import { gateAccounts } from '../claude-accounts.mjs';
-import { accountSettings, ALLOW_SINCE, autoModeBlock, FACTORY, knowsFactory, missingRules, readAccount, withRules } from '../claude-settings.mjs';
+import { acceptsInbound, accountSettings, ALLOW_SINCE, autoModeBlock, FACTORY, INBOUND_LINE, knowsFactory, missingRules, readAccount, withRules } from '../claude-settings.mjs';
 import { CLAUDE_SETTINGS, pluginChangeAlone, readClaudeSettings, writeClaudeSettings } from '../plugin-settings.mjs';
 import { applyFile, planFile } from '../settings-file.mjs';
 import { AGAIN, settingsRefused, withAnchor } from './40-product.mjs';
@@ -291,20 +292,34 @@ export function allowLines(io) {
  * @param {Io} io @returns {Line[]}
  */
 export function autoModeLines(io) {
-  let accounts;
-  try {
-    accounts = gateAccounts(io.settings(), { ...io.env, HOME: io.home });
-  } catch (error) {
-    if (!(error instanceof ConfigError)) throw error;
-    return [];
-  }
-  const where = (/** @type {{ name: string, dir: string }} */ a) => `${tilde(accountSettings(a.dir), io.home)} (${a.name})`;
+  const accounts = conductorAccounts(io);
+  if (!accounts) return [];
   const lacking = accounts.filter((a) => !knowsFactory(readAccount(accountSettings(a.dir))));
-  if (!lacking.length) return [{ mark: MARK.ok, text: `auto mode knows the factory: the lines naming ${FACTORY} in ${accounts.map(where).join(', ')}` }];
+  if (!lacking.length) return [{ mark: MARK.ok, text: `auto mode knows the factory: the lines naming ${FACTORY} in ${accounts.map((a) => where(io, a)).join(', ')}` }];
   return [
-    { mark: MARK.notMine, text: `auto mode's lines for the factory, your own step, which no session takes: add them to "autoMode": { "environment": [...] } in ${lacking.map(where).join(' and ')}, after "$defaults" (or in a session of that account: /permissions, its Auto mode tab); auto mode reads them from an account's own settings alone, never from ${CLAUDE_SETTINGS}, and without them it refuses the trains' releases and reviews as unsanctioned:` },
+    { mark: MARK.notMine, text: `auto mode's lines for the factory, your own step, which no session takes: add them to "autoMode": { "environment": [...] } in ${lacking.map((a) => where(io, a)).join(' and ')}, after "$defaults" (or in a session of that account: /permissions, its Auto mode tab); auto mode reads them from an account's own settings alone, never from ${CLAUDE_SETTINGS}, and without them it refuses the trains' releases and reviews as unsanctioned:` },
     { mark: '', text: autoModeBlock().join('\n') },
   ];
+}
+
+/** The conductors' accounts, null where the settings name none readable. @param {Io} io @returns {{ name: string, dir: string }[] | null} */
+function conductorAccounts(io) {
+  try {
+    return gateAccounts(io.settings(), { ...io.env, HOME: io.home });
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    return null;
+  }
+}
+
+/** @param {Io} io @param {{ name: string, dir: string }} a */
+const where = (io, a) => `${tilde(accountSettings(a.dir), io.home)} (${a.name})`;
+
+/** #2377: the line each conductor account's own settings lack for the announcements, read only, as rt-setup hands it over. @param {Io} io @returns {Line[]} */
+export function inboundLines(io) {
+  const lacking = launched(conductorAccounts(io) ?? [], { ...io.env, HOME: io.home }, io.home).filter((a) => !acceptsInbound(readAccount(accountSettings(a.dir))));
+  if (!lacking.length) return [];
+  return [{ mark: MARK.notMine, text: `the conductors' announcements, your own step, which no session takes: add the line ${INBOUND_LINE} to ${lacking.map((a) => where(io, a)).join(' and ')}; without it an announcement to a conductor, which runs without a person, expires unread after 5 minutes` }];
 }
 
 /** @param {{ conductors: string, accounts: string[], untrusted: { name: string, command: string, folder: string }[] }} trust @param {string} checkout @returns {Line[]} */
@@ -453,16 +468,18 @@ function pullCommand(io, system) {
   if (!fs.existsSync(script)) return [];
   let off;
   let recorded;
+  let every;
   try {
     const settings = io.settings();
     off = googleCloudOff(settings);
+    every = pullMinutes(settings);
     recorded = recordIn(stateDir(io.home, settings.get('deployment') ?? null)) != null;
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
     return [];
   }
   if (off && !recorded) return [];
-  const why = off ? "the journal's pull taken out, as the journal is local now (RT_GCP_PROJECT=none)" : `the journal's pull from BigQuery every ${EVERY_MINUTES} minutes, one per dataset on this machine: a crontab line on Linux, a LaunchAgent on macOS`;
+  const why = off ? "the journal's pull taken out, as the journal is local now (RT_GCP_PROJECT=none)" : `the journal's pull from BigQuery every ${every} minutes, one per dataset on this machine: a crontab line on Linux, a LaunchAgent on macOS`;
   return [{ id: 'journal-pull', kind: 'terminal', argv: [process.execPath, script, off ? '--remove' : '--install'], why }];
 }
 
@@ -577,7 +594,7 @@ export function machineInstallStep({ check = (root) => checkDeployment(defaultIo
       }
       if (!io.dryRun) fs.mkdirSync(trust.conductors, { recursive: true });
       // #1105: the trust is asked last, and never of a folder a dry run has not made
-      const trusted = () => lines.push(...autoModeLines(io), ...trustLines(trust, checkout));
+      const trusted = () => lines.push(...autoModeLines(io), ...inboundLines(io), ...trustLines(trust, checkout));
 
       const system = systemIn(io.root);
       const why = 'the crontab line and the systemd instance on Linux, the LaunchAgents on macOS';

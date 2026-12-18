@@ -117,7 +117,8 @@ test('#836 no push channel is a no-op, never a retry', () => {
   decide(snap([go(841)]), { dir, send: c.send });
   assert.equal(c.sent.length, 1);
   assert.deepEqual(memoryOf(dir).pending, []);
-  assert.equal(sendPush('x', { env: {} }), null, 'no WATCHDOG_NOTIFY_CMD: no channel');
+  assert.equal(sendPush('x', { env: { WATCHDOG_NOTIFY_CMD: '' } }), null, 'an empty WATCHDOG_NOTIFY_CMD: no channel (#2378)');
+  assert.equal(sendPush('x', { env: {} }), false, 'no WATCHDOG_NOTIFY_CMD and no conductor: not pushed (#2378)');
   const status = (/** @type {number} */ s) => sendPush('x', { env: { WATCHDOG_NOTIFY_CMD: 'notify.sh' }, spawn: /** @type {any} */ (() => ({ status: s })) });
   assert.deepEqual([status(0), status(1), status(2)], [true, false, null]);
 });

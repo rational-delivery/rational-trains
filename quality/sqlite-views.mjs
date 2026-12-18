@@ -43,7 +43,6 @@ export const LATEST_TWINS = Object.freeze({
   main_commits_latest: latest('main_commits', ['sha', "IFNULL(path, '')"]),
   manual_steps_latest: latest('manual_steps', ['step_id'], 'recorded_at DESC, event_id'),
   notifications_latest: latest('notifications', ['notification_id']),
-  owner_messages_latest: latest('owner_messages', ['message_id'], 'read_at IS NULL, recorded_at DESC'),
   policy_moments_latest: latest('policy_moments', ['moment']),
   probe_runs_latest: latest('probe_runs', ['target', 'recorded_at'], 'pushed IS NULL, rt_version DESC'),
   review_rounds_latest: latest('review_rounds', ['pr', 'round']),

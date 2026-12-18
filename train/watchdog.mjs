@@ -3,6 +3,7 @@
 // It imports nothing from the repo: the timer runs an installed copy no checkout's state can break; a change is live
 // only after the `install` lines run again (docs/designs/train-lanes.md §7).
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,6 +21,21 @@ const stateRoot = () => {
 
 /** lib/files.mjs's stateDir, copied. @param {string | null} [deployment] */
 export const stateDir = (deployment = null) => (deployment == null ? stateRoot() : path.join(stateRoot(), 'deployments', deployment));
+
+// lib/deployment-obsolete.mjs's OBSOLETE_FILE and obsoleteOf, copied (#2420): deployment-obsolete-2420.test.mjs holds the two equal.
+export const OBSOLETE_FILE = 'obsolete.json';
+
+/** @param {string} dir @returns {{ to: string | null, at: string | null, by: string | null } | null} */
+export function movedOf(dir) {
+  const file = path.join(dir, OBSOLETE_FILE);
+  if (!fs.existsSync(file)) return null;
+  const v = readHeartbeat(file);
+  const text = (/** @type {unknown} */ x) => (typeof x === 'string' && x.trim() ? x.replace(/\s+/g, ' ').trim().slice(0, 200) : null);
+  return { to: text(v?.to), at: text(v?.at), by: text(v?.by) };
+}
+
+/** @param {string} dir @param {{ to: string | null, at: string | null }} m */
+const movedLine = (dir, m) => `watchdog: skipped, this deployment is obsolete: it moved to ${m.to ?? 'another machine'}${m.at ? ` on ${m.at.slice(0, 10)}` : ''}, and ${dir} is its backup here; nothing read (${path.join(dir, OBSOLETE_FILE)} marks it)`;
 
 /** A wrong name throws: it must not read the first deployment's beats in its place. @param {NodeJS.ProcessEnv} [env] @param {string} [asker] @returns {string | null} */
 export function deploymentOf(env = process.env, asker = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib', 'files.mjs')) {
@@ -173,7 +189,7 @@ function scheduleAlarm({ dir, deployment, dryRun = false, push = pushAction, rea
 }
 
 /** This checkout's deployment; undefined where its name cannot be read, which reads no schedule. */
-const ownDeployment = () => {
+export const ownDeployment = () => {
   try {
     return deploymentOf();
   } catch {
@@ -191,6 +207,7 @@ export function watch(o = {}) {
   if (!(typeof staleMin === 'number' && Number.isFinite(staleMin) && staleMin > 0)) throw new RangeError(`--stale-min takes a number of minutes above 0, not ${typeof staleMin === 'string' ? JSON.stringify(staleMin) : String(staleMin)}`);
   const named = deployment === undefined ? ownDeployment() : deployment;
   const at = dir ?? stateDir(named === undefined ? deploymentOf() : named);
+  if (movedOf(at)) return [];
   const lost = named === undefined ? null : alarm({ dir: at, deployment: named, dryRun });
   return [...(lost ? [lost] : []), ...beats({ ...o, dir: at, staleMin })];
 }
@@ -214,7 +231,7 @@ function beats({ dir, now = new Date(), staleMin, dryRun = false, notify = defau
       sent.push({ train: hb.train, ...s, delivered: false });
       continue;
     }
-    const delivered = notify(hb.train, s.message, hb.repo, hb.systemName) === true;
+    const delivered = notify(hb.train, s.message, hb.repo, { systemName: hb.systemName, episode: `heartbeat ${hb.at}` }) === true;
     // A beat written during the notice is newer than what was read: keep it, not marked as reported.
     const fresh = readHeartbeat(file);
     if (delivered && fresh?.at === hb.at) fs.writeFileSync(file, JSON.stringify({ ...fresh, notifiedAt: now.toISOString() }));
@@ -261,36 +278,82 @@ function commentOn(train, repo, message) {
 }
 
 /** True when at least one channel took the message; a held push (#1651) is said only where no comment was tried (#1766). */
-function defaultNotify(train, message, fromBeat = null, systemName = null) {
+function defaultNotify(train, message, fromBeat = null, { systemName = null, episode = message } = {}) {
   const repo = repoOf(fromBeat);
   const commented = commentOn(train, repo, message);
-  const pushed = pushOf(message, repo, systemName);
+  const pushed = pushOf(message, { repo, systemName, train: Number(train) || null, episode });
   return commented === true || pushed.delivered || (pushed.held && commented === null);
 }
 
 /** #2094: the push alone, for an alarm with no train; a push the level holds counts as said. @param {string} message */
 const pushAction = (message) => {
-  const pushed = pushOf(message, repoOf(null), null);
+  const pushed = pushOf(message, { repo: repoOf(null), systemName: null });
   return pushed.delivered || pushed.held;
 };
 
-/** The push channel at severity action: whether it took the message, and whether the level (#1651) held it. @param {string} message @param {string | null} repo @param {string | null} systemName */
-function pushOf(message, repo, systemName) {
-  let delivered = false;
-  let deployment;
-  try {
-    deployment = deploymentOf();
-  } catch {
-    // an unreadable name: the push goes under the repository's title
-  }
+/**
+ * The push channel at severity action: whether it took the message, and whether the level (#1651) held it. With no command, or
+ * notify.sh's no topic, the push is handed to the running conductor (#2378); an empty command, the owner's No, sends nothing.
+ * @param {string} message @param {{ repo: string | null, systemName: string | null, train?: number | null, episode?: string }} o
+ */
+function pushOf(message, { repo, systemName, train = null, episode = message }) {
+  const deployment = ownDeployment();
   // #1651: a conductor gone silent waits for the owner.
   const held = pushHeld('action');
-  const cmd = held || (deployment !== undefined && pushDeclined(deployment)) ? null : notifyCommand();
-  if (cmd) {
-    const r = spawnSync('sh', ['-c', cmd], { input: message, env: pushEnv(repo, deployment, systemName), stdio: ['pipe', 'ignore', 'ignore'], timeout: 60_000 });
-    if (r.status === 0) delivered = true;
+  if (held || pushOff(deployment, process.env)) return { delivered: false, held };
+  const r = pushRun(message, { repo, deployment, systemName });
+  if (r?.status === 0) return { delivered: true, held };
+  return { delivered: pushHanded(r, message, { train, deployment, episode }), held };
+}
+
+/** The deployment's own No, or an empty command, the owner's No: nothing is sent. @param {string | undefined} deployment @param {NodeJS.ProcessEnv} env */
+export const pushOff = (deployment, env) => (deployment !== undefined && pushDeclined(deployment)) || (Object.hasOwn(env, 'WATCHDOG_NOTIFY_CMD') && !env.WATCHDOG_NOTIFY_CMD?.trim());
+
+/** null where no command is set. @param {string} message @param {{ repo: string | null, deployment: string | undefined, systemName: string | null }} o */
+function pushRun(message, { repo, deployment, systemName }) {
+  const cmd = notifyCommand();
+  return cmd ? spawnSync('sh', ['-c', cmd], { input: message, env: pushEnv(repo, deployment, systemName), stdio: ['pipe', 'ignore', 'ignore'], timeout: 60_000 }) : null;
+}
+
+/**
+ * #2378: no command, or notify.sh's no topic, hands the push to the running conductor.
+ * @param {{ status: number | null } | null} r @param {string} message @param {{ train: number | null, deployment: string | undefined, episode: string }} o
+ */
+export const pushHanded = (r, message, { train, deployment, episode }) => (!r || r.status === NO_TOPIC ? handOff(message, train, stateDir(deployment ?? null), episode) : false);
+
+/** notify.sh's exit for no topic, or a push its level holds. */
+const NO_TOPIC = 2;
+const SPOOL = 'push-requests';
+
+/** conductor-push.mjs's requestKey, copied: a test holds the two equal. @param {{ source: string, kind: string, train?: number | null, text: string }} n */
+export const requestKey = (n) => createHash('sha256').update(`${n.source}\n${n.kind}\n${n.train ?? '-'}\n${n.text}`).digest('hex').slice(0, 16);
+
+/**
+ * #2378: the push written into the station's spool, which hands it to the running conductor; true once its receipt says
+ * delivered. Keyed by its episode (a heartbeat's time, a lost schedule's script), whatever minutes its words say; a receipt
+ * read is marked told, so the next notice of the episode hands it again as the next attempt.
+ * @param {string} message @param {number | null} train @param {string} dir @param {string} [episode]
+ */
+export function handOff(message, train, dir, episode = message) {
+  const key = requestKey({ source: 'watchdog', kind: 'stall', train, text: episode });
+  const file = path.join(dir, SPOOL, `${key}.json`);
+  const had = readHeartbeat(file);
+  const write = (/** @type {object} */ entry) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.${process.pid}.tmp`, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+    fs.renameSync(`${file}.${process.pid}.tmp`, file);
+  };
+  try {
+    if (had?.outcome && !had.told) {
+      write({ ...had, told: true });
+      return had.outcome === 'delivered';
+    }
+    if (had && !had.outcome) return false;
+    write({ key, attempt: (Number(had?.attempt) || 0) + 1, notice: { source: 'watchdog', kind: 'stall', severity: 'action', train, text: message }, at: new Date().toISOString() });
+  } catch {
+    // the folder cannot be written: not handed, tried again next run
   }
-  return { delivered, held };
+  return false;
 }
 
 /** The push command's environment. @param {string | null} repo @param {string | null | undefined} deployment @param {string | null} systemName @param {NodeJS.ProcessEnv} [base] */
@@ -366,5 +429,7 @@ if (isMain()) {
     process.stderr.write(`watchdog: ${error.message}; nothing read\n`);
     process.exit(1);
   }
-  for (const s of watch({ dir: stateDir(deployment), deployment, staleMin, dryRun: a['dry-run'] })) console.log(`== ${s.train == null ? "the dispatcher's schedule" : `#${s.train}`}${a['dry-run'] ? ' (dry run)' : s.delivered ? '' : ' (NOT delivered, tried again next run)'}: ${s.message}`);
+  const moved = movedOf(stateDir(deployment));
+  if (moved) console.log(movedLine(stateDir(deployment), moved));
+  for (const s of moved ? [] : watch({ dir: stateDir(deployment), deployment, staleMin, dryRun: a['dry-run'] })) console.log(`== ${s.train == null ? "the dispatcher's schedule" : `#${s.train}`}${a['dry-run'] ? ' (dry run)' : s.delivered ? '' : ' (NOT delivered, tried again next run)'}: ${s.message}`);
 }

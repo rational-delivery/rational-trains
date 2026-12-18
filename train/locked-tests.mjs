@@ -381,8 +381,10 @@ export async function writeTest({ car, train, base, model, worktree, command = n
   return end('locked', { files, commit, author: ran.execution, model: ran.model, by: who.author, tried: got.tried, pushed });
 }
 
+// BigQuery's NUMERIC refuses a cost past nine decimal places, which a float's noise reaches (#2521).
+export const journalCost = (/** @type {number | null} */ cost) => (cost == null ? null : Math.round(cost * 1e9) / 1e9);
 /** @param {Spent} spent */
-const figuresOf = (spent) => ({ seconds: spent.seconds, tokens_input: spent.tokens.input, tokens_cached: spent.tokens.cached, tokens_output: spent.tokens.output, cost_usd: spent.cost, billing: spent.billing });
+export const figuresOf = (spent) => ({ seconds: spent.seconds, tokens_input: spent.tokens.input, tokens_cached: spent.tokens.cached, tokens_output: spent.tokens.output, cost_usd: journalCost(spent.cost), billing: spent.billing });
 
 /** The author's files committed with its trailers, and pushed; a failed push is said. @param {(args: string[]) => string} git @param {{ files: string[], subject: string, ran: Ran, branch: string }} c */
 function commitLock(git, { files, subject, ran, branch }) {

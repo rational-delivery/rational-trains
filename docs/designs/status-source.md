@@ -165,6 +165,12 @@ rewrote each other's snapshot whole, and the Factory Center flipped its name, us
   #1126), the receipts taken and the newest receipt's day, the scheduling
   stamp named as such, whether the salt is there (never the salt), and each merged car's answer (`taken`, `rejected`,
   `waiting`). An unread journal keeps the previous snapshot's, since the cars' answers need the journal's cars.
+- **A train's cars** (#2309), one rule for the snapshot and the board (`board-view.mjs` `membersOf`): the roster, then
+  each car a setting line or a PR row names, less a car the station read as no sub-issue (`subs`): a detached car
+  leaves the count, the cards and its waits (its hand-back, gate and parked merge) whatever its rows say, a plan row
+  left behind included once the train rides. Sub-issues not read leave every car in; a draft or ready train keeps its
+  roster's cars, `subs: none` included, so its planned cars stay before they are attached. A move to ready whose go
+  was not read into the journal observes nothing, and removes an older observation.
 - Each car: its place in the planned roster, title, `depends`, `state` (planned, working, review, ready, blocked,
   merged, closed), lane, PR, review rounds and verdicts, newest test run, size (its Size line and the cap its car
   report measured it against) and newest hand-back.
@@ -206,6 +212,13 @@ rewrote each other's snapshot whole, and the Factory Center flipped its name, us
   scheduled tick after it by `deployment.versions.dispatcher.minutes`, and `silent_after`, the second plus five minutes:
   a reading later than that is a silent dispatcher. A heartbeat's or a reader's write carries the last tick's; an `at`
   before `last_tick` is a tick that read no signal (a pause). Null before any tick; absent in a snapshot written before it.
+  **A move to ready's observation** (#2309): `signal.mjs --set-state <train> ready`, once the move and its go are in
+  the journal, runs the signal as a tick without `--post` (nothing posted, saved, set on the board or dispatched) and
+  writes its light and reason to the state folder's `signal-observed.json` (`plan-digest.mjs` `OBSERVED_FILE`) before
+  the snapshot's rewrite. A write with no tick of its own takes it in place of the last signal when it is newer, and
+  marks it `observed: true`, kept while it is newer than `last_tick`; `last_tick`, `next_tick` and `silent_after` stay
+  the dispatcher's, `last_tick` null before its first tick. The status line, the band and the pane read an observed
+  reading as fresh as a tick's, so a stale go reads red at once, never `signal unread` until the next tick.
 - Each train's `arrived_at` (#1645): its first arrival (`trains`), for the status line's "a train arrived less than a day
   ago"; absent in a snapshot written before it.
 - `status.waiting`, what waits for a person: a draft or ready train's go box unticked, an open step of a manual
@@ -231,6 +244,22 @@ rewrote each other's snapshot whole, and the Factory Center flipped its name, us
   Authority grant the station records, or the PR merged (its `diff:<pr>` or `MERGED` row; the release once
   `main` carries its version), clears it at the next write, with no queue run. A draft or ready train's `go` wait
   counts no Authority box: that one holds the merges, never the start.
+  **A stop recorded by its producer** (#2307), read at every write from the state folder's `stops/`, one file a
+  stop, and never carried: a `limit`, GitHub's rate limit holding a tool that sleeps through it (`quality/gh.mjs`
+  records it before its first sleep, with the tool, its `RT_TRAIN` where the caller gives it, and its process, and
+  removes it on the call's answer or failure; a stop whose process died is removed at the read), on its train, else
+  the running one, else the next ready one; and a `blocked` or `refused` that a lane or the conductor records before
+  any PR or hand-back (`train/lane-block.mjs --train <T> [--car <C>] --block "<why>"` or `--refused "<words>"`,
+  ended by `--clear`, each rewriting the snapshot at once), its `car` null for the conductor's own, on a running
+  train until it is cleared, a newer hand-back says the car, or the car merges. Each carries `since`, `action` (what
+  to do) and `stop`, its file's name (`lib/stops.mjs`, the host-neutral contract: deployment, train,
+  optional car, tool, words, since, action, process). One a hand-back already says is said once; one recorded again
+  is a new stop, its `since` now. A limit asks for the station's snapshot as it is recorded, in a process of its
+  own, never by the sleeping tool, and once more as it clears where a snapshot was written while it stood.
+  **The views mark every stop that waits for the owner, pushes on or off** (#2307): a running train with any wait
+  but a gate's WAIT (a car's stop reads `❌ car #<C>`, the rest `👉 your call`), and a GitHub limit on a train in any
+  state (an arrived or closed one the line would read idle included; the pane's and band's badge keep ARRIVED), read as `👉 your call` on the status line, `WAITS FOR YOU` on the band (its mark's tip the wait's words and
+  action) and the pane's badge, and listed under the pane's "Waits for you". Nothing reads a push to decide it.
 - Each train's `queue_stop` (#1875): the release queue's newest `**Release queue stopped (#614):**` comment on its
   issue (its PR, time, link and words, cut to 120 characters), `null` once a later stop or release comment
   supersedes it; the station reads it from the train's comments it already reads each tick for the retrospective
@@ -248,7 +277,8 @@ rewrote each other's snapshot whole, and the Factory Center flipped its name, us
   The journal's source also names its `store` and `synced_at` (#1336): where the read took the pulled local copy,
   `synced_at` is the copy's oldest per-table `synced_at` (`journal.mjs` `syncedAt()`: a successful pull of a table
   advances it, a failed one never does), its `age_s` is the journal's own age from that moment, never from the read
-  of an old copy, and `stale` is true past 15 minutes (three missed 5-minute pulls), or wherever `freshness()` called
+  of an old copy, and `stale` is true past the freshness limit, `staleMs()`: `RT_JOURNAL_PULL_MIN` (15) and 10 minutes for a pull's run
+  and the schedule's lateness (#2261), or wherever `freshness()` called
   the read stale, though a long tick's start makes the age short (#1444). A read of BigQuery, or of a
   journal written here, has no `synced_at` and is never stale. An unread journal keeps the last copy's `synced_at`,
   its age growing. A stale journal decides no push (`notify-decisions.mjs`): its new and cleared waits wait for a
@@ -268,8 +298,16 @@ rewrote each other's snapshot whole, and the Factory Center flipped its name, us
   with its lanes' subagents (`requests`, `tokens`, `usd`, `unpriced`), as the watch's cost line counts it
   (`readTrain()`, `train/watch/train-cost.mjs`): each request once, by its id, the usage with the greatest output
   kept (`keepGreatest()`, `quality/sessions.mjs`, which the cars' session costs use too), read on from the offsets
-  the last read saved (`conductor-spend.json` in the quality cache), so a tick never reads a transcript again. On a
-  machine with no conductor, each is null with its reason.
+  the last read saved (`conductor-spend.json` in the quality cache), so a tick never reads a transcript again; and its
+  `remote` access (#2256), host-neutral, as the host adapter that started it wrote it into the dispatcher's lock
+  (`dispatch-lock.json` in the dispatcher's state folder): `host`, `applicable`, `state` (`on`, `missing`, `unknown`,
+  or `unsupported` where not applicable), `label`, `account`, `remedy` and `since`. Claude's adapter
+  (`remoteAccess()`, `train/conductor-start.mjs`) writes Remote Control's name and the account the session lives on, the
+  `oauthAccount.emailAddress` of the profile Claude Code reads for it, and the same line goes into the start comment;
+  an API key's start is `missing`, its remedy `/remote-control`. A train no dispatcher's lock names (a start by hand, a
+  lock older than #2256) is null with its `remote_why`. The Factory Center's running train carries it as `remote`
+  (`remoteLineOf()`, `train/ops/core/base.mjs`), drawn from the label, account and remedy alone. On a machine with no
+  conductor, each is null with its reason.
 
 **What the views draw from (#835).** Each car also carries `opened_at` (its newest PR's), `events` (every one of its PRs' ride,
 the newest row of each, each with its `pr`, #1731), `moments` (the board's GO by its issue) and `test_runs` (its PR's runs and its branch's
@@ -313,7 +351,8 @@ keeps the versions it started on. With no tick on record, or no `main` commit ti
 - **The station's inputs**: `train_inputs` rows, and the station's own `train-inputs.json` over them where this
   machine has it.
 - **The inbox**: a lane's unclaimed hand-back file, before the station appends it to `car_events`.
-- **The state folder**: heartbeats, lanes files, the versions, and the station's ledger reading (`migration-ledger.json`).
+- **The state folder**: heartbeats, lanes files, the versions, the station's ledger reading (`migration-ledger.json`),
+  and the standing stops (`stops/`, #2307).
 - **The machine** (#1265): the gate's usage cache, the settings' reserves, tmux's windows of each running train's
   session, and the transcripts of its conductor and lanes, read on from the quality cache's offsets.
 - **The telemetry outbox and settings** (#1111): `outcomes.json`, `receipts.jsonl`, the `stamp`, the envelopes and
@@ -475,7 +514,11 @@ null and its reason when the source could not be read: a signal not read is neve
   not linked yet: the finding's `link` is null until a screen has an address to name.
 - `conductor`: each `heartbeat-N.json` by the watchdog's own rule (`silence()`, `train/watchdog.mjs`: 30 minutes with
   cars in progress), whether or not its push went; amber where the host slept through most of it. `train` narrows this
-  one signal to that train's conductor.
+  one signal to that train's conductor. Beside it, amber, each conductor whose remote access the snapshot's
+  `status.machine.conductors` reads as applicable and confirmed `missing` (#2256), its words the adapter's label,
+  account and remedy; `unknown` is never a finding and `unsupported` never broken. It is the start's record, said as
+  "was started without": nothing observes the access afterwards, so it stays until the next start, after the fix too.
+  `train` narrows it to that train's conductor (`machineReads()` carries the train).
 - `activation_lock`: the newest ticks of the dispatcher's log (its last 128 KB, read further back, doubling up to 8 MiB,
   while every tick read lost the lock, so the streak is counted whole whatever a tick line's length, #1829), then the
   snapshot's last tick when it is newer: `DISPATCH_BUSY_PUSH_AFTER` (3 by default, any of 1 to 999) or more in a row
@@ -493,8 +536,8 @@ null and its reason when the source could not be read: a signal not read is neve
   `~/.claude/logs/journal-pull-<project>.<dataset>.log`, read back to its last `OK` run however far that is
   (`tailOf(file, bytes, until)`), and the copy's `syncedAt()`. A run closes with one `OK` or `FAIL` line carrying its
   time; `HEAL`, `SKIP` and a run's own `FAIL  journal …` / `FAIL  table …` lines are no run. 3 failed runs in a row
-  (`STALE_MS`, three missed 5-minute pulls) are **amber**, its words the last `FAIL  journal|table …` line; so is a copy
-  no pull advanced in `STALE_MS` (or never synced 15 minutes after the record was written), even with one or two
+  are **amber**, its words the last `FAIL  journal|table …` line; so is a copy no pull advanced within the readers'
+  one freshness limit, `staleMs()` (#2261), or never synced within it after the record was written, even with one or two
   failures, since a stopped schedule fails no run. The incident is named by what began it and keeps that name until an
   `OK` run advances the copy: `journal_pull:<the first failure's time>` when a failure came before the copy went stale,
   `journal_pull:stale:<synced_at>` when the copy went stale first, `journal_pull:legacy:<the last OK's time>` for a

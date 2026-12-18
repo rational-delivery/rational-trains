@@ -66,7 +66,7 @@ process.env.RT_PRODUCT_ROOT = PRODUCT;
 /** #1862: read before the imports, so a copy updated while they load reads as behind, never as current. */
 const { codeOf } = await import('./code.mjs');
 const LOADED = codeOf(path.resolve(HERE, '..', '..'));
-const [{ stateDir }, { loadSettings, settingsHash }, { allViews }, { failPending, mergeHeavy, readTrainQuality, refreshHeavy, refreshQuick }, { mcpClient }, { todoKept, todoRead }, { ours }, { starSource }, { directionPlaces, readDirection }, { writeNow }, { systemPrefix }, { say, messagesOf }, { ACTIONS }, { findingAnswer, firstLine, upgradeRuns }] = await Promise.all([
+const [{ stateDir }, { loadSettings, settingsHash }, { allViews }, { failPending, mergeHeavy, readTrainQuality, refreshHeavy, refreshQuick }, { mcpClient }, { todoKept, todoRead }, { ours }, { starSource }, { directionPlaces, readDirection }, { writeNow }, { systemPrefix }, { say, messagesOf }, { ACTIONS, recentOf }, { findingAnswer, firstLine, upgradeRuns }] = await Promise.all([
   import('../../lib/files.mjs'), import('../../lib/settings.mjs'), import('./core/model.mjs'), import('./core/refresh.mjs'), import('./node/mcp-client.mjs'), import('./core/todo.mjs'), import('./hub.mjs'), import('./node/star-source.mjs'), import('../../lib/instructions.mjs'), import('../status/snapshot-now.mjs'), import('../../lib/system-root.mjs'), import('../say.mjs'), import('./core/messages.mjs'), import('./node/posts.mjs'),
 ]);
 
@@ -478,8 +478,15 @@ function refusedPosts(url, res) {
   return res.end();
 }
 
-/** A train's messages with their receipts, through say.mjs --status's reader. */
+/** A train's messages with their receipts, through say.mjs --status's reader; `?recent`, every train's last day of conversations (#2273). */
 async function messagesAsked(url, res) {
+  if (url.searchParams.has('recent')) {
+    try {
+      return json(res, 200, { messages: recentOf(await messagesOf({})) });
+    } catch (error) {
+      return json(res, 503, { error: firstLine(error) });
+    }
+  }
   const n = Number(url.searchParams.get('train'));
   if (!Number.isInteger(n) || n < 1) return json(res, 400, { error: 'train is an issue number' });
   try {

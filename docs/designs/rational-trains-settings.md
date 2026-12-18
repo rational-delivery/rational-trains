@@ -67,7 +67,7 @@ The update moves no value into the product file: an operator moves one by a pull
 release that let the product file set a key takes its line out and keeps its
 value in `rational-trains.env` where no local file sets one.
 
-## Every key (206)
+## Every key (207)
 
 Marks after a key: *secret*, shown as (set) by --show, never on this page and never committed; *calibration*, measured from the project's own
 runs, not chosen; *environment only*, read by a CLI from the environment alone (a file holds it for `--check`
@@ -99,6 +99,7 @@ and for a shell that exports it); *lookup*, found by a lookup when no level sets
 | `DISPATCH_BUSY_PUSH_AFTER` | env, local, system | `3` (system) | how many ticks in a row that lost the machine's activation lock turn the health red, once an incident (#1163); health is never pushed (#1545) | `./train/status/health-view.mjs` | machine |
 | `RT_HEALTH_CLEAR_READS` | env, local, project, system | `2` (system) | how many reads in a row without a told health finding clear it, each by its signal's evaluator revision or a newer one (#1545) | `./train/health-told.mjs` | team |
 | `RT_HEALTH_RETELL_HOURS` | env, local, project, system | `6` (system) | how long after a health finding cleared, in hours, its return is told once at most (#1545) | `./train/health-told.mjs` | team |
+| `RT_JOURNAL_PULL_MIN` | env, local, system | `15` (system) | the minutes between two scheduled pulls of the journal's local copy, and so its freshness limit, this cadence plus 10 minutes for a pull's own run and the schedule's lateness (#2261): past it a reader takes BigQuery and the health says stale. Each deployment records its own; one dataset's one schedule runs at the fewest minutes a live deployment here records, 5 for a record older than the setting. Changed, journal-pull-schedule.mjs --install lays it | `./quality/journal.mjs`, `./train/journal-pull-schedule.mjs`, `./train/status/health-view.mjs` | machine |
 | `DISPATCH_LOOP_MINUTES` | env, local, project, system | `20` (system) | how long a conductor's pane is silent over a wait loop before the tick says so (#839) | `./train/dispatch.mjs` | team |
 | `DISPATCH_KICK_WAIT_SECONDS` | env, local, system | `900` (system) | how long a kicked tick waits for a running one (#1013) | `./train/dispatch.mjs` | machine |
 | `RT_WORKTREE_REAP_HOURS` | env, local, system | `0` (system) | how long a lane's sandbox or a car worktree has been finished, in hours, before the dispatcher's tick removes it (#325; 24 is the intended value); 0, off: the tick runs the reaper's dry run only | `./train/worktree-reaper.mjs`, `./train/reap-step.mjs` | machine |
@@ -288,7 +289,7 @@ Invisible to a reader of the repository, so each is named here with the command 
 
 ### `rational-trains.env`, in the primary checkout (gitignored; a worktree with none of its own reads it)
 
-- **Holds:** this developer's keys: the deployment's names, the services' keys, any override of a default (133 keys may be set here)
+- **Holds:** this developer's keys: the deployment's names, the services' keys, any override of a default (134 keys may be set here)
 - **Read:** `node ./lib/settings.mjs --show` (each key's value and level, a secret as set or not set); `node ./lib/config.mjs --check` (which keys are present)
 - **Set:** edit it, from `rational-trains.env.example`; then `node ./lib/settings.mjs --show`, which refuses a misspelt name with its line
 - **From the repository:** `rational-trains.env.example`
@@ -391,7 +392,7 @@ Invisible to a reader of the repository, so each is named here with the command 
 - **Set:** the board's own settings (a new field: `gh project field-create`, then its id in `./quality/board.mjs`'s FIELD_IDS)
 - **From the repository:** `./quality/board.mjs`, `./quality/project-fields.mjs`, `./quality/statuses.mjs`
 
-## Read from the environment, and not settings (188)
+## Read from the environment, and not settings (193)
 
 No file of any level sets these, and the loader refuses one there. Each group says why.
 
@@ -399,10 +400,11 @@ A switch, `RT_<name>` for each of `QUALITY_OFF`, `LEDGER_OFF`, `LEASES_OFF`, `TE
 
 | kind | names | why |
 |---|---|---|
-| platform | `HOME`, `PATH`, `PWD`, `TMPDIR`, `USER`, `LOGNAME`, `LANG`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `TMUX_TMPDIR` | the shell's and the operating system's own |
+| platform | `HOME`, `PATH`, `PWD`, `TMPDIR`, `USER`, `LOGNAME`, `LANG`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `TMUX_TMPDIR` | the shell's and the operating system's own |
 | platform | `K_SERVICE`, `CLOUD_RUN_JOB`, `BUILD_ID`, `GCE_METADATA_HOST`, `RT_SEMGREP_RULES` | set by Google Cloud on the machine a tool runs on (Cloud Run, Cloud Build, the metadata server), or by the runner image |
 | platform | `CODEX_HOME`, `CLAUDE_CONFIG_DIR` | a CLI's own folder, the CLI's setting: read only to find its login |
 | platform | `GH_CONFIG_DIR`, `GIT_CONFIG_GLOBAL`, `CLOUDSDK_CONFIG` | gh's, git's and gcloud's own config, the CLI's setting: the rehearsal's isolated profiles read them where they are, never copied (#777, #828) |
+| platform | `CLOUDSDK_ACTIVE_CONFIG_NAME`, `CLOUDSDK_CORE_ACCOUNT` | gcloud's own active configuration and account, read with its configuration folder to key the cached access token by the identity gcloud runs as (#2258) |
 | platform | `GIT_DIR`, `GIT_WORK_TREE`, `NODE_V8_COVERAGE` | git's and Node's own: the repository and working tree a git command works on, and the folder a node process writes its coverage to, which the test reach trace reads to tell a git run over the system from one over a test's own folder, and to leave a measured child's coverage untouched (#1511) |
 | platform | `CLAUDE_PROJECT_DIR` | set by Claude Code on a hook it runs: the folder the session started in, which the session hook's repository is found from (#428) |
 | platform | `XPC_SERVICE_NAME` | set by launchd on a job it runs: its label, which the hub names as the LaunchAgent that runs it on /hub.json (#2217) |
@@ -423,6 +425,7 @@ A switch, `RT_<name>` for each of `QUALITY_OFF`, `LEDGER_OFF`, `LEASES_OFF`, `TE
 | step | `RT_NOTIFY_URGENT` | a push that needs the owner, which commandPush gives the notify command it runs for what waits (train/notify.mjs), as notify.sh --urgent does: notify.sh sends it urgent, its first words ⛔ BLOCK or ⏳ DECIDE, a custom command may ignore it (#1545) |
 | step | `RT_NOTICE_SEVERITY` | a push's severity, action, warn or info, which notify() gives the push command it runs (train/notify.mjs), and the watchdog and the update's health check theirs: notify.sh holds what the machine's notifications level does not let through, its default action (#1651) |
 | step | `RT_TICKS_HOME` | the ticks' HOME, given for one run: the rehearsal sets it on update.mjs, and update.mjs and activate.mjs on the machine step they start, so the ledger, the state and the machine's settings files go where cron's ticks read them while Claude's accounts stay on HOME (#1484) |
+| step | `RT_TICK_MINUTE_READ` | set by train/activate.mjs on the machine step it starts, whose check after it reads a deployment's own tick minute: the 0.8.7 tick-minute step moves the line then, and under an older activation, whose check reads 4-59/20 alone, leaves it for the next update (#2537) |
 | stand-in | `DISPATCH_GH`, `DISPATCH_GIT`, `DISPATCH_PS`, `DISPATCH_TMUX`, `DISPATCH_CRONTAB`, `DISPATCH_SIGNAL`, `DISPATCH_GATE`, `DISPATCH_CHECKOUT`, `DISPATCH_SOURCE`, `DISPATCH_START_CHECK_MS`, `RT_PLATFORM_STANDIN` | a test's stand-in for a command, a clock or a check the dispatcher runs, or for the platform it runs on (lib/platform.mjs, which says so on stderr) |
 | stand-in | `GATE_LEFT_PCT`, `GATE_WEEKLY_LEFT_PCT`, `GATE_LOADAVG`, `GATE_LOADAVG_FILE`, `GATE_NO_BOARD`, `GATE_SETTINGS_STAND_IN`, `GATE_TOUCHES_STAND_IN`, `GATE_TRAIN_BODY_DIR`, `GATE_USAGE_URL`, `GATE_USAGE_CACHE`, `GATE_USAGE_ROWS_FILE`, `GATE_RUNS_FILE`, `GATE_RUNS_SEND`, `GATE_WAITS_DIR`, `GATE_LEASE_URL`, `GATE_LEASE_TIMEOUT_S`, `GATE_ADMIT_DIR`, `GATE_VERSIONS_ROOT`, `GATE_PLAN_STAND_IN` | a test's stand-in for a reading, a file or a service the gate uses: the usage windows, the load, the board, the lease store, the journal, the trains' versions and admissions, and the plan's journal reading (#1581) |
 | stand-in | `DISPATCH_LOG`, `DISPATCH_STATE_DIR`, `DISPATCH_WORKTREE`, `TRAIN_WATCH_STATE_DIR`, `RT_NOTIFY_ENV`, `GITLEAKS_BIN`, `RT_CHROMIUM`, `RT_PRODUCT_ROOT`, `RT_LOCAL_SETTINGS_DIR` | moves a file, a folder or a program a tool finds in its usual place: a test (or a second install) points it elsewhere, and an update's trial points RT_LOCAL_SETTINGS_DIR at its migrated copy of ~/.config/rt-train/ (#561) |

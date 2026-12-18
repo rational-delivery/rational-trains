@@ -47,6 +47,7 @@ const NOT_SETTINGS = {
   RT_NOTIFY_URGENT: "commandPush hands the push command what waits for the owner through it, as notify.sh --urgent does (#1545): the push's context, never configured",
   RT_NOTICE_SEVERITY: "notify() hands the push command the notice's severity through it, which notify.sh's level reads (#1651): the push's context, never configured",
   RT_TICKS_HOME: "the rehearsal hands update.mjs, and update.mjs and activate.mjs their machine step, the ticks' HOME through it (#1484): one run's, never configured",
+  RT_TICK_MINUTE_READ: "activate.mjs hands its machine step, whose tick-minute step reads it, that the check after it reads a deployment's own minute (#2537): one run's, never configured",
   RT_HUB_SUPERVISED: "the Factory Center hub's unit and LaunchAgent hand the hub they start its supervision through it (#2011): the service's, never configured",
   RT_SERVICES_STAND_IN: "a release check's machine hands update.mjs and its machine step its stand-in services through it (#2062): one run's, never configured",
   RT_GITHUB_ALERTS_TOKEN:"the cloud test builds', from Secret Manager (ci-github-alerts-token, #1756), handed to the static stage alone: on a developer's machine `gh auth token` stands in",

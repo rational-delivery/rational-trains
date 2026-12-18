@@ -202,7 +202,8 @@ test('#1013 the notify command runs in the environment it was named in', () => {
     const out = path.join(dir, 'home');
     assert.equal(notifyCmd('x', { env: { PATH: process.env.PATH, HOME: dir, WATCHDOG_NOTIFY_CMD: `printf %s "$HOME" > ${out}` } }), true);
     assert.equal(fs.readFileSync(out, 'utf8'), dir);
-    assert.equal(notifyCmd('x', { env: { HOME: dir } }), null, 'no command: push off, not a failure (#597)');
+    assert.equal(notifyCmd('x', { env: { HOME: dir, WATCHDOG_NOTIFY_CMD: '' } }), null, 'an empty command: push off, not a failure (#597, #2378)');
+    assert.equal(notifyCmd('x', { env: { HOME: dir } }), false, 'no command and no conductor: not pushed (#2378)');
     assert.equal(notifyCmd('x', { env: { HOME: dir, WATCHDOG_NOTIFY_CMD: 'refused\nvalue' } }), false, 'a refused setting: a failed try');
     assert.equal(notifyCmd('x', { env: { PATH: process.env.PATH, HOME: dir, WATCHDOG_NOTIFY_CMD: 'exit 3' } }), false, 'a set channel that failed');
   } finally {

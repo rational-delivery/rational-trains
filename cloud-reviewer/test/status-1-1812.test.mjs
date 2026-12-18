@@ -97,6 +97,7 @@ test('[1829-6125e1] of two overlapping hub reads, the one begun first and answer
     process: {
       run: async (argv) => {
         if (argv.includes('--band')) return { exitCode: 0, stdout: JSON.stringify(band) };
+        if (argv.includes('--arrivals')) return { exitCode: 0, stdout: 'null' };
         return new Promise((resolve) => answers.push((link) => resolve({ exitCode: 0, stdout: JSON.stringify(link) })));
       },
     },

@@ -21,7 +21,7 @@ import { ingestInbox } from '../../quality/ingest-inbox.mjs';
 import { append, query, trainStateRow } from '../../quality/journal.mjs';
 import { tableDescriptions, VIEWS } from '../../quality/journal-install.mjs';
 import { ensureTables, INDEXES, journalFile } from '../../quality/sqlite-schema.mjs';
-import { LATEST_TWINS } from '../../quality/sqlite-views.mjs';
+import { twins } from '../../quality/sqlite-views.mjs';
 import { doorbell, doorbellCommand, doorbellFile, ownerBellFile, ownerRing, putReceipts, ringDoorbell, takeRings } from '../../train/doorbell.mjs';
 import { githubLogin, messagesOf, operatorOf, profileFile, refusalOf, run, say } from '../../train/say.mjs';
 
@@ -166,7 +166,7 @@ test('[1939-70dc83] the station appends the message once and rings its train\'s 
     }
   };
   walk(systemRoot());
-  assert.deepEqual(Object.keys(naming).sort(), ['lib/result-file.mjs', 'quality/bigquery.mjs', 'quality/ingest-inbox.mjs', 'quality/journal.mjs', 'quality/setup.sh', 'quality/sqlite-schema.mjs', 'quality/sqlite-views.mjs', 'train/say.mjs'], 'the kind, the station, the table, its stamps, id, index and view, and say reading a file it put');
+  assert.deepEqual(Object.keys(naming).sort(), ['lib/result-file.mjs', 'quality/bigquery.mjs', 'quality/check-views/unchanged.mjs', 'quality/ingest-inbox.mjs', 'quality/journal.mjs', 'quality/setup.sh', 'quality/sqlite-schema.mjs', 'train/say.mjs'], 'the kind, the station, the table, its stamps, id, index, pending columns and view, and say reading a file it put');
   const direct = /\b(?:append|appendRows|insertWith|record)\(\s*(?:['"`]owner_messages|\{[^}]*\bowner_messages\s*:)/;
   assert.deepEqual(Object.entries(naming).filter(([, lines]) => direct.test(lines)).map(([file]) => file), [], 'no writer names the table: the station appends it as the kind says');
   assert.match(naming['quality/ingest-inbox.mjs'], /envelope\.rows\.owner_messages = \[\{ \.\.\.message, rung_at: at \}\]/, "the station's one touch: rung_at");
@@ -323,7 +323,7 @@ test('[1939-1eec8e] on SQLite the table and its view are made by themselves; set
   const made = openDatabase(journalFile());
   const kinds = Object.fromEntries(made.prepare("SELECT name, type FROM sqlite_master WHERE name IN ('owner_messages', 'owner_messages_latest')").all().map((r) => [r.name, r.type]));
   assert.deepEqual(kinds, { owner_messages: 'table', owner_messages_latest: 'view' });
-  assert.ok(VIEWS.includes('owner_messages_latest') && Object.hasOwn(LATEST_TWINS, 'owner_messages_latest'));
+  assert.ok(VIEWS.includes('owner_messages_latest') && twins().some((t) => t.name === 'owner_messages_latest'));
   const setup = fs.readFileSync(path.join(systemRoot(), 'quality', 'setup.sh'), 'utf8');
   const [, partition, cluster] = /^table owner_messages (\w+) ([\w,]+) "/m.exec(setup) ?? [];
   assert.deepEqual([partition, ...String(cluster).split(',')], INDEXES.owner_messages);

@@ -1,6 +1,7 @@
 // A rate-limited call tries its REST twin once (restFallback), then waits 30 s, doubling, until GH_LIMIT_WAIT_MIN minutes have passed; any other error throws at once.
 import { execFileSync } from 'node:child_process';
 import { loadSettings } from '../lib/settings.mjs';
+import { limitStop } from '../lib/stops.mjs';
 
 // `gh project` reports a rate-limited owner lookup as "unknown owner type": the owner here is a constant.
 const LIMITED = /rate limit|secondary rate|abuse detection|was submitted too quickly|unknown owner type/i;
@@ -89,13 +90,24 @@ export function restFallback(args, input) {
 }
 
 /**
- * `waits` replaces the GH_LIMIT_WAIT_MIN schedule with its own list; `[]` means no wait and no fallback.
+ * `waits` replaces the GH_LIMIT_WAIT_MIN schedule with its own list; `[]` means no wait and no fallback. #2307: a wait stands
+ * as a stop the views show (`onLimit`, lib/stops.mjs) from its first sleep to the call's answer or failure.
  * @param {string[]} args
  * @param {{ input?: string, timeout?: number, killSignal?: NodeJS.Signals | number, env?: NodeJS.ProcessEnv,
- *   run?: typeof execFileSync, sleep?: (ms: number) => void, now?: () => number, waits?: number[] }} [options]
+ *   run?: typeof execFileSync, sleep?: (ms: number) => void, now?: () => number, waits?: number[], onLimit?: (env: NodeJS.ProcessEnv) => { clear: () => void } | null }} [options]
  * @returns {string}
  */
-export function ghRun(args, { input, timeout = 60_000, killSignal, env, run = execFileSync, sleep = sleepSync, now = Date.now, waits } = {}) {
+export function ghRun(args, { input, timeout = 60_000, killSignal, env, run = execFileSync, sleep = sleepSync, now = Date.now, waits, onLimit = limitStop } = {}) {
+  const held = { stop: /** @type {{ clear: () => void } | null} */ (null) };
+  try {
+    return limitedRun(args, { input, timeout, killSignal, env, run, now, waits, sleep: (ms) => ((held.stop ??= onLimit(env ?? process.env)), sleep(ms)) });
+  } finally {
+    held.stop?.clear();
+  }
+}
+
+/** @param {string[]} args @param {{ input?: string, timeout: number, killSignal?: NodeJS.Signals | number, env?: NodeJS.ProcessEnv, run: typeof execFileSync, sleep: (ms: number) => void, now: () => number, waits?: number[] }} o */
+function limitedRun(args, { input, timeout, killSignal, env, run, sleep, now, waits }) {
   const call = (argv, stdin) =>
     String(run('gh', argv, { encoding: 'utf8', timeout, input: stdin, stdio: [stdin == null ? 'ignore' : 'pipe', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024, ...(killSignal == null ? {} : { killSignal }), ...(env == null ? {} : { env }) })).trim();
   const started = now();

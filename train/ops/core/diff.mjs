@@ -13,7 +13,7 @@ export function diffItems(before, now) {
 }
 
 /**
- * @returns {string[]} keys like "t:1192" (a train's state or car count changed) and "c:1192:1176" (a car's state changed)
+ * @returns {string[]} keys like "t:1192" (a train's state, car count or, read head-only, its cars changed) and "c:1192:1176" (a car's state changed)
  */
 export function movedKeys(beforeDetails, nowDetails) {
   if (!beforeDetails) return [];
@@ -21,7 +21,9 @@ export function movedKeys(beforeDetails, nowDetails) {
   for (const [n, d] of Object.entries(nowDetails ?? {})) {
     const b = beforeDetails[n];
     if (!b || !d) continue;
-    if (b.state !== d.state || b.cars_done !== d.cars_done || b.tail !== d.tail) keys.push(`t:${n}`);
+    // #2264: two head-only reads compare by their change identity, their car states unread.
+    const changed = b.cars_unread && d.cars_unread && b.change !== d.change;
+    if (changed || b.state !== d.state || b.cars_done !== d.cars_done || b.tail !== d.tail) keys.push(`t:${n}`);
     const was = new Map((b.cars ?? []).map((c) => [c.n, c.state]));
     for (const c of d.cars ?? []) if (was.has(c.n) && was.get(c.n) !== c.state) keys.push(`c:${n}:${c.n}`);
   }

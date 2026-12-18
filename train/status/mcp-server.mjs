@@ -44,7 +44,7 @@ const LIGHT = Object.freeze({ light: { type: 'boolean', description: "the train 
 const tool = (name, description, properties = {}, required = []) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } });
 
 export const TOOLS = Object.freeze([
-  tool('status', "The whole status: every train the snapshot names, its cars, what waits for a person, the costs, the snapshot's sources.", LIGHT),
+  tool('status', "The whole status: every train the snapshot names, its cars, what waits for a person, the costs, the snapshot's sources.", { ...LIGHT, train: number("with light, the train the pane shows: only its cars are carried, every other train's head alone (else every running train's cars)") }),
   tool('train', 'One train: its state, lanes, critical path, cars, manual tail, close-out and newest gate, with its waiting items and costs.', { train: number("the train's issue") }, ['train']),
   tool('car', 'One car, in each train the snapshot shows it in: its state, PR, review rounds, tests, size, hand-back and cost.', { car: number("the car's issue"), train: number('only in this train') }, ['car']),
   tool('waiting', 'What waits for a person: a go box unticked, an open manual step, a refused command, a gate WAIT, a conductor at a question, a release held until the owner gives a fresh go.', { train: number('only this train') }),
@@ -428,7 +428,7 @@ export async function statusTools({ now = () => new Date(), ask: given = undefin
   const run = {
     status: async (args) => {
       const { status, answer } = snapshot();
-      return { ...answer, status: args.light === true ? (await import('./board-view.mjs')).lightStatus(status) : status };
+      return { ...answer, status: args.light === true ? (await import('./board-view.mjs')).lightStatus(status, issueOf(args, 'train')) : status };
     },
     train: (args) => {
       const n = issueOf(args, 'train', true);

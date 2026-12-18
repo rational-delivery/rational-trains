@@ -2017,6 +2017,40 @@ test's stand-in `HOME` is the one its `notify.sh` reads, never this machine's
 `notify.env`; and the test lanes drop the variable from their own environment,
 so a test reaches only the stand-in channel it names.
 
+**One channel per deployment** (#2378). The dispatcher, the watchdog, the
+arrival and the conductor push through the same channel, which
+`WATCHDOG_NOTIFY_CMD` decides:
+
+| `WATCHDOG_NOTIFY_CMD` | the channel |
+|---|---|
+| set | the command; the conductor sends its own pushes through it, the message on stdin to `train/conductor-push.mjs --send` |
+| empty (setup's saved No, `dispatch-<deployment>.env`, or the environment) | none: every sender, the conductor included, stays silent |
+| absent | the running conductor: the dispatcher's and the arrival's pushes (`train/notify.mjs`), and the watchdog's (with none, or its unit's `notify.sh` with no topic, its installed copy writes the push into the spool by itself), are handed to it to send as its own push notification |
+
+A hand-off is retry-stable, keyed by its notice: `train/conductor-push.mjs`
+writes it into `<state folder>/push-requests/`, the station puts it in the
+inbox as a `push-request` result file before it ingests, rings the
+conductor's doorbell once per request (`prompts/conductor/push.txt`) and
+appends its `notifications` row. The conductor pushes it, then gives its
+receipt (`conductor-push.mjs --receipt <id> --delivered`, or `--failed
+"<why>"`), which keeps the outcome and puts the notice's row again, pushed as
+it says. Until then the push reads **pending**: never delivered, failed or "no
+channel". The dispatcher's start notice and its refusal pushes say so, and the
+tick log says the receipt when it comes; an arrival stays remembered, and its
+next tick reads the receipt. Liveness alone is no push: with no conductor, a
+conductor whose host's push is unsupported (an API key's session has no
+Remote Control) or unknown, or one that ends before its receipt, the push is
+recorded not pushed. The notifications level holds a push before any
+hand-off. `doctor.mjs` names each sender's channel and the silent one, and
+never a value.
+
+One notice is one request (#2519): a lane-watch flag keeps the words it was
+first handed off with until its receipt, whatever age it reaches; a waits push
+has one source whichever process sends it; a dispatcher's report about a train
+(held at a dialog, failed, stale) is never handed to that train's own
+conductor, and is recorded not pushed; and an entry pruned seven days after its
+receipt keeps its key and last attempt, so no consumed request id comes again.
+
 **Proved so far** (2026-10-14, by the car): `notify.sh --test` to a throwaway
 topic on ntfy.sh, read back from the server; then the real `watchdog.mjs`,
 fired on purpose by a stale heartbeat in a stand-in home, with

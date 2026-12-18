@@ -25,8 +25,11 @@ const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 /** One factory script under the copy, its arguments fixed or one trailing ` *`: no rule auto mode drops has this shape (permission-modes, "How the classifier evaluates actions"). */
 const NARROW = new RegExp(`^Bash\\(node ${SYSTEM_FOLDER}/(?:[a-z0-9-]+/)*[a-z0-9-]+\\.mjs(?: [a-z0-9-]+)*(?: \\*)?\\)$`);
 
+/** #2377: the conductor's announcements, two tools allowed by name, which auto mode keeps where it drops an `Agent` or `Monitor` rule; no other bare tool passes. */
+export const ANNOUNCE_TOOLS = Object.freeze(['SendMessage', 'ListAgents']);
+
 /** Why `rule` is not narrow, null when it is. @param {unknown} rule */
-export const broad = (rule) => (typeof rule === 'string' && NARROW.test(rule) ? null : `${JSON.stringify(rule)} is not one factory command, Bash(node ${SYSTEM_FOLDER}/<script>.mjs[ <fixed arguments>][ *])`); // nosemgrep: javascript.lang.security.html-in-template-string -- a refusal's words for the terminal, never HTML: <script> is the rule's shape, not a tag
+export const broad = (rule) => (typeof rule === 'string' && (NARROW.test(rule) || ANNOUNCE_TOOLS.includes(rule)) ? null : `${JSON.stringify(rule)} is not one factory command, Bash(node ${SYSTEM_FOLDER}/<script>.mjs[ <fixed arguments>][ *]), nor one of ${ANNOUNCE_TOOLS.join(', ')}`); // nosemgrep: javascript.lang.security.html-in-template-string -- a refusal's words for the terminal, never HTML: <script> is the rule's shape, not a tag
 
 /** The template's rules; throws naming the first that is not narrow. @param {string} [file] @returns {string[]} */
 export function factoryRules(file = path.join(TEMPLATES, 'claude-allow.json')) {
@@ -117,6 +120,12 @@ export function knowsFactory(value) {
 
 /** The block the operator adds, the built-in lines kept by "$defaults" (auto-mode-config). */
 export const autoModeBlock = () => JSON.stringify({ autoMode: { environment: ['$defaults', ...autoModeLines()] } }, null, 2).split('\n');
+
+/** #2377: the user-scope line a conductor's account needs, or a message to its session, which runs without a person, expires unread after 5 minutes; only the operator adds it. */
+export const INBOUND_LINE = '"crossSessionInbound": "accept"';
+
+/** @param {Json | null} value an account's settings */
+export const acceptsInbound = (value) => value?.crossSessionInbound === 'accept';
 
 /** @param {string} dir a Claude Code account's folder */
 export const accountSettings = (dir) => path.join(dir, 'settings.json');

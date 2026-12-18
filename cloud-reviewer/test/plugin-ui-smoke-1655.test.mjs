@@ -2,7 +2,7 @@ import '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { PANE, TELEMETRY, TICK_MS } from '../../hooks/train-pane.mjs';
+import { PANE, TICK_MS } from '../../hooks/train-pane.mjs';
 import { addressFile, removeAddress, writeAddress } from '../../train/ops/hub-address.mjs';
 import { HUB_PORT, host, nodesOf, RUNNING, textOf } from './plugin-ui-smoke-host.mjs';
 import { MARK } from '../../train/watch/trains-line.mjs';
@@ -19,7 +19,6 @@ const merged = (n) => [1, 2, 3].map((c) => car(c, c <= n ? 'merged' : c === n + 
 const NEXT = { train: 22, kind: 'standard', state: 'ready', go: 'xxx', cars: [car(4, 'planned')] };
 const puts = (s) => s.seen.gh.filter((a) => a.startsWith('gh api -X PUT'));
 const button = (tree, label) => nodesOf(tree).find((n) => n.type === 'Button' && String(n.props.label).includes(label));
-const tabOf = (tree) => nodesOf(tree).filter((n) => n.type === 'Button' && n.props.variant === 'primary' && /^tab-/.test(n.props.key)).map((n) => n.props.label);
 
 function walk(t, o) {
   const s = host(o);
@@ -44,7 +43,7 @@ test('[1655-walk] the plugin UI from a formed train to idle, on a fake mod host'
   s.world.snap({ trains: [train({ state: 'draft', go: '---', cars: [] })] });
   await s.start();
   await s.world.settle();
-  assert.deepEqual(s.seen.commands, [PANE, TELEMETRY]);
+  assert.deepEqual(s.seen.commands, [PANE]);
   assert.equal(line(), m('🚅 #16 ⏥▱▱▱▱▱ 👉 your go'));
   assert.match(await band(), /WAITS FOR YOU[\s\S]*waits for your go[\s\S]*👉/);
 
@@ -86,7 +85,11 @@ test('[1655-walk] the plugin UI from a formed train to idle, on a fake mod host'
   s.world.snap({ trains: [train({ state: 'arrived', cars: merged(3), arrived_at: new Date(Date.now() - 25 * HOUR).toISOString() })] });
   await minute();
   assert.equal(line(), undefined, 'idle past a day under auto: no line');
-  assert.equal(await s.band(), null, 'and no band');
+  const cheer = await s.band();
+  assert.match(textOf(cheer), /🎉 Congratulations: 🚅 #16 Analysers On v0\.1\.3 arrived/, '#2310: no train band, the arrival congratulated until seen');
+  nodesOf(cheer).find((n) => n.type === 'Button' && n.props.label === 'Seen').props.onPress();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(await s.band(), null, 'and no band once seen');
   assert.deepEqual(s.seen.runs.filter((r) => !/^train\/(watch|ops)\//.test(r)), []);
 });
 
@@ -109,20 +112,15 @@ test('[1655-hub] the band\'s Factory Center link follows the hub\'s address file
   assert.ok(button(await s.band(), 'Start Factory Center'), 'a gone hub is never a dead link');
 });
 
-// protects: [1655-pane] #1647 #1648 #1649 #1650 #1653 both aliases, Telemetry, the cars' flow, a read at once after a 10-minute unplaced gap, the pane and its tab reopened in the next process, the release in the pane
-test('[1655-pane] the one pane: aliases, Telemetry, the cars flow, the gap, the reopening, the release', async (t) => {
+// protects: [1655-pane] #1647 #1648 #1650 #1653 #2422 the one view, the cars' flow, a read at once after a 10-minute unplaced gap, the pane reopened in the next process, the release in the pane
+test('[1655-pane] the one pane: the train alone, the cars flow, the gap, the reopening, the release', async (t) => {
   const { s } = walk(t);
   s.world.snap({ trains: [train()] });
   await s.start();
   await s.world.settle();
-  assert.deepEqual(await s.command(TELEMETRY), { text: 'The Train pane is open on Telemetry.' });
+  assert.deepEqual(await s.command(PANE), { text: 'The Train pane is open.' });
   await s.world.settle();
-  const tele = await s.pane();
-  assert.deepEqual(tabOf(tele), ['Telemetry']);
-  assert.match(textOf(tele), /in numbers/);
-  assert.deepEqual(await s.command(PANE), { text: 'The Train pane is open on Train.' });
-  await s.world.settle();
-  assert.deepEqual(s.seen.opened, [PANE, PANE], 'one pane id for both');
+  assert.deepEqual(s.seen.opened, [PANE]);
   await s.pane();
   await s.world.settle();
   const before = textOf(await s.pane());
@@ -149,13 +147,11 @@ test('[1655-pane] the one pane: aliases, Telemetry, the cars flow, the gap, the 
   assert.match(textOf(await s.pane()), /Cars 2\/3 merged/, 'the merge in the pane\'s flow');
   assert.equal(s.releases.tags, 1, 'the release read once a day, whatever the draws');
 
-  nodesOf(await s.pane()).find((n) => n.props?.key === 'tab-telemetry').props.onPress();
-  await s.world.settle();
   const next = walk(t, { store: s.store, world: s.world }).s;
   await next.start();
   await next.world.settle();
   assert.deepEqual(next.seen.opened, [PANE], 'the next process reopens the pane');
-  assert.deepEqual(tabOf(await next.pane()), ['Telemetry'], 'at its tab');
+  assert.equal(nodesOf(await next.pane()).filter((n) => /^tab-/.test(String(n.props?.key ?? ''))).length, 0, 'no tab row');
 });
 
 // protects: [1655-star] #1654 zero star PUTs through registration, drawing, ticks and cache reads; exactly one on the captured press

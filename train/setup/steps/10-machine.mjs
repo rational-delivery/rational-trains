@@ -9,6 +9,7 @@ import { claudeCli, defaultLogins, desktopCliDir } from '../../../lib/config.mjs
 import { isWsl, PlatformError, platformOf, standIn } from '../../../lib/platform.mjs';
 import { runtimeVerdict } from '../../../lib/runtime.mjs';
 import { ConfigError, hasApiKey } from '../../../lib/settings.mjs';
+import { withUserBus } from '../../command-result.mjs';
 import { MARK } from '../../deployment.mjs';
 import { INSTALL as CORE_INSTALL } from '../../doctor/core.mjs';
 import { IDENTITY, NO_IDENTITY } from '../bootstrap.mjs';
@@ -168,7 +169,7 @@ export function machineStep({ loginsOf = defaultLogins, wsl = () => isWsl(), nod
         serviceManager = io.run('launchctl', ['print', `gui/${os.userInfo().uid}`]).status === 0;
         (serviceManager ? ok : bad)(`launchctl: ${serviceManager ? 'your login session' : `no desktop session of yours, where the trains' schedule loads: log in at the Mac itself, not over SSH, ${AGAIN}`}`);
       } else {
-        const state = io.run('systemctl', ['--user', 'is-system-running']).stdout.trim();
+        const state = withUserBus(io.run, io.env)('systemctl', ['--user', 'is-system-running']).stdout.trim();
         serviceManager = SERVICE_UP.test(state);
         const booted = !serviceManager && SERVICE_UP.test(io.run('systemctl', ['is-system-running']).stdout.trim());
         const fix = booted ? 'loginctl enable-linger $USER, then log in again with XDG_RUNTIME_DIR set' : onWsl ? 'put [boot] systemd=true in /etc/wsl.conf, then wsl --shutdown' : "boot this Linux with systemd, which runs the trains' timers";

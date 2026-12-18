@@ -22,6 +22,7 @@ import { ghText } from '../quality/gh.mjs';
 import { gcloudToken, ofRepo, query } from '../quality/journal.mjs';
 import { qualityOff } from '../quality/record.mjs';
 import { issueOf, worktreePrefix } from '../quality/sessions.mjs';
+import { settled } from './push-verdict.mjs';
 import { flagText, laneWhere, lanesFile, readBeat, stateDir } from './beat-file.mjs';
 import { psRows } from './conductor-pane.mjs';
 import { laneGroups, registryOf } from './lane-stop.mjs';
@@ -504,8 +505,16 @@ export function pushUnanswered(train, flags, before, { dir = stateDir(), push = 
     const sent = Array.isArray(kept.pushed) ? kept.pushed : [];
     const seen = new Set((before ?? []).map(idOf));
     const due = flags.filter((f) => ACTIONABLE.has(f.kind) && (f.kind === KIND.outside || seen.has(idOf(f))) && !sent.includes(idOf(f)));
-    const said = due.filter((f) => push(blockText(f, Number(train)), Number(train), f.car) !== false).map(idOf);
-    if (said.length) writeState(train, dir, { ...kept, pushed: [...sent, ...said].slice(-200) });
+    // #2519: an unsettled flag keeps the words it was first pushed with, even across a beat that misses it, so its hand-off's key holds until its receipt.
+    /** @type {Record<string, string>} */
+    const words = { ...kept.words };
+    const said = due.filter((f) => {
+      const text = (words[idOf(f)] ??= blockText(f, Number(train)));
+      const done = settled(push(text, Number(train), f.car));
+      if (done) delete words[idOf(f)];
+      return done;
+    }).map(idOf);
+    if (said.length || due.length) writeState(train, dir, { ...kept, pushed: [...sent, ...said].slice(-200), words: Object.fromEntries(Object.entries(words).slice(-200)) });
     return said;
   } catch (error) {
     process.stderr.write(`lane watch: the block was not pushed (${String(error?.message ?? error).split('\n')[0]}); the beat goes on\n`);

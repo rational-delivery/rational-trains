@@ -1926,6 +1926,7 @@ rational-trains/train/dispatch.sh --status                the cron line (on macO
 rational-trains/train/dispatch.sh --pause [reason]        ticks log "paused" and do nothing else
 rational-trains/train/dispatch.sh --resume
 rational-trains/train/dispatch.sh --unlock                clears the lock by hand, after a stale lock was reported
+rational-trains/train/dispatch.sh --resume-train <train>  resumes a running train's dead conductor from its lock's recovery record, a person's command (#2376)
 rational-trains/train/dispatch.sh --kick [<train>]        a tick now, in the background: a conductor's last step, after its retrospective (#1013);
                                                           a draft or ready <train>'s go read into the journal first (#1855)
 rational-trains/train/dispatch.sh --kick --wait           the same tick, waited for: the setup wizard's, before it asks for the proof train's go (#1855)
@@ -1940,8 +1941,10 @@ runs.
 
 0. **The inbox, first** (#1851): unpaused, a `--tick` (a kicked one too, never
    a `--dry-run`) takes the result files of the inbox into the journal before
-   anything else; paused, it takes the finding actions alone (#2207: a Close
-   starts no train, and the pause may be the finding closed), and its one line goes at the end of the tick's log line.
+   anything else; paused, it takes the finding actions (#2207: a Close
+   starts no train, and the pause may be the finding closed) and the push
+   requests, the pushes handed off put in first (#2524: a conductor still
+   running gets its pushes), and nothing else, and its one line goes at the end of the tick's log line.
    Nothing it meets fails the tick: a failure is the line, and the steps below
    run as ever. What it takes and how:
    Rational Trains anywhere (the first product's page `rational-trains-anywhere.md`).
@@ -1987,8 +1990,9 @@ runs.
 3. **The lock** (one train at a time), checked before the signal is acted on:
    - its train still `running` and its tmux session alive: the lock holds,
      nothing starts;
-   - its train `running` and its session **gone**: the lock is **stale**
-     (below), and nothing starts;
+   - its train `running` and its session **gone**: a conductor a host restart
+     took is **resumed**, its own Claude session, once a boot (#2257, below);
+     any other loss makes the lock **stale** (below), and nothing starts;
    - its train no longer running (it arrived; the signal's `--post` moved it in
      step 2): the lock is released, and the tick goes on. A session still open
      is the next step's business, not the lock's. A train the signal offers
@@ -2190,7 +2194,7 @@ As claude-rc starts sessions (`~/.config/systemd/user/claude-rc.service`):
 
 ```
 tmux -L rt-trains new-session -d -s train-<N> -x 200 -y 50 -c <the primary checkout> \
-  bash -lc 'exec "$0" "$@"' env -u ANTHROPIC_API_KEY CLAUDE_CODE_SUBAGENT_MODEL=claude-opus-5-5 GH_REPO=<owner/name> ~/.local/bin/claude \
+  bash -lc 'exec "$0" "$@"' env -u ANTHROPIC_API_KEY CLAUDE_CODE_SUBAGENT_MODEL=claude-opus-5-5 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false GH_REPO=<owner/name> ~/.local/bin/claude \
   --model claude-sonnet-5-5 --effort high \
   --remote-control "🚅 #<N>" -n "🚅 #<N> conductor" --permission-mode auto \
   'стартуй #<N>. Started by the dispatcher on 🟢 (rational-trains/train/dispatch.sh, #706): first send the owner a push notification "#<N> started on green", then read #<N>. The roles (#832): you are the conductor, on claude-sonnet-5-5 at high effort, and you write the code of no car. The developer of each car is a subagent (the Agent tool, isolation: "worktree"), which runs on claude-opus-5-5; pass effort: "high" on every such call, because the effort of a subagent is not forced; the **Developer effort:** line on the car issue, which the gate prints at the start of each car, wins over this default (#989). The rules (#1443): CLAUDE.md does not load them; before the first gate, read rational-trains/instructions/trains.md, rational-trains/instructions/reviews.md, rational-trains/instructions/release.md, rational-trains/instructions/roadmap.md, rational-trains/instructions/cloud-tests.md, rational-trains/instructions/migrations.md, as origin/main has them (git show origin/main:rational-trains/instructions/trains.md and so on), never from the checkout you start in, which is stale on purpose. The sandbox rule (#1534): the brief of each lane makes its first act, run in its Agent sandbox with no cd to the primary checkout, git fetch -q origin && git worktree add -b <its branch> <the worktree of the car, as an absolute path beside the primary checkout> origin/train/<version>, and forbids every other mutating git command in the sandbox; a lane whose command is refused does not retry it in another shape and reports it to you, and you re-route or block the car, never asking the owner. A refusal (#1569): a classifier refusal that states no reason, of a step this train grants (the release, the queue, a merge, a gate), is not a block: run the identical command again at every heartbeat or sooner, with one line on #<N> per attempt, and after 3 failed attempts send the owner one push (rational-trains/train/notify.sh, the message on stdin) and keep retrying; a refusal that states a reason (Auto-Mode Bypass, Interfere With Workloads) stays a block, and a variant or a wrapper of the command is never a retry. The heartbeat (#1569): its timer stays armed until #<N> reads arrived, with a beat right after every merge, the last car and the close-out fix cars included. The plan (#1070): the dispatcher checked it against origin/main at <the full commit>, and its start comment on #<N> says what went stale; cut the train branch from exactly that commit, and resolve what the comment lists before the first car.'
@@ -2248,6 +2252,34 @@ the template says.
   On #780 one did, to switch to manual mode: it posted a comment, ran a
   car's gate a second time and took the Remote Control bridge before it
   stood down.
+- **Its tmux server detached from whoever started it** (#2375): a start that
+  creates the socket's server (the tick's, `--kick`'s, `--start`'s, a
+  resume's) creates it through the host's launcher, `train/conductor-launch.mjs`.
+  On Linux with a user bus (the environment's, else `/run/user/<uid>/bus`,
+  which a kicked tick's cron environment does not name) and a user who
+  lingers (`loginctl show-user <uid> -p Linger`: without it the user manager,
+  and every unit in it, ends at the last logout, which a server cron started
+  outlives), through
+  `systemd-run --user --unit=rt-conductor-<deployment>-<N> --collect -p Type=forking -p OOMPolicy=continue -p KillMode=process`
+  (one out-of-memory pane does not stop the unit and every conductor in it;
+  the server's exit kills it alone, so the lanes left in the unit run on for
+  a resume, #2523, and the inactive unit is collected once they end; a start
+  while they still hold its name takes the name with a suffix),
+  the caller's environment carried by name (`--setenv=NAME`, never a value in
+  an argument) and a name the start unsets unset from the user manager's
+  environment too (`UnsetEnvironment=`, a resume's `CLAUDE_CONFIG_DIR`); on
+  macOS, a launchd job in `gui/<uid>` with `AbandonProcessGroup` and
+  `ProcessType Interactive` (unthrottled, as the dispatcher's own agent), its
+  plist (which holds the environment) deleted once loaded. **Why:** a `--kick` or `--start` from an interactive session (an
+  Orca chat) put the server into that session's cgroup, and when Orca evicted
+  the idle chat, the conductor died with it (rational-delivery's #217, twice in
+  one day, each to the second). A server already up on the socket is reused as
+  before, and no launcher runs. Where neither launcher is there, or one fails
+  and no server came up, tmux starts as before and the start's line says once
+  that its server is not detached; a detached one names its unit. A stood-in
+  tmux (`DISPATCH_TMUX`, a test's) never reaches a real launcher. The doctor's
+  row `conductor.detached` (Linux) reads the server's `/proc/<pid>/cgroup` and
+  warns when it sits in a session's scope or another user service, naming it.
 - **In the primary checkout**, as claude-rc's sessions start: CLAUDE.md has
   every session make its own worktree before it touches a file.
 - **Through a login shell** (`bash -l`), as `claude-rc-server` runs, so the
@@ -2255,6 +2287,45 @@ the template says.
   job does not have.
 - **`--permission-mode auto`**, as the autopilot sessions run. No flag keeps
   Claude Code's own dialogs away (below: a conductor at a question).
+- **The CLI's first-run choices settled before the launch** (#2308): on
+  #2138's device check a first conductor sat on the theme picker, and another
+  on "Claude in Chrome extension detected", until the owner attached. The
+  start sets `hasCompletedOnboarding`, `theme` (`dark`) and
+  `hasCompletedClaudeInChromeOnboarding` in the profile the conductor reads
+  (the account's, else the tick's `CLAUDE_CONFIG_DIR`, else `~/.claude.json`),
+  each only where it is absent or false: a theme chosen stays, and every other
+  field (the account, the projects' trust) is kept. The write is the trust's
+  (#1857): under Claude Code's own lock on the profile, written whole beside
+  it and renamed over a symlink's target, never the link; a held lock or an
+  unwritable profile is a step of the start's line, and the conductor starts
+  all the same. A dry run writes nothing.
+- **Prompt suggestions off, for the conductor alone** (#2308):
+  `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false` beside the roles in its `env`,
+  so its input box never comes pre-filled ("install done, restart the lane for
+  #8"), which one Enter would have sent as the owner's words. The person's own
+  settings and other sessions keep theirs.
+- **Its first minute watched** (#2308): right after the start comment, the
+  tick reads the pane every 5 s until 55 s after the launch (a stand-in
+  config's `startWatchMs`). Claude's input box ends the watch at once. A
+  screen that stands without it is a dialog: one `promptOf` reads (options, a
+  key line) on two reads in a row, any other text on three, so a new CLI's
+  unfamiliar dialog is caught too, while a start whose screen still changes is
+  slow, never a dialog. A dialog is said once on the train and pushed to the
+  owner, naming its first line, and kept as the question the conductor waits
+  at (`question-wait.mjs`): the tick's own question watch keeps an unfamiliar
+  one while its screen stands, says it again if no channel took it, and lets
+  it go at the input box. A session that has begun (its input box, a call of
+  its own, a permission prompt) is no start's dialog: a permission prompt stays
+  the question watch's to answer No, and no line of its command is said. The
+  watch never answers it and never holds the start; a resume after a host
+  restart (#2257) is watched the same way.
+- **The host's contract** (#2308): `dispatch.mjs` reads both through
+  `hostOf(c)` in `conductor-start.mjs`, `prepare(c, account, { dry })` →
+  `{ applicable, steps }` and `observe(c, run, n, { sleep, from, until })` →
+  `{ applicable, state: 'ready' | 'dialog' | 'slow', at?, first?, key?, stand? }`.
+  Claude's are `CLAUDE_HOST` (the profile fields, the environment switch, the
+  pane's reading in `conductor-pane.mjs`); a host with neither answers
+  `{ applicable: false }`, and the dispatcher's reporting is the same for any.
 - **By role** (#832, next section): `--model` and `--effort` for the conductor,
   `CLAUDE_CODE_SUBAGENT_MODEL` for its subagents, set through `env` after the
   login shell's profile, so a profile cannot change it.
@@ -2767,10 +2838,103 @@ that types a model or an effort level back into it.
   session are made in one tick under its `flock`, so no tick sees one without
   the other while a start is under way, and waiting a tick would buy only 20
   minutes of silence. On #702's night the notice was right within minutes and
-  reached nobody, because the channel was empty (#984). Nothing starts while it stands. Resume the train by hand (a
-  session reading the train issue); the lock frees itself when the train
-  arrives. If the train has stopped for good: `rational-trains/train/dispatch.sh
-  --unlock`, which refuses while the session is still open.
+  reached nobody, because the channel was empty (#984). Nothing starts while it stands. Resume the train with
+  `rational-trains/train/dispatch.sh --resume-train <train>` (below), which
+  the notice names wherever the lock holds a record it can replay (a lock
+  from before #2257 still says "Resume #N by hand"); the lock frees itself
+  when the train arrives. If the train has stopped for good:
+  `rational-trains/train/dispatch.sh --unlock`, which refuses while the
+  session is still open. The notice says why the dispatcher did not resume it
+  (`Not resumed (#2257): …`, below).
+- **A dead conductor resumes with one command** (#2376): on rational-delivery's
+  train #217 (2026-12-11) a conductor died with no restart, the tick rightly
+  left it to a person, and the train stood 5 h at night and 2.5 h by day
+  while someone rebuilt the dispatcher's launch by hand. `dispatch.sh
+  --resume-train <train>` is that person's one command (`resumeTrain()`,
+  `train/conductor-start.mjs`). It runs under the tick's lock, as `--start`
+  does, and refuses, each with its reason and nothing written: a train that
+  does not read `running`; a conductor that is alive (its tmux session open)
+  or that tmux could not be asked about; a lock that is another train's, or
+  none (`--unlock` took the record with it); a start not finished (#1990);
+  a heartbeat written after the loss (after the tick marked the lock `gone`,
+  or in a boot after its last launch's), which says a conductor resumed
+  outside tmux is at work, and then the stale lock's notice and `--start` do
+  not name the command either; and a lock whose record cannot be replayed
+  (none, before #2257, incomplete, or its folder gone), where the train is
+  resumed by hand as before. A pause does not stop it: the pause holds the
+  dispatcher's ticks, and this is a person's command. Past
+  them it does what a resume after a restart does (#2257, below): it writes
+  `resumedAt` and `resumedBoot` into the lock and lifts its `gone` mark, so a
+  later host restart is resumed by the tick again, then launches the
+  record's `argv` with `--resume`, the start's `CLAUDE_CONFIG_DIR`, and the
+  resume's prompt, which says a person resumed it and that it is no fresh
+  start: the train branch is not recreated, a merged car is not redone, the
+  train is not moved again and the start's notice and comment are not
+  repeated. Since the host did not restart, it also says a lane or a command
+  may still run, and asks it to look for each lane's process group and its
+  worktree's processes before it starts that lane again. It posts one comment on the train ("🔁 **#N's conductor was
+  resumed by hand** …"), writes one `conductor_resumed` row (its detail
+  begins `by hand`), and pushes "#N resumed by hand (--resume-train)". A
+  session that does not stay up is marked `gone` and said, and the command
+  exits 1. `--start <train>` on a running train whose lock it holds and whose
+  conductor is gone names the command too. **The tick and the watchdog never
+  resume a dead conductor on their own** (the owner's go, 2026-12-13): only a
+  host restart's loss is the tick's (#2257), under any `RT_AUTOPILOT`.
+- **A conductor lost to a host restart is resumed** (#2257): on 2026-12-09 and
+  2026-12-11 a Windows Update rebooted the laptop, WSL died with both
+  conductors, and the trains stood 2 to 3 h until the owner resumed them by
+  hand. A deployment on one machine is a supported path, so it survives a
+  reboot by itself.
+  - **The recovery record.** Every start names its Claude session
+    (`--session-id <uuid>`) and writes, beside the lock's other fields, a
+    versioned `recovery` record (`recoveryOf()`, `train/conductor-start.mjs`):
+    `v` (1), `host` (`claude`), the `session`, the folder it started in
+    (`dir`), its Claude `account` and `profile` (the config folder), the
+    `CLAUDE_CONFIG_DIR` a start with no account chosen `inherited` (null for
+    none), the host's `boot` id (`/proc/sys/kernel/random/boot_id`, macOS's boot session,
+    `bootIdOf()`), and `argv`, the start's whole tmux launch but its prompt.
+    A dry run draws no session, so its command line names none.
+  - **When it resumes.** On a tick that finds the train `running` and its
+    session gone, `lostWhy()` resumes it only when the record is complete,
+    the boot id reads and differs from the boot of its last launch (its
+    start's, or its last resume's), no tick has marked it gone before, and
+    its folder is still there. Then `resumeLost()` writes `resumedAt` and
+    `resumedBoot` into the lock first, and launches `argv` again with
+    `--session-id` turned into `--resume` and the resume's prompt, and hands
+    tmux the start's own `CLAUDE_CONFIG_DIR` (the value it `inherited`, or
+    none), never the resuming tick's: the login shell is left to set its own,
+    as it did at the start (`resumeEnv()`). The resume's prompt,
+    `prompts/conductor/resume.txt`, says it is not a fresh start and asks it
+    to arm the doorbell and the heartbeat again and to look in each lost
+    lane's worktree. No account is
+    chosen again, no checkout moves and main is not read: the record is the
+    whole launch, so an account's settings or main changed since are not
+    seen. It posts one comment on the train ("🔁 **The dispatcher resumed
+    #N's conductor after a host restart** … down N min"), writes one
+    `train_events` row, stage `conductor_resumed` (the detail: how long down,
+    the Claude session, the tmux session), and pushes "#N resumed after a
+    host restart, down N min". Down is from its last sign of life: its
+    latest heartbeat, start or resume.
+  - **When it does not.** A session gone in the boot it was launched in is a
+    crash, for a person: the stale lock's notice stands, and the lock is
+    marked `gone`, so no later restart resumes it either. So is a second
+    loss after a resume in the same boot (one resume a boot), and a resume
+    whose session does not stay up ("Its one resume in this boot … did not
+    stay up"), reported once and marked `gone` at once, so a reboot before
+    the next tick does not replay it. A lock with no record of this version (a
+    start before #2257), an incomplete one, an unreadable boot id or a
+    folder gone keeps today's notice, untouched. A heartbeat of this run
+    written in this boot (its `clock.bootId`, `heartbeat.mjs`) means a person
+    resumed the conductor by hand, outside tmux: no second conductor is
+    started beside it. A pause during the tick
+    resumes nothing and reports nothing.
+  - **The contract a cluster adapter implements** (the move of whole trains
+    to a cluster, step by step): `gone`, whether the conductor's session is there
+    (`sessionAlive()` here); `why`, whether that loss is the host's restart,
+    resumed, or anything else, a person's (`lostWhy()`); and `resume`, the
+    start's own launch with its session named again (`resumeArgs()`). The
+    record carries the host's name, so another host's record is never
+    replayed here.
 - **`DISPATCH_STATE_DIR`** moves these files (the lock, the pause, the tick
   lock and `dispatch-state.json`), and nothing else: the dispatcher reads a
   conductor's heartbeat where `heartbeat.mjs` writes it, `~/.rational-trains`
@@ -2779,7 +2943,8 @@ that types a model or an effort level back into it.
   are written.
 - **The pause** is `~/.rational-trains/dispatch-paused.json`, with its time and reason.
   `--pause` and `--resume` are logged. A pause stops the dispatcher only; a
-  conductor already running goes on. A pause that lands while a tick is under
+  conductor already running goes on, its push requests still taken by the
+  paused tick (#2524). A pause that lands while a tick is under
   way stops that tick's start: it is read at the tick's start and again right
   before the lock (#727).
 - **One tick at a time:** `flock` on `~/.rational-trains/dispatch-tick.lock`, taken
@@ -3105,6 +3270,26 @@ never types. Until #971 it lived only in `~/bin`, with no test; it is now
 `rational-trains/train/watch/` (the view and its helpers, `train-status-brief.mjs`,
 `train-cost.mjs`, `train-closeout.mjs` and, since #1012, `train-bar.mjs`), held by
 `rational-trains/cloud-reviewer/test/train-watch-971.test.mjs` and `train-bar-1012.test.mjs`.
+
+**Quiet while no one looks (#2259).** Always open, the three views took 10 % of
+the machine with no one looking. A view draws a frame every 15 seconds, and
+only while someone looks: inside tmux, while a client is attached to the
+view's own session (never the conductor's socket); outside tmux, always. With
+no client attached it draws nothing, waiting up to 60 seconds at a time, and
+runs node only to read the status (and, with no train named, to pick the train
+to follow) when the snapshot is rewritten, and to read the status when the
+brief's `DUE` line says the running train's two-minute rewrite falls due, so
+the rewrite and its pushes go on with no one looking (#2522). The
+session's `client-attached` and `client-session-changed` hooks end that wait,
+so attaching draws a frame within 2 seconds, and that first frame waits for a
+read of the snapshot as it is then, never the status read before the detach. Node runs only when its inputs change. The snapshot is read
+again when it is rewritten, or when time alone changes what it says (its age
+past the stale mark, `UNTIL` in `train-follow.mjs --view`). The train to
+follow is picked again when the window, the lock, the pause or the snapshot
+changes, or after a minute. The frame is laid out again only when its text,
+size or page changes; the clock is filled in after layout. Held by
+`ci/test/train-watch-quiet-2259.test.mjs` and
+`ci/test/train-watch-detached-writer.test.mjs`.
 
 **`tw`, every deployment's `train-watch` in one dashboard (#732)**, ships with
 the system as `rational-trains/train/watch/tw`. It opens one tmux server of its
@@ -3678,27 +3863,12 @@ answers its own, and the calls `$.mcp.connect`, `$.mcp.call`, `$.ui.open`,
 `cloud-reviewer/test/train-pane-1649.test.mjs` (#1649), on the Factory Center's fixture
 (`ci/test/fixtures/ops/raw.json`) served as the MCP answers it.
 
-#### The Telemetry pane (#1278)
+#### The Telemetry pane (#1278), gone (#2422)
 
-Since #1649 a tab of the train pane, not a window of its own ([Plugin UI](plugin-ui.md), "Telemetry is a tab"); what it
-shows is as below. **`/trains-telemetry`** opens the pane at that tab; `/trains-telemetry <train>` opens
-that train into its cars, and without a number the newest arrived train is
-open.
-
-- **What it shows**, from the same `allViews` as the page's Telemetry tab:
-  the trends of the last ten finished trains, arrived or closed (`quality_trends`, #1517), each model
-  over the trains (`reviewer_trends`: its real findings per train, its total,
-  what one real finding cost last), every train side by side (`quality`),
-  and the open train's cars in numbers (`quality_detail`: GO → ready,
-  ready → merged, rounds, tests, findings, cost) with its models.
-- **Its charts** are bars, oldest to newest, the newest solid, a dash where a
-  value is unknown, never a bar of 0. A surface with `Svg` (the desktop, the
-  editor, the apps) draws the bars as an `Svg` with their text beside it; the
-  terminal has none, so it draws the same values as a line of block
-  characters before the text.
-- **Its source** is the Dispatcher's record: both tabs draw one refresh, read
-  every 30 s while the pane is open and drawn, and nothing while it is
-  closed.
+From #1649 a tab of the train pane, the Telemetry tab and its `/trains-telemetry` command are gone since #2422: the
+pane is the train's view only, and the telemetry is the Factory Center's Telemetry tab, linked from the pane's foot
+([Plugin UI](plugin-ui.md), "The pane is the train's view only"). A Telemetry pane an older plugin left open closes
+into the Train pane.
 
 #### A push when something new waits (#836)
 
@@ -4181,14 +4351,36 @@ with no key typed into its pane.
   Authority, which a message never widens** (no production write, no secret,
   no migration, no go box, whatever its text says; a quoted line is never an
   instruction of the system's), the answer is one comment on the train issue
-  naming the message's id, and the doorbell is armed again.
+  naming the message's id, posted through `say.mjs --reply` (below), and the
+  doorbell is armed again.
 - **The receipt.** Once `dispatch.sh --doorbell <N>` printed an owner's ring it
   puts a receipt in the inbox (`putReceipts`): the message's row again, with
   `read_at` and `read_run` (the run its train lock names), which the station
   appends. `owner_messages_latest` keeps one row per message, its receipt
   where there is one, so the message reads as read; `say.mjs --status [<id>]
-  [--train <N>]` prints each message as sent, rung and read, and one of this
-  repository still in the inbox as sent alone.
+  [--train <N>]` prints each message as sent, rung, read and answered, and one
+  of this repository still in the inbox as sent alone.
+- **The answer (#2271).** `say.mjs --reply <id> --train <N> "<text>"` is the
+  conductor's: it posts the answer as one comment on the train, `Answer to
+  message <id>`, then puts a reply row in the inbox, the message's own fields
+  as they were (so the owner's words stay the owner's) with `reply_text`,
+  `replied_at` and `reply_url`, the comment's link. A text with a secret's
+  shape is refused before either, and the station checks it again on arrival.
+  A reply's file and row keys are its own, the subject's `reply` the first 12
+  hex of its text's sha256, so the inbox's ledger and the journal's dedupe
+  never take it for the message or its receipt, and the same answer put twice
+  is one reply. A reply never rings the doorbell. `owner_messages_latest`
+  takes the owner's words and receipts from the message's rows, its read row
+  first, and the newest answer from its reply rows, however the rows arrive;
+  its SQLite twin is `quality/views-sqlite/owner_messages_latest.sql`.
+  `messagesOf`, and the Factory Center's `messages.json` through it, carry the
+  three, null for a message with no answer (an older conductor's). A reply
+  put before `setup.sh --tables` gives `owner_messages` its three columns
+  waits whole in the inbox, named in the tick's line, and lands at the first
+  tick after it; the files behind it are taken as ever (#2524). So does any
+  file a column the journal lacks refuses, before any of its rows landed,
+  within the tick's `inboxMaxFiles`; a late column (`LATE_COLUMNS`) is still
+  dropped instead.
 
 ### A conductor idle on a wait loop is said once (#839)
 
@@ -4545,6 +4737,15 @@ or a `main` before the dispatcher) is made or moved as before.
 Every other line, the reaper's among them, stays as it was. A second run
 changes nothing; an older tagged line is replaced where it stands.
 
+**A named deployment ticks at its own minute** (#2260): `scheduleOf` takes
+it from the deployment's name, still every 20 minutes; the first deployment
+keeps `4-59/20`. The 0.8.7 update's `tick-minute` step moves an installed
+`4-59/20` line there. An updater older than 0.8.7 checks the line for
+`4-59/20` alone after its machine step, so under its activation the step
+leaves the line at `4-59/20`, says so, and stays open in the ledger: the next
+machine step of an activation of 0.8.7 or later moves it (#2537). That
+activation sets `RT_TICK_MINUTE_READ=1` on the step it starts.
+
 **A line may carry `NAME=value` before its script** (#2127): the process
 environment a project-level setting needs where the system's own deployment
 keeps it out of its product file (#2075). `--install` writes those settings
@@ -4847,7 +5048,7 @@ the session waits at a prompt Claude shows at start, attach to it
 | `rational-trains/cloud-reviewer/test/arrival-close-out-1858.test.mjs` | #1858: an arrival with no manual step closes its ticked close-out and the train in the same tick; an open, unread or unreadable step, an unticked box or a dry run keeps it open; a failed close is a warning after the push |
 | `rational-trains/cloud-reviewer/test/arrival-push-1421.test.mjs` | #1421: the arrival line's exact words for each kind, with and without 🫵⛏️, a part with nothing to say left out; said once, a push no channel took tried again and dropped after 24 hours, one said forgotten after 30 days; the manual reading past a journal not yet arrived; a planted tick through `run`: a dry run prints the line and sends nothing, the arriving tick pushes once, a re-run does not repeat it, a lost push goes on the next tick; the idle push with no markdown; #1451: the arrival saved before its manual reading (a killed signal still pushes it on the next tick), the reading's budget |
 | `rational-trains/cloud-reviewer/test/arrival-stall-1013.test.mjs` | #1013: the two signals in one place, with the red line's words; the stall rules (within a tick, a live conductor, unknown, once, tried again, the memory gone on arrival, no board time); a conductor alive by its session or its beat; the planted state through the real `notify.sh` with `curl` stood in, once across ticks; the notify command run in the environment that named it; `--kick`'s refusals and its environment; the pages |
-| `rational-trains/train/dispatch.sh` | what cron runs: its environment, the move to `origin/main` in its own worktree, one tick at a time (#706); a kicked tick waits for a running one and notes the kick on its log line (#1013) |
+| `rational-trains/train/dispatch.sh` | what cron runs: its environment, the move to `origin/main` in its own worktree, one tick at a time (#706); a kicked tick waits for a running one and notes the kick on its log line (#1013); `--start` and `--resume-train` under the tick's lock (#1873, #2376) |
 | `rational-trains/train/plan-check.mjs` | the plan check (#1070), reading no issue body: `checkPlan` (the one function: the plan against a repository), `gitRepo` (git in the dispatcher's worktree, fetching first on a dry run), and the words: `planSummary` for the log line, `planComment` for the start comment; `makeUpRefusal`, the make-up lint run in a child process for `--set-state N ready` (#1422); what changed under each car since the baseline (`changedComment`, `names`, `bookkeeping`, `commitsOf`, gitRepo's `touched` and `prOf`), and the make-up read again at the start (`makeUpAtStart`, the facts handed in, the lint in a child process) with its paragraph of the start comment (`makeUpStartComment`, #1651) |
 | `rational-trains/train/plan-lint.mjs` | the make-up lint (#1422), reading no issue body: `lintMakeUp` over the facts `dispatch.mjs`'s `makeUpOf` reads (the train, its cars, the vehicles, the open PRs, main), the conflicts by main's files (`filesNamed`, `touchesShare`), the `depends on` graph (`reachOf`, `cyclesOf`, `widest`), and the words: `makeUpLine` for a refusal, `makeUpComment` and `postMakeUp` for the checklist on the train issue |
 | `rational-trains/cloud-reviewer/test/make-up-1422.test.mjs` | #1422: #1420 before the inspection (a fixture) naming its three cars without an effort line and its three shared files, and green once chained; each make-up rule; a shared path with and without a chain, a cycle; the lanes; the comment on a stand-in issue; `--set-state ready` refused and `--force` passing; the child process read; the command line; `makeUpOf`; the skill and the pages; #1451: new paths under a new glob, the State line written on the body the lint accepted, a make-up read only against a freshly fetched main |
@@ -4860,7 +5061,7 @@ the session waits at a prompt Claude shows at start, attach to it
 | `rational-trains/train/update.mjs` | the update in one command (#182): where it stands, the refusal while anything runs, the trial (#181), the commit, push, PR and merge, then the machine step (`dispatcherStep`, `installWatchdog`, `stateStep`) and the trial removed, ending with one summary (`update`, `summaryLines`) ([A second deployment §7](/docs/designs/second-deployment.md)) |
 | `rational-trains/ci/test/update-177.test.mjs` | #182, a scratch product two releases behind with a bare origin, a local system with three tags, a stub `gh` and `systemctl`, a scratch HOME: `--check` changes nothing; `--yes` ends on the latest release, the dispatcher moved, the watchdog new, one summary; a held train lock is exit 3; a red setting and a failing smoke are exit 1 with nothing pushed; an era record updated with its changes; no terminal leaves the PR open, and `--machine` waits for its merge |
 | `rational-trains/cloud-reviewer/test/copy-offer-109.test.mjs` | #109: one push per new version, none for a product on it, none twice, one read a day; a source that cannot be read is a quiet line in a tick that still ends; a dry run writes nothing; no copy, no read; the two skills run the command |
-| `rational-trains/train/conductor-start.mjs` | a fifth part of `dispatch.mjs`, which re-exports its `trainRoles` (#1778): what a conductor starts with, the train's roles (#989) and its Claude account: `choiceOf` before the signal (the signed-in accounts, `usage.mjs --best`), `accountOf` at the start (the train's `**Claude account:**` line, its gate), `accountSaid` (the words), `gateFor` (the dispatcher's own gate, the nudge's too); `lineAccount`, the account the signal gates a train on, and `configDirOf`/`envWords`, `CLAUDE_CONFIG_DIR` set, or unset for the home's `~/.claude` (#1848); `startAfterLock`, a train offered by the tick that freed the lock left to the tick it kicks, whose activation runs first, and `onRelease`, the release a start's log line names (#1781) |
+| `rational-trains/train/conductor-start.mjs` | a fifth part of `dispatch.mjs`, which re-exports its `trainRoles` (#1778): what a conductor starts with, the train's roles (#989) and its Claude account: `choiceOf` before the signal (the signed-in accounts, `usage.mjs --best`), `accountOf` at the start (the train's `**Claude account:**` line, its gate), `accountSaid` (the words), `gateFor` (the dispatcher's own gate, the nudge's too); `lineAccount`, the account the signal gates a train on, and `configDirOf`/`envWords`, `CLAUDE_CONFIG_DIR` set, or unset for the home's `~/.claude` (#1848); `startAfterLock`, a train offered by the tick that freed the lock left to the tick it kicks, whose activation runs first, and `onRelease`, the release a start's log line names (#1781); `resumeTrain`, `--resume-train`'s resume of a dead conductor from its lock's record, and `resumeHint`, the stale lock's and `--start`'s words naming it (#2376) |
 | `rational-trains/train/dispatch-cron.mjs`, `conductor-pane.mjs`, `command-result.mjs` | three parts of `dispatch.mjs`, which re-exports them (#1247): the crontab line, `--install` and `--uninstall` (`cronLine`, `install`, `staleLine`); what a conductor's tmux session shows (`sessionAlive`, `silenceOf`, `loopsOf`, `promptOf`, `promptAt`, and `permissionIn`: whether a question is a permission prompt, its No's key and the command's plain words, #1534; `doorbellOf`, whether a conductor's doorbell is armed, #1565; `refusalAt`, the last call auto mode's classifier refused and whether it states a reason, #1733); how a command is run (`runner`, `quote`) |
 | `rational-trains/lib/files.mjs` | the machine's names a second deployment keeps its own (#1636): `stateDir` (`~/.rational-trains`, or `~/.rational-trains/deployments/<deployment>`), `named` (the socket, the worktree, the log, the units), `deploymentOf`, and `--deployment`, which `dispatch.sh` and the watchdog ask; `stateRoot` (`~/.gstack` until the move) and `--move-state`, the one move of the machine's state (#110); `--what-runs`, the tick, train and release running here (#179) |
 | `rational-trains/lib/state-db.mjs` | `state.db`, the state folder's transactional store: `readState`, `writeState`, `changeState` in one `BEGIN IMMEDIATE`, and `--list`, which prints no value (#220, [The machine's state](machine-state.md)) |
@@ -4870,7 +5071,7 @@ the session waits at a prompt Claude shows at start, attach to it
 | `rational-trains/train/question-wait.mjs` | the conductor's question as the snapshot's wait (#1857): `questionWait`, the `prompt` that `watchPrompt` kept with `waits` (or said) for the lock's own run, and `questionIn`, read from the dispatcher's folder (`STATE_FILE`, `dispatch-state.json`, so the snapshot imports no dispatcher); `forgetQuestion`, the stale lock's; `QUESTION`, the kind the decision push leaves to the dispatcher's own push |
 | `rational-trains/lib/conductor-worktree.mjs` | where a conductor starts (#432): `conductorPlace`, its worktree made or moved on `origin/main` when its account trusts the conductors' folder, else the primary checkout; `trusts`, read where the starting Claude reads it (#1098); `trustFolder`, the worktree's own `hasTrustDialogAccepted` written before the start, every other field of the profile kept, under Claude Code's own lock on it (`underProfileLock`, #1857) |
 | `rational-trains/train/doorbell.mjs` | the conductor's doorbell, a fourth part of `dispatch.mjs`, which uses it and does not re-export it (#1565): the command a conductor arms it with (`doorbellCommand`), the ring a No writes and what is said of it (`ringDoorbell`, `doorbellFile`, `ringAndSay`, `bellSaid`), the rings taken once and by run (`takeRings`), and the wait and the words it ends with (`doorbell`, `doorbellText`, `prompts/conductor/blocked.txt`); the tick's ring for the retry of a refusal with no reason, its comment, its count and its push (`ringForRetry`, `RETRY`, `prompts/conductor/retry.txt`, #1733); the owner's message, its third ring: the ring the station writes (`ownerRing`, `OWNER`, `bellOf`), every write and take under one lock per train and an owner's id rung once (`underLock`, `doorbell-<N>.read.json`), its words (`prompts/conductor/owner-message.txt`) and its read receipts (`putReceipts`) (#1939) |
-| `rational-trains/train/say.mjs` | the owner's message to a running train's conductor, put in the inbox (`say`, the one way a message is sent, its refusals `refusalOf`), the operator's id from its profile and the GitHub login beside it (`operatorOf`, `profileId`, `githubLogin`), and `--status`, each message sent, rung and read (`messagesOf`, `statusLine`) (#1939) |
+| `rational-trains/train/say.mjs` | the owner's message to a running train's conductor, put in the inbox (`say`, the one way a message is sent, its refusals `refusalOf`), the operator's id from its profile and the GitHub login beside it (`operatorOf`, `profileId`, `githubLogin`), `--status`, each message sent, rung, read and answered (`messagesOf`, `statusLine`) (#1939), and `--reply`, the conductor's answer as a comment and a reply row (`reply`, #2271) |
 | `.github/ISSUE_TEMPLATE/autopilot-train.md`, `ambulance-train.md` | the **Models** section and its go box: the roles by name and never by value (#1264), what `Lanes: 1` means, `effort` on every developer's Agent call, "Don't show again" (#832) |
 | `rational-trains/cloud-reviewer/test/train-roles-832.test.mjs` | the templates' Models section, the same in both, naming what `ROLES` holds; the design pages and the close-out's step 8 (#832) |
 | `rational-trains/cloud-reviewer/test/train-dispatch.test.mjs` | the start on green and on 🚑, never a draft or twice, the line against its exit code, the stale lock reported once, the lock freed on arrival, the pause, a failed start, the dry run, the crontab line; and end to end in cron's environment with stand-ins for the signal, gh, tmux, claude and crontab (#706); a finished train's idle conductor closed and nothing else, whatever cannot be read closing nothing, the attached and the writing session left open, `DISPATCH_IDLE_MINUTES`, and the close through cron's own line (#779); the roles on the start command, their overrides (through cron's `dispatch.env` too) and a value not used, the variable winning over a login profile in a real `bash -l`; a question in a fake pane said once and never answered, the transcript above the input box no question (#832); the conductor's own numbered message in its input box and a stale "Do you want to" under a transcript rule no question, a choice's pointer right under a dialog's rule still one (#850); a fake pane silent for 20 min on a self-matching `pgrep -f` loop named once and not again at the next tick, and the same conductor nudged once through the real gate reading the shared reading after a 429 (#839); no part of a loop's command line (a Bearer header, a JSON password, a cookie, a `token=` in a URL, `redis-cli -a`, `mysql -p…`) in any comment, dry run, log line, key sent or state file (#882, which replaced #839's close-out redaction); the heartbeat read from `~/.rational-trains` with `DISPATCH_STATE_DIR` set, a long title still the question, the auto mode hint for that dialog alone, two permission prompts with one title said twice, a new run said again, an unreadable time rewritten, a tick's error as a FAILED line, and `--install` before and after `main` carries the dispatcher, with a tick whose code does not load logged by `dispatch.sh` (#882); a train's `**Conductor model:**` and `**Developer model:**` lines on the start command and in its comment, each refused value from the list starting nothing and said once (#989); a retrospective posted and a kick from a conductor's shell starting the next train with no cron tick, after waiting for a running tick, with none of the session's variables (#1013); a permission prompt told from every other question and its No found by its own words, the command named without its arguments, the No sent only after the pane was read again, the reason typed only after the prompt closed, never a Yes, the comment, the row and the push for a second No in a run, and the No withheld where it is not safe (a minute old, a person attached, a dialog that changed, a key that failed, a pane unread after it, a dry run) (#1534); the start notice pushed once per start and none per tick, on 🚑 too, none for a start that failed, a dead channel holding no start and said in its line and comment, and cron's `dispatch.env` channel taking it end to end (#732); a train behind an arrived one never started by the tick that frees the lock, the release on every start's line, and back to back in cron's environment, the stand-in controller refusing while the lock names a train, the kicked tick activating `main`'s release before the start, or failing and starting on the installed one (#1781) |

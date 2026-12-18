@@ -3,6 +3,7 @@
 // node rational-trains/train/journal-pull-schedule.mjs --install [--dry-run]  this deployment's pull recorded, its dataset's one entry on this machine
 // node rational-trains/train/journal-pull-schedule.mjs --remove [--dry-run]   this deployment's pull taken out, the entry with its dataset's last
 // node rational-trains/train/journal-pull-schedule.mjs --run <project>.<dataset> [--count]  the scheduled pull of every deployment here on that dataset
+// node rational-trains/train/journal-pull-schedule.mjs --back [--dry-run]     this deployment's pull laid back at 5 minutes, for a release before 0.8.7
 // Exit 0 done, 1 a step failed, 2 usage.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,25 +11,26 @@ import path from 'node:path';
 
 import { config } from '../lib/config.mjs';
 import { readSwitch } from '../lib/env-names.mjs';
+import { obsoleteOf } from '../lib/deployment-obsolete.mjs';
 import { DEPLOYMENTS_DIR, holdLock, installOf, readJson, stateDir, stateRoot } from '../lib/files.mjs';
 import { agentFile, agentState, LABEL_PREFIX, loadAgent, readAgent, renderAgent, unloadAgent } from '../lib/launchd.mjs';
 import { jobEnv, platformOf } from '../lib/platform.mjs';
-import { googleCloudOff, isDeployment, isMainModule, loadSettings, primaryCheckout } from '../lib/settings.mjs';
+import { googleCloudOff, isDeployment, isMainModule, isValid, loadSettings, primaryCheckout, REGISTRY } from '../lib/settings.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../lib/system-root.mjs';
-import { gcloudToken, pullSource, repoStamp } from '../quality/journal.mjs';
+import { gcloudToken, LEGACY_PULL_MINUTES, pullMinutes, pullSource, repoStamp } from '../quality/journal.mjs';
 import { pull } from '../quality/journal-pull.mjs';
 import { journalFile } from '../quality/sqlite-schema.mjs';
 import { firstLine, quote, runner } from './command-result.mjs';
 import { placesOf, readCrontab as readCron } from './dispatch-cron.mjs';
 
 /** @typedef {import('../quality/journal-pull.mjs').Target} Target */
-/** @typedef {{ dataset: string, repo: string | null, first: boolean, source: string, script: string, node: string }} Record */
+/** @typedef {{ dataset: string, repo: string | null, first: boolean, source: string, script: string, node: string, every?: number }} Record  every: the minutes this deployment asks, none in a record older than #2261 */
 /** @typedef {(cmd: string, args: string[], o?: { input?: string, timeout?: number }) => { status: number | null, stdout: string, stderr: string, error: string | null }} Run */
 /** @typedef {{ home: string, platform: 'linux' | 'darwin', run: Run, crontab: string, dry: boolean }} Machine */
-/** @typedef {{ key: string, script: string, node: string }} Entry */
+/** @typedef {{ key: string, script: string, node: string, every: number }} Entry */
 
 export const RECORD = 'journal-pull.json';
-export const EVERY_MINUTES = 5;
+const CADENCE = /** @type {import('../types/settings.d.ts').Entry} */ (REGISTRY.find((e) => e.key === 'journalPullMinutes'));
 const TAG = '# #1340 journal pull, dataset ';
 const OWN = /# #1340 journal pull, dataset (\S+)\s*$/;
 const KEY = /^[a-z][a-z0-9-]{4,62}\.[A-Za-z0-9_]{1,1024}$/;
@@ -50,9 +52,12 @@ function stateFolders(home) {
 
 /** @param {any} v @returns {Record | null} */
 function recordOfValue(v) {
-  const ok = v && typeof v.dataset === 'string' && KEY.test(v.dataset) && (v.repo === null || typeof v.repo === 'string') && typeof v.first === 'boolean' && typeof v.source === 'string' && typeof v.script === 'string' && typeof v.node === 'string';
-  return ok ? { dataset: v.dataset, repo: v.repo, first: v.first, source: v.source, script: v.script, node: v.node } : null;
+  const ok = v && typeof v.dataset === 'string' && KEY.test(v.dataset) && (v.repo === null || typeof v.repo === 'string') && typeof v.first === 'boolean' && typeof v.source === 'string' && typeof v.script === 'string' && typeof v.node === 'string' && (v.every === undefined || (Number.isInteger(v.every) && isValid(CADENCE, String(v.every))));
+  return ok ? { dataset: v.dataset, repo: v.repo, first: v.first, source: v.source, script: v.script, node: v.node, ...(v.every === undefined ? {} : { every: v.every }) } : null;
 }
+
+/** The minutes a record asks; one older than #2261 asks the 5 every pull ran at. @param {Record} r */
+const everyOf = (r) => r.every ?? LEGACY_PULL_MINUTES;
 
 /** @param {string} dir @returns {Record | null} */
 export const recordIn = (dir) => recordOfValue(readJson(path.join(dir, RECORD)));
@@ -78,12 +83,21 @@ export function readRecord(dir) {
   return { record, at: fs.statSync(file).mtime.toISOString() };
 }
 
-/** Every live deployment of this machine that pulls `key`; an uninstalled one's record is read as gone. @param {string} home @param {string} key */
+/** Every live deployment of this machine that pulls `key`; an uninstalled or obsolete one's record is read as gone (#2420). @param {string} home @param {string} key */
 function liveRecords(home, key) {
   return stateFolders(home).flatMap(({ dir, deployment }) => {
     const r = recordIn(dir);
-    return r && r.dataset === key && !(deployment != null && installOf(home, deployment)?.removed) ? [{ dir, record: r }] : [];
+    return r && r.dataset === key && !(deployment != null && installOf(home, deployment)?.removed) && !obsoleteOf(dir) ? [{ dir, record: r }] : [];
   });
+}
+
+/**
+ * The dataset's one cadence (#2261): the shortest a live deployment here asks, `mine` read as its record will be.
+ * @param {string} home @param {string} key @param {{ dir: string, record: Record | null }} mine
+ */
+export function cadenceOf(home, key, mine) {
+  const others = liveRecords(home, key).filter((x) => path.resolve(x.dir) !== path.resolve(mine.dir));
+  return Math.min(...[...others.map((x) => x.record), ...(mine.record?.dataset === key ? [mine.record] : [])].map(everyOf));
 }
 
 /** @param {string} home @param {string} key @returns {Target[]} */
@@ -102,12 +116,12 @@ export const keyOfLine = (line) => OWN.exec(line)?.[1] ?? null;
 export function cronLine(home, e) {
   const command = `PATH=${quote(jobEnv({ home, platform: 'linux' }).PATH)} ${quote(e.node)} ${quote(e.script)} --run ${e.key} >> ${quote(logOf(home, e.key))} 2>&1`;
   // cron reads a bare % as a newline.
-  return `*/${EVERY_MINUTES} * * * * ${command}  ${TAG}${e.key}`.replace(/%/g, '\\%');
+  return `*/${e.every} * * * * ${command}  ${TAG}${e.key}`.replace(/%/g, '\\%');
 }
 
 /** @param {string} home @param {Entry} e */
 const agentText = (home, e) =>
-  renderAgent({ label: labelFor(e.key), program: [e.node, e.script, '--run', e.key], env: { ...jobEnv({ home, platform: 'darwin' }), HOME: home }, interval: EVERY_MINUTES * 60, log: logOf(home, e.key) });
+  renderAgent({ label: labelFor(e.key), program: [e.node, e.script, '--run', e.key], env: { ...jobEnv({ home, platform: 'darwin' }), HOME: home }, interval: e.every * 60, log: logOf(home, e.key) });
 
 /** The datasets this machine's entries pull. @param {Machine} m @returns {string[]} */
 function scheduled(m) {
@@ -133,7 +147,7 @@ function putEntry(m, e) {
   fs.mkdirSync(path.dirname(logOf(m.home, e.key)), { recursive: true });
   const r = m.run(m.crontab, ['-'], { input: after, timeout: 30_000 });
   if (r.status !== 0) throw new Error(`crontab - failed (${firstLine(r)})`);
-  return [`the pull of ${e.key}: added to the crontab, every ${EVERY_MINUTES} minutes`];
+  return [`the pull of ${e.key}: added to the crontab, every ${e.every} minutes`];
 }
 
 /** @param {Machine} m @param {string} key @returns {string[]} */
@@ -150,7 +164,7 @@ function dropEntry(m, key) {
 /** The entry of `key` given to another live deployment's copy, as the removed one's copy may go with it. @param {Machine} m @param {string} key @param {string} dir */
 function handOver(m, key, dir) {
   const heir = liveRecords(m.home, key).find((x) => path.resolve(x.dir) !== path.resolve(dir));
-  return heir ? putEntry(m, { key, script: heir.record.script, node: heir.record.node }) : [];
+  return heir ? putEntry(m, { key, script: heir.record.script, node: heir.record.node, every: cadenceOf(m.home, key, { dir, record: null }) }) : [];
 }
 
 /** #1445 C4: the old dataset's entry may run this copy, which now refuses `--run <old>`. @param {Machine} m @param {Record | null} was @param {Record} now @param {string} dir */
@@ -174,7 +188,7 @@ export function reconcile(me, m) {
       }
       lines.push(`${m.dry ? 'would record' : 'recorded'} this deployment's pull of ${record.dataset} in ${file}`);
     }
-    lines.push(...putEntry(m, { key: record.dataset, script: record.script, node: record.node }));
+    lines.push(...putEntry(m, { key: record.dataset, script: record.script, node: record.node, every: cadenceOf(m.home, record.dataset, { dir: me.dir, record }) }));
     lines.push(...movedOff(m, was, record, me.dir));
   } else if (was) {
     if (!m.dry) fs.rmSync(file, { force: true });
@@ -186,6 +200,12 @@ export function reconcile(me, m) {
   return lines;
 }
 
+/** #2261: a rollback below 0.8.7, or a failed update to it: this deployment's record as an older release writes it, its dataset's entry at that release's 5 minutes. @param {Machine} m @param {string} dir */
+function pullBack(m, dir) {
+  const was = recordIn(dir);
+  return was ? reconcile({ dir, own: { ...was, every: undefined } }, m) : [];
+}
+
 /**
  * The uninstall's step (#1340): this deployment's pull taken out before its copy goes; its dataset's entry handed to another
  * live deployment's copy, or removed. @param {{ home: string, deployment: string | null, run: Run, crontab?: string, dry?: boolean, platform?: 'linux' | 'darwin' }} o
@@ -194,17 +214,21 @@ export function removePull({ home, deployment, run, crontab = 'crontab', dry = f
   return reconcile({ dir: stateDir(home, deployment), own: null }, { home, platform, run, crontab, dry });
 }
 
-/** The words of the dataset's one live entry, or why there is none. @param {{ home: string, key: string, mac: boolean, crontab: () => string | null, run: import('../lib/launchd.mjs').Run }} o @returns {string[] | string} */
+/**
+ * The words of the dataset's one live entry and its minutes, null where its schedule is another; or why there is none.
+ * @param {{ home: string, key: string, mac: boolean, crontab: () => string | null, run: import('../lib/launchd.mjs').Run }} o @returns {{ words: string[], every: number | null } | string}
+ */
 function entryWords({ home, key, mac, crontab, run }) {
   if (mac) {
     const file = agentFile(home, labelFor(key));
     const agent = readAgent(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
     if (!agent) return `no LaunchAgent ${labelFor(key)}`;
-    return agentState({ label: labelFor(key), run }).loaded ? agent.program : `the LaunchAgent ${labelFor(key)} is not loaded`;
+    return agentState({ label: labelFor(key), run }).loaded ? { words: agent.program, every: agent.interval ? agent.interval / 60 : null } : `the LaunchAgent ${labelFor(key)} is not loaded`;
   }
   const live = linesOf(crontab() ?? '').filter((l) => keyOfLine(l) === key && !/^\s*#/.test(l));
   if (live.length !== 1) return live.length ? `${live.length} crontab lines for this dataset, where one belongs` : 'not in the crontab';
-  return shellWords(live[0]);
+  const step = /^\*\/(\d+) \* \* \* \* /.exec(live[0]);
+  return { words: shellWords(live[0]), every: step ? Number(step[1]) : null };
 }
 
 /** A crontab line's words as the shell reads them: single quotes and backslashes taken off (#1445 L6). @param {string} line */
@@ -223,19 +247,21 @@ export function shellWords(line) {
 }
 
 /**
- * The deployment check's verdict: ✅ the entry runs, ⚠️ never installed here, ❌ installed and broken since.
- * @param {{ home: string, deployment: string | null, key: string, mac: boolean, crontab: () => string | null, run: import('../lib/launchd.mjs').Run, fix: string }} o
+ * The deployment check's verdict: ✅ the entry runs, at least as often as RT_JOURNAL_PULL_MIN asks; ⚠️ never installed
+ * here; ❌ installed and broken since, or slower than the readers' freshness limit allows (#2261).
+ * @param {{ home: string, deployment: string | null, key: string, mac: boolean, crontab: () => string | null, run: import('../lib/launchd.mjs').Run, fix: string, want?: number }} o
  * @returns {{ ok: boolean, note: string, warn?: true }}
  */
-export function scheduleVerdict({ home, deployment, key, mac, crontab, run, fix }) {
+export function scheduleVerdict({ home, deployment, key, mac, crontab, run, fix, want = pullMinutes() }) {
   const record = recordIn(stateDir(home, deployment));
   if (!record) return { ok: true, warn: true, note: `not installed yet: ${fix}, or the update's machine step` };
   if (record.dataset !== key) return { ok: false, note: `recorded for another dataset than this deployment's: ${fix}` };
-  const words = entryWords({ home, key, mac, crontab, run });
-  if (typeof words === 'string') return { ok: false, note: `${words}: ${fix}` };
-  const script = words.find((w) => w.endsWith(SCRIPT));
+  const entry = entryWords({ home, key, mac, crontab, run });
+  if (typeof entry === 'string') return { ok: false, note: `${entry}: ${fix}` };
+  const script = entry.words.find((w) => w.endsWith(SCRIPT));
   if (!script || !fs.existsSync(script)) return { ok: false, note: `it runs ${script ?? 'no pull'}, which is not there: ${fix}` };
-  return { ok: true, note: `every ${EVERY_MINUTES} minutes, one pull for ${targetsOn(home, key).length} deployment(s) of this machine on the same dataset` };
+  if (entry.every == null || entry.every > want) return { ok: false, note: `it runs ${entry.every == null ? 'on another schedule' : `every ${entry.every} minutes`}, where RT_JOURNAL_PULL_MIN asks ${want}: the readers would find the copy stale: ${fix}` };
+  return { ok: true, note: `every ${entry.every} minutes, one pull for ${targetsOn(home, key).length} deployment(s) of this machine on the same dataset` };
 }
 
 /** The dispatcher's worktree's copy, which follows origin/main, else this one. @param {NodeJS.ProcessEnv} env @param {string} home @param {string | null} deployment */
@@ -263,7 +289,11 @@ export async function runPull({ home, key, own, count = false, log = console.log
     return 0;
   }
   try {
-    const targets = [own, ...targetsOn(home, key).filter((t) => path.resolve(t.file) !== path.resolve(own.file))];
+    const targets = [own, ...targetsOn(home, key).filter((t) => path.resolve(t.file) !== path.resolve(own.file))].filter((t) => !obsoleteOf(path.dirname(t.file)));
+    if (!targets.length) {
+      log(`SKIP  ${new Date().toISOString()} every deployment here on ${key} is obsolete: no journal pulled`);
+      return 0;
+    }
     /** @type {string[]} */
     const said = [];
     const got = await pullImpl(targets, { token: token(), count, log: (l) => said.push(l) });
@@ -276,7 +306,7 @@ export async function runPull({ home, key, own, count = false, log = console.log
   }
 }
 
-const USAGE = `usage: node ${systemPrefix()}train/journal-pull-schedule.mjs --install [--dry-run] | --remove [--dry-run] | --run PROJECT.DATASET [--count]`;
+const USAGE = `usage: node ${systemPrefix()}train/journal-pull-schedule.mjs --install [--dry-run] | --remove [--dry-run] | --back [--dry-run] | --run PROJECT.DATASET [--count]`;
 
 /** This process's deployment and, where the journal is BigQuery, its dataset and target. @param {NodeJS.ProcessEnv} env @param {string} home */
 function ownOf(env, home) {
@@ -284,7 +314,7 @@ function ownOf(env, home) {
   if (googleCloudOff(settings)) return { deployment: settings.get('deployment') ?? null, key: null, target: null };
   const cfg = config();
   const deployment = cfg.deployment ?? null;
-  return { deployment, key: `${cfg.project}.${cfg.dataset}`, target: { file: journalFile(stateDir(home, deployment)), repo: repoStamp(), first: deployment == null, source: pullSource() } };
+  return { deployment, key: `${cfg.project}.${cfg.dataset}`, every: pullMinutes(settings), target: { file: journalFile(stateDir(home, deployment)), repo: repoStamp(), first: deployment == null, source: pullSource() } };
 }
 
 /** @typedef {{ env?: NodeJS.ProcessEnv, run?: Run, platform?: 'linux' | 'darwin', log?: (line: string) => void }} Options */
@@ -303,18 +333,19 @@ async function runCli(asked, count, { env, home, log }) {
 }
 
 /** @param {ReturnType<typeof ownOf>} me @param {NodeJS.ProcessEnv} env @param {string} home */
-const recordOf = (me, env, home) => (me.target && me.key ? { dataset: me.key, repo: me.target.repo, first: me.target.first, source: me.target.source, script: runnerScript(env, home, me.deployment), node: process.execPath } : null);
+const recordOf = (me, env, home) => (me.target && me.key ? { dataset: me.key, repo: me.target.repo, first: me.target.first, source: me.target.source, script: runnerScript(env, home, me.deployment), node: process.execPath, every: me.every } : null);
 
-/** @param {boolean} install @param {boolean} dry @param {ReturnType<typeof withDefaults>} o */
-function scheduleCli(install, dry, { env, run, platform, log, home, crontab }) {
+/** @param {string} what @param {boolean} dry @param {ReturnType<typeof withDefaults>} o */
+function scheduleCli(what, dry, { env, run, platform, log, home, crontab }) {
   if (readSwitch('TEST_REAL_HOME', env) && crontab === 'crontab' && run === runner) {
     log("the journal's pull: under a test, so no schedule is touched (DISPATCH_CRONTAB stands in for crontab)");
     return 0;
   }
   const m = { home, platform: platform ?? platformOf(), run, crontab, dry };
   const me = ownOf(env, home);
+  const install = what === '--install';
   const own = install ? recordOf(me, env, home) : null;
-  const lines = reconcile({ dir: stateDir(home, me.deployment), own }, m);
+  const lines = what === '--back' ? pullBack(m, stateDir(home, me.deployment)) : reconcile({ dir: stateDir(home, me.deployment), own }, m);
   if (install && !own) lines.push("the journal's pull: none, the journal is local here (RT_GCP_PROJECT=none)");
   for (const l of lines.length ? lines : ["the journal's pull: nothing to change"]) log(l);
   return 0;
@@ -324,7 +355,7 @@ function scheduleCli(install, dry, { env, run, platform, log, home, crontab }) {
 function parsed([what, ...rest]) {
   if (what === '--run') return KEY.test(rest[0] ?? '') && rest.slice(1).join(' ') === (rest.length > 1 ? '--count' : '') ? { what, dry: false, key: rest[0], count: rest.length > 1 } : null;
   const dry = rest.join(' ') === '--dry-run';
-  return (what === '--install' || what === '--remove') && (dry || !rest.length) ? { what, dry, count: false } : null;
+  return ['--install', '--remove', '--back'].includes(what) && (dry || !rest.length) ? { what, dry, count: false } : null;
 }
 
 /** @param {string[]} argv @param {Options} [given] @returns {Promise<number>} */
@@ -336,7 +367,7 @@ export async function main(argv, given = {}) {
     return 2;
   }
   try {
-    return a.key ? await runCli(a.key, a.count, o) : scheduleCli(a.what === '--install', a.dry, o);
+    return a.key ? await runCli(a.key, a.count, o) : scheduleCli(a.what, a.dry, o);
   } catch (error) {
     o.log(`FAIL  ${a.key ? `${new Date().toISOString()} ` : ''}the journal's pull schedule: ${String(error instanceof Error ? error.message : error).split('\n')[0]}`);
     return 1;

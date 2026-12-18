@@ -8,6 +8,7 @@ import path from 'node:path';
 import { readJson } from '../lib/files.mjs';
 import { WINDOW_WAIT } from './gate-row.mjs';
 import { commandPush, levelOf, notify } from './notify.mjs';
+import { PENDING_PUSH } from './push-verdict.mjs';
 import { QUESTION } from './question-wait.mjs';
 
 export const MEMORY_FILE = 'waits-told.json';
@@ -21,7 +22,7 @@ export const QUIET_LIMIT_MS = 2 * 3600_000;
 const CLEARS_ITSELF = Object.freeze([/^load \S+ \S+ above /, new RegExp(WINDOW_WAIT), /^touches: car #\d+ overlaps a car in progress/, /^lane \S+ is held by /, /^lanes: (train #\d+'s cap of \d+ lanes? is full|another gate is admitting)/, /^runs alone: car #\d+ waits for the lanes/]);
 
 /** @typedef {{ kind: string, train: number, car: number | null, what: string, since: string | null }} Wait */
-/** @typedef {{ id: string, change: 'new' | 'cleared', first_at: string, tries: number, what?: string, train?: number }} Pending */
+/** @typedef {{ id: string, change: 'new' | 'cleared', first_at: string, tries: number, what?: string, train?: number, handed?: boolean }} Pending  handed: with a conductor, its receipt read at the next send (#2378) */
 /** @typedef {{ id: string, what: string, first_at: string, tries: number, train?: number }} Unsent */
 /** @typedef {{ told: Record<string, Wait>, pending: Pending[], unsent: Unsent[], quiet: Record<string, { since: string, seen?: string }>, at: string | null, read_at: string | null }} Memory */
 
@@ -39,8 +40,8 @@ export function memoryOf(dir) {
   return { told, pending: Array.isArray(m?.pending) ? m.pending : [], unsent: Array.isArray(m?.unsent) ? m.unsent : [], quiet, at: when(m?.at), read_at: when(m?.read_at) };
 }
 
-/** @param {Wait} w */
-export const clearsItself = (w) => w?.kind === 'gate' && CLEARS_ITSELF.some((re) => re.test(String(w.what ?? '')));
+/** #2307: a GitHub limit clears by itself too, pushed only once it has lasted; the views show it at once. @param {Wait} w */
+export const clearsItself = (w) => w?.kind === 'limit' || (w?.kind === 'gate' && CLEARS_ITSELF.some((re) => re.test(String(w.what ?? ''))));
 
 /** #2265: a gate wait told late, as one that clears by itself, that now waits for the owner: told again, as one. @param {Memory} memory */
 const ownsNow = (memory) => (/** @type {Wait} */ w) => w.kind === 'gate' && !clearsItself(w) && /** @type {Wait & { late_ms?: number }} */ (memory.told[idOf(w)])?.late_ms != null;
@@ -122,11 +123,11 @@ export function messagesOf(fresh, cleared, waiting) {
 
 /**
  * True sent, false failed, null no channel (no command, or notify.sh's no topic) or held by the level (#1651): #597, never retried; the journal's row first (#1272).
- * Only what newly waits reaches the phone, urgent; a clearance is its row alone (#1545).
- * @param {string} message @param {{ env?: NodeJS.ProcessEnv, spawn?: typeof spawnSync, kind?: string }} [o] @returns {boolean | null}
+ * Only what newly waits reaches the phone, urgent; a clearance is its row alone (#1545). One source, whichever process sends it: one hand-off (#2519).
+ * @param {string} message @param {{ env?: NodeJS.ProcessEnv, spawn?: typeof spawnSync, kind?: string }} [o] @returns {ReturnType<typeof notify>}
  */
 export function sendPush(message, { env = process.env, spawn = spawnSync, kind = 'waits' } = {}) {
-  return notify({ kind, text: message }, { push: kind === KIND_OF.new ? commandPush(message, { env, spawn, noTopic: true, urgent: true }) : null, level: levelOf(env) });
+  return notify({ source: 'notify-decisions', kind, text: message }, { push: kind === KIND_OF.new ? commandPush(message, { env, spawn, noTopic: true, urgent: true }) : null, level: levelOf(env) });
 }
 
 /** @param {Record<string, any> | undefined} status */
@@ -137,16 +138,16 @@ function undecided(status) {
   return journal.stale === true ? { sent: [], failed: [], decided: false, stale: journal.synced_at ?? true } : null;
 }
 
-/** @param {Memory} memory @param {Wait} w @param {'new' | 'cleared'} change @param {string} at @returns {Pending} */
-function retryOf(memory, w, change, at) {
+/** @param {Memory} memory @param {Wait} w @param {{ change: 'new' | 'cleared', at: string, handed?: boolean }} o @returns {Pending} */
+function retryOf(memory, w, { change, at, handed = false }) {
   const id = idOf(w);
   const was = memory.pending.find((p) => p.id === id && p.change === change);
-  return { id, change, first_at: was?.first_at ?? at, tries: (was?.tries ?? 0) + 1, what: lineOf(w), train: w.train };
+  return { id, change, first_at: was?.first_at ?? at, tries: (was?.tries ?? 0) + 1, what: lineOf(w), train: w.train, ...(handed ? { handed } : {}) };
 }
 
 /**
  * #2195: a new wait told to no channel, never retried (#836), stays unsent while it waits, until a later send succeeds.
- * @param {Unsent[]} was @param {Record<string, Wait>} told @param {[boolean | null, { change: string, items: Wait[] }][]} said @param {string} at @returns {Unsent[]}
+ * @param {Unsent[]} was @param {Record<string, Wait>} told @param {[ReturnType<typeof notify>, { change: string, items: Wait[] }][]} said @param {string} at @returns {Unsent[]}
  */
 function unsentOf(was, told, said, at) {
   const kept = said.some(([ok]) => ok === true) ? [] : was.filter((u) => u.id in told);
@@ -157,7 +158,7 @@ function unsentOf(was, told, said, at) {
 /**
  * Only a snapshot whose journal was read, and is not stale, decides: a carried or empty `waiting` is no clearance. A failed send stays pending
  * and is sent again at the next write, the waiting unchanged or not; only a sent (or channel-less) one is remembered as told.
- * @param {Record<string, any>} snapshot @param {{ dir: string, send?: (message: string, o?: { kind?: string }) => boolean | null, now?: () => Date, hold?: () => void, quietMs?: number }} o
+ * @param {Record<string, any>} snapshot @param {{ dir: string, send?: (message: string, o?: { kind?: string }) => ReturnType<typeof notify>, now?: () => Date, hold?: () => void, quietMs?: number }} o
  */
 export function decide(snapshot, { dir, send = sendPush, now = () => new Date(), hold = () => {}, quietMs = QUIET_LIMIT_MS }) {
   const status = snapshot?.status;
@@ -180,7 +181,7 @@ export function decide(snapshot, { dir, send = sendPush, now = () => new Date(),
   /** @type {Memory['pending']} */
   const pending = [];
   const [sent, failed] = [/** @type {string[]} */ ([]), /** @type {string[]} */ ([])];
-  /** @type {[boolean | null, { change: string, items: Wait[] }][]} */
+  /** @type {[ReturnType<typeof notify>, { change: string, items: Wait[] }][]} */
   const said = [];
   for (const m of messagesOf(fresh, cleared, [...shown, ...status.waiting.filter((/** @type {Wait} */ w) => w?.kind === QUESTION)])) {
     hold();
@@ -188,15 +189,15 @@ export function decide(snapshot, { dir, send = sendPush, now = () => new Date(),
     said.push([ok, m]);
     for (const w of m.items) {
       const id = idOf(w);
-      if (ok === false) pending.push(retryOf(memory, w, m.change, at));
+      if (ok === false || ok === PENDING_PUSH) pending.push(retryOf(memory, w, { change: /** @type {'new' | 'cleared'} */ (m.change), at, handed: ok === PENDING_PUSH }));
       else if (m.change === 'new') told[id] = w;
       else delete told[id];
     }
-    (ok === false ? failed : sent).push(m.text);
+    if (ok !== PENDING_PUSH) (ok === false ? failed : sent).push(m.text);
   }
   const unsent = unsentOf(memory.unsent, told, said, at);
   const quietMoved = Object.keys(quiet).length + Object.keys(memory.quiet).length > 0;
-  if (sent.length || failed.length || quietMoved || memory.pending.length + memory.unsent.length || readAt !== memory.read_at || !fs.existsSync(path.join(dir, MEMORY_FILE))) {
+  if (sent.length || failed.length || pending.length || quietMoved || memory.pending.length + memory.unsent.length || readAt !== memory.read_at || !fs.existsSync(path.join(dir, MEMORY_FILE))) {
     const file = path.join(dir, MEMORY_FILE);
     fs.writeFileSync(`${file}.tmp`, `${JSON.stringify({ told, pending, unsent, quiet, at, read_at: readAt ?? memory.read_at }, null, 1)}\n`);
     fs.renameSync(`${file}.tmp`, file);
@@ -213,7 +214,7 @@ export const trainOfEntry = (p) => (Number.isInteger(p.train) ? p.train : Number
  */
 export function undeliveredOf(dir, train = null) {
   const { pending, unsent } = memoryOf(dir);
-  return [...pending, ...unsent].filter((p) => train == null || trainOfEntry(p) === train).map((p) => `!! push not delivered: ${p.what ?? p.id} (${p.tries} tries)`);
+  return [...pending.filter((p) => !('handed' in p && p.handed)), ...unsent].filter((p) => train == null || trainOfEntry(p) === train).map((p) => `!! push not delivered: ${p.what ?? p.id} (${p.tries} tries)`);
 }
 
 const pause = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));

@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 
 import { loadSqlite, openDatabase } from '../../lib/sqlite.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
-import { benchRows, freshness, onOneStore, pullReady, pullSource, readStoreOf, RECHECK_MS, reloadMirror, repoStamp, STALE_MS, syncedAt, trainStateRow } from '../../quality/journal.mjs';
+import { benchRows, freshness, onOneStore, pullReady, pullSource, readStoreOf, RECHECK_MS, reloadMirror, repoStamp, staleMs, syncedAt, trainStateRow } from '../../quality/journal.mjs';
 import { querySync } from '../../quality/journal-sync.mjs';
 import { COUNTED_KEY, main, OVERLAP_MS, pull } from '../../quality/journal-pull.mjs';
 import { RAILGUN_CASE } from '../../quality/railgun-check.mjs';
@@ -21,6 +21,8 @@ import { cloud } from './fixtures/bigquery-journal.mjs';
 const ME = /** @type {string} */ (repoStamp());
 const OTHER = 'example-owner/other-repo@1a2b3c4d';
 const NOW = Date.parse('2026-11-20T12:00:00.000Z');
+/** A 5-minute pull's limit, 15 minutes, which these cases were written at (#2261). */
+const STALE_MS = staleMs({ get: () => '5' });
 const at = (/** @type {number} */ minutes) => new Date(NOW + minutes * 60_000).toISOString();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-1335-'));
 let files = 0;
@@ -369,7 +371,7 @@ test('an installation without Google Cloud pulls nothing, and the CLI refuses wh
 test('synced_at: every successful pull of an unchanged table advances it past fifteen minutes; failed pulls never do, and it goes stale', async () => {
   const bq = cloud(caseRows());
   const me = target();
-  const fresh = (/** @type {number} */ minutes) => freshness({ file: me.file, source: () => me.source, store: 'sqlite', write: 'bigquery', now: () => NOW + minutes * 60_000 });
+  const fresh = (/** @type {number} */ minutes) => freshness({ file: me.file, source: () => me.source, store: 'sqlite', write: 'bigquery', now: () => NOW + minutes * 60_000, limit: STALE_MS });
   for (const m of [0, 5, 10, 15, 20]) {
     assert.deepEqual((await pullAt(bq, [me], m)).failed, []);
     assert.deepEqual([syncedAt({ file: me.file, source: () => me.source }), fresh(m).stale], [at(m), false], `pull at ${m} min`);
@@ -401,7 +403,7 @@ test('freshness: no complete copy reads BigQuery and says why; a journal written
 
 /** readStoreOf() over `me`'s copy at NOW + `minutes`. @param {{ file: string, source: string }} me @param {number} minutes @param {any} [held] @param {'bigquery' | 'sqlite'} [write] */
 const storeAt = (me, minutes, held, write = 'bigquery') =>
-  readStoreOf({ write, ready: () => pullReady({ file: me.file, source: () => me.source }), syncedAt: () => syncedAt({ file: me.file, source: () => me.source }), now: NOW + minutes * 60_000, held });
+  readStoreOf({ write, ready: () => pullReady({ file: me.file, source: () => me.source }), syncedAt: () => syncedAt({ file: me.file, source: () => me.source }), now: NOW + minutes * 60_000, held, limit: STALE_MS });
 
 // protects: a copy that stopped advancing read as current, the night of #1474 (#1486)
 test('readStore: a copy synced 5 minutes ago is read; one an hour old, missing a merged car, is not, and freshness says why', async () => {
@@ -413,7 +415,7 @@ test('readStore: a copy synced 5 minutes ago is read; one an hour old, missing a
   bq.on.refuse = () => true;
   for (const m of [15, 30, 45, 60]) assert.ok((await pullAt(bq, [me], m)).failed.length);
   assert.deepEqual([local(me.file, 'SELECT COUNT(*) FROM cars WHERE pr = 9486'), storeAt(me, 60).store], [0, 'bigquery'], 'the frozen copy lacks the merge, and is not read');
-  const read = freshness({ file: me.file, source: () => me.source, store: 'bigquery', write: 'bigquery', now: () => NOW + 60 * 60_000 });
+  const read = freshness({ file: me.file, source: () => me.source, store: 'bigquery', write: 'bigquery', now: () => NOW + 60 * 60_000, limit: STALE_MS });
   assert.deepEqual([read.synced_at, read.stale], [at(0), false]);
   assert.match(String(read.why), /last synced .+, over 15 minutes ago: read from BigQuery/);
   assert.deepEqual([storeAt(me, 60, undefined, 'sqlite').store, storeAt(target(), 0).store], ['sqlite', 'bigquery'], 'a journal written here; no copy');
@@ -422,7 +424,7 @@ test('readStore: a copy synced 5 minutes ago is read; one an hour old, missing a
 // protects: a long-lived process that keeps reading a copy gone stale, or flips back to it once it heals (#1486)
 test('readStoreOf over one process: kept within the minute, BigQuery once stale, and BigQuery after the copy heals', () => {
   let synced = at(0);
-  const ask = (/** @type {number} */ ms, /** @type {any} */ held) => readStoreOf({ write: 'bigquery', ready: () => true, syncedAt: () => synced, now: NOW + ms, held });
+  const ask = (/** @type {number} */ ms, /** @type {any} */ held) => readStoreOf({ write: 'bigquery', ready: () => true, syncedAt: () => synced, now: NOW + ms, held, limit: STALE_MS });
   const first = ask(0);
   assert.deepEqual(first, { store: 'sqlite', at: NOW });
   synced = at(-60);

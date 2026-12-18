@@ -18,7 +18,7 @@ import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { gcloudToken as journalToken, query, trainEventRow, trainInputsSql } from '../quality/journal.mjs';
 import { record } from '../quality/record.mjs';
 import { utcMinute } from '../lib/time.mjs';
-import { gcloudToken, storageCalls } from '../lib/gcloud.mjs';
+import { gcloudToken, storageCalls, withToken } from '../lib/gcloud.mjs';
 import { googleCloudOff, isDeployment, loadSettings } from '../lib/settings.mjs';
 import { clearHeld, heldMark, markHeld } from './queue-held.mjs';
 
@@ -392,7 +392,7 @@ export function capOf(inputs) {
 /** @typedef {(sql: import('../quality/journal.mjs').Sql) => Promise<Record<string, any>[]>} Ask */
 
 /** A train's newest input values; throws when the journal cannot be read. @param {number} train @param {{ ask?: Ask }} [o] */
-export async function trainInputs(train, { ask = (sql) => query(sql, { token: journalToken(), from: 'write' }) } = {}) {
+export async function trainInputs(train, { ask = (sql) => withToken(journalToken, (t) => query(sql, { token: t, from: 'write' })) } = {}) {
   const rows = await ask(trainInputsSql([train]));
   return new Map(rows.filter((r) => Number(r.train_issue) === train).map((r) => [String(r.input), String(r.value)]));
 }

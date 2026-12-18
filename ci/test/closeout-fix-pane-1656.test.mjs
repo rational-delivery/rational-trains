@@ -8,8 +8,6 @@ import path from 'node:path';
 
 import { systemRoot } from '../../lib/system-root.mjs';
 import { PANE } from '../../hooks/train-pane.mjs';
-import { telemetryTab } from '../../hooks/train-telemetry.mjs';
-import { allViews } from '../../train/ops/core/model.mjs';
 import { config } from '../../train/dispatch.mjs';
 import { alertSelfWaits } from '../../train/self-wait-watch.mjs';
 import { adapterOf, cacheFile, check } from '../../train/watch/release-check.mjs';
@@ -86,18 +84,6 @@ test('#1766 C6 the pane and the start card show a command tw accepts', async (t)
   const accepted = twAccepts();
   assert.ok(accepted.includes('tw') && accepted.includes('tw start'), accepted.join(', '));
   for (const shown of [card?.split('·')[0].trim(), pane?.trim()]) assert.ok(shown && accepted.includes(shown), `${shown} is not in tw's usage: ${drawn.slice(0, 400)}`);
-});
-
-// protects: L8 the Telemetry tab showing a train's partial API sum as its whole price
-test('#1766 L8 a partly priced train marks its API price unpriced', () => {
-  const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'ci/test/fixtures/ops/raw.json'), 'utf8'));
-  const views = structuredClone(allViews(raw));
-  const E = Object.fromEntries(['Box', 'Text', 'Markdown', 'Link', 'Code', 'Button'].map((type) => [type, (/** @type {any} */ props) => ({ type, props })]));
-  const texts = (/** @type {any} */ n) => textOf(n);
-  views.quality.trains[0] = { ...views.quality.trains[0], api: 1.2, api_unpriced: 2 };
-  assert.match(texts(telemetryTab(E, views, null)), /API \$1\.20 \+2 unpriced/);
-  views.quality.trains[0] = { ...views.quality.trains[0], api: 1.2, api_unpriced: 0 };
-  assert.doesNotMatch(texts(telemetryTab(E, views, null)), /unpriced/);
 });
 
 // protects: SK1 the self-wait ⛔ BLOCK push sent as a warn that the default level holds

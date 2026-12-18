@@ -1,6 +1,6 @@
 // Pure but for the injected `callTool`: the server's stdio client, or `$.mcp.call` in a mod. A heavy patch merges into
 // whatever record is current when it ends, so nobody waits for the journal.
-import { vnum } from './base.mjs';
+import { changeOf, vnum } from './base.mjs';
 import { trendTrains } from './quality.mjs';
 
 const QUICK = Object.freeze(['status', 'waiting', 'manual_tail', 'depot', 'telemetry']);
@@ -17,7 +17,24 @@ const COSTS_TRAINS = 12;
 /** The per-train maps the heavy phase writes: a quick phase keeps them, a heavy patch merges into them. */
 const PER_TRAIN = Object.freeze(['ride_check', 'costs_by_train', 'train_quality', 'rail_by_train', 'yield_by_train']);
 
-const stateKeys = (status) => new Map((status?.trains ?? []).map((t) => [t.train, `${t.state}|${t.cars.map((c) => `${c.car}:${c.state}`).join(',')}`]));
+/**
+ * #2422: a reader that draws less selects its reads; left out, every read is made, as the Factory Center's. `tools` names the
+ * tools read, the per-train ones aside; `shown(raw)` names the one train whose figures are read, and no other train's figures,
+ * costs or trend reads are made.
+ * @typedef {{ tools?: readonly string[], shown?: (raw: any) => number | null }} Reads
+ * @typedef {{ tools: readonly string[] | null, trains: number[] | null }} Selected the selection as the record keeps it
+ */
+/** @param {readonly string[] | null | undefined} tools @returns {(name: string) => boolean} */
+const picks = (tools) => (name) => !tools || tools.includes(name);
+/** @param {any} raw @param {Reads | undefined} reads @returns {Selected | null} */
+function selectedOf(raw, reads) {
+  if (!reads) return null;
+  const shown = reads.shown && raw.calls.status?.ok ? reads.shown(raw) : null;
+  return { tools: reads.tools ?? null, trains: reads.shown ? (shown == null ? [] : [shown]) : null };
+}
+
+/** #2264: a head-only train's change identity is its roster's, so a train read with and then without its cars has not moved. */
+const stateKeys = (status) => new Map((status?.trains ?? []).map((t) => [t.train, `${t.state}|${changeOf(t)}`]));
 
 export function changedTrains(beforeStatus, nowStatus) {
   if (!beforeStatus || !nowStatus) return [];
@@ -83,21 +100,35 @@ const sideBySide = (r) => r?.data?.journal?.store === 'bigquery';
 /** #1407: asked, no answer yet: no error and no moment. */
 const PENDING =Object.freeze({ ok: false, pending: true, error: null, ms: 0 });
 
-const keptHeavy = (prev) => Object.fromEntries(KEPT.map((name) => {
+const keptHeavy = (prev, picked) => Object.fromEntries(KEPT.filter(picked).map((name) => {
   const p = prev?.calls?.[name];
   return [name, p && !p.pending ? { ...p, kept_from: p.kept_from ?? prev.heavy_at ?? prev.fetched_at } : PENDING];
 }));
 const keptPerTrain = (prev) => Object.fromEntries(PER_TRAIN.map((k) => [k, { ...(prev?.calls?.[k] ?? {}) }]));
-const rideTrains = (trains) => [...inState(trains, 'running'), ...newestFirst(inState(trains, 'arrived')).slice(0, 1)].map((t) => t.train);
+const newestArrived = (trains) => newestFirst(inState(trains, 'arrived')).slice(0, 1).map((t) => t.train);
+const rideTrains = (trains) => [...inState(trains, 'running').map((t) => t.train), ...newestArrived(trains)];
 /** #1497: a saved ride check is kept only for a train `rideChecks` reads again, so an older arrived train's card cannot stay stale. */
 const keptRides = (rides, trains) => {
   const keep = new Set(rideTrains(trains).map(String));
   return Object.fromEntries(Object.entries(rides).filter(([n]) => keep.has(n)));
 };
 
-function dueOf(raw, plan) {
-  const unread = inState(trainsOf(raw), 'running').map((t) => t.train).filter((n) => !raw.calls.train_quality[n]);
-  return plan.all || plan.trains.length || plan.health || unread.length ? { ...plan, trains: [...new Set([...plan.trains, ...unread])] } : null;
+/**
+ * #2422: a moved train a selection still draws: the shown one, one the status dropped (its board row turns closed, #1856), the
+ * newest arrived (its ride check). @param {any} raw @param {number[]} shown @returns {(n: number) => boolean}
+ */
+function drawnMoved(raw, shown) {
+  const trains = trainsOf(raw);
+  const arrived = newestArrived(trains);
+  return (n) => shown.includes(n) || arrived.includes(n) || !trains.some((t) => t.train === n);
+}
+
+/** @param {any} raw @param {any} plan @param {Selected | null} sel */
+function dueOf(raw, plan, sel) {
+  const trains = sel?.trains ? plan.trains.filter(drawnMoved(raw, sel.trains)) : plan.trains;
+  const unread = (sel?.trains ?? inState(trainsOf(raw), 'running').map((t) => t.train)).filter((n) => !raw.calls.train_quality[n]);
+  const due = plan.all || trains.length || plan.health || unread.length ? { ...plan, trains: [...new Set([...trains, ...unread])] } : null;
+  return due && sel ? { ...due, reads: sel } : due;
 }
 
 function dueWords(due) {
@@ -110,17 +141,18 @@ const recordOf = (prev, mode, now, todo) => ({ fetched_at: new Date(now).toISOSt
 /**
  * The quick phase: the snapshot's tools; every heavy part kept from `prev`; what the heavy phase should do next in `heavy_due`.
  * @param {(name: string, args?: object) => Promise<any>} callTool @param {any} prev
- * @param {{ mode?: string, now?: number, todo?: any, log?: (line: string) => void }} [o]
+ * @param {{ mode?: string, now?: number, todo?: any, log?: (line: string) => void, reads?: Reads }} [o]
  */
-export async function refreshQuick(callTool, prev, { mode = 'auto', now = Date.now(), todo, log = () => {} } = {}) {
+export async function refreshQuick(callTool, prev, { mode = 'auto', now = Date.now(), todo, log = () => {}, reads } = {}) {
   const raw = recordOf(prev, mode, now, todo);
   const ask = asking(callTool, log);
-  for (const name of QUICK) raw.calls[name] = await ask(name);
-  Object.assign(raw.calls, keptHeavy(prev), keptPerTrain(prev));
+  const picked = picks(reads?.tools);
+  for (const name of QUICK.filter(picked)) raw.calls[name] = await ask(name);
+  Object.assign(raw.calls, keptHeavy(prev, picked), keptPerTrain(prev));
   if (raw.calls.status?.ok) raw.calls.ride_check = keptRides(raw.calls.ride_check, trainsOf(raw));
   raw.changed = changedTrains(prev?.calls?.status?.data?.status, raw.calls.status?.data?.status);
   const plan = heavyPlan({ prev, mode, changed: raw.changed, now });
-  raw.heavy_due = dueOf(raw, plan);
+  raw.heavy_due = dueOf(raw, plan, selectedOf(raw, reads));
   log(`heavy: ${dueWords(raw.heavy_due)} (${plan.why})`);
   return raw;
 }
@@ -140,8 +172,9 @@ function boardFor(board, figs) {
 const due = (plan, have, n) => plan.all || plan.trains.includes(n) || !have?.[n];
 
 /** The running train and the newest arrived one, afresh with every heavy read; a train whose figures were read is skipped. */
-async function rideChecks(ask, raw, { plan, trains, figured }) {
-  const ns = rideTrains(trains).filter((n) => !figured.has(n) && due(plan, raw.calls.ride_check, n));
+async function rideChecks(ask, raw, { plan, trains, figured, sel }) {
+  // #2422: a selection reads no running train's ride check, which only the page draws (triage.mjs rideItems).
+  const ns = (sel?.trains ? newestArrived(trains) : rideTrains(trains)).filter((n) => !figured.has(n) && due(plan, raw.calls.ride_check, n));
   return Object.fromEntries(await Promise.all(ns.map(async (n) => [n, await ask('ride_check', { train: n })])));
 }
 
@@ -160,7 +193,7 @@ function railByTrain(r, ns) {
 
 const yieldsFor = async (ask, ns) => Object.fromEntries((await Promise.all(ns.map(async (n) => [n, await ask('review_yield', { train: n })]))).filter(([, y]) => y.ok));
 
-const figuredTrains = (raw, plan, trains) => new Set([...plan.trains, ...inState(trains, 'running').filter((x) => due(plan, raw.calls.train_quality, x.train)).map((t) => t.train)]);
+const figuredTrains = (raw, plan, trains, sel) => new Set(sel?.trains ? [...plan.trains, ...sel.trains.filter((n) => due(plan, raw.calls.train_quality, n))] : [...plan.trains, ...inState(trains, 'running').filter((x) => due(plan, raw.calls.train_quality, x.train)).map((t) => t.train)]);
 
 async function figuresFor(ask, figured, { now, log }) {
   return Object.fromEntries(await Promise.all([...figured].map(async (n) => {
@@ -171,10 +204,11 @@ async function figuresFor(ask, figured, { now, log }) {
 }
 
 /** Once the fresh board answers: the trend trains' cost splits, review yields and one railgun read of their cars. */
-async function trendReads(ask, raw, { plan, trains, board, skip, asked }) {
-  const fresh = plan.all ? await board : null;
+async function trendReads(ask, raw, { plan, trains, board, skip, asked, sel }) {
+  const history = plan.all && !sel?.trains;
+  const fresh = history ? await board : null;
   // #1517: the board's finished trains, closed ones too, which the status leaves out; the status's when no board was read.
-  const ns = plan.all ? trendTrains([fresh, raw.calls.board].find((b) => b?.ok)?.data.trains ?? trains, trains) : [];
+  const ns = history ? trendTrains([fresh, raw.calls.board].find((b) => b?.ok)?.data.trains ?? trains, trains) : [];
   const reads = Promise.all([costsFor(ask, ns.filter((n) => !skip.has(n))), yieldsFor(ask, ns), ns.length ? ask('railgun', { trains: ns }) : null]);
   asked();
   const [costs, yields, rail] = await reads;
@@ -186,14 +220,16 @@ const trendYields = (kept, yields, ns) => Object.fromEntries(ns.map((n) => [n, y
 const replaces = (k, patch) => !PER_TRAIN.includes(k) || (k === 'yield_by_train' && patch.heavy_at);
 
 /** The quick per-train reads asked first; each figured train's figures and the trends' reads after. */
-async function trainReads(ask, raw, { plan, trains, now, log, board, asked }) {
-  const figured = figuredTrains(raw, plan, trains);
-  const costNs = costTrains(plan, trains, figured);
-  const quick = Promise.all([rideChecks(ask, raw, { plan, trains, figured }), costsFor(ask, costNs)]);
-  const trend = trendReads(ask, raw, { plan, trains, board, asked, skip: new Set([...costNs, ...figured]) });
+async function trainReads(ask, raw, { plan, trains, now, log, board, asked, sel }) {
+  const figured = figuredTrains(raw, plan, trains, sel);
+  const costNs = sel?.trains ? [] : costTrains(plan, trains, figured);
+  const quick = Promise.all([rideChecks(ask, raw, { plan, trains, figured, sel }), costsFor(ask, costNs)]);
+  const trend = trendReads(ask, raw, { plan, trains, board, asked, sel, skip: new Set([...costNs, ...figured]) });
   const [[rides, costs], figs, { ns, costs: trendCosts, yields, rail }] = await Promise.all([quick, figuresFor(ask, figured, { now, log }), trend]);
   /** @type {Record<string, any>} */
-  const calls = { ride_check: { ...rides, ...perTrain(figs, 'ride_check') }, costs_by_train: { ...costs, ...trendCosts, ...perTrain(figs, 'cost_per_car') }, rail_by_train: rail ? railByTrain(rail, ns) : {}, yield_by_train: plan.all ? trendYields(raw.calls.yield_by_train, yields, ns) : yields, train_quality: Object.fromEntries(Object.entries(figs).map(([n, f]) => [n, keptQuality(raw.calls.train_quality?.[n], f.quality)])) };
+  // #2422: a selection figures a train it shows, a draft one too, whose ride check no ride card may draw (keptRides).
+  const figRides = sel?.trains ? keptRides(perTrain(figs, 'ride_check'), trains) : perTrain(figs, 'ride_check');
+  const calls = { ride_check: { ...rides, ...figRides }, costs_by_train: { ...costs, ...trendCosts, ...perTrain(figs, 'cost_per_car') }, rail_by_train: rail ? railByTrain(rail, ns) : {}, yield_by_train: plan.all ? trendYields(raw.calls.yield_by_train, yields, ns) : yields, train_quality: Object.fromEntries(Object.entries(figs).map(([n, f]) => [n, keptQuality(raw.calls.train_quality?.[n], f.quality)])) };
   if (!plan.all && plan.trains.length && raw.calls.board?.ok) calls.board = boardFor(raw.calls.board, figs);
   return calls;
 }
@@ -209,8 +245,8 @@ const keptTools = (plan) => [...WATCH.map((name) => ({ name })), ...(plan.all ? 
 const keptQuality = (prev, q) => (q.findings?.ok === false && prev?.findings?.ok ? { ...q, findings: { ...prev.findings, kept_from: prev.findings.kept_from ?? prev.read_at } } : q);
 const perTrain = (figs, part) => Object.fromEntries(Object.entries(figs).filter(([, f]) => f[part].ok).map(([n, f]) => [n, f[part]]));
 
-function counting(ask, plan, progress) {
-  const count = { done: 0, total: WATCH.length + (plan.all ? HEAVY.length + QUALITY_TOOLS.length : 0) };
+function counting(ask, total, progress) {
+  const count = { done: 0, total };
   progress({ ...count });
   return async (name, args) => {
     const r = await ask(name, args);
@@ -235,7 +271,10 @@ export async function refreshHeavy(callTool, raw, { now = Date.now(), log = () =
     if (sideBySide(r)) slot.widen(limit);
     return r;
   }), log);
-  const kept = counting(ask, plan, progress);
+  const sel = plan.reads ?? null;
+  const picked = picks(sel?.tools);
+  const tools = keptTools(plan).filter((t) => picked(t.name));
+  const kept = counting(ask, tools.length, progress);
   const asked = {};
   const read = (tools) => Promise.all(tools.map(({ name, args }) => {
     asked[name] = kept(name, args).then((r) => {
@@ -245,12 +284,11 @@ export async function refreshHeavy(callTool, raw, { now = Date.now(), log = () =
     });
     return asked[name];
   }));
-  const tools = keptTools(plan);
   const early = read(tools.filter((t) => !LAST.includes(t.name)));
   /** #1408: the slowest reads are asked after the trends' reads, which wait for the board (#1517). */
   let trendsAsked;
   const queued = new Promise((resolve) => { trendsAsked = resolve; });
-  const perTrainCalls = trainReads(ask, raw, { plan, trains: trainsOf(raw), now, log, board: asked.board, asked: trendsAsked });
+  const perTrainCalls = trainReads(ask, raw, { plan, trains: trainsOf(raw), now, log, board: asked.board, asked: trendsAsked, sel });
   const late = queued.then(() => read(tools.filter((t) => LAST.includes(t.name))));
   const [, calls] = await Promise.all([early, perTrainCalls, late]);
   Object.assign(patch.calls, calls);

@@ -172,6 +172,7 @@ function nextBox(E, cars, { cols, urls }) {
  * @param {any} $ @param {any} E @param {any} d the train's detail @param {{ cols: number, issueUrl: string | null | undefined, hub: import('./ui-kit.mjs').Hub }} o
  */
 export function carsBlock($, E, d, { cols, issueUrl, hub }) {
+  if (d?.cars_unread) return [note(E, `${d.cars_total == null ? 'Cars' : `Cars ${d.cars_done ?? '?'}/${d.cars_total} merged`} · not read in this answer`, { dimColor: true })];
   const cars = d?.cars ?? [];
   if (!cars.length) return [note(E, 'No cars in the plan yet.', { dimColor: true })];
   const urls = urlsOf(issueUrl);

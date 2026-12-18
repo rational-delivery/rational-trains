@@ -228,7 +228,7 @@ test('#766 the hooks module puts the reader\'s line in the status line', async (
   assert.deepEqual(Object.keys(ok.hooks), ['command.run', 'ui.render', 'ui.close', 'session.start']);
   assert.equal(await ok.hooks['session.start'](ok.$, { cwd: '/work/shop' }, async () => 'started'), 'started');
   await new Promise((r) => setImmediate(r));
-  assert.deepEqual(ok.calls.argv, [['node', '/plugin/train/watch/trains-line.mjs', '--json', '--folder', '/work/shop'], ['node', '/plugin/train/watch/trains-line.mjs', '--band', '/work/shop']]);
+  assert.deepEqual(ok.calls.argv, [['node', '/plugin/train/watch/trains-line.mjs', '--json', '--folder', '/work/shop'], ['node', '/plugin/train/watch/trains-line.mjs', '--band', '/work/shop'], ['node', '/plugin/train/watch/trains-line.mjs', '--arrivals', '/work/shop']]);
   assert.deepEqual(ok.calls.every, [EVERY_MS, TICK_MS]);
   for (const t of ok.timers) t.fn();
   await new Promise((r) => setImmediate(r));

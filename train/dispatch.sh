@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # rational-trains/train/dispatch.sh --tick | --dry-run | --status | --pause [reason] | --resume | --unlock | --kick [<train>]
-#   | --doorbell <train> | --start <train> | --install | --uninstall | --schedule      cron's line; the logic is dispatch.mjs's
+#   | --doorbell <train> | --start <train> | --resume-train <train> | --install | --uninstall | --schedule
+#   cron's line; the logic is dispatch.mjs's
 # --tick runs only from the dispatcher's own worktree, which train/activate.mjs moves to origin/main inside the tick's flock (#934).
 set -u
 
@@ -26,7 +27,7 @@ main() {
   lockrun() {
     if [ "$platform" = darwin ]; then node "$here/../lib/lock.mjs" "$@"; else flock "$@"; fi
   }
-  if [ "${1:-}" != "--tick" ] && [ "${1:-}" != "--start" ]; then
+  if [ "${1:-}" != "--tick" ] && [ "${1:-}" != "--start" ] && [ "${1:-}" != "--resume-train" ]; then
     exec node "$here/dispatch.mjs" "$@"
   fi
   if [ "$1" = "--tick" ] && [ $# -ne 1 ]; then
@@ -47,17 +48,19 @@ main() {
   done
   local state="${DISPATCH_STATE_DIR:-$root${deployment:+/deployments/$deployment}}"
 
-  # A start by hand holds the tick's lock from its first read to its end: a tick in the gap would release the lock.
-  if [ "$1" = "--start" ]; then
+  # A start or a resume by hand (#2376) holds the tick's lock from its first read to its end: a tick in the gap would release the lock.
+  if [ "$1" = "--start" ] || [ "$1" = "--resume-train" ]; then
+    local word=started
+    if [ "$1" = "--resume-train" ]; then word=resumed; fi
     if [ "$rc" = 3 ]; then
-      echo "not started: this deployment's name could not be read (node $here/../lib/files.mjs --deployment says why)"
+      echo "not $word: this deployment's name could not be read (node $here/../lib/files.mjs --deployment says why)"
       return 1
     fi
     mkdir -p "$state"
     lockrun -n -o -E 75 "$state/dispatch-tick.lock" node "$here/dispatch.mjs" "$@"
     local started=$?
     if [ "$started" = 75 ]; then
-      echo "not started: a tick holds $state/dispatch-tick.lock; run --start again once it ends"
+      echo "not $word: a tick holds $state/dispatch-tick.lock; run $1 again once it ends"
     fi
     return "$started"
   fi
@@ -72,6 +75,12 @@ main() {
   if [ "$rc" = 3 ]; then
     logline "refused: this deployment's name could not be read (node $here/../lib/files.mjs --deployment says why): nothing run"
     return 1
+  fi
+  # #2420: lib/deployment-obsolete.mjs's OBSOLETE_FILE, in the deployment's own folder whatever DISPATCH_STATE_DIR says, read before any lock, fetch or activation.
+  local own="$root${deployment:+/deployments/$deployment}"
+  if [ -e "$own/obsolete.json" ]; then
+    logline "$(node "$here/../lib/deployment-obsolete.mjs" --line tick "$own" 2>/dev/null || echo "tick: skipped, $own/obsolete.json marks this deployment obsolete: nothing run")"
+    return 0
   fi
 
   local wt common expected

@@ -94,7 +94,7 @@ test('[2208-9f82b3] --hop --json over a hop of 3 releases returns one merged lis
   const hop = JSON.parse(r.stdout);
   assert.deepEqual([hop.from, hop.to, hop.source, hop.current], ['0.1.0', '0.4.0', SYSTEM, false]);
   assert.deepEqual(Object.keys(hop).filter((k) => ['you', 'system', 'new'].includes(k)), ['you', 'system', 'new']);
-  assert.deepEqual(hop.you[0], { id: 'update', text: 'Update the copy to v0.4.0: one pull request, released through your queue', command: 'node rational-trains/train/update.mjs --to v0.4.0', button: true });
+  assert.deepEqual(hop.you[0], { id: 'update', text: 'Update the copy to v0.4.0: one pull request, released through your queue', command: 'node rational-trains/train/update.mjs --to v0.4.0', button: true, argv: ['node', 'rational-trains/train/update.mjs', '--to', 'v0.4.0'] });
   assert.ok(
     hop.you.slice(1).every((s) => s.command === null && !s.button && s.id.startsWith('changelog:')),
     'unclassified breaking lines stay visible, with no button',
@@ -127,7 +127,7 @@ test('[2208-4d5ba5] a change added and then removed inside the hop is left out, 
     'from 0.3.0 the removal is news: the flag it removes is outside the hop',
   );
   const manual = hopOf({ ...stand, to: '0.3.0', changes: cumulativeChanges(CHANGELOG, '0.1.0', '0.3.0') }, { system: '', cloud: true }, { notes: NOTES });
-  assert.deepEqual(manual.you.find((s) => s.id === 'tables'), { id: 'tables', text: 'Add the new table', command: 'bash quality/setup.sh --tables', button: true });
+  assert.deepEqual(manual.you.find((s) => s.id === 'tables'), { id: 'tables', text: 'Add the new table', command: 'bash quality/setup.sh --tables', button: true, argv: ['bash', 'quality/setup.sh', '--tables'] });
   assert.ok(!hopOf({ ...stand, to: '0.3.0', changes: cumulativeChanges(CHANGELOG, '0.1.0', '0.3.0') }, { system: '', cloud: false }, { notes: NOTES.map((n) => ({ ...n, applies: ['cloud'] })) }).you.some((s) => s.id === 'tables'), 'a BigQuery step leaves a SQLite deployment out');
   const replaced = hopOf(stand, { system: '', cloud: true }, { notes: [NOTES[1], { version: '0.4.0', match: 'The old flag is gone', id: 'new-flag', kind: 'you', text: 'Pass --new', replaces: ['old-flag'] }] });
   assert.deepEqual(

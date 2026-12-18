@@ -119,7 +119,7 @@ test('[2011-2a370b] machine.mjs --hub lays the unit from the dispatcher worktree
 // protects: [2011-2a370b] an existing machine updated to 0.8.0 keeping its hand-made hub, or retiring it before the activation's record
 test('[2011-2a370b] the 0.8.0 machine step installs the hub after every other part, stops the hand-made unit and keeps its file for the record; another deployment\'s hub stays', () => {
   assert.deepEqual(MIGRATIONS.filter((e) => e.machine.includes('factory-hub')).map((e) => e.version), ['0.8.0']);
-  assert.deepEqual(LAST, ['factory-hub', 'factory-hub-repair']);
+  assert.deepEqual(LAST, ['factory-hub', 'factory-hub-repair', 'journal-pull']);
   const home = tmp('home');
   const w = worktree(path.join(tmp('base'), 'rt-dispatcher'));
   const p = handMade(home);

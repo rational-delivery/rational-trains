@@ -281,7 +281,7 @@ test('[2217-2b303a] with no user bus the 0.8.0 hub step is left, not applied, an
   const left = migrateMachine({ from: '0.7.47', to: '0.8.0', env, run: /** @type {any} */ (cron.run), held: true, list });
   assert.equal(left.ok, true, left.why);
   assert.deepEqual([left.left.filter((l) => l.startsWith('0.8.0 machine factory-hub: ')).length, applied(), typeof open()], [1, undefined, 'string']);
-  assert.match(String(left.left[0]), /^0\.8\.0 machine factory-hub: the hub's unit is not installed here \(systemctl --user cannot run: Failed to connect to bus: No medium found\); what is left is: node .*machine\.mjs --hub$/);
+  assert.match(String(left.left[0]), /^0\.8\.0 machine factory-hub: the hub's unit's state could not be read here \(systemctl --user cannot run: Failed to connect to bus: No medium found\); what is left is: node .*machine\.mjs --hub$/);
 
   fs.writeFileSync(ledgerFile(home, null), `${JSON.stringify({ migrated: '0.8.0', applied: {}, history: [] })}\n`);
   assert.equal(typeof open(), 'string', "an older controller's ledger write, which knows no left steps, keeps the retry");

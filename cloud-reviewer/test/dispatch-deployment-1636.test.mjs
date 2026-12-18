@@ -11,6 +11,7 @@ import { DEPLOYMENTS_DIR, named, REFUSED, stateDir, stateRoot, UNREADABLE, viewN
 import { attachLine, conductorOf, SOCKET, socketOf, socketsOf } from '../../train/arrival.mjs';
 import { heartbeatFile, readBeat } from '../../train/beat-file.mjs';
 import { config, cronLine, filesOf, ownLine, remoteName, TAG, tagOf, taggedLines, tick, withCronLine, withoutCronLine } from '../../train/dispatch.mjs';
+import { scheduleOf } from '../../train/dispatch-cron.mjs';
 import { conductorSessions } from '../../train/conductor-pane.mjs';
 import { EXIT, runGate, signal, stateFile, trainOf } from '../../train/signal.mjs';
 import { lineAccount } from '../../train/conductor-start.mjs';
@@ -74,7 +75,7 @@ test("set: every name carries the deployment's", () => {
   assert.equal(c.worktree, `/home/x/solution/rt-dispatcher-${D}`);
   assert.equal(c.socket, `rt-trains-${D}`);
   assert.equal(filesOf(c).lock, `${own}/dispatch-lock.json`);
-  assert.equal(cronLine(c), `4-59/20 * * * * /home/x/solution/rt-dispatcher-${D}/${systemPrefix()}train/dispatch.sh --tick >> /home/andrei/.claude/logs/dispatcher-${D}.cron.log 2>&1  # #706 train dispatcher, deployment ${D}`);
+  assert.equal(cronLine(c), `${scheduleOf(D)} /home/x/solution/rt-dispatcher-${D}/${systemPrefix()}train/dispatch.sh --tick >> /home/andrei/.claude/logs/dispatcher-${D}.cron.log 2>&1  # #706 train dispatcher, deployment ${D}`);
   assert.equal(attachLine(708, D), `tmux -L rt-trains-${D} attach -t train-708`);
   assert.equal(remoteName(708, D), `🚅 #708 ${D}`);
   assert.equal(stateDir('/home/andrei', D), own);
@@ -371,7 +372,7 @@ test("a second deployment under cron, beside the first deployment's: install, ti
     const installed = script(primary, '--install');
     assert.equal(installed.status, 0, installed.stdout + installed.stderr);
     assert.ok(fs.existsSync(path.join(wt, 'rational-trains/train/dispatch.sh')), 'its own worktree, named');
-    const line = `4-59/20 * * * * ${wt}/rational-trains/train/dispatch.sh --tick >> ${home}/.claude/logs/dispatcher-${D}.cron.log 2>&1  # #706 train dispatcher, deployment ${D}`;
+    const line = `${scheduleOf(D)} ${wt}/rational-trains/train/dispatch.sh --tick >> ${home}/.claude/logs/dispatcher-${D}.cron.log 2>&1  # #706 train dispatcher, deployment ${D}`;
     assert.equal(world().crontab, `${REAPER}\n${ratioLine}\n${line}\n`, "The first deployment's line and the reaper, byte for byte");
 
     const ticked = spawnSync('/bin/sh', ['-c', line.split(' ').slice(5).join(' ')], { env, encoding: 'utf8', timeout: 60_000 });

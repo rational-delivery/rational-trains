@@ -12,7 +12,9 @@
       "Bash(node rational-trains/train/lane-stop.mjs *)",
       "Bash(node rational-trains/train/heartbeat.mjs *)",
       "Bash(node rational-trains/train/watch-command.mjs *)",
-      "Bash(node rational-trains/train/done-ids.mjs *)"
+      "Bash(node rational-trains/train/done-ids.mjs *)",
+      "SendMessage",
+      "ListAgents"
     ]
   }
 }

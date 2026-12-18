@@ -30,7 +30,7 @@ const USAGE = `usage: node ${systemPrefix()}train/setup/wizard.mjs [--plan] [--a
 /**
  * @typedef {{ status: number | null, stdout: string, stderr: string }} RunResult
  * @typedef {{ root: string | null, home: string, env: Record<string, string | undefined>, dryRun: boolean, tty: boolean,
- *   run: (file: string, args: string[], o?: { timeoutMs?: number }) => RunResult, gh: (args: string[]) => string,
+ *   run: (file: string, args: string[], o?: { timeoutMs?: number, env?: Record<string, string | undefined> }) => RunResult, gh: (args: string[]) => string,
  *   say: (line: string) => void, ask: (question: string) => Promise<boolean>, prompt: (question: string) => Promise<string | null>,
  *   settings: (env?: Record<string, string | undefined>) => import('../../lib/settings.mjs').Settings }} Io  prompt: null once the input ends (Ctrl+D, Ctrl+C)
  * @typedef {{ id: string, text: string, default?: unknown, why?: string, valid?: RegExp | ((value: string) => boolean), consent?: boolean, lateDefault?: boolean, current?: string, essential?: boolean }} Question  current: the value already set, which an unanswered question keeps (#687); essential: a quick start asks it too (#669)
@@ -82,8 +82,8 @@ export function wizardIo({ root }) {
     env,
     dryRun: false,
     tty: Boolean(process.stdin.isTTY && process.stdout.isTTY),
-    run: (file, args, { timeoutMs = 30_000 } = {}) => {
-      const r = spawnSync(file, args, { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] });
+    run: (file, args, { timeoutMs = 30_000, env: own } = {}) => {
+      const r = spawnSync(file, args, { encoding: 'utf8', timeout: timeoutMs, ...(own ? { env: { ...env, ...own } } : {}), stdio: ['ignore', 'pipe', 'pipe'] });
       return { status: r.error ? null : r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
     },
     gh: (args) => ghText(args),

@@ -449,6 +449,10 @@ steps by it, and a test holds it to this template.
   - **Carry over** is what the next Ambulance train picks up, each item with
     the issue it lives in: process changes, code debt (the train's
     known-issues issue, P2 follow-ups), the owner's manual tail.
+  - **The congratulations close it** (omicron-soft/rational-trains#2310): a
+    last `##` heading, `## 🎉 Congratulations: #<train issue> <short name>
+    v<version> arrived`, and one line on what the train shipped. It ends
+    Carry over, so the Ambulance reads nothing of it.
   - **The models, read back**: in the opening lines, the model and the
     effort the conductor and each car's developer actually ran on, from their
     session logs (`~/.claude/projects/<the checkout's slug>/<session>.jsonl`,
@@ -495,4 +499,7 @@ steps by it, and a test holds it to this template.
 
   ### Carry over
   - <what the Ambulance train picks up, with the issue it lives in>
+
+  ## 🎉 Congratulations: #<train issue> <short name> v<version> arrived
+  <One line: what the train shipped.>
   ```

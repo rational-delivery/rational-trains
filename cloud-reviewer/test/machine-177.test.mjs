@@ -90,7 +90,7 @@ test('--dry-run writes nothing and runs no systemctl, naming each step', () => {
   assert.deepEqual(said.slice(-2), ['would run: systemctl --user daemon-reload', 'would run: systemctl --user enable --now rt-train-watchdog.timer']);
 });
 
-test('where systemctl --user cannot run, the copies are laid and the line names the timer as not installed, and what is left', () => {
+test("where systemctl --user cannot run, the copies are laid and the line says the timer's state could not be read, and what is left", () => {
   for (const [b, platform, why] of [
     [box({ withSystemctl: false }), 'linux', /systemctl --user cannot run: .*ENOENT/],
     [box({ fail: 'show' }), 'linux', /systemctl --user cannot run: Failed to connect to bus/],
@@ -99,7 +99,7 @@ test('where systemctl --user cannot run, the copies are laid and the line names 
     assert.equal(r.ok, true);
     assert.deepEqual(filesUnder(path.join(b.home, '.local/lib/rt-train')).sort(), ['notify.sh', 'watch/schedule-line.mjs', 'watchdog.mjs', 'watchdog.sh']);
     const last = r.lines.at(-1);
-    assert.match(last, /^the timer rt-train-watchdog\.timer is not installed here \(/);
+    assert.match(last, /^the timer rt-train-watchdog\.timer's state could not be read here \(/);
     assert.match(last, why);
     assert.ok(last.endsWith('what is left is: systemctl --user daemon-reload && systemctl --user enable --now rt-train-watchdog.timer'), last);
     assert.ok(!b.calls().some((c) => c.includes('daemon-reload')), platform);

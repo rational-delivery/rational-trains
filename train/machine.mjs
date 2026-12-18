@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { firstLine, runner } from './command-result.mjs';
+import { firstLine, runner, withUserBus } from './command-result.mjs';
 import { activationHolder, activationLock, deploymentOf, heldBy, holdActivation, LEGACY_HOME, moveState, named, OWN_STATE, readJson, STATE_HOME, stateRoot } from '../lib/files.mjs';
 import { agentFile, guiDomain, labelOf, loadAgent, renderAgent, unloadAgent } from '../lib/launchd.mjs';
 import { jobEnv, platformOf } from '../lib/platform.mjs';
@@ -121,6 +121,7 @@ export function unitAgent({ from, home, deployment, units, names = MACHINE_NAMES
  * @returns {{ ok: boolean, lines: string[] }}
  */
 export function installWatchdog({ from, home = os.homedir(), deployment = null, run = runner, platform = platformOf(), dry = false, names = MACHINE_NAMES }) {
+  run = withUserBus(run);
   const p = watchdogPlaces({ home, deployment, names });
   const units = p.units.map((u) => ({ src: path.join(from, 'train', 'systemd', u), dst: path.join(p.unitDir, u), mode: 0o644 }));
   const copies = [...watchdogCopies(from).map((f) => ({ src: path.join(from, 'train', f.name), dst: path.join(p.dir, f.name), mode: f.mode })), ...(platform === 'darwin' ? [] : units)];
@@ -147,11 +148,11 @@ export function installWatchdog({ from, home = os.homedir(), deployment = null, 
   const shown = (/** @type {string[]} */ args) => `systemctl --user ${args.join(' ')}`;
   const left = (/** @type {number} */ at) => steps.slice(at).map(shown).join(' && ');
   if (dry) return { ok: true, lines: [...lines, ...steps.map((s) => `would run: ${shown(s)}`), ...(names === MACHINE_NAMES ? retireOld({ home, deployment, run, dry }).lines : [])] };
-  const notHere = (/** @type {string} */ why) => ({ ok: true, lines: [...lines, `the timer ${p.timer} is not installed here (${why}); the copies are, and what is left is: ${left(0)}`] });
-  if (platform !== 'linux') return notHere(`systemctl --user does not run on ${platform}`);
+  const notHere = (/** @type {string} */ state, /** @type {string} */ why) => ({ ok: true, lines: [...lines, `the timer ${p.timer}${state} (${why}); the copies are installed, and what is left is: ${left(0)}`] });
+  if (platform !== 'linux') return notHere(' is not installed here', `systemctl --user does not run on ${platform}`);
   // Never `show-environment`: its words could carry a secret into this line.
   const probe = run('systemctl', ['--user', 'show', '--property=Version']);
-  if (probe.error || probe.status !== 0) return notHere(`systemctl --user cannot run: ${firstLine(probe)}`);
+  if (probe.error || probe.status !== 0) return notHere("'s state could not be read here", `systemctl --user cannot run: ${firstLine(probe)}`);
   for (const [i, args] of steps.entries()) {
     const r = run('systemctl', ['--user', ...args]);
     if (r.error || r.status !== 0) return { ok: false, lines: [...lines, `${shown(args)} failed (${firstLine(r)}); left: ${left(i)}`] };
@@ -346,6 +347,7 @@ export const hubAgent = (o) => renderAgent({ label: labelOf('hub'), program: hub
  * @param {{ home: string, run?: Run, platform?: NodeJS.Platform, unit?: string | null }} o @returns {HubUnits}
  */
 export function hubUnits({ home, run = runner, platform = platformOf(), unit = hubOwner(home, platform) }) {
+  run = withUserBus(run);
   const p = hubPlaces(home);
   if (platform === 'darwin') return { [labelOf('hub')]: { file: fs.existsSync(p.agent), enabled: fs.existsSync(p.agent), active: run('launchctl', ['print', `${guiDomain()}/${labelOf('hub')}`]).status === 0 } };
   if (platform !== 'linux') return {};
@@ -381,6 +383,7 @@ function restoreUnit(home, [unit, was], ran) {
  * @param {{ home: string, units: HubUnits, run?: Run, platform?: NodeJS.Platform }} o @returns {string[]}
  */
 export function restoreHubUnits({ home, units, run = runner, platform = platformOf() }) {
+  run = withUserBus(run);
   const lines = /** @type {string[]} */ ([]);
   const ran = ranInto(run, lines);
   if (platform === 'darwin') {
@@ -457,7 +460,7 @@ function hubRefused({ from, deployment, run, platform, dry, keep }, record) {
   if (!keep && record && record.deployment !== deployment && fs.existsSync(record.hub)) return { ok: true, lines: [`the hub: kept, ${record.deployment ?? 'the first deployment'}'s dispatcher worktree supplies it (${record.hub})`] };
   if (platform !== 'linux' || dry) return null;
   const probe = run('systemctl', ['--user', 'show', '--property=Version']);
-  return probe.error || probe.status !== 0 ? { ok: true, left: true, lines: [`the hub's unit is not installed here (systemctl --user cannot run: ${firstLine(probe)}); what is left is: node ${path.join(from, 'train', 'machine.mjs')} --hub`] } : null;
+  return probe.error || probe.status !== 0 ? { ok: true, left: true, lines: [`the hub's unit's state could not be read here (systemctl --user cannot run: ${firstLine(probe)}); what is left is: node ${path.join(from, 'train', 'machine.mjs')} --hub`] } : null;
 }
 
 /** #2217: a LaunchAgent made by hand that runs the hub, which the install cannot stop and put back: refused before any change. @param {HubAsk} o @param {Running | null} running */
@@ -591,6 +594,7 @@ export function relaunchHub({ home, run = runner, hub, from = systemRoot() }) {
  * @returns {{ ok: boolean, lines: string[], left?: boolean }}
  */
 export function installHub({ from, home = os.homedir(), deployment = null, run = runner, platform = platformOf(), dry = false, keep = null, standIn = false, unit = undefined }) {
+  run = withUserBus(run);
   /** @type {HubAsk} */
   const o = { from, home, deployment, run, platform, dry, keep, standIn, unit };
   const record = hubRecord(home);
@@ -620,6 +624,7 @@ export function installHub({ from, home = os.homedir(), deployment = null, run =
  * @param {{ home: string, run?: Run, platform?: NodeJS.Platform }} o @returns {string[]}
  */
 export function retireLegacy({ home, run = runner, platform = platformOf() }) {
+  run = withUserBus(run);
   const record = hubRecord(home);
   const legacy = record?.legacy;
   if (platform !== 'linux' || !record || !legacy || !fs.existsSync(legacy)) return [];
@@ -636,6 +641,7 @@ export function retireLegacy({ home, run = runner, platform = platformOf() }) {
 
 /** #2011: the last deployment's uninstall takes the hub's service with it. @param {{ home: string, run?: Run, platform?: NodeJS.Platform, dry?: boolean }} o @returns {string[]} */
 export function removeHub({ home, run = runner, platform = platformOf(), dry = false }) {
+  run = withUserBus(run);
   const p = hubPlaces(home);
   const what = platform === 'darwin' ? `the Factory Center hub's LaunchAgent ${labelOf('hub')}` : `the Factory Center hub's unit ${HUB_UNIT}`;
   if (dry) return [`would remove ${what}`];

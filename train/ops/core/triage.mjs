@@ -79,8 +79,12 @@ export function triageItems(raw, ix = indexOf(raw), todo = todoView(raw)) {
   const shown = new Set(items.map((i) => /^w:\d+:(.+)$/.exec(i.id)?.[1]).filter(Boolean));
   for (const t of ix.depot?.trains ?? []) push(closeoutItem(t, x, shown));
   for (const it of [...rideItems(raw, ix), ...goItems(ix), ...todoItems(todo)]) push(it);
-  return items.map((it) => ({ ...it, resolve: resolutionOf(it, raw?.system ?? null) }));
+  return items.map((it) => ({ ...it, resolve: stopResolution(it) ?? resolutionOf(it, raw?.system ?? null) }));
 }
+
+/** #2307: a GitHub limit, or a stop of the conductor's with no car, says its own way out. */
+const STOP_WAITS = ['limit', 'refused', 'blocked'];
+const stopResolution = (it) => (STOP_WAITS.includes(it.wait) && it.car == null ? { source: `the recorded stop of train #${it.train}`, how: it.action ?? 'close it where it is written', command: null, issue: it.train } : null);
 
 const shq = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
 const commandOf = (system, script, args) => (system ? `node ${shq(`${system}/train/${script}`)} ${args}` : null);

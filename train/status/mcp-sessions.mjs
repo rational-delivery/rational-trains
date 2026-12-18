@@ -31,10 +31,13 @@ export function startOf(pid) {
   }
 }
 
-/** @param {string} folder @param {{ pid: number, version: string | null, client: string | null, state: string }} s */
-export function recordSession(folder, { pid, version, client, state }) {
+/**
+ * `session` and `account`: the Claude Code session the server serves and its account folder, which name it (#2417).
+ * @param {string} folder @param {{ pid: number, version: string | null, client: string | null, state: string, session?: string | null, account?: string | null }} s
+ */
+export function recordSession(folder, { pid, version, client, state, session = null, account = null }) {
   fs.mkdirSync(folder, { recursive: true });
-  fs.writeFileSync(fileOf(folder, pid), JSON.stringify({ pid, start: startOf(pid), version, client, state, at: new Date().toISOString() }));
+  fs.writeFileSync(fileOf(folder, pid), JSON.stringify({ pid, start: startOf(pid), version, client, state, session, account, at: new Date().toISOString() }));
 }
 
 /** @param {string} folder @param {number} pid */
@@ -43,7 +46,8 @@ export const forgetSession = (folder, pid) => fs.rmSync(fileOf(folder, pid), { f
 /**
  * The live sessions' servers of one state folder, the Factory Center's own left out. A record whose process ended, by a signal
  * too, or whose pid another process now holds, is removed unless `keep`; a file that does not parse is passed over.
- * @param {string} folder @param {string} state @param {(pid: number) => string | null} [start] @param {{ keep?: boolean }} [o] @returns {{ pid: number, version: string | null }[]}
+ * @param {string} folder @param {string} state @param {(pid: number) => string | null} [start] @param {{ keep?: boolean }} [o]
+ * @returns {{ pid: number, version: string | null, session?: string, account?: string }[]}
  */
 export function openSessions(folder, state, start = startOf, { keep = false } = {}) {
   let names = [];
@@ -60,7 +64,8 @@ export function openSessions(folder, state, start = startOf, { keep = false } = 
         if (!keep) forgetSession(folder, s.pid);
         return [];
       }
-      return s.state === state && s.client !== FACTORY_CLIENT ? [{ pid: s.pid, version: typeof s.version === 'string' ? s.version : null }] : [];
+      const named = typeof s.session === 'string' && typeof s.account === 'string' ? { session: s.session, account: s.account } : {};
+      return s.state === state && s.client !== FACTORY_CLIENT ? [{ pid: s.pid, version: typeof s.version === 'string' ? s.version : null, ...named }] : [];
     } catch {
       return [];
     }
@@ -77,17 +82,47 @@ export function cwdOf(pid) {
   }
 }
 
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TITLE = Buffer.from('"customTitle":');
+
+/**
+ * #2417: a session's name as Claude Code shows it, the last title its transcript gives it (/rename); null where none is read.
+ * @param {{ session?: string, account?: string }} s
+ */
+export function sessionName({ session, account }) {
+  if (!account || !SESSION_ID.test(session ?? '')) return null;
+  const projects = path.join(account, 'projects');
+  let dirs = [];
+  try {
+    dirs = fs.readdirSync(projects);
+  } catch {
+    return null;
+  }
+  const file = dirs.map((d) => path.join(projects, d, `${session}.jsonl`)).find((f) => fs.existsSync(f));
+  try {
+    const bytes = file ? fs.readFileSync(file) : null;
+    const at = bytes ? bytes.lastIndexOf(TITLE) : -1;
+    if (!bytes || at < 0) return null;
+    const end = bytes.indexOf(10, at);
+    const title = JSON.parse(bytes.subarray(bytes.lastIndexOf(10, at) + 1, end < 0 ? bytes.length : end).toString('utf8'))?.customTitle;
+    return typeof title === 'string' && title.trim() ? title.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * #2211: the open sessions whose status MCP runs other code than `copy`, each with the folder its server runs in, which decides the
- * copy a reconnect loads. Reads only: `keep`, so a dry run removes no record either.
- * @param {string} folder @param {string} state @param {string} copy @param {{ start?: (pid: number) => string | null, where?: (pid: number) => string | null }} [o]
- * @returns {{ pid: number, version: string | null, dir: string | null }[]}
+ * copy a reconnect loads, and its name (#2417). Reads only: `keep`, so a dry run removes no record either.
+ * @param {string} folder @param {string} state @param {string} copy
+ * @param {{ start?: (pid: number) => string | null, where?: (pid: number) => string | null, name?: typeof sessionName }} [o]
+ * @returns {{ pid: number, version: string | null, dir: string | null, name: string | null }[]}
  */
-export const sessionsBehind = (folder, state, copy, { start = startOf, where = cwdOf } = {}) =>
+export const sessionsBehind = (folder, state, copy, { start = startOf, where = cwdOf, name = sessionName } = {}) =>
   openSessions(folder, state, start, { keep: true })
     .filter((s) => s.version !== copy)
     .sort((a, b) => a.pid - b.pid)
-    .map((s) => ({ ...s, dir: where(s.pid) }));
+    .map((s) => ({ pid: s.pid, version: s.version, dir: where(s.pid), name: name(s) }));
 
 /**
  * #1865: a server the product's copy runs says its version while it serves, outside the state folder it only reads; a write that
@@ -111,7 +146,9 @@ export async function sessionRecorder(version) {
       hello: (msg) => {
         if (told) return;
         told = true;
-        quiet(() => recordSession(dir, { pid: process.pid, version, client: String(msg.params?.clientInfo?.name ?? '') || null, state }));
+        const session = process.env.CLAUDE_CODE_SESSION_ID || null;
+        const account = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+        quiet(() => recordSession(dir, { pid: process.pid, version, client: String(msg.params?.clientInfo?.name ?? '') || null, state, session, account }));
       },
       end: () => quiet(() => forgetSession(dir, process.pid)),
     };

@@ -34,7 +34,7 @@ function costs(dir, env) {
 }
 
 // protects: an answer from the pulled local copy that hides how old it is, or a stale one read at all (#1336, #1486)
-test('#1336 a journal answer from the local copy names its synced_at: fresh at 4 minutes, read from BigQuery at 16', { timeout: 60_000 }, () => {
+test("#1336 a journal answer from the local copy names its synced_at: fresh at 4 minutes, read from BigQuery at 26, past a 15-minute pull's 25-minute limit (#2261)", { timeout: 60_000 }, () => {
   const pulled = product();
   // A copy the server did not take would read BigQuery: gcloud signed in nowhere refuses it a token.
   const env = { ...process.env, CLOUDSDK_CONFIG: tmp('no-gcloud') };
@@ -57,7 +57,7 @@ test('#1336 a journal answer from the local copy names its synced_at: fresh at 4
   syncAll(() => ago(4));
   const fresh = costs(pulled, env).structuredContent;
   assert.deepEqual([fresh.journal.store, typeof fresh.journal.synced_at, fresh.journal.stale, fresh.journal.why, fresh.cars.map((/** @type {any} */ c) => c.car)], ['sqlite', 'string', false, null, [9611]]);
-  syncAll((t) => (t === 'cars' ? ago(16) : ago(1)));
+  syncAll((t) => (t === 'cars' ? ago(26) : ago(1)));
   const stale = costs(pulled, env);
   assert.equal(stale.isError, true, 'the oldest table speaks for the copy: BigQuery is asked, and gcloud has no token for it');
   assert.match(JSON.stringify(stale.content), /gcloud/);

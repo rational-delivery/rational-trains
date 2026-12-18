@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // @ts-check
 // node rational-trains/train/say.mjs --train <N> "<text>"    the owner's message to train N's conductor, through the inbox (#1939)
-// node rational-trains/train/say.mjs --status [<id>] [--train <N>]    the messages, each with when it was sent, rung and read
+// node rational-trains/train/say.mjs --status [<id>] [--train <N>]    the messages, each with when it was sent, rung, read and answered
+// node rational-trains/train/say.mjs --reply <id> --train <N> "<text>"    the conductor's answer to message <id>, a comment on N and a reply row (#2271)
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,7 +13,7 @@ import { repoOf } from '../lib/config.mjs';
 import { readJson, stateRoot } from '../lib/files.mjs';
 import { openInbox } from '../lib/inbox.mjs';
 import { ownProvenance } from '../lib/provenance.mjs';
-import { findingActionFile, GITHUB_LOGIN, MESSAGE_ID, messageRefusal, OWNER_MESSAGE, ownerMessageFile, reasonRefusal } from '../lib/result-file.mjs';
+import { findingActionFile, GITHUB_LOGIN, MESSAGE_ID, messageRefusal, OWNER_MESSAGE, ownerMessageFile, reasonRefusal, REPLY } from '../lib/result-file.mjs';
 import { isMainModule } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { bqIso, utcMinute } from '../lib/time.mjs';
@@ -24,14 +25,15 @@ import { MEMORY_FILE } from './finding-closes.mjs';
 /** @typedef {{ id: string, login: string | null }} Operator */
 /**
  * @typedef {{ id: string, train: number, car: number | null, sender: string, login: string | null, text: string,
- *   sent_at: string | null, rung_at: string | null, read_at: string | null, read_run: string | null, from: 'journal' | 'inbox' }} Message
+ *   sent_at: string | null, rung_at: string | null, read_at: string | null, read_run: string | null,
+ *   reply_text: string | null, replied_at: string | null, reply_url: string | null, from: 'journal' | 'inbox' }} Message
  */
 /** @typedef {{ ok: true, id: string, train: number, file: string, where: string, kicked: string } | { ok: false, refused: string }} Said */
 
 const SOURCE = 'say';
 const OPERATOR_ID = /^op-[0-9a-f]{8}$/;
 const WHOLE = /^[1-9]\d*$/;
-const ARGUMENTS = '--train <N> "<text>" | --status [<id>] [--train <N>]';
+const ARGUMENTS = '--train <N> "<text>" | --status [<id>] [--train <N>] | --reply <id> --train <N> "<text>"';
 const USAGE = `usage: node ${systemPrefix()}train/say.mjs ${ARGUMENTS}`;
 
 /** The profile adapter's file: the operator's profile, kept with the machine's state, never in a deployment's. @param {string} home */
@@ -143,6 +145,55 @@ export async function say({ train, text: given, env = process.env, home = env.HO
   return { ok: true, id: String(file.subject.message), train, file: put.where.endsWith('/') ? `${put.where}${put.name}` : path.join(put.where, put.name), where: put.where, kicked };
 }
 
+/** The answer's comment on train N, its link as gh prints it. @param {number} train @param {string} body @param {NodeJS.ProcessEnv} env */
+const postComment = (train, body, env) => ghText(['issue', 'comment', String(train), '--repo', repoOf(env), '--body-file', '-'], body, { env, timeout: 60_000 }).split('\n').pop() ?? '';
+
+/** The write store: a message the station has just taken is not in the local copy yet. @param {string} sql @param {Record<string, string>} params */
+const writeRead = (sql, params) => query(sql, { from: 'write', token: gcloudToken(), params });
+
+/** @param {unknown} text @param {string} [id] */
+const replyRefusal = (text, id) => (id != null && !MESSAGE_ID.test(id) ? `"${id}" is not a message id` : (messageRefusal(text)?.replace(/^the message/, 'the reply') ?? null));
+
+/** @typedef {{ ok: true, id: string, train: number, url: string, file: string, kicked: string } | { ok: false, refused: string }} Replied */
+
+/**
+ * The conductor's answer to message `id` (#2271): its comment on train N, then a reply row in the inbox beside the
+ * message's own fields as they were, so the owner's words stay the owner's. A secret's shape is refused before either.
+ * @param {{ train: number, id: string, text: string, env?: NodeJS.ProcessEnv, box?: Inbox, now?: Date, read?: Parameters<typeof messagesOf>[0]['read'],
+ *   post?: (train: number, body: string, env: NodeJS.ProcessEnv) => string, kick?: (env: NodeJS.ProcessEnv) => Promise<string> }} o
+ * @returns {Promise<Replied>}
+ */
+export async function reply({ train, id, text: given, env = process.env, box, now = new Date(), read = writeRead, post = postComment, kick = env.NODE_TEST_CONTEXT ? noKick : kickNow }) {
+  const text = typeof given === 'string' ? given.replace(/\r\n/g, '\n') : given;
+  const refused = replyRefusal(text, id);
+  if (refused) return { ok: false, refused };
+  const inbox = box ?? openInbox({ env });
+  let message;
+  try {
+    message = (await messagesOf({ train, id, env, box: inbox, read }))[0];
+  } catch (error) {
+    return { ok: false, refused: `message ${id} could not be read (${messageOf(error)}), so nothing was posted` };
+  }
+  if (!message) return { ok: false, refused: `#${train} has no message ${id}: answer a message its doorbell printed` };
+  let url;
+  try {
+    url = post(train, `Answer to message \`${id}\`:\n\n${text}`, env);
+  } catch (error) {
+    return { ok: false, refused: `the answer was not posted on #${train} (${messageOf(error)}), so nothing was put` };
+  }
+  let file;
+  try {
+    const at = now.toISOString();
+    const row = { message_id: id, train_issue: train, car_issue: message.car, sender: message.sender, sender_login: message.login, text: message.text, sent_at: message.sent_at, recorded_at: at, source: REPLY, reply_text: text, replied_at: at, reply_url: url };
+    file = ownerMessageFile({ repo: repoOf(env), row, producer: 'say.mjs', now, provenance: ownProvenance() });
+  } catch (error) {
+    return { ok: false, refused: `the answer is posted (${url}), but its reply could not be made (${messageOf(error)})` };
+  }
+  const put = await inbox.put(file);
+  if ('error' in put) return { ok: false, refused: `the answer is posted (${url}), but its reply was not put in the inbox (${put.error})` };
+  return { ok: true, id, train, url, file: put.where.endsWith('/') ? `${put.where}${put.name}` : path.join(put.where, put.name), kicked: await kick(env) };
+}
+
 /** @typedef {import('./status/health-view.mjs').Finding & { occurrence?: string | null }} Shown */
 /** @typedef {{ findings: Shown[], checked: { closed?: Shown[] }[] }} Health */
 /** @typedef {{ ok: true, id: string, finding: string, action: string, kicked: string } | { ok: false, refused: string }} Acted */
@@ -204,6 +255,9 @@ const messageRow = (r, from) => ({
   rung_at: bqIso(r.rung_at),
   read_at: bqIso(r.read_at),
   read_run: r.read_run == null ? null : String(r.read_run),
+  reply_text: r.reply_text == null ? null : String(r.reply_text),
+  replied_at: bqIso(r.replied_at),
+  reply_url: r.reply_url == null ? null : String(r.reply_url),
   from,
 });
 
@@ -217,7 +271,7 @@ async function inboxMessages(box, repo) {
     try {
       const file = /** @type {any} */ (await box.read(name));
       const row = file?.repo === repo ? file.rows?.owner_messages?.[0] : null;
-      if (row && row.read_at == null) out.push(messageRow(row, 'inbox'));
+      if (row && row.read_at == null && row.source !== REPLY) out.push(messageRow(row, 'inbox'));
     } catch {
       // A file not JSON is the station's to reject; status shows what it can read.
     }
@@ -226,13 +280,12 @@ async function inboxMessages(box, repo) {
 }
 
 /**
- * Train N's messages, or the one of `id`, newest first: each its owner_messages_latest row, and those still in the inbox
- * as sent alone. #1941's card reads them through this.
+ * Train N's messages, or the one of `id`, or with neither every one of this repository (#2273), newest first: each its
+ * owner_messages_latest row, and those still in the inbox as sent alone. #1941's card reads them through this.
  * @param {{ train?: number | null, id?: string | null, env?: NodeJS.ProcessEnv, box?: Inbox, read?: (sql: string, params: Record<string, string>) => Promise<Record<string, any>[]> }} o
  * @returns {Promise<Message[]>}
  */
 export async function messagesOf({ train = null, id = null, env = process.env, box, read = (sql, params) => query(sql, { token: readToken(), params }) }) {
-  if (train == null && id == null) throw new Error('name a train or a message');
   if (id != null && !MESSAGE_ID.test(id)) throw new Error(`"${id}" is not a message id`);
   const where = [ofRepo(), ...(train == null ? [] : [`train_issue = ${Number(train)}`]), ...(id == null ? [] : ['message_id = @id'])].join(' AND ');
   const rows = (await read(`SELECT * FROM \`{{project}}.{{dataset}}.owner_messages_latest\` WHERE ${where}`, id == null ? {} : { id })).map((r) => messageRow(r, 'journal'));
@@ -249,11 +302,12 @@ function statusLine(m) {
   const sent = `sent ${minute(m.sent_at) ?? 'at an unknown time'}`;
   const rung = m.from === 'inbox' ? 'in the inbox, not taken by the station yet' : m.rung_at ? `rung ${minute(m.rung_at)}` : 'not rung';
   const read = m.from === 'inbox' ? null : m.read_at ? `read ${minute(m.read_at)}${m.read_run ? ` (the conductor's run of ${m.read_run})` : ''}` : 'not read yet';
+  const answered = m.reply_text == null ? null : `answered ${minute(m.replied_at)} (${m.reply_url})`;
   const words = m.text.length > 80 ? `${m.text.slice(0, 79)}…` : m.text;
-  return `- ${m.id} to #${m.train} from ${m.sender}${m.login ? ` (${m.login})` : ''}: ${[sent, rung, read].filter(Boolean).join(' · ')}: ${JSON.stringify(words)}`;
+  return `- ${m.id} to #${m.train} from ${m.sender}${m.login ? ` (${m.login})` : ''}: ${[sent, rung, read, answered].filter(Boolean).join(' · ')}: ${JSON.stringify(words)}`;
 }
 
-const OPTIONS = /** @type {const} */ ({ train: { type: 'string' }, status: { type: 'boolean' } });
+const OPTIONS = /** @type {const} */ ({ train: { type: 'string' }, status: { type: 'boolean' }, reply: { type: 'string' } });
 
 /**
  * `--status [<id>] [--train <N>]`. @param {number | null} train @param {string[]} positionals
@@ -271,9 +325,12 @@ async function statusOf(train, positionals, o) {
   }
 }
 
+/** @param {Replied} r */
+const replied = (r) => ('refused' in r ? { code: 1, err: `say: refused: ${r.refused}` } : { code: 0, out: `the answer to message ${r.id} is posted on #${r.train} (${r.url}) and put in the inbox (${r.file}); ${r.kicked}` });
+
 /**
  * @param {string[]} argv
- * @param {Partial<Parameters<typeof say>[0]> & { read?: Parameters<typeof messagesOf>[0]['read'] }} [o]
+ * @param {Partial<Parameters<typeof say>[0]> & Partial<Pick<Parameters<typeof reply>[0], 'post'>> & { read?: Parameters<typeof messagesOf>[0]['read'] }} [o]
  * @returns {Promise<{ code: number, out?: string, err?: string }>}
  */
 export async function run(argv, o = {}) {
@@ -288,6 +345,7 @@ export async function run(argv, o = {}) {
   const train = a.train === undefined ? null : Number(a.train);
   if (a.status) return statusOf(train, positionals, o);
   if (train == null || !positionals.length) return { code: 2, err: USAGE };
+  if (a.reply !== undefined) return replied(await reply({ ...o, train, id: String(a.reply), text: positionals.join(' ') }));
   const r = await say({ ...o, train, text: positionals.join(' ') });
   if ('refused' in r) return { code: 1, err: `say: refused: ${r.refused}` };
   return { code: 0, out: `message ${r.id} to #${r.train}: put in the inbox (${r.file}), sent, not rung yet; ${r.kicked}\nWhen it is rung and read: node ${systemPrefix()}train/say.mjs --status ${r.id}` };

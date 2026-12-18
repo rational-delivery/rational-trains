@@ -80,29 +80,39 @@ export function components(readings) {
   return { reference, list, behind, mark, lines: list.map(lineOf) };
 }
 
+/** #2417: a word as a POSIX shell reads it back: bare where nothing in it is special, else single-quoted. @param {string} word */
+export const shellWord = (word) => (/^[\w./@%+=:,-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
+
+/** #2417: copy text a person pastes in any folder: the words, behind `cd <dir> &&` where they run in one. @param {string[]} argv @param {string | null} [dir] */
+export const copyText = (argv, dir = null) => `${dir ? `cd ${shellWord(dir)} && ` : ''}${argv.map(shellWord).join(' ')}`;
+
 /**
- * #2209: what moves each part to the copy on main, and who: the system on its own, or the person, by a command where one does it.
+ * #2209: what moves each part to the copy on main, and who: the system on its own, or the person, by a command where one does it;
+ * a command needs its folder, so the node side gives it (#2417).
  * @type {Readonly<Record<string, { by: 'you' | 'system', text: string, command: string | null }>>}
  */
 export const MOVES = Object.freeze({
-  checkout: { by: 'you', text: 'fast-forward it to main, in the primary checkout', command: 'git pull --ff-only' },
+  checkout: { by: 'you', text: 'fast-forward it to main, in the primary checkout', command: null },
   dispatcher: { by: 'system', text: "its next tick with no train on its way activates main's release", command: null },
   server: { by: 'system', text: 'the hub restarts it on its new copy within a minute; Restart on the strip does it now', command: null },
   hub: { by: 'you', text: "as the machine's service it restarts itself on its new copy; one started by hand, stop it and start it again", command: null },
   watchdog: { by: 'system', text: "the dispatcher's next activation lays main's copy of it", command: null },
   mcp: { by: 'you', text: 'reconnect it (/mcp, then plugin:rational-trains:trains, Reconnect), which keeps the conversation; Bring this machine, on the upgrade screen, lists each session behind', command: null },
-  plugin: { by: 'you', text: 'update the plugin in Claude Code, then open a new session', command: null },
+  plugin: { by: 'you', text: 'update it in every scope it is installed in, each in its own account and folder, then open a new session; Bring this machine, on the upgrade screen, does it after the checkout', command: null },
 });
 
 /** @typedef {{ name: string, label: string, version: string | null, by: 'you' | 'system', text: string, command: string | null }} Part */
 
-/** #2209: each part the mark counts behind, with what moves it; one not read says why instead. @param {Component[]} list @returns {Part[]} */
-export const partsBehind = (list) =>
+/**
+ * #2209: each part the mark counts behind, with what moves it; one not read says why instead. `commands`: a part's command with
+ * its folder, which the node side gives (#2417). @param {Component[]} list @param {Record<string, string | null>} [commands] @returns {Part[]}
+ */
+export const partsBehind = (list, commands = {}) =>
   list
     .filter((c) => c.state === 'behind' || c.state === 'unreadable')
     .map((c) => {
       const move = c.state === 'behind' ? (MOVES[c.name] ?? { by: 'you', text: 'its own update', command: null }) : { by: /** @type {const} */ ('you'), text: `not read${c.why ? ` (${c.why})` : ''}`, command: null };
-      return { name: c.name, label: c.label, version: c.version, ...move };
+      return { name: c.name, label: c.label, version: c.version, ...move, ...(c.state === 'behind' && commands?.[c.name] ? { command: commands[c.name] } : {}) };
     });
 
 /** @param {Part} p */
@@ -120,15 +130,26 @@ export function serverGap(served) {
   return { running: same ? shortOf(served) : (served.version ?? 'no version'), copy: same ? shortOf(copy) : (copy.version ?? 'no version'), version: copy.version ?? 'its copy' };
 }
 
+/** #2210: a failed activation's strip, whole; its commands in the primary checkout `dir` (#2417). @param {Stop} activation @param {string | null | undefined} dir */
+const stopStrip = (activation, dir) => ({
+  key: `activation:${activation.key}${dir ? '' : ':no-folder'}`,
+  text: `The activation of ${activation.version ?? 'the new release'} failed at its step ${activation.step ?? 'unknown'}; the release before it stays installed. Do what each line says, then the next tick tries again:`,
+  button: null,
+  lines: activation.lines,
+  commands: dir ? activation.commands.map((c) => `cd ${shellWord(dir)} && ${c}`) : [],
+  stays: /** @type {const} */ (true),
+});
+
 /**
  * The one strip due: a failed activation first, whole, while it stands (#2210); else never one this browser has shown before
  * (`seen`): this page's server still behind its copy past STAYS_MS, with the restart where a hub serves the page; else a
- * session's status MCP behind, with the catch-up that lists each such session and what it needs (#2211), and no button.
- * @param {{ gap: ReturnType<typeof serverGap>, since: number | null, now: number, hub: boolean, list: Component[], reference: string | null, seen: (key: string) => boolean, activation?: Stop | null }} o
+ * session's status MCP behind, with the catch-up that lists each such session and what it needs (#2211), and no button. The
+ * stop's commands run in the primary checkout `dir`, and none is offered to copy before it is read (#2417).
+ * @param {{ gap: ReturnType<typeof serverGap>, since: number | null, now: number, hub: boolean, list: Component[], reference: string | null, seen: (key: string) => boolean, activation?: Stop | null, dir?: string | null }} o
  * @returns {{ key: string, text: string, button: string | null, lines?: string[], commands?: string[], stays?: true, upgrade?: true } | null}
  */
-export function stripOf({ gap, since, now, hub, list, reference, seen, activation = null }) {
-  if (activation) return { key: `activation:${activation.key}`, text: `The activation of ${activation.version ?? 'the new release'} failed at its step ${activation.step ?? 'unknown'}; the release before it stays installed. Do what each line says, then the next tick tries again:`, button: null, lines: activation.lines, commands: activation.commands, stays: true };
+export function stripOf({ gap, since, now, hub, list, reference, seen, activation = null, dir }) {
+  if (activation) return stopStrip(activation, dir);
   if (gap && since != null && now - since >= STAYS_MS) {
     const key = `server:${gap.running}>${gap.copy}`;
     if (!seen(key)) return { key, text: `This page's server runs ${gap.running}, its copy is ${gap.copy}${hub ? '.' : ': restart it where it runs.'}`, button: hub ? `Restart on ${gap.version}` : null };

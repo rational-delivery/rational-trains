@@ -8,6 +8,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { ghText } from '../quality/gh.mjs';
+import { settled } from './push-verdict.mjs';
 import { chainReading, hostGap, readClock, sleptText, slewOf } from './host-clock.mjs';
 import { coresOf, laneWorkers } from './lane-budget.mjs';
 import { boardOn } from '../quality/board.mjs';
@@ -192,7 +193,7 @@ export function billingPushes(train, failing, { dir = stateDir(), notify = notif
     const sent = readJson(pushedFile(train, dir), []);
     const id = (f) => `${f.key}${f.closeOut ? ' close-out' : ''}`;
     const due = (failing ?? []).filter((f) => (f.why === 'balance' || f.why === 'quota') && f.cars >= BILLING_STREAK && !sent.includes(id(f)));
-    const said = due.filter((f) => notify(billingMessage(train, f), { kind: 'billing' }) !== false).map(id);
+    const said = due.filter((f) => settled(notify(billingMessage(train, f), { kind: 'billing' }))).map(id);
     if (said.length) writeWhole(pushedFile(train, dir), [...sent, ...said]);
     return said;
   } catch (error) {

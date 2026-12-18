@@ -6,7 +6,8 @@ import path from 'node:path';
 import { stateDir } from '../../lib/files.mjs';
 import { statusTools } from '../../train/status/mcp-server.mjs';
 import { allViews } from '../../train/ops/core/model.mjs';
-import { answerOf, PANE, TELEMETRY, TICK_MS, paneView, registerPane } from '../../hooks/train-pane.mjs';
+import { carsChange } from '../../train/ops/core/base.mjs';
+import { answerOf, PANE, TICK_MS, paneView, registerPane } from '../../hooks/train-pane.mjs';
 import { hubView } from '../../hooks/ui-kit.mjs';
 
 const AT = '2026-12-03T12:00:00.000Z';
@@ -31,7 +32,22 @@ function cli(data, limit = LIMIT) {
     : text }] };
 }
 
-function product() {
+const PLAN = Object.freeze([[9300, 36, 'running'], [9301, 2, 'running'], [9299, 2, 'arrived']]);
+const QUOTA = 'waiting (quota): exceeded quota: rt-quota, requested: cpu=4, used: cpu=8, limited: cpu=8';
+
+/** #2230's stages as a real run writes them: an older run that waited and ended, the newest waiting now or expired. */
+function waits(n, i, event) {
+  const run = (at) => `2026-12-03T${at.replace(':', '-')}-00Z_feat-${n}-a-car-of-a-real-product_4887125d_78f6b6`;
+  const newest = run('11:50');
+  return [
+    event(`${run('08:00')}:tests_start`, 'tests_start', '08:00'), event(`${run('08:00')}:tests_waiting`, 'tests_waiting', '08:01', { detail: QUOTA }),
+    event(`${run('08:00')}:tests_resumed`, 'tests_resumed', '08:20'), event(`${run('08:00')}:tests_end`, 'tests_end', '08:40'),
+    event(`${newest}:tests_start`, 'tests_start', '11:50'), event(`${newest}:tests_waiting`, 'tests_waiting', '11:51', { detail: QUOTA }),
+    ...(i % 3 === 0 ? [event(`${newest}:tests_wait_expired`, 'tests_wait_expired', '11:59', { detail: `${QUOTA}; not run (waited too long)` })] : []),
+  ];
+}
+
+function product(plan = PLAN, { waited = false } = {}) {
   const car = (train, i) => {
     const n = train * 100 + i;
     const pr = n + 100_000;
@@ -59,10 +75,11 @@ function product() {
         ...(i === 0 ? [event(`${n}:known`, 'known_issue_filed', '11:30', {
           reviewer: 'sonnet', head: 'head-2010', detail: `train #${train} · S1 · P2 · #99901`, link: `https://github.com/${REPO}/issues/99901`,
         })] : []),
+        ...(waited ? waits(n, i, event) : []),
       ],
     };
   };
-  const trains = [[9300, 36, 'running'], [9301, 2, 'running'], [9299, 2, 'arrived']].map(([n, count, state]) => ({
+  const trains = plan.map(([n, count, state]) => ({
     train: n, state, kind: 'standard', version: `0.8.${n - 9290}`, short_name: `Product ${n}`, go: 'xxx',
     heartbeat: n === 9300 ? { at: '2026-12-03T11:55:00.000Z', line: 'reviews in progress' } : null,
     roles: { conductor: { model: 'model-a' }, developers: { model: 'model-b', effort: 'high' } },
@@ -145,12 +162,9 @@ function session(read, { limit = LIMIT, full = false } = {}) {
   const settle = async () => { for (let i = 0; i < 80; i++) await turn(); };
   return {
     state, calls, settle, get invalidated() { return invalidated; },
-    open: async (tab = 'train') => { await hook('command.run', { command: tab === 'train' ? PANE : TELEMETRY })($, {}); await settle(); },
+    open: async () => { await hook('command.run', { command: PANE })($, {}); await settle(); },
     tick: async () => { now += TICK_MS; timers.get(TICK_MS)(); await settle(); },
-    render: async (tab = 'train') => {
-      state.tab = tab;
-      return hook('ui.render', { component: 'Pane', requestId: PANE })($, { surface: 'terminal', props: { bodyColumns: 200 } });
-    },
+    render: async () => hook('ui.render', { component: 'Pane', requestId: PANE })($, { surface: 'terminal', props: { bodyColumns: 200 } }),
   };
 }
 
@@ -166,6 +180,17 @@ function display(raw) {
   const views = allViews(raw);
   delete views.line.meta;
   return views;
+}
+
+/** #2255: a train the light status carried head-only has no car table to draw, so both sides leave it out. */
+function drawn(lightRaw, fullRaw) {
+  const [light, full] = [display(lightRaw), display(fullRaw)];
+  const unread = Object.keys(light.details).filter((n) => light.details[n].cars_unread);
+  for (const v of [light, full]) {
+    for (const n of unread) [v.details, v.quality_detail].forEach((m) => delete m[n]);
+    for (const k of ['running', 'next', 'arrived']) v.line[k] = v.line[k].map(({ cars_unread: _u, change: _c, ...t }) => t);
+  }
+  return { light, full, unread: unread.map(Number) };
 }
 
 test('[2010-fb51c7] pane status is under 60 KB and preserves every train\'s reviews, filing links, roads and heartbeat fallback', async (t) => {
@@ -184,7 +209,9 @@ test('[2010-fb51c7] pane status is under 60 KB and preserves every train\'s revi
   assert.equal(expected.details[9300].cars[0].rounds, 2);
   assert.equal(expected.details[9300].cars[0].findings.backlog[0].link, `https://github.com/${REPO}/issues/99901`);
   assert.equal(expected.details[9301].liveness.at, '2026-12-03T11:58:00.000Z');
-  assert.deepEqual(display(s.state.raw), expected, 'light status must retain the information both tabs consume, on every train');
+  const { light, full: whole, unread } = drawn(s.state.raw, raw);
+  assert.deepEqual(light, whole, 'light status must retain the information the pane draws, on every train it carries');
+  assert.deepEqual(unread, [9299], 'the first read carries the running trains alone');
   assert.deepEqual((await tools.call('status', {})).status, world.status, 'other callers still receive every event');
   assert.equal(JSON.stringify(world.status), original, 'projection must not mutate the source');
   assert.ok(bytes(got) < 60_000, `pane status must be under 60 KB, got ${bytes(got)} bytes`);
@@ -207,7 +234,8 @@ test('[2010-fb51c7] standalone and bundled pane boards retain figures, unknown r
   assert.ok(selectedCars[1].why['API price (USD)'], 'the fixture also exercises unknown-value explanations');
   const baseline = session(readWith(tools), { limit: Infinity, full: true });
   await baseline.open();
-  assert.deepEqual(display(s.state.raw), display(baseline.state.raw), 'both tabs keep every displayed figure, unknown explanation and historical train');
+  const { light, full: whole } = drawn(s.state.raw, baseline.state.raw);
+  assert.deepEqual(light, whole, 'the pane keeps every displayed figure, unknown explanation and historical train');
   assert.ok(allViews(s.state.raw).line.closed.some((train) => train.n === 9280));
   const backlog = allViews(s.state.raw).quality_trends.find((x) => x.key === 'backlog_per_car');
   assert.ok(backlog.points.find((p) => p.n === 9280)?.v > 0, 'a closed journal train keeps its filed known issue count');
@@ -217,7 +245,7 @@ test('[2010-fb51c7] standalone and bundled pane boards retain figures, unknown r
   assert.ok(bytes(figures) < LIMIT, `pane train_figures, including its board, must fit the CLI call, got ${bytes(figures)}`);
 });
 
-test('[2010-9a7cd6] a complete pane refresh survives the text-only CLI size limit and retains both tabs\' information', async (t) => {
+test('[2010-9a7cd6] a complete pane refresh survives the text-only CLI size limit and retains what the pane draws', async (t) => {
   const { tools } = await server(t);
   const full = session(readWith(tools), { full: true, limit: Infinity });
   await full.open();
@@ -232,9 +260,9 @@ test('[2010-9a7cd6] a complete pane refresh survives the text-only CLI size limi
     assert.ok(seen.every((c) => !('structuredContent' in c.result)), 'the CLI never forwards structuredContent');
     assert.ok(seen.every((c) => answerOf(c.result).ok), `${name} must not be replaced by the CLI`);
   }
-  assert.deepEqual(display(s.state.raw), display(full.state.raw));
-  assert.equal(words(await s.render('train')), words(await full.render('train')));
-  assert.equal(words(await s.render('telemetry')), words(await full.render('telemetry')));
+  const { light, full: whole } = drawn(s.state.raw, full.state.raw);
+  assert.deepEqual(light, whole);
+  assert.equal(words(await s.render()), words(await full.render()));
 });
 
 test('[2010-bd4bd8] the CLI replacement names its size instead of a JSON parse error', () => {
@@ -293,34 +321,110 @@ test('[2010-bd4bd8] a failed reread marks UNREAD while retaining the last good t
   assert.deepEqual(after.quality_detail[9280], before.quality_detail[9280]);
 });
 
-test('[2010-0019d4] health and railgun become visible while scorecard still holds the pane\'s heavy phase open', async (t) => {
+test('[2010-0019d4] health and the board become visible while the shown train\'s figures still hold the pane\'s heavy phase open', async (t) => {
   const { tools } = await server(t);
   const read = readWith(tools);
-  const scorecard = deferred();
-  const railgun = deferred();
-  let scorecardStarted = false;
+  const figures = deferred();
+  const board = deferred();
+  let figuresStarted = false;
   const s = session(async (name, args) => {
-    if (name === 'railgun') await railgun.promise;
-    if (name === 'scorecard') { scorecardStarted = true; await scorecard.promise; }
+    if (name === 'board') await board.promise;
+    if (name === 'train_figures') { figuresStarted = true; await figures.promise; }
     return read(name, args);
   }, { limit: Infinity });
-  t.after(async () => { railgun.resolve(); scorecard.resolve(); await s.settle(); });
+  t.after(async () => { board.resolve(); figures.resolve(); await s.settle(); });
   await s.open();
   assert.equal(s.state.heavy, true, 'the deliberately held phase is still running');
   assert.ok(s.calls.some((c) => c.name === 'health'));
   const redraws = s.invalidated;
-  assert.equal(s.state.raw.calls.health.ok, true, 'onPart must merge health before scorecard ends');
-  assert.equal(s.state.raw.calls.railgun.pending, true, 'railgun has not arrived yet');
+  assert.equal(s.state.raw.calls.health.ok, true, 'onPart must merge health before the figures end');
+  assert.equal(s.state.raw.calls.board.pending, true, 'the board has not arrived yet');
   assert.match(words(await s.render()), /all quiet · checked dispatcher/);
   assert.doesNotMatch(words(await s.render()), /Health: loading/);
-  railgun.resolve();
+  board.resolve();
   await s.settle();
-  assert.ok(scorecardStarted, 'the deliberately held scorecard was requested');
+  assert.ok(figuresStarted, 'the deliberately held figures were requested');
   assert.equal(s.state.heavy, true);
-  assert.ok(s.calls.some((c) => c.name === 'railgun'));
-  assert.equal(s.state.raw.calls.railgun.ok, true, 'onPart must merge railgun before scorecard ends');
+  assert.equal(s.state.raw.calls.board.ok, true, 'onPart must merge the board before the figures end');
   assert.ok(s.invalidated > redraws, 'another arriving part invalidates the pane again');
-  scorecard.resolve();
+  figures.resolve();
   await s.settle();
   assert.equal(s.state.heavy, false);
+});
+
+const carried = (data) => data.status.trains.filter((x) => Array.isArray(x.cars)).map((x) => x.train);
+const statusCalls = (s) => s.calls.filter((c) => c.name === 'status');
+const rawOf = (answer, status) => ({ fetched_at: AT, calls: { status: ok({ ...answer, status }) } });
+
+// protects: [2255-0820fd] the pane's status call names the train it shows, and only that train's cars come back
+test('[2255-0820fd] the pane names its train in the status call, and the light answer carries that train\'s cars alone', async (t) => {
+  const { tools, world } = await server(t);
+  const s = session(readWith(tools));
+  await s.open();
+  await s.tick();
+  const asked = statusCalls(s);
+  assert.deepEqual(asked.map((c) => c.args), [{ light: true }, { light: true, train: 9300 }]);
+  assert.deepEqual(carried(asked[0].data), [9300, 9301], 'a read that names no train carries the running trains');
+  assert.deepEqual(carried(asked[1].data), [9300]);
+  for (const head of asked[1].data.status.trains.filter((x) => x.train !== 9300)) {
+    const cars = world.status.trains.find((x) => x.train === head.train).cars;
+    assert.deepEqual([head.head_only.total, head.head_only.change, 'cars' in head], [cars.length, carsChange(cars), false], `#${head.train}`);
+  }
+  assert.deepEqual(carried(await tools.call('status', { light: true, train: 9301 })), [9301]);
+  assert.match(words(await s.render()), /#930001 Fixture car 930001/);
+});
+
+// protects: [2255-6a883d] the snapshot of 2026-12-09 cut by the plugin's call, the pane reading UNREAD on both tabs
+test('[2255-6a883d] a snapshot shaped like 2026-12-09 (an arrived train of 35 cars, a running one of 13, three drafts) fits, and the pane draws with no UNREAD', async (t) => {
+  const { tools } = await server(t, product([[9298, 35, 'arrived'], [9302, 13, 'running'], [9303, 19, 'draft'], [9304, 10, 'draft'], [9305, 20, 'draft']]));
+  assert.ok(bytes(await tools.call('status', {})) > 10 * LIMIT, 'the whole status is far over the call');
+  const s = session(readWith(tools));
+  await s.open();
+  await s.tick();
+  for (const c of statusCalls(s)) assert.ok(bytes(c.data) < LIMIT, `light status ${JSON.stringify(c.args)}: ${bytes(c.data)} B`);
+  assert.equal(s.state.raw.calls.status.ok, true);
+  assert.equal(s.state.raw.calls.board.ok, true);
+  const train = words(await s.render());
+  assert.doesNotMatch(train, /UNREAD|too large/);
+  assert.match(train, /#930200 Fixture car 930200/, 'Details draws the running train\'s cars');
+  assert.doesNotMatch(train, /not read in this answer/);
+});
+
+// protects: [2255-7575cd] a train of 40 cars whose road events, #2230's waits among them, push the light status over the call
+test('[2255-7575cd] a running train of 40 cars, each with its road events and a quota wait, alone fits the limit and draws as from the whole status', async (t) => {
+  const { tools } = await server(t, product([[9310, 40, 'running']], { waited: true }));
+  const full = await tools.call('status', {});
+  const light = await tools.call('status', { light: true, train: 9310 });
+  t.diagnostic(`whole ${bytes(full)} B; light ${bytes(light)} B`);
+  assert.ok(bytes(light) < LIMIT, `got ${bytes(light)} B`);
+  assert.ok(light.status.trains[0].cars.every((c) => c.events.some((e) => e.stage === 'tests_waiting' && e.detail === QUOTA)), "each car's newest run keeps its wait and reason");
+  const views = (status) => allViews(rawOf(full, status)).details[9310];
+  assert.deepEqual(views(light.status), views(full.status));
+  assert.deepEqual(views(light.status).cars.slice(0, 2).map((c) => c.road.steps.find((x) => x.name === 'tests').count), ['not run (waited too long, 8 min)', 'waiting (quota) 9 min']);
+});
+
+// protects: [2255-2228e3] with no train riding, Details showing the last arrived train with no cars read
+test('[2255-2228e3] with no train riding, the pane asks for the newest arrived train at once and Details draws its cars', async (t) => {
+  const { tools } = await server(t, product([[9302, 35, 'arrived'], [9298, 2, 'arrived']]));
+  const s = session(readWith(tools));
+  await s.open();
+  assert.deepEqual(statusCalls(s).map((c) => c.args), [{ light: true }, { light: true, train: 9302 }], 'the first read carries no cars, so the shown train is asked for again');
+  assert.deepEqual(carried(statusCalls(s)[1].data), [9302]);
+  const text = words(await s.render());
+  assert.match(text, /#9302 Product 9302/);
+  assert.match(text, /#930201 Fixture car 930201/);
+  assert.doesNotMatch(text, /not read in this answer/);
+  await s.tick();
+  assert.deepEqual(statusCalls(s).slice(2).map((c) => c.args), [{ light: true, train: 9302 }], 'a train already carried is asked for once');
+});
+
+// protects: [2255-9e3ad2] the Factory Center's status losing cars because a train was named without light
+test('[2255-9e3ad2] without light the status is the whole snapshot, a train named or not, and a light read changes nothing in it', async (t) => {
+  const { tools, world } = await server(t);
+  const before = JSON.stringify(world.status);
+  const light = await tools.call('status', { light: true, train: 9300 });
+  assert.ok(light.status.trains.some((x) => x.head_only));
+  assert.deepEqual((await tools.call('status', {})).status, world.status);
+  assert.deepEqual((await tools.call('status', { train: 9301 })).status, world.status);
+  assert.equal(JSON.stringify(world.status), before);
 });

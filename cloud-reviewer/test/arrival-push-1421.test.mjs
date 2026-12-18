@@ -313,7 +313,8 @@ test('#597 no push channel is off, never a failed delivery; a channel whose sett
   try {
     const file = stateFile(dir);
     const out = path.join(dir, 'pushed.txt');
-    const env = { PATH: process.env.PATH, HOME: dir };
+    // #2378: off is the owner's empty command; an absent one is handed to a conductor, and with none it is retried.
+    const env = { PATH: process.env.PATH, HOME: dir, WATCHDOG_NOTIFY_CMD: '' };
     const notify = (m) => notifyCmd(m, { env });
     const step = (iso, trains = []) => arrivalStep(trains, { post: true, file, notify, now: at(iso), cars: CARS_15, manualImpl: async () => false });
 

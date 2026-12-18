@@ -21,7 +21,7 @@ import { COPY_FILE, ignoredFiles } from '../ci/copy-integrity.mjs';
 import { compareVersions } from '../ci/copy-refresh.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { identity, userOwner } from '../lib/code-host/github/owners.mjs';
-import { activationFile, activationHolder, activationLock, heldBy, holdActivation, installId, journalRepo, readJson } from '../lib/files.mjs';
+import { activationFile, activationHolder, activationLock, heldBy, holdActivation, installId, journalRepo, readJson, stateDir } from '../lib/files.mjs';
 import { DIRECTION_SINCE, DIRECTION_STRENGTHS_SINCE, directionFilesAt, placesAt, SESSIONS_RULE_SINCE, sessionsRuleFilesAt, strengthsFilesAt, TODO_RULE_SINCE, todoRuleFilesAt, uncarried } from '../lib/instructions.mjs';
 import { OLD_WORKTREE_PREFIX } from '../lib/product.mjs';
 import { ENV_FILE, isDeployment, isValid, localFilesOf, MACHINE_DIR, machinePath, NONE, OLD_MACHINE_NAMES, ownVersion, parseEnvFile, parseRemote, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../lib/settings.mjs';
@@ -29,7 +29,7 @@ import { productRoot, SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
 import { inRange, order, outsideLine, reinstallLine, supportedRange } from '../lib/version.mjs';
 import { due, inversesOf, keepLeft, keepMigrated, keepUpdate, LABEL_BRIDGE, labelOf, LEDGER, ledgerFile, ledgerRefused, machineLines, MIGRATIONS, migrateText, movedValues, moveSources, pinPlugin, projectNames, readLedger, readLeft, redactHistory, reopened, restoreOwned, sameLabel, SHARED_FILE, sourceMoves, UPDATE_ID, updateId, writeLedger } from '../lib/update-migrations.mjs';
 import { quote } from './command-result.mjs';
-import { lockDispatcher, lockOf, placesOf, readSchedule, taggedLines } from './dispatch-cron.mjs';
+import { lockDispatcher, lockOf, moveTickMinute, placesOf, readSchedule, SCHEDULE, scheduleOf, taggedLines } from './dispatch-cron.mjs';
 import { hubPlaces, hubStep, installWatchdog, refreshTw, stateStep } from './machine.mjs';
 import { GRANT } from './plan-digest.mjs';
 import { ALLOW_SINCE, missingRules, withRules } from './setup/claude-settings.mjs';
@@ -134,6 +134,21 @@ function journalPull({ env, dry = false }) {
   return why;
 }
 
+/** The release from which a deployment's pull records its own cadence (#2261). */
+export const PULL_SINCE = '0.8.7';
+
+/**
+ * #2261: a pull recorded at its own cadence laid back at the 5 minutes a release before 0.8.7 reads, by this copy's tool; an
+ * older record, or none, is left as it is. @param {{ home: string, deployment: string | null, env: NodeJS.ProcessEnv }} o @returns {string[]}
+ */
+export function pullBack({ home, deployment, env }) {
+  if (readJson(path.join(stateDir(home, deployment), 'journal-pull.json'))?.every === undefined) return [];
+  const tool = path.join(systemRoot(), 'train', 'journal-pull-schedule.mjs');
+  const p = runCommand(process.execPath, [tool, '--back'], { env });
+  const said = String(p.stdout || p.stderr || `exit ${p.status}`).trim().split('\n').filter(Boolean).join('; ');
+  return [p.status === 0 ? `the journal's pull: ${said}` : `the journal's pull is NOT laid back at 5 minutes (${said}): node ${quote(tool)} --back`];
+}
+
 /** #2237: the nightly schedule installed here moved to the test executor's, by the copy's own step. @param {{ env: NodeJS.ProcessEnv, dry?: boolean }} o */
 function nightlySchedule({ env, dry = false }) {
   const tool = path.join(systemRoot(), 'lib', 'test-executor', 'schedule.mjs');
@@ -209,12 +224,31 @@ function dispatcherLock({ home, deployment, env, run = runCommand, dry = false }
   return typeof lockOf(run, repo, wt) === 'string' ? `the dispatcher's worktree ${wt} is locked already: left as it is` : `would lock the dispatcher's worktree ${wt} against removal`;
 }
 
-/** Each one repeatable; it returns what it did, or what it left for a later run (#2217). @type {Readonly<Record<string, (o: { home: string, deployment: string | null, env: NodeJS.ProcessEnv, run?: Run, held?: boolean }) => string | { left: string }>>} */
-export const MACHINE = Object.freeze({ 'machine-names': machineNames, 'tw-refresh': twRefresh, 'journal-pull': journalPull, 'history-redact': historyRedact, 'push-guard': pushGuard, 'factory-hub': factoryHub, 'factory-hub-repair': factoryHubRepair, 'dispatcher-lock': dispatcherLock, 'nightly-schedule': nightlySchedule });
+/** #2537: an activation whose own check reads a deployment's tick minute sets it on its machine step; an older one checks for 4-59/20 alone. */
+export const TICK_READER = 'RT_TICK_MINUTE_READ';
+
+/**
+ * #2260: this deployment's tick at its own minute; crontab writes need stdin, so the step runs crontab through dispatch-cron's runner.
+ * #2537: under an older activation the line stays at 4-59/20, which its check reads, until a machine step of a newer one.
+ * @param {{ home: string, deployment: string | null, env: NodeJS.ProcessEnv, dry?: boolean }} o @returns {string | { left: string } | { later: string }}
+ */
+const tickMinute = ({ home, deployment, env, dry = false }) =>
+  env[TICK_READER] === '1' || scheduleOf(deployment) === SCHEDULE
+    ? moveTickMinute({ home, deployment, crontab: env.DISPATCH_CRONTAB || 'crontab', dry })
+    : { later: `the tick stays at ${SCHEDULE}, which this update's older check reads as its own: the next update moves it to ${scheduleOf(deployment)}` };
+
+/**
+ * Each one repeatable; it returns what it did, what it left for a person and a later run (#2217), or what waits for a later run
+ * alone (#2537). @type {Readonly<Record<string, (o: { home: string, deployment: string | null, env: NodeJS.ProcessEnv, run?: Run, held?: boolean }) => string | { left: string } | { later: string }>>}
+ */
+export const MACHINE = Object.freeze({ 'machine-names': machineNames, 'tw-refresh': twRefresh, 'journal-pull': journalPull, 'history-redact': historyRedact, 'push-guard': pushGuard, 'factory-hub': factoryHub, 'factory-hub-repair': factoryHubRepair, 'dispatcher-lock': dispatcherLock, 'nightly-schedule': nightlySchedule, 'tick-minute': tickMinute });
 /** #2011: run once every other part of the machine step passed, so no later failure leaves the switched hub behind. */
-export const LAST = Object.freeze(['factory-hub', 'factory-hub-repair']);
+export const LAST = Object.freeze(['factory-hub', 'factory-hub-repair', 'journal-pull']);
 /** #947: what a step would do, writing nothing; a step with none runs only at the install. @type {Readonly<Record<string, (o: { home: string, deployment: string | null, env: NodeJS.ProcessEnv }) => string>>} */
-const DRY = Object.freeze({ 'machine-names': (/** @type {{ home: string, deployment: string | null }} */ o) => machineNames({ ...o, dry: true }), 'tw-refresh': (/** @type {{ home: string }} */ o) => twRefresh({ ...o, dry: true }), 'journal-pull': (/** @type {{ env: NodeJS.ProcessEnv }} */ o) => journalPull({ ...o, dry: true }), 'history-redact': (/** @type {{ home: string, deployment: string | null }} */ o) => historyRedact({ ...o, dry: true }), 'push-guard': (/** @type {{ env: NodeJS.ProcessEnv }} */ o) => pushGuard({ ...o, dry: true }), 'dispatcher-lock': (/** @type {{ home: string, deployment: string | null, env: NodeJS.ProcessEnv }} */ o) => dispatcherLock({ ...o, dry: true }), 'nightly-schedule': (/** @type {{ env: NodeJS.ProcessEnv }} */ o) => /** @type {string} */ (nightlySchedule({ ...o, dry: true })) });
+const DRY = Object.freeze({ 'machine-names': (/** @type {{ home: string, deployment: string | null }} */ o) => machineNames({ ...o, dry: true }), 'tw-refresh': (/** @type {{ home: string }} */ o) => twRefresh({ ...o, dry: true }), 'journal-pull': (/** @type {{ env: NodeJS.ProcessEnv }} */ o) => journalPull({ ...o, dry: true }), 'history-redact': (/** @type {{ home: string, deployment: string | null }} */ o) => historyRedact({ ...o, dry: true }), 'push-guard': (/** @type {{ env: NodeJS.ProcessEnv }} */ o) => pushGuard({ ...o, dry: true }), 'dispatcher-lock': (/** @type {{ home: string, deployment: string | null, env: NodeJS.ProcessEnv }} */ o) => dispatcherLock({ ...o, dry: true }), 'nightly-schedule': (/** @type {{ env: NodeJS.ProcessEnv }} */ o) => /** @type {string} */ (nightlySchedule({ ...o, dry: true })), 'tick-minute': (/** @type {{ home: string, deployment: string | null, env: NodeJS.ProcessEnv }} */ o) => {
+  const r = tickMinute({ ...o, dry: true });
+  return typeof r === 'string' ? r : 'left' in r ? `left: ${r.left}` : `later: ${r.later}`;
+} });
 
 /**
  * A product file that is not there reads as empty, so a kept value is written all the same (#609); any other file is skipped.
@@ -581,7 +615,7 @@ export function installMachine({ source, home, deployment, env, run = runCommand
   r.lines.push(...w.lines);
   if (!w.ok) return { ...r, ok: false, why: `the watchdog: ${w.lines.at(-1)}` };
   r.did.push(`the watchdog: from ${source}, ${w.lines.filter((l) => /: (would be )?(updated|installed)( \(mode \d+\))?$/.test(l)).length} file(s) ${dry ? 'would be ' : ''}laid`);
-  r.left.push(...w.lines.filter((l) => l.includes('is not installed here')));
+  r.left.push(...w.lines.filter((l) => l.includes('; the copies are installed, and what is left is: ')));
   const st = stateStep({ home, dry });
   r.lines.push(...st.lines);
   r.did.push(`the state: ${st.lines[0]}`);
@@ -860,7 +894,8 @@ export function migrateMachine({ from, to, env, run = runCommand, held = false, 
         const apply = () => {
           const said = step({ home, deployment, env: ticks, run, held });
           if (typeof said === 'string') return [said];
-          leftOpen.push(`${key}: ${said.left}`);
+          if ('later' in said) lines.push(`${key}: ${said.later}`);
+          else leftOpen.push(`${key}: ${said.left}`);
           keepLeft(ledger, key, true);
           return null;
         };

@@ -308,7 +308,7 @@ test('#207 the step in the wizard: offered after a green check, filed on a yes, 
   const ticked = standIn({ body: goBody(true) });
   assert.equal(await main(['--only', 'proof', '--yes', 'proof.ready'], { io: /** @type {any} */ (ticked.io), steps: [proofStep({ read: journal().read, check: async () => [], now: () => new Date(2026, 10, 4, 10, 50) })] }), 1);
   assert.deepEqual(ticked.ran.map((r) => r.slice(2)), [['--set-state', String(TRAIN), 'ready']], 'the boxes ticked since the last tick: ready on the yes');
-  assert.match(ticked.text(), /✅ the go: every box ticked\nonce it is ready, start it now, or let the schedule pick it up\? The trains' dispatcher checks the signal 3 times an hour \(:04, :24, :44\); it is 10:50 now, its next check at 11:04\. Now: the tick below runs that check at once; later: the schedule starts it at 11:04\n/);
+  assert.match(ticked.text(), /✅ the go: every box ticked\nonce it is ready, start it now, or let the schedule pick it up\? The trains' dispatcher checks the signal 3 times an hour \(:10, :30, :50\); it is 10:50 now, its next check at 11:10\. Now: the tick below runs that check at once; later: the schedule starts it at 11:10\n/);
   ticked.done();
   const revoked = standIn({ body: goBody(false) });
   assert.equal(await main(['--only', 'proof', '--yes', 'proof.ready'], { io: /** @type {any} */ (revoked.io), steps: [proofStep({ read: journal({ go: 'xxxxxx' }).read, check: async () => [] })] }), 1);
@@ -323,7 +323,7 @@ test('#207 the step in the wizard: offered after a green check, filed on a yes, 
   assert.deepEqual(go.timeouts, [10 * 60_000], "--set-state's budget with its go read first (#1855), never the wizard's 30 s (#557)");
   assert.match(go.text(), /dispatch\.sh --kick 42 {3}\(yours to run: the trains' schedule's tick now, which starts it on a green signal; or wait for its next run\)/, '#1105: --start refuses a green signal');
   assert.ok(!go.text().includes('--start'), go.text());
-  assert.match(go.text(), /\n✅ the train: ready\nstart it now, or let the schedule pick it up\? The trains' dispatcher checks the signal 3 times an hour \(:04, :24, :44\); it is \d\d:\d\d now, its next check at \d\d:\d4\./, '#1183 read back from the journal after the yes, with the question the kick answers');
+  assert.match(go.text(), /\n✅ the train: ready\nstart it now, or let the schedule pick it up\? The trains' dispatcher checks the signal 3 times an hour \(:10, :30, :50\); it is \d\d:\d\d now, its next check at \d\d:\d0\./, '#1183 read back from the journal after the yes, with the question the kick answers');
   assert.ok(!go.text().includes('❌'), go.text());
   go.done();
 
@@ -359,7 +359,7 @@ test("[1855-02d467] the schedule's tick reads the configuration before the go is
 
   const paused = standIn({ body: goBody(false), kicked: { status: 1, stdout: 'paused since 2026-11-29T13:00:00.000Z: no tick kicked; nothing starts until --resume\n', stderr: '' } });
   assert.equal(await main(['--only', 'proof'], { io: /** @type {any} */ (paused.io), steps: [proofStep({ read: journal().read, check: async () => [], now: () => new Date(2026, 10, 4, 10, 50) })] }), 1);
-  assert.ok(paused.text().includes("⚠️ the trains' schedule could not read your configuration now (paused since 2026-11-29T13:00:00.000Z: no tick kicked; nothing starts until --resume): a go given before its next run, at 11:04, may have to be given again\n⏳ the go: yours"), paused.text());
+  assert.ok(paused.text().includes("⚠️ the trains' schedule could not read your configuration now (paused since 2026-11-29T13:00:00.000Z: no tick kicked; nothing starts until --resume): a go given before its next run, at 11:10, may have to be given again\n⏳ the go: yours"), paused.text());
   paused.done();
 });
 
@@ -394,7 +394,7 @@ test('#1187 the arrived proof closes the install with the finale', async () => {
   assert.equal(await main(['--only', 'proof'], { io: /** @type {any} */ (at.io), steps }), 0);
   const text = at.text();
   assert.ok(text.includes('✅ proved: the train has arrived\n🎉 Congratulations: Rational Trains is installed and proved. Train 42 arrived, version 0.5.4 released\n'), text);
-  for (const said of ["the trains' schedule (:04, :24, :44, every hour) and the watchdog", '`tw`', 'shows every train\nEvery train on one page, with what waits for you and their quality: `/rational-trains:factory` in Claude Code, the Factory Center in your browser\n', 'Your next step: install the code analysers (`node ', 'train/analysers.mjs` prints the commands)', '"form a train from issue #N" (the train-groom skill)', 'say "train-polish"', `The words the trains use, each with one meaning: https://github.com/${PUBLIC_SOURCE}/blob/main/docs/glossary.md (a product's copy carries no docs/)\n`, 'open a new Claude Code session here', PAGE, 'train/update.mjs --check', 'train/uninstall.mjs --root . --dry-run']) assert.ok(text.includes(said), said);
+  for (const said of ["the trains' schedule (:10, :30, :50, every hour) and the watchdog", '`tw`', 'shows every train\nEvery train on one page, with what waits for you and their quality: `/rational-trains:factory` in Claude Code, the Factory Center in your browser\n', 'Your next step: install the code analysers (`node ', 'train/analysers.mjs` prints the commands)', '"form a train from issue #N" (the train-groom skill)', 'say "train-polish"', `The words the trains use, each with one meaning: https://github.com/${PUBLIC_SOURCE}/blob/main/docs/glossary.md (a product's copy carries no docs/)\n`, 'open a new Claude Code session here', PAGE, 'train/update.mjs --check', 'train/uninstall.mjs --root . --dry-run']) assert.ok(text.includes(said), said);
   assert.match(text, /Not on yet, when you want them: Train Guard's board: `node \S+ --only deployment`\npushes are off \(WATCHDOG_NOTIFY_CMD unset; no NTFY_TOPIC in ~\/\.config\/rt-train\/notify\.env\): .* --only machine-install\nEnjoy building!\n/);
   assert.match(text, /without them the trains skip those checks\nOff, so the trains neither pass nor fail them: lint \(no lint script in package\.json\), .*\. Your first train puts a break-in car first that switches them on \(train-groom\)\n/);
   assert.ok(text.indexOf('Your next step') < text.indexOf('How to work from here'), 'the analysers come first');

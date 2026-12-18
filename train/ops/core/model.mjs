@@ -1,5 +1,5 @@
 import { isFinished } from '../../train-states.mjs';
-import { byVersion, heldBy, iconOf, indexOf, isAuthority, livenessOf, nowOf, num, progressView, round, sumKnown, trainSummary, vnum, whole } from './base.mjs';
+import { byVersion, heldBy, iconOf, indexOf, isAuthority, livenessOf, nowOf, num, progressView, rosterOf, round, sumKnown, trainSummary, vnum, whole } from './base.mjs';
 import { carTable, closeoutReviews, reviewTable } from './cars.mjs';
 import { currentRun, qualityDetail, qualityGaps, qualityTrends, qualityView, reviewerTrends, rhythmView, writesHere } from './quality.mjs';
 import { starView } from './star.mjs';
@@ -41,11 +41,12 @@ function closeoutOf(c) {
 
 const heartbeatOf = (h) => (h ? { at: h.at, line: h.line ?? '', load: h.load ?? null } : null);
 const rolesOf = (r) => (r ? { conductor: r.conductor ?? null, developers: r.developers ?? null } : null);
-/** #1647: the newest gate run, a STOP whose car is past it said nothing now, as the status line reads it (#1644 S2). */
+/** #1647: the newest gate run, a STOP whose car is past it said nothing now, as the status line reads it (#1644 S2); #2264: with no roster, never shown as past. */
 function gateOf(t) {
   const g = t.gate;
   if (!g) return null;
-  const past = t.cars.some((c) => c.car === g.car && (c.state === 'merged' || c.state === 'closed'));
+  const cars = rosterOf(t);
+  const past = cars?.some((c) => c.car === g.car && (c.state === 'merged' || c.state === 'closed'));
   return { verdict: g.verdict, car: g.car ?? null, reason: g.reason ?? null, at: g.at ?? null, open: !past };
 }
 const speedOf = (rg) => (rg ? { lines_per_h: whole(rg.speed), lines: rg.lines, hours: round(rg.hours, 1), peak_cars: rg.peak_cars } : null);
@@ -148,7 +149,7 @@ function waitSaid(d, t) {
 }
 
 /** #2012: the snapshot's signal as the last tick read it (snapshot.mjs signalOf); null before any tick. */
-const readingOf = (s) => (s ? { train: s.train ?? null, outcome: s.outcome ?? 'unread', first: s.first ?? null, at: s.at ?? null, last_tick: s.last_tick ?? null, next_tick: s.next_tick ?? null, silent_after: s.silent_after ?? null } : null);
+const readingOf = (s) => (s ? { train: s.train ?? null, outcome: s.outcome ?? 'unread', first: s.first ?? null, at: s.at ?? null, last_tick: s.last_tick ?? null, next_tick: s.next_tick ?? null, silent_after: s.silent_after ?? null, ...(s.observed === true && { observed: true }) } : null);
 
 function signalOf(ix) {
   const ledger = ix.S?.ledger;

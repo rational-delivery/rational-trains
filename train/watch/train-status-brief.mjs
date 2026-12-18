@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // node rational-trains/train/watch/train-status-brief.mjs <train number> [--cols <n>] [--snapshot <file>]
-// Read only: a train's live status as tagged lines (STALE, READ, NOW, FAILING, HEADER, CAR, CLOSED, CODEX, RAILGUN, BAR) for train-watch,
+// Read only: a train's live status as tagged lines (STALE, READ, NOW, FAILING, HEADER, CAR, CLOSED, CODEX, RAILGUN, BAR, DUE) for train-watch,
 // from snapshot.json's status (#835), with its heartbeat laid over it. It invents no numbers.
 // No GitHub read: the closed sub-issues, the diffs and the close-out reviews are the station's, in the snapshot (#1280).
 
@@ -207,6 +207,14 @@ export function snapshotDue(snap, N, now) {
   return running && !(Date.parse(now) - at < SNAPSHOT_EVERY_MS);
 }
 
+/** When snapshotDue next says yes, in epoch seconds, so a view no one looks at wakes for it (#2522); null while it never will. @param {any} snap @param {number} N @returns {number | null} */
+function nextWrite(snap, N) {
+  if (!Array.isArray(snap?.status?.trains)) return 0;
+  if (!snap.status.trains.some((/** @type {any} */ t) => Number(t?.train) === N && t.state === 'running')) return null;
+  const at = Date.parse(snap.status.generated_at ?? '');
+  return Number.isNaN(at) ? 0 : Math.ceil((at + SNAPSHOT_EVERY_MS) / 1000);
+}
+
 /** Why a train has no status to draw; null when it has. @param {any} snap @param {number} N @param {string} file */
 export function missingStatus(snap, N, file) {
   if (!snap || typeof snap !== 'object') return `no snapshot at ${file}: the dispatcher's tick and the conductor's heartbeat write it, snapshot.mjs --now at once`;
@@ -305,6 +313,8 @@ if (isMain(import.meta.url)) {
     }
     snap = readJson(snapshotFile, null);
   }
+  const due = nextWrite(snap, N);
+  if (due !== null) console.log(`DUE\t${due}`);
   const missing = missingStatus(snap, N, snapshotFile);
   if (missing) {
     for (const line of [`READ\t${snap?.status?.sources?.journal?.read_at ?? ''}`, `UPDATED\t${snap?.status?.generated_at ?? ''}`, `NOW\tNow: unknown: ${missing}.`]) console.log(line);

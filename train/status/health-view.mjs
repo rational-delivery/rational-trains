@@ -9,11 +9,11 @@ import { googleCloudOff, loadSettings, primaryCheckout } from '../../lib/setting
 import { dispatcherSystems } from '../../lib/skill-pointers.mjs';
 import { productRoot, SYSTEM_FOLDER } from '../../lib/system-root.mjs';
 import { bqIso } from '../../lib/time.mjs';
-import { ofRepo, STALE_MS, syncedAt } from '../../quality/journal.mjs';
+import { ofRepo, staleMs, syncedAt } from '../../quality/journal.mjs';
 import { journalFile } from '../../quality/sqlite-schema.mjs';
 import { onMac, readSchedule, taggedLines } from '../dispatch-cron.mjs';
 import { activationStop } from '../ops/core/components.mjs';
-import { CLOSED_FILE, closeLapse, MEMORY_FILE } from '../finding-closes.mjs';
+import { CLOSED_FILE, closeLapse, closuresIn, findingKey, MEMORY_FILE, memoryKeyed } from '../finding-closes.mjs';
 import { logOf, readRecord } from '../journal-pull-schedule.mjs';
 import { MARK, REVISION as RIDE_REVISION, WAIT } from '../ride-rungs.mjs';
 import { silence } from '../watchdog.mjs';
@@ -46,8 +46,8 @@ const PROBE_DAYS = 365;
 const NUMBER = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i;
 const RANK = Object.freeze({ red: 0, amber: 1, info: 2 });
 /** @type {Readonly<Record<string, number>>} each signal's evaluator revision (#1545), 1 where it names none */
-const REVISIONS = Object.freeze({ ride_check: RIDE_REVISION, activation_lock: 2, test_cost: 2, usage: 2 });
-/** Three failed 5-minute pulls, STALE_MS. */
+const REVISIONS = Object.freeze({ ride_check: RIDE_REVISION, activation_lock: 2, test_cost: 2, usage: 3 });
+/** Three failed pulls in a row. */
 const PULL_STREAK = 3;
 const RUN_OK = /^OK {4}\d{4}-\d\d-\d\dT/m;
 const RUN_FAIL = /^FAIL {2}(?:(\d{4}-\d\d-\d\dT[\d:.]+Z) |this copy's deployment pulls |the journal's pull schedule: )/;
@@ -119,14 +119,26 @@ function silent(beat, train, file, { now, clock }) {
   return [{ id: `conductor:${train}:${beat.at}`, severity: mayLive ? 'amber' : 'red', what: s.message.replace(/^Watchdog: /, ''), since: String(beat.at), link: repo && `https://github.com/${repo}/issues/${train}`, source: file }];
 }
 
-/** @param {{ beats: Read, clock: Row | null, now: Date }} o @returns {Signal} */
+/**
+ * #2256: only an applicable access confirmed missing; unknown stays unread and unsupported is never broken. The words are the adapter's.
+ * @param {Read | undefined} remote @param {number | null | undefined} train machineReads' train, the health tool's narrowing @returns {Omit<Finding, 'signal'>[]}
+ */
+function remoteMissing(remote, train) {
+  const list = remote && !remote.why && Array.isArray(remote.value) ? remote.value : [];
+  return list
+    .filter((c) => c?.remote?.applicable === true && c.remote.state === 'missing' && (train == null || c.train === train))
+    .map((c) => ({ id: `conductor:remote:${c.train}:${c.remote.since ?? 'start'}`, severity: /** @type {const} */ ('amber'), what: `train #${c.train}'s conductor was started without ${c.remote.label ?? 'remote access'}${c.remote.account ? ` (account ${c.remote.account})` : ''}, so the owner may not reach it from the apps; the fix: ${c.remote.remedy ?? 'its host names none'} (the start's record: it stays until the next start, after the fix too)`, since: c.remote.since ?? null, link: null, source: /** @type {Read} */ (remote).from }));
+}
+
+/** @param {{ beats: Read, clock: Row | null, now: Date, remote?: Read, train?: number | null }} o @returns {Signal} */
 function conductor(o) {
   const S = 'conductor';
-  if (o.beats.why) return unread(S, o.beats.why);
+  const remote = remoteMissing(o.remote, o.train);
+  if (o.beats.why) return remote.length ? broken(S, remote) : unread(S, o.beats.why);
   /** @type {{ file: string, train: number, beat: Row | null }[]} */
   const list = o.beats.value;
   const timed = (/** @type {Row | null} */ beat) => beat != null && Number.isFinite(Date.parse(beat.at));
-  const found = list.flatMap(({ file, train, beat }) => (beat && timed(beat) ? silent(beat, train, file, o) : []));
+  const found = [...list.flatMap(({ file, train, beat }) => (beat && timed(beat) ? silent(beat, train, file, o) : [])), ...remote];
   if (found.length) return broken(S, found);
   const bad = list.filter((b) => !timed(b.beat)).map((b) => path.basename(b.file));
   if (bad.length) return unread(S, `${bad.join(', ')} cannot be read as a heartbeat with its time`);
@@ -318,7 +330,9 @@ function usageWindows({ usage, reserves: base, lanes, now }) {
       const read = reads.filter((r) => Number.isFinite(r[left]));
       if (!reserve || !read.length || !under(read[0]) || msOf(read[0][resets]) <= now.getTime()) return [];
       const first = streakStart(read, 0, under);
-      return [{ id: `${S}:${account}:${w}:${read[0][resets] ?? first.reading_at}`, severity, what: `${account}'s ${label} window has ${Number(read[0][left]).toFixed(1)}% left, under its ${reserve}% reserve, until it resets at ${read[0][resets] ?? 'a time the endpoint did not give'}: the gate holds every car`, since: first.reading_at ?? first.recorded_at, link: null, source: usage.from }];
+      const id = findingKey(`${S}:${account}:${w}:${read[0][resets] ?? first.reading_at}`);
+      const opened = read.slice(0, read.indexOf(first) + 1).findLast((r) => findingKey(`${S}:${account}:${w}:${r[resets]}`) === id) ?? read[0];
+      return [{ id, severity, what: `${account}'s ${label} window has ${Number(read[0][left]).toFixed(1)}% left, under its ${reserve}% reserve, until it resets at ${opened[resets] ?? 'a time the endpoint did not give'}: the gate holds every car`, since: first.reading_at ?? first.recorded_at, link: null, source: usage.from }];
     }),
   );
   if (found.length) return broken(S, found);
@@ -528,13 +542,13 @@ function journalPull({ pull, now }) {
   if (!p.record) return quiet(S, 'no journal pull is installed here');
   const runs = pullRuns(p.text);
   const n = runs.fails.length;
-  const staleAt = msOf(p.synced ?? p.installedAt) + STALE_MS;
+  const staleAt = msOf(p.synced ?? p.installedAt) + p.limit;
   const stale = !(now.getTime() < staleAt);
   const copy = p.synced ? `the copy last advanced at ${p.synced}` : `the copy has not been synced since the pull's install at ${p.installedAt}`;
   if (n < PULL_STREAK && !stale) return quiet(S, `${n} failed pull(s) in a row, under ${PULL_STREAK}; ${copy}`);
   const { id, since } = pullIncident(runs, { synced: p.synced, staleAt });
   const failing = `the journal's pull failed ${n} times in a row since ${runs.fails[0]?.at ?? 'a time its log does not say'}: ${runs.detail}`;
-  const unmoved = `no pull has advanced the journal's copy in over ${STALE_MS / 60_000} min: ${copy}${n ? `; the last ${n} pull(s) failed: ${runs.detail}` : ''}`;
+  const unmoved = `no pull has advanced the journal's copy in over ${p.limit / 60_000} min: ${copy}${n ? `; the last ${n} pull(s) failed: ${runs.detail}` : ''}`;
   return broken(S, [{ id, severity: 'amber', what: n >= PULL_STREAK ? `${failing}${stale ? `; ${copy}` : ''}` : unmoved, since, link: pull.from, source: pull.from }]);
 }
 
@@ -558,7 +572,7 @@ const timeOf = (f) => (f.since && Number.isFinite(Date.parse(f.since)) ? Date.pa
 
 /**
  * Pure: a source not read is `ok: null` with its reason, never a pass.
- * @param {{ now: Date, clock: Row | null, health: Read, versions: Read, lastTick: Row | null, activation?: Row | null, beats: Read, log: Read, paused: Read, journal: Read, pull: Read, lastGood: string | null, busyTicks?: number | null, lanes?: number | null, ready?: number | null, upgrade?: Row | null, schedule?: Read, closures?: Read, memory?: Read } & JournalReads} o
+ * @param {{ now: Date, clock: Row | null, health: Read, versions: Read, lastTick: Row | null, activation?: Row | null, beats: Read, log: Read, paused: Read, journal: Read, pull: Read, lastGood: string | null, busyTicks?: number | null, lanes?: number | null, ready?: number | null, upgrade?: Row | null, schedule?: Read, closures?: Read, memory?: Read, remote?: Read, train?: number | null } & JournalReads} o
  */
 export function healthOf(o) {
   const signals = [deploymentHealth(o), versionBehind(o), conductor(o), activationLock(o), pause(o), journalSignal(o), journalPull(o), reviewerFailures(o), testCost(o), nightlyCoverage(o), usageWindows(o), journalRows(o), probeDown(o), rideChecks(o), dispatcherSchedule(o), upgradeWindow(o)];
@@ -572,12 +586,13 @@ export function healthOf(o) {
  * which stays failed; a projection not read closes nothing. @param {Finding[]} all @param {{ now: Date, closures?: Read, memory?: Read }} o
  */
 function closedOut(all, { now, closures, memory }) {
-  const closes = closures?.why ? null : closures?.value?.closed;
+  const closes = closures?.why ? null : closuresIn(closures?.value)?.closed;
+  const seen = memory?.why || !memory?.value ? null : memoryKeyed(memory.value);
   /** @type {Map<string, Closed[]>} */
   const closed = new Map();
   const open = all.filter((f) => {
     const c = closes?.[f.id];
-    if (!c || f.severity === 'info' || closeLapse(f, c, memory?.why ? null : memory?.value ?? null, now.getTime())) return true;
+    if (!c || f.severity === 'info' || closeLapse(f, c, seen, now.getTime())) return true;
     closed.set(f.signal, [...(closed.get(f.signal) ?? []), { ...f, closed_at: c.at, reason: c.reason ?? null, by: c.by, occurrence: c.occurrence ?? null, closed_severity: c.severity ?? null }]);
     return false;
   });
@@ -596,6 +611,9 @@ function readyOf(raw) {
 /** #2213: the next dispatch and the snapshot's own upgrade words. @param {Row | null} raw */
 const upgradeReads = (raw) => ({ ready: readyOf(raw), upgrade: raw?.status?.deployment?.upgrade ?? null });
 
+/** #2256: each running conductor's remote-access fact. @param {Row | undefined} status @param {string} file @returns {Read} */
+const remoteRead = (status, file) => (Array.isArray(status?.machine?.conductors) ? { from: `${file} (status.machine.conductors)`, value: status.machine.conductors, why: null } : { from: file, why: 'the snapshot carries no conductors of this machine' });
+
 /** @param {Row | null} raw @param {string} file @param {string | null} why */
 export function snapshotReads(raw, file, why) {
   const status = raw?.status;
@@ -605,6 +623,7 @@ export function snapshotReads(raw, file, why) {
     activation: status?.deployment?.activation ?? null,
     lastGood: status?.sources?.journal?.read_at ?? null,
     lanes: Number.isInteger(status?.machine?.reserves?.lanes) ? status.machine.reserves.lanes : null,
+    remote: remoteRead(status, file),
     ...upgradeReads(raw),
   };
 }
@@ -653,9 +672,9 @@ const beatsIn = (dir, train) =>
 /**
  * This deployment's journal pull from its files alone (#1487): its record, its log back to the last OK run, the copy's
  * `_synced`; so it reads when the journal is what broke.
- * @param {{ stateDir: () => string, home: string, local: boolean }} o @returns {Read}
+ * @param {{ stateDir: () => string, home: string, local: boolean, limit: number }} o @returns {Read}
  */
-function pullRead({ stateDir, home, local }) {
+function pullRead({ stateDir, home, local, limit }) {
   if (local) return { from: 'RT_GCP_PROJECT', value: { local: true }, why: null };
   const recorded = readOr(stateDir, readRecord);
   if (recorded.why) return recorded;
@@ -664,7 +683,7 @@ function pullRead({ stateDir, home, local }) {
   const log = readOr(() => logOf(home, record.dataset), (file) => tailOf(file, TAIL_BYTES, RUN_OK));
   if (log.why) return log;
   const synced = syncedAt({ file: journalFile(stateDir()), source: () => record.source });
-  return { from: log.from, value: { record, installedAt: at, text: String(log.value ?? ''), synced }, why: null };
+  return { from: log.from, value: { record, installedAt: at, text: String(log.value ?? ''), synced, limit }, why: null };
 }
 
 /** #2094: the dispatch.sh each of this deployment's schedule lines runs, and whether it is there. @param {string} home @param {() => string | null} deployment @returns {Read} */
@@ -691,12 +710,13 @@ export function machineReads({ stateDir, beatDir, log, home = process.env.HOME |
   const read = readOr(log, busyTail);
   const tail = read.value ? { from: read.from, value: read.value.text, cut: read.value.cut, why: null } : read;
   return {
+    train,
     health: readOr(() => path.join(stateDir(), 'health.json'), jsonOf),
     paused: readOr(() => path.join(stateDir(), 'dispatch-paused.json'), (f) => ({ json: jsonOrNull(f), at: fs.statSync(f).mtime.toISOString() })),
     beats: beats.value === null && !beats.why ? { ...beats, value: [] } : beats,
     log: tail.value === null && !tail.why ? { from: tail.from, why: `${tail.from} is not there: no tick has been logged` } : tail,
     busyTicks: most,
-    pull: pullRead({ stateDir, home, local: orNull(() => googleCloudOff(/** @type {any} */ (settings()))) === true }),
+    pull: pullRead({ stateDir, home, local: orNull(() => googleCloudOff(/** @type {any} */ (settings()))) === true, limit: orNull(() => staleMs(settings())) ?? staleMs({ get: () => null }) }),
     schedule: scheduleRead(home, () => /** @type {string | null} */ (settings().get('deployment') ?? null)),
     closures: readOr(() => path.join(ownDir(), CLOSED_FILE), jsonOf),
     memory: readOr(() => path.join(ownDir(), MEMORY_FILE), jsonOf),

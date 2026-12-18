@@ -6,6 +6,7 @@ import { combineCars, costTotals, manualCarValues } from '../../quality/board-va
 import { ofRepo, trainInputsSql } from '../../quality/journal.mjs';
 import { local } from '../../quality/ride.mjs';
 import { recordedFacts, trainLabel, versionRange } from '../../quality/train-options.mjs';
+import { agentless, carsChange } from '../ops/core/base.mjs';
 import { boardStatus, carPrs, carState, closedByHand } from './car-state.mjs';
 
 /** @typedef {Record<string, any>} Row */
@@ -98,11 +99,24 @@ function inputsBy(rows) {
   return out;
 }
 
-/** A `none` is a line no longer there. @param {Map<string, string>} mine @param {Row[]} prs */
-function rosterOf(mine, prs) {
-  const roster = mine.get('roster');
+/** A station input's issue numbers: null unread, [] for `none`. @param {string | null | undefined} said @returns {number[] | null} */
+export const numbersIn = (said) => (said == null ? null : said.split(' ').filter(positive).map(Number));
+
+/** #2309: the sub-issues read, a closed one among them; null unread. @param {number[] | null} subs @param {number[] | null} closed */
+export const attachedOf = (subs, closed) => (subs == null ? null : [...subs, ...(closed ?? [])]);
+
+/**
+ * #2309: a train's cars, one rule for the snapshot and the board: the roster, then each car a setting or a PR row names,
+ * less one the read sub-issues leave out; unread sub-issues (null) leave none out, and a forming train keeps its roster's
+ * cars before they are attached, `subs: none` included. Once it rides, a plan row left behind keeps no detached car.
+ * @param {{ roster: number[], named: number[], subs: number[] | null, state: unknown }} o
+ */
+export const membersOf = ({ roster, named, subs, state }) => [...new Set([...roster, ...named])].filter((car) => subs == null || subs.includes(car) || ((state === 'draft' || state === 'ready') && roster.includes(car)));
+
+/** A `none` is a line no longer there. @param {Map<string, string>} mine @param {Row[]} prs @param {unknown} state the train's */
+function rosterOf(mine, prs, state) {
   const lines = [...mine].filter(([, v]) => v !== 'none').map(([k]) => /^car:(\d+):/.exec(k)?.[1]);
-  return [...new Set([...(roster == null || roster === 'none' ? [] : roster.split(' ')), ...lines, ...prs.map((c) => c.car_issue)].filter(positive).map(Number))];
+  return membersOf({ roster: numbersIn(mine.get('roster')) ?? [], named: [...lines, ...prs.map((c) => c.car_issue)].filter(positive).map(Number), subs: attachedOf(numbersIn(mine.get('subs')), numbersIn(mine.get('subs_closed'))), state });
 }
 
 /**
@@ -114,7 +128,7 @@ function boardOf(rows, { status, why }) {
   return rows.trains.map((t) => {
     const { all, prs } = prsOf(rows.cars, t.train);
     const mine = rows.inputs.get(t.train) ?? new Map();
-    const cars = rosterOf(mine, prs);
+    const cars = rosterOf(mine, prs, t.state);
     const road = status?.trains?.find((/** @type {Row} */ x) => x.train === t.train) ?? null;
     const journalMoves = statusesOf(rows.events.filter((e) => MOVES.includes(String(e.stage))), cars);
     const said = mine.get('subs_closed');
@@ -180,30 +194,85 @@ export function lightBoard(answer) {
 
 /** train/ops/core/road.mjs's pairing: a start and its end share their id but for the stage. @param {Row} e */
 const pairOf = (e) => String(e.id ?? '').replace(`:${e.stage}`, ':');
-const ENDS = Object.freeze({ tests_end: 'tests_start', tests_wait_expired: 'tests_start', review_landed: 'review_start' });
-/** What road.mjs reads of each stage it reads, a run's wait with its reason (#2230); a known issue's filing is kept whole (cars.mjs). */
-const ROAD = Object.freeze({ tests_start: ['id', 'stage', 'at', 'pr'], tests_end: ['id', 'stage', 'at', 'pr'], tests_waiting: ['id', 'stage', 'at', 'pr', 'detail'], tests_resumed: ['id', 'stage', 'at', 'pr'], tests_wait_expired: ['id', 'stage', 'at', 'pr', 'detail'], review_start: ['id', 'stage', 'at', 'pr', 'reviewer'], review_landed: ['id', 'stage', 'at', 'pr'], handed_back: ['stage', 'at', 'pr'], queue_stopped: ['stage', 'at', 'pr', 'detail'] });
+/** A run's start and the stages road.mjs pairs with it. */
+const RUNS = Object.freeze({ tests_start: ['tests_end', 'tests_waiting', 'tests_resumed', 'tests_wait_expired'], review_start: ['review_landed'] });
+/** Each stage's fields road.mjs reads beside its stage and time, a run's wait with its reason (#2230). */
+const READ = Object.freeze({ tests_waiting: ['detail'], tests_wait_expired: ['detail'], review_start: ['reviewer'], queue_stopped: ['detail'] });
+/** What cars.mjs reads of a known issue's filing (knownOf, backlogByReport). */
+const KNOWN = Object.freeze(['stage', 'at', 'pr', 'reviewer', 'head', 'detail', 'link']);
+/** What train/ops/core reads of a car beside its events, moments and hand-back. */
+const CAR = Object.freeze(['car', 'place', 'title', 'depends', 'state', 'lane', 'pr', 'merged_at', 'review', 'tests', 'size', 'workflow']);
+const at = (/** @type {Row | null | undefined} */ e) => String(e?.at ?? '');
+/** @param {Row[]} list */
+const newest = (list) => list.reduce((/** @type {Row | null} */ a, e) => (a && at(a) >= at(e) ? a : e), null);
+/** @param {Row} e @param {string} id */
+const roadEvent = (e, id) => ({ ...(id && { id }), ...pick(e, ['stage', 'at', ...(/** @type {Record<string, string[]>} */ (READ)[e.stage] ?? [])]) });
+const has = (/** @type {Row[]} */ run, /** @type {string} */ stage) => run.some((e) => e.stage === stage);
+const ofStage = (/** @type {Row[]} */ own, /** @type {string} */ stage) => own.filter((e) => e.stage === stage);
+/** @param {Row[]} own @param {Row | null} start */
+const runOf = (own, start) => (start ? own.filter((e) => e === start || (/** @type {Record<string, string[]>} */ (RUNS)[start.stage].includes(e.stage) && pairOf(e) === pairOf(start))) : []);
 
-/** The events road.mjs and cars.mjs read, in their order: an end only where a start of its own pairs with it. @param {Row} c */
+/** The newest tests run, drawn while open or when its wait's expiry ended it (#2230). @param {Row[]} own */
+function testsRun(own) {
+  const run = runOf(own, newest(ofStage(own, 'tests_start')));
+  return has(run, 'tests_wait_expired') || !has(run, 'tests_end') ? run : [];
+}
+
+/** Each reviewer's newest review, drawn while open, or as its ○ where the car holds no verdict of it. @param {Row[]} own @param {Row} c */
+function reviewRuns(own, c) {
+  const judged = new Set((c.review?.verdicts ?? []).map((/** @type {Row} */ v) => agentless(v.reviewer)));
+  const starts = ofStage(own, 'review_start');
+  return [...new Set(starts.map((e) => agentless(e.reviewer)))].flatMap((who) => {
+    const run = runOf(own, newest(starts.filter((e) => agentless(e.reviewer) === who)));
+    return !has(run, 'review_landed') || !judged.has(who) ? [run] : [];
+  });
+}
+
+/** The queue's stop, drawn on an unmerged car while newer than every hand-back. @param {Row[]} own @param {Row} c */
+function queueStop(own, c) {
+  const stop = c.state === 'merged' ? null : newest(ofStage(own, 'queue_stopped'));
+  const handed = [at(newest(ofStage(own, 'handed_back'))), String(c.hand_back?.at ?? '')].sort().at(-1) ?? '';
+  return stop && at(stop) > handed ? [roadEvent(stop, '')] : [];
+}
+
+/**
+ * #2255: only the events road.mjs draws from, newest first, each run under a short id of its own; every known issue's
+ * filing after them. A kind's newest run alone decides its step: a newer start that ended makes an older open one dead.
+ * @param {Row} c
+ */
 function roadEvents(c) {
   const events = /** @type {Row[]} */ (c.events ?? []);
-  const own = new Set(events.filter((e) => e.pr == null || e.pr === c.pr));
-  const starts = new Set([...own].filter((e) => Object.values(ENDS).includes(e.stage)).map((e) => `${e.stage}|${pairOf(e)}`));
-  const kept = (/** @type {Row} */ e) => (Object.hasOwn(ENDS, e.stage) ? starts.has(`${/** @type {Record<string, string>} */ (ENDS)[e.stage]}|${pairOf(e)}`) : Object.hasOwn(ROAD, e.stage));
-  return events.flatMap((e) => {
-    if (e.stage === 'known_issue_filed') return [e];
-    return own.has(e) && kept(e) ? [pick(e, /** @type {Record<string, string[]>} */ (ROAD)[e.stage])] : [];
-  });
+  const own = events.filter((e) => e.pr == null || e.pr === c.pr);
+  const runs = [testsRun(own), ...reviewRuns(own, c)].flatMap((run, i) => run.map((e) => roadEvent(e, `${i}:${e.stage}`)));
+  return [...[...runs, ...queueStop(own, c)].sort((a, b) => at(b).localeCompare(at(a))), ...ofStage(events, 'known_issue_filed').map((e) => pick(e, KNOWN))];
 }
 
 /** livenessOf (train/ops/core/base.mjs) reads the newest moment alone. @param {Row[] | undefined} moments */
 const newestMoment = (moments) => (moments ?? []).filter((m) => m.at).reduce((/** @type {Row[]} */ a, m) => (a.length && String(a[0].at) >= String(m.at) ? a : [m]), []);
 
-/** @param {Row} status the snapshot's @returns {Row} the pane's: its cars' events, moments, test runs and diff cut to what the pane draws */
-export const lightStatus = (status) => ({
-  ...status,
-  trains: status.trains.map((/** @type {Row} */ t) => ({ ...t, cars: t.cars.map(({ test_runs: _runs, diff: _diff, ...c }) => ({ ...c, events: roadEvents(c), moments: newestMoment(c.moments) })) })),
-});
+/** @param {Row} c */
+const lightCar = (c) => ({ ...pick(c, CAR), ...(c.hand_back != null && { hand_back: pick(c.hand_back, ['at', 'status']) }), moments: newestMoment(c.moments), events: roadEvents(c) });
+
+/** base.mjs lastAt's fallback: the newest moment of any car. @param {Row[]} cars */
+const lastAtOf = (cars) => cars.flatMap((c) => [c.workflow?.at, ...(c.moments ?? []).map((/** @type {Row} */ m) => m.at)]).filter(Boolean).sort().at(-1) ?? null;
+
+/** #2264's head-only train: its totals, last activity and change identity in place of its roster. @param {Row[]} cars */
+const headOnly = (cars) => ({ done: cars.filter((c) => c.state === 'merged').length, total: cars.length, last_at: lastAtOf(cars), change: carsChange(cars) });
+
+/**
+ * The pane's status (#2010): car rows and their costs for the train it shows (#2255), else for every running train; every
+ * other train its head alone. The pane reads no train's go check or ride from it.
+ * @param {Row} status the snapshot's @param {number | null} [train] the train the pane shows @returns {Row}
+ */
+export function lightStatus(status, train = null) {
+  const carried = (/** @type {Row} */ t) => (train == null ? t.state === 'running' : t.train === train);
+  const shown = new Set(status.trains.filter(carried).map((/** @type {Row} */ t) => t.train));
+  return {
+    ...status,
+    trains: status.trains.map(({ cars = [], go_check: _check, ride: _ride, ...t }) => (shown.has(t.train) ? { ...t, cars: cars.map(lightCar) } : { ...t, head_only: headOnly(cars) })),
+    ...(status.costs && { costs: { ...status.costs, cars: (status.costs.cars ?? []).filter((/** @type {Row} */ c) => shown.has(c.train)) } }),
+  };
+}
 
 /**
  * @param {{ askAll: AskAll, train: number | null, status: Row | null, why: string | null }} o
@@ -213,7 +282,7 @@ export async function readBoard({ askAll, train, status, why }) {
   const trains = trainsOf(first.rows[0], first.rows[1], first.rows[2] ?? []);
   const second = await askAll(carReads(trains.map((t) => t.train)));
   const [ofTrains, inputs] = [uniquePrs(moments(second.rows[0], ['opened_at', 'merged_at'])), inputsBy(second.rows[1])];
-  const numbers = trains.flatMap((t) => rosterOf(inputs.get(t.train) ?? new Map(), prsOf(ofTrains, t.train).prs));
+  const numbers = trains.flatMap((t) => rosterOf(inputs.get(t.train) ?? new Map(), prsOf(ofTrains, t.train).prs, t.state));
   const third = await askAll(issueReads(numbers));
   const cars = uniquePrs([...ofTrains, ...moments(third.rows[0], ['opened_at', 'merged_at'])]);
   const fourth = await askAll(rideReads(cars.map((c) => Number(c.pr)).filter(positive), numbers));

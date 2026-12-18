@@ -1,4 +1,4 @@
-import { centsOf, iconOf, indexOf, isGrill, median, nowOf, num, pctOf, readOf, round, STAGE_ORDER, stageOf, sumKnown, trainSummary, trainYield, vnum, whole, whoOf } from './base.mjs';
+import { centsOf, iconOf, indexOf, isGrill, median, nowOf, num, pctOf, readOf, rosterOf, round, STAGE_ORDER, stageOf, sumKnown, trainSummary, trainYield, vnum, whole, whoOf } from './base.mjs';
 import { isFinished } from '../../train-states.mjs';
 import { carTable, knownOf, reviewerFacts } from './cars.mjs';
 import { sourceOf, unmeasuredOf } from './telemetry.mjs';
@@ -20,7 +20,8 @@ const guardCar = (c, titleOf) => ({
 function boardTrain(ix, n) {
   const b = ix.boardOf.get(Number(n));
   const t = b ? ix.trainOf.get(b.train) : null;
-  return b ? { b, t, titleOf: (c) => t?.cars.find((x) => x.car === c)?.title ?? '' } : null;
+  const cars = t ? (rosterOf(t) ?? b.cars) : [];
+  return b ? { b, t, titleOf: (c) => cars.find((x) => x.car === c)?.title ?? '' } : null;
 }
 
 /** One train as Train Guard shows it, from the journal: a null is unknown, with its reason. */
@@ -198,8 +199,8 @@ const failedPer = (r) => (r.test_runs == null || r.passed_pct == null ? null : p
 /** A board car with no events read is unknown, never 0. */
 const boardBacklog = (cars) => (cars.every((c) => Array.isArray(c.known_issue_filed)) ? cars.reduce((n, c) => n + c.known_issue_filed.length, 0) : null);
 const backlogPer = (ix) => (r) => {
-  const t = ix.trainOf.get(r.n);
-  return per(t ? t.cars.filter(counted(r)).reduce((n, c) => n + knownOf(c).length, 0) : boardBacklog(ix.boardOf.get(r.n)?.cars ?? []), r.cars);
+  const cars = rosterOf(ix.trainOf.get(r.n));
+  return per(cars ? cars.filter(counted(r)).reduce((n, c) => n + knownOf(c).length, 0) : boardBacklog((ix.boardOf.get(r.n)?.cars ?? []).filter(counted(r))), r.cars);
 };
 
 function runningRow(raw, ix) {

@@ -511,6 +511,9 @@ export interface StoredRows {
     read_run: StringCell | null;
     repo: StringCell | null;
     rt_version: StringCell | null;
+    reply_text: StringCell | null;
+    replied_at: TimestampCell | null;
+    reply_url: StringCell | null;
     plugin_version: StringCell | null;
     node_version: StringCell | null;
     settings_digest: StringCell | null;
@@ -1390,6 +1393,9 @@ export interface InputRows {
     read_run?: StringCell | null;
     repo?: StringCell | null;
     rt_version?: StringCell | null;
+    reply_text?: StringCell | null;
+    replied_at?: TimestampCell | null;
+    reply_url?: StringCell | null;
     plugin_version?: StringCell | null;
     node_version?: StringCell | null;
     settings_digest?: StringCell | null;

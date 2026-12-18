@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // rational-trains/train/dispatch.sh --tick | --dry-run [<train>] [--health] | --status | --pause [reason] | --resume | --unlock
-//   | --kick [<train>] [--wait] | --doorbell <train> | --watch <train> | --start <train> | --install | --uninstall | --schedule
+//   | --kick [<train>] [--wait] | --doorbell <train> | --watch <train> | --start <train> | --resume-train <train> | --install | --uninstall | --schedule
 // Every 20 minutes from cron: the signal, and on 🟢 or 🚑 that train's conductor in tmux. It answers a permission prompt
 // No, never Yes, and types nothing after it; docs/designs/train-dispatcher.md has the rules.
 import { spawnSync } from 'node:child_process';
@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { attachLine, PUSH_OFF, SOCKET, sessionOf, watchSaid } from './arrival.mjs';
+import { attachLine, SOCKET, sessionOf, watchSaid } from './arrival.mjs';
 import { boardOf, dependsOn, EXIT, headOf, kindRefusal, LIGHTS, notifyCmd, primeStatuses, readAll, readIssues, readTrain as readTrainIssue } from './signal.mjs';
 import { ghText } from '../quality/gh.mjs';
 import { boardId } from './board-id.mjs';
@@ -18,14 +18,14 @@ import { planOrder } from '../quality/train-board.mjs';
 // `config` is this file's own name for the tick's settings.
 import { conductorClaude, config as deployment, repoOf } from '../lib/config.mjs';
 import { carLines, configuredRoles, EFFORTS, overriddenSaid, refusalText, ROLE_ENV, ROLES, settingsOf, systemDefault, trainLines } from './settings.mjs';
-import { accountOf, choiceOf, configDirOf, envWords, executorPrompt, executorSaid, gateFor, keyFlags, onKey, onRelease, shellLine, startAfterLock, startByHand, trainRoles } from './conductor-start.mjs';
+import { accountOf, choiceOf, configDirOf, envWords, executorPrompt, executorSaid, gateFor, keyFlags, lastSeen, newSession, onKey, onRelease, prepared, recoveryOf, remoteAccess, remoteSaid, resumeHint, resumeLost, resumeTrain, shellLine, startAfterLock, startByHand, startHeld, trainRoles } from './conductor-start.mjs';
 import { checkPlan, ghOrNull, ghVia, gitRepo, isStale, makeUpAtStart, notCheckedComment, planComment, planSummary } from './plan-check.mjs';
 import { plannedTouches, rowsWithoutTouches, touchCells } from './release-queue.mjs';
 import { headLine, lanesWhy, visibleLines, whatsNewRead } from './head-lines.mjs';
 import { collaboratorsOf } from './night-hazards.mjs';
 import { heartbeatFile } from './beat-file.mjs';
 import { jobEnv, platformOf } from '../lib/platform.mjs';
-import { ago, utcMinute } from '../lib/time.mjs';
+import { utcMinute } from '../lib/time.mjs';
 import { SETS } from '../lib/instructions.mjs';
 import { prompt } from '../lib/prompts.mjs';
 import { loadFacts } from '../lib/product.mjs';
@@ -33,14 +33,16 @@ import { productRoot, systemPrefix } from '../lib/system-root.mjs';
 import { firstLine, quote, runner } from './command-result.mjs';
 import { lockedMove } from './signal-journal.mjs';
 import { agentStatus, install, installedSettings, linesOf, masked, noSchedule, onMac, placesOf, readSchedule, remoteName, scheduleLines, staleLine, taggedLines, uninstall } from './dispatch-cron.mjs';
-import { conductorSessions, doorbellOf, loggedOutSaid, loopsOf, promptAt, promptOf, sessionAlive, silenceOf, socketFor, startFailure } from './conductor-pane.mjs';
+import { conductorSessions, doorbellOf, loggedOutSaid, loopsOf, promptAt, promptOf, sessionAlive, silenceOf, socketFor, standingAt, startFailure } from './conductor-pane.mjs';
 import { doorbell, doorbellCommand, ordinal, putReceipts, ringAndSay, ringForRetry } from './doorbell.mjs';
+import { channelSaid, escalationSaid, offSaid, pushesStep, rememberPush, reportsNotTo, startNotice } from './conductor-push.mjs';
 import { isHealthHold, PAUSED, underPauseLock } from './dispatch-pause.mjs';
 import { trainEventRow } from '../quality/journal.mjs';
 import { QUALITY_OFF, qualityOff, record } from '../quality/record.mjs';
 import { ingestLine } from './ingest.mjs';
 import { autopilotNow, goSentence, kickGo } from './plan-digest.mjs';
 import { startTick, waitedTick } from './kick-tick.mjs';
+import { launch } from './conductor-launch.mjs';
 import { rolesRow, writeSnapshot } from './snapshot.mjs';
 import { forgetQuestion } from './question-wait.mjs';
 import { heldNotice, noticeStep } from './update-changes.mjs';
@@ -52,10 +54,11 @@ import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { isFinished } from './train-states.mjs';
 import { keepWatch, startWatch, watchSelfWaits } from './self-wait-watch.mjs';
 import { loggedTick, retireStep } from './tick-reads.mjs';
+import { exitIfObsolete } from '../lib/deployment-obsolete.mjs';
 export { cronLine, installRefusal, ownLine, remoteName, staleLine, TAG, tagOf, taggedLines, withCronLine, withoutCronLine } from './dispatch-cron.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-export { configuredRoles, doorbellOf, EFFORTS, loopsOf, promptOf, ROLE_ENV, ROLES, runner, sessionOf, SOCKET };
+export { configuredRoles, doorbellOf, EFFORTS, lastSeen, loopsOf, promptOf, ROLE_ENV, ROLES, runner, sessionOf, SOCKET };
 const LIMIT_SHOWN = /hit your (session|usage|weekly) limit|usage limit reached|session limit/i;
 const DIALOG_SHOWN = /Do you want to|\(y\/n\)|❯ ?1\.|Esc to cancel|Enter to confirm/;
 /** For it alone, never for another question that mentions auto mode. */
@@ -190,16 +193,16 @@ const said = (state) => (state == null ? 'unreadable' : state === 'none' ? 'no *
 /** Through a login shell for cron's missing PATH; the words are prompts/conductor/*.txt and hold no apostrophe. */
 export const startedOn = (light) => (light === LIGHTS.ambulance ? '🚑' : light === LIGHTS.red ? 'red, by hand' : 'green');
 
-export function conductorCommand(c, n, light, r = c.roles, base = null, account = null, place = null) {
+export function conductorCommand(c, n, light, r = c.roles, base = null, account = null, place = null, session = null) {
   const on = startedOn(light);
   // CLAUDE.md loads none of the system's rules; read from origin/main: the primary checkout is stale on purpose.
   const reads = SETS.conductor.reads;
   const plan = base ? ` ${prompt('conductor/plan', { base: String(base), n: String(n) })}` : '';
   const carIdentity = c.carIdentity ? ` ${prompt('conductor/car-identity', { rt: systemPrefix() })}` : '';
-  const values = { n: String(n), rt: systemPrefix(), light: String(light), on, conductorModel: r.conductorModel, conductorEffort: r.conductorEffort, subagentModel: r.subagentModel, developerEffort: r.developerEffort, reads: reads.join(', '), firstRead: reads[0], doorbell: doorbellCommand(c, n), plan, carIdentity, executor: executorPrompt(n, r), autopilot: c.autopilot ?? autopilotNow() };
+  const values = { n: String(n), rt: systemPrefix(), light: String(light), on, conductorModel: r.conductorModel, conductorEffort: r.conductorEffort, subagentModel: r.subagentModel, developerEffort: r.developerEffort, reads: reads.join(', '), firstRead: reads[0], doorbell: doorbellCommand(c, n), plan, carIdentity, executor: executorPrompt(n, r), autopilot: c.autopilot ?? autopilotNow(), push: channelSaid(c.env, systemPrefix()) };
   const start = prompt('conductor/start', values);
   const e = envWords(c, account);
-  return ['-L', c.socket, 'new-session', '-d', '-s', sessionOf(n), '-x', '200', '-y', '50', '-c', place?.dir ?? c.checkout, 'bash', '-lc', shellLine(c), 'env', ...e.unset, `CLAUDE_CODE_SUBAGENT_MODEL=${r.subagentModel}`, ...e.set, `GH_REPO=${repoOf(c.env)}`, c.claude, ...keyFlags(c), ...(place?.flags ?? []), '--model', r.conductorModel, '--effort', r.conductorEffort, ...(onKey(c) ? [] : ['--remote-control', remoteName(n, c.deployment, c.systemName)]), '-n', `${remoteName(n, c.deployment, c.systemName)} conductor`, '--permission-mode', 'auto', start];
+  return ['-L', c.socket, 'new-session', '-d', '-s', sessionOf(n), '-x', '200', '-y', '50', '-c', place?.dir ?? c.checkout, 'bash', '-lc', shellLine(c), 'env', ...e.unset, `CLAUDE_CODE_SUBAGENT_MODEL=${r.subagentModel}`, ...e.set, `GH_REPO=${repoOf(c.env)}`, c.claude, ...keyFlags(c), ...(place?.flags ?? []), '--model', r.conductorModel, '--effort', r.conductorEffort, ...(onKey(c) ? [] : ['--remote-control', remoteName(n, c.deployment, c.systemName)]), '-n', `${remoteName(n, c.deployment, c.systemName)} conductor`, '--permission-mode', 'auto', ...(session ? ['--session-id', session] : []), start];
 }
 
 const lineOf = (r, role, name) => (r.from?.[role] ? ` (#${r.from[role]}'s **${name}:** line)` : '');
@@ -215,14 +218,13 @@ function comment(c, run, n, body) {
 
 const FOOTER = `<sub>\`${systemPrefix()}train/dispatch.sh\` (#706); \`docs/designs/train-dispatcher.md\` has the rules.</sub>`;
 
-const offSaid = (pushed) => (pushed === null ? `, ${PUSH_OFF}` : '');
 /** Remembered only when a channel took it, so the next tick tries again: the comment is a channel that is always set. */
-function reportOnce(c, run, notify, key, n, text, { dry, now }) {
+export function reportOnce(c, run, notify, key, n, text, { dry, now }) {
   const f = filesOf(c);
   const saved = readJson(f.state).value ?? {};
   if (saved.reported?.key === key) return `reported ${saved.reported.at}`;
   if (dry) return 'a tick would report it';
-  const said = [comment(c, run, n, `⚠️ ${text}\n\n${FOOTER}`), notify(`Train dispatcher: ${text.replace(/\*\*|`/g, '')}`, { kind: 'report' })];
+  const said = [comment(c, run, n, `⚠️ ${text}\n\n${FOOTER}`), notify(`Train dispatcher: ${text.replace(/\*\*|`/g, '')}`, { kind: 'report', notTo: n })];
   if (!said.some(Boolean)) return `reported nowhere (no channel took it${offSaid(said[1])}; the next tick tries again)`;
   try {
     fs.mkdirSync(c.stateDir, { recursive: true });
@@ -245,29 +247,20 @@ export function writeLog(c, line) {
   return line;
 }
 
-/** A beat older than the lock's start is an earlier run's. Never throws. */
-export function lastSeen(c, t, lock, now) {
-  const beat = readJson(heartbeatFile(t, c.beatDir)).value;
-  const at = Date.parse(beat?.at ?? '');
-  const started = Date.parse(lock?.startedAt ?? '');
-  if (!Number.isFinite(at) || (Number.isFinite(started) && at < started)) return `No heartbeat of this run of #${t} is on record, so it was last seen when the lock was taken.`;
-  const minutes = Math.max(0, Math.floor((now.getTime() - at) / 60_000));
-  const line = String(beat.line ?? '').replace(/\s+/g, ' ').trim().slice(0, 160);
-  return `Its conductor was last seen at ${utcMinute(new Date(at))}, ${ago(minutes)} ago (its last heartbeat${line ? `: "${line}"` : ''}).`;
-}
-
-/** A running train's lock: its conductor alive, its start not finished (#1990), or stale. */
-function runningLock(c, run, notify, { t, alive, lock, dry, now }) {
+/** A running train's lock: its conductor alive, its start not finished (#1990), resumed after a host restart (#2257), or stale. @param {any} c @param {any} run @param {any} notify @param {Record<string, any>} o */
+function runningLock(c, run, notify, { t, alive, lock, dry, now, journal, boot, sleep }) {
   if (alive) return { blocked: true, running: t, startedAt: lock.startedAt ?? null, step: `#${t} is running, its conductor alive (tmux ${sessionOf(t)}): the lock holds` };
   if (lock.launched === false) return { blocked: true, step: `lock #${t} kept: #${t}'s start is not finished (no running row in the journal yet, no conductor launched); the next tick tries again` };
-  const text = `**The dispatcher's lock is stale:** #${t}'s conductor (tmux \`${sessionOf(t)}\` on \`${socketFor(c, t)}\`, started ${lock.startedAt ?? 'at an unknown time'}) is gone while #${t} is still \`running\`. ${lastSeen(c, t, lock, now)} Nothing was restarted and the lock was not replaced, so no train starts while it stands. Resume #${t} by hand (a session reading #${t}${lock.resume ? `, started as \`${lock.resume}\`, its Claude account ${lock.account}` : ''}); when it has stopped for good, clear the lock with \`${systemPrefix()}train/dispatch.sh --unlock\`.`;
-  const reported = reportOnce(c, run, notify, `${t}:${lock.startedAt}`, t, text, { dry, now });
+  const lost = resumeLost(c, run, { t, lock, dry, now, boot, sleep, journal, notify: reportsNotTo(notify, t), files: filesOf(c), say: (body) => comment(c, run, t, `${body}\n\n${FOOTER}`) });
+  if ('step' in lost) return { blocked: true, step: lost.step };
+  const text = `**The dispatcher's lock is stale:** #${t}'s conductor (tmux \`${sessionOf(t)}\` on \`${socketFor(c, t)}\`, started ${lock.startedAt ?? 'at an unknown time'}) is gone while #${t} is still \`running\`. ${lastSeen(c, t, lock, now)} ${lost.why} Nothing more was restarted and the lock was not replaced, so no train starts while it stands. ${resumeHint(c, t, lock, boot)}; when it has stopped for good, clear the lock with \`${systemPrefix()}train/dispatch.sh --unlock\`.`;
+  const reported = reportOnce(c, run, notify, lost.key, t, text, { dry, now });
   forgetQuestion(c.stateDir, dry);
   return { blocked: true, step: `STALE lock #${t}: #${t} is running but tmux ${sessionOf(t)} is gone; ${reported}; not replaced` };
 }
 
 /** `blocked` means nothing starts this tick. */
-function checkLock(c, run, notify, { dry, now }) {
+function checkLock(c, run, notify, { dry, now, ...o }) {
   const f = filesOf(c);
   const lock = readJson(f.lock);
   if (!lock.exists) return { blocked: false, step: null };
@@ -277,7 +270,7 @@ function checkLock(c, run, notify, { dry, now }) {
   if (alive == null) return { blocked: true, step: `lock #${t} kept: tmux could not be asked about ${sessionOf(t)}` };
   const state = trainState(c, run, t);
   if (state == null || state === 'none') return { blocked: true, step: `lock #${t} kept: #${t} has ${state == null ? 'a state that could not be read' : 'no **State:** line'}` };
-  if (state === 'running') return runningLock(c, run, notify, { t, alive, lock: lock.value, dry, now });
+  if (state === 'running') return runningLock(c, run, notify, { t, alive, lock: lock.value, dry, now, ...o });
   // A start that never moved its train (still ready) with its session open: hands off.
   if (alive && (state === 'ready' || state === 'draft')) return { blocked: true, step: `lock #${t} kept: #${t} is ${state} but tmux ${sessionOf(t)} is open` };
   if (!dry) {
@@ -467,15 +460,15 @@ function answerNo(c, run, notify, n, p, { now, startedAt, minutes, sleep, journa
   }
   const what = p.permission.command ? `\`${p.permission.command}\`` : 'a command it does not name';
   const { told, note: doorbellNote } = ringAndSay(c, n, { startedAt, at: now.toISOString(), command: p.permission.command ?? null, question: p.permission.question, count }, () => doorbellOf(c, run, n));
-  const pushed = count > 1 && notify(`Train dispatcher: #${n}'s conductor met another permission prompt after an earlier No in this run, and the dispatcher answered No again (the ${ordinal(count)} No in this run), for ${what.replace(/`/g, '"')}. Nothing waits for you: a Yes stays yours, a No is the dispatcher's.`, { kind: 'refused' });
-  const body = `🚫 **The dispatcher answered No to a permission prompt** in #${n}'s pane (tmux \`${sessionOf(n)}\`, the conductor or one of its lanes) at ${utcMinute(now)}: \`${p.permission.question}\`, for ${what}, standing ${minutes} min. A Yes stays a person's act; a No is the dispatcher's (#1534). Nothing was typed after the No (#1561): Claude Code's own denial tells the session the call was refused${queued ? '; another question was already on the pane, and the next tick reads it afresh' : ''}. A lane's refused call goes back to the lane, which reports it to its conductor; a call of the conductor's own ends its turn, as that denial asks, and ${told}.\n\nThe ${ordinal(count)} No in this run of the conductor${count > 1 ? (pushed === null ? `: no push (${PUSH_OFF})` : `: the owner got a push${pushed ? '' : ' (no channel took it)'}`) : ': no push'}. The command's arguments are not repeated here, since they may carry credentials.\n\n${FOOTER}`;
+  const pushed = count > 1 && notify(`Train dispatcher: #${n}'s conductor met another permission prompt after an earlier No in this run, and the dispatcher answered No again (the ${ordinal(count)} No in this run), for ${what.replace(/`/g, '"')}. Nothing waits for you: a Yes stays yours, a No is the dispatcher's.`, { kind: 'refused', pending: (id) => rememberPush(f.state, id, { what: `${ordinal(count)} No's push`, train: n }) });
+  const body = `🚫 **The dispatcher answered No to a permission prompt** in #${n}'s pane (tmux \`${sessionOf(n)}\`, the conductor or one of its lanes) at ${utcMinute(now)}: \`${p.permission.question}\`, for ${what}, standing ${minutes} min. A Yes stays a person's act; a No is the dispatcher's (#1534). Nothing was typed after the No (#1561): Claude Code's own denial tells the session the call was refused${queued ? '; another question was already on the pane, and the next tick reads it afresh' : ''}. A lane's refused call goes back to the lane, which reports it to its conductor; a call of the conductor's own ends its turn, as that denial asks, and ${told}.\n\nThe ${ordinal(count)} No in this run of the conductor${count > 1 ? escalationSaid(pushed).said : ': no push'}. The command's arguments are not repeated here, since they may carry credentials.\n\n${FOOTER}`;
   const posted = comment(c, run, n, body);
   try {
     journal(trainEventRow({ train: n, stage: REFUSED_STAGE, key: `${startedAt ?? 'run'}:${p.stand}:${count}`, ts: now.toISOString(), detail: `${p.permission.command ?? 'a command'} · tmux ${sessionOf(n)} · No ${count} in this run`, source: 'dispatcher', recordedAt: now.toISOString() }));
   } catch {
     // A row that could not be made costs the answer nothing; the comment is the record.
   }
-  const notes = ['nothing typed after it', doorbellNote, ...(queued ? ['another question already on the pane'] : []), ...(posted ? [] : ['the comment was not posted']), ...(count > 1 ? [pushed ? 'the owner pushed' : pushed === null ? PUSH_OFF : 'the push went nowhere'] : [])];
+  const notes = ['nothing typed after it', doorbellNote, ...(queued ? ['another question already on the pane'] : []), ...(posted ? [] : ['the comment was not posted']), ...(count > 1 ? [escalationSaid(pushed).note] : [])];
   return { step: `ANSWERED No to #${n}'s permission prompt for ${what.replace(/`/g, '"')} (${minutes} min, No ${count} in this run): ${notes.join(', ')}` };
 }
 
@@ -499,7 +492,7 @@ function watchPrompt(c, run, notify, n, { dry, now, startedAt = null, sleep = sl
       // Unremembered, a question is said again next tick: noisy, never silent.
     }
   };
-  const p = promptAt(shown.stdout);
+  const p = standingAt(shown.stdout, before);
   if (!p) {
     if (before) remember(null);
     return null;
@@ -508,7 +501,7 @@ function watchPrompt(c, run, notify, n, { dry, now, startedAt = null, sleep = sl
   const same = before?.key === key && before.stand === p.stand;
   if (same && before.saidAt) return `#${n}'s conductor still at a question ("${key}"), said at ${before.saidAt}`;
   const seenAt = same && Number.isFinite(Date.parse(before.seenAt)) ? before.seenAt : now.toISOString();
-  const seen = { train: n, startedAt, key, stand: p.stand, seenAt };
+  const seen = { train: n, startedAt, key, stand: p.stand, seenAt, ...p.kept };
   const silence = silenceOf(c, run, n, now).seconds ?? 0;
   const stood = Math.max(silence, Math.floor((now.getTime() - Date.parse(seenAt)) / 1000));
   if (stood < c.promptMinutes * 60) {
@@ -639,7 +632,7 @@ function lastStop(c, run, n, resume) {
 }
 
 /** A start refused before the plan check leaves it out of `planned`, so a dry run checks that plan by itself. */
-function start(c, run, notify, n, light, { dry, now, sleep, repo, planned = null, chosen = null, journal = (/** @type {unknown} */ _row) => {}, go, resume = null }) {
+function start(c, run, notify, n, light, { dry, now, sleep, repo, planned = null, chosen = null, journal = (/** @type {unknown} */ _row) => {}, go, resume = null, boot }) {
   const f = filesOf(c);
   const train = readTrain(c, run, n);
   const state = train?.state ?? null;
@@ -663,37 +656,40 @@ function start(c, run, notify, n, light, { dry, now, sleep, repo, planned = null
   planned?.add(n);
   const place = conductorPlace(c, run, n, on.account, { dry, keyed: onKey(c) });
   if (place.stop) return `not started: ${place.stop}; ${reportOnce(c, run, notify, `${n}:worktree:${place.cause}`, n, `**The dispatcher did not start #${n}:** ${place.stop}. #${n} stays \`ready\` and nothing is locked; the next tick starts it once that folder is a clean, detached worktree of this repository, or is deleted, even while git still lists it (#432, #538).`, { dry, now })}`;
-  const args = conductorCommand(c, n, light, roles, plan.base, on.account, place);
+  const prep = prepared(c, on.account, { dry });
+  const args = conductorCommand(c, n, light, roles, plan.base, on.account, place, newSession(dry));
   const acct = on.said;
-  if (dry) return [`would ${resume ? 'finish the start of' : 'start'} #${n}: the lock, --set-state ${n} running, then ${[c.tmux, ...args].map(quote).join(' ')}`, `the roles from ${levelsSaid(roles)}`, acct.access, acct.step, plan.summary, ...place.steps].filter(Boolean).join('; ');
+  if (dry) return [`would ${resume ? 'finish the start of' : 'start'} #${n}: the lock, --set-state ${n} running, then ${[c.tmux, ...args].map(quote).join(' ')}`, `the roles from ${levelsSaid(roles)}`, acct.access, acct.step, plan.summary, ...place.steps, ...prep].filter(Boolean).join('; ');
   // A plan that could not be checked could not read main, which the make-up reads too.
   const madeUp = plan.result ? makeUpOnStart(c, run, n, { repo: repo() }) : null;
 
   const stopped = lastStop(c, run, n, resume);
   if (stopped) return stopped;
 
-  const startedAt = now.toISOString();
-  const held = `${JSON.stringify({ train: n, session: sessionOf(n), socket: c.socket, light, startedAt, ...acct.lock })}\n`;
+  const startedAt = now.toISOString(), remote = remoteAccess(c, n, on.account, startedAt);
+  const held = `${JSON.stringify({ train: n, session: sessionOf(n), socket: c.socket, light, startedAt, ...acct.lock, remote, recovery: recoveryOf(c, on.account, args, boot) })}\n`;
   const moved = lockedMove({ file: f.lock, held, resume, n, move: () => run(c.signal[0], [...c.signal.slice(1), '--set-state', String(n), 'running'], { timeout: 5 * 60_000 }), lineNow: () => trainState(c, run, n), report: (text) => reportOnce(c, run, notify, `${n}:${startedAt}:unlaunched`, n, text, { dry, now }) });
   if (!moved.go) return moved.line;
   const notes = moved.notes;
 
-  const made = run(c.tmux, args, { timeout: 30_000 });
+  const made = launch(c, run, { n, args, timeout: 30_000 });
   sleep(c.startCheckMs);
   const failed = startFailure(c, run, n, { made, byHand: acct.byHand });
   if (failed) return `${failed.line}; ${reportOnce(c, run, notify, `${n}:${startedAt}${failed.key}`, n, failed.text, { dry, now })}; the lock stays`;
   if (made.status !== 0) notes.push(`tmux said ${firstLine(made)}, but the session is up`);
+  notes.push(...made.said);
 
   // The dispatcher's own start notice: Claude Code can suppress the conductor's push in a fresh tmux session.
-  const pushed = notify(`#${n} started on ${startedOn(light)}: the dispatcher started its conductor at ${utcMinute(now)} (tmux ${sessionOf(n)}, Remote Control "${remoteName(n, c.deployment, c.systemName)}"${acct.push}). ${watchSaid(c, n).push}`, { kind: 'start' });
-  if (!pushed) notes.push(pushed === null ? `the start notice: ${PUSH_OFF}` : "the start notice reached no push channel (the conductor's own push is the only try)");
-  const notice = pushed ? "The dispatcher pushed the start notice to the owner (#732); the conductor's own push, which its prompt asks for, is the second try." : pushed === null ? `The start notice was not pushed: ${PUSH_OFF} (#597).` : "The start notice reached no push channel (#732): the conductor's own push, which its prompt asks for, is the only try.";
+  const pushed = notify(`#${n} started on ${startedOn(light)}: the dispatcher started its conductor at ${utcMinute(now)} (tmux ${sessionOf(n)}, Remote Control "${remoteName(n, c.deployment, c.systemName)}"${acct.push}). ${watchSaid(c, n).push}`, { kind: 'start', pending: (id) => rememberPush(f.state, id, { what: 'start notice', train: n }) });
+  const { note: pushNote, notice } = startNotice(pushed);
+  if (pushNote) notes.push(pushNote);
 
-  const posted = comment(c, run, n, `🚦 **Started by the dispatcher** at ${utcMinute(now)} on ${light}: tmux \`${sessionOf(n)}\` (\`${attachLine(n, c.deployment)}\`), Remote Control "${remoteName(n, c.deployment, c.systemName)}", with the prompt \`стартуй #${n}\`.${goSentence(go)} ${notice}\n\n${watchSaid(c, n).comment}\n\nBy role: ${rolesSaid(roles)}. From: ${levelsSaid(roles)}.${acct.comment}${overriddenSaid(roles)}\n\n${place.context}\n\n${plan.comment}${madeUp ? `\n\n${madeUp.comment}` : ''}\n\n${FOOTER}`);
+  const posted = comment(c, run, n, `🚦 **Started by the dispatcher** at ${utcMinute(now)} on ${light}: tmux \`${sessionOf(n)}\` (\`${attachLine(n, c.deployment)}\`), ${remoteSaid(remote)}, with the prompt \`стартуй #${n}\`.${goSentence(go)} ${notice}\n\n${watchSaid(c, n).comment}\n\nBy role: ${rolesSaid(roles)}. From: ${levelsSaid(roles)}.${acct.comment}${overriddenSaid(roles)}\n\n${place.context}\n\n${plan.comment}${madeUp ? `\n\n${madeUp.comment}` : ''}\n\n${FOOTER}`);
   journal(rolesRow(n, roles, startedAt));
   if (acct.step) notes.push(acct.step);
   if (!posted) notes.push('the start comment was not posted');
-  return [`STARTED #${n} on ${light}: tmux ${sessionOf(n)}, the lock taken, #${n} running${onRelease(c.worktree)}`, acct.access, ...notes, plan.summary, ...place.steps].join('; ');
+  notes.push(...prep, startHeld(c, run, n, { sleep, now, startedAt, file: f.state, report: (key, text) => reportOnce(c, run, notify, `${n}:${startedAt}${key}`, n, text, { dry, now }) }));
+  return [`STARTED #${n} on ${light}: tmux ${sessionOf(n)}, the lock taken, #${n} running${onRelease(c.worktree)}`, acct.access, ...notes, plan.summary, ...place.steps].filter(Boolean).join('; ');
 }
 
 /** #1990: an unlaunched start is finished first, whatever the light: its train already reads running. */
@@ -705,16 +701,16 @@ function finishStart(c, run, notify, o) {
   return start(c, run, notify, Number(owed.train), owed.light, { ...o, go: null, resume: owed });
 }
 
-export const HAND = { start, writeLog, logLine, planRepo, filesOf, notifyCmd, sleep: sleepMs };
+export const HAND = { start, writeLog, logLine, planRepo, filesOf, notifyCmd, readTrain, sleep: sleepMs };
 
 /**
  * `dry` reads everything and writes nothing; `hold` leaves the line to its caller (#2101); `stateOf` stands in for the journal's train states (#2102).
  * @param {{ [option: string]: any, stateOf?: (n: number) => string | null, hold?: boolean }} [o]
  */
-export function tick({ c = config(), run = runner, now = new Date(), dry = false, health = false, notify = (m, about) => notifyCmd(m, { ...about, env: c.env }), sleep = sleepMs, note = null, train = null, repo = null, journal = () => {}, heard = () => {}, watch = null, stateOf, hold } = {}) {
+export function tick({ c = config(), run = runner, now = new Date(), dry = false, health = false, notify = (m, about) => notifyCmd(m, { ...about, env: c.env }), sleep = sleepMs, note = null, train = null, repo = null, journal = () => {}, heard = () => {}, watch = null, stateOf, hold, boot } = {}) {
   const f = filesOf(c);
   const done = (train, light, reason, steps) => {
-    const line = logLine(now, train, light, reason, [...steps, ...(note ? [note] : [])].filter(Boolean).join('; ') || 'nothing to start');
+    const line = logLine(now, train, light, reason, [...steps, ...pushesStep({ stateFile: f.state, dir: c.stateDir, dry }), ...(note ? [note] : [])].filter(Boolean).join('; ') || 'nothing to start');
     heard({ at: now.toISOString(), train, light, reason, line });
     if (!dry && !hold) writeLog(c, line);
     return line;
@@ -734,9 +730,9 @@ export function tick({ c = config(), run = runner, now = new Date(), dry = false
   let checked = null;
   const planOn = () => (checked ??= repo ? repo(dry) : planRepo(c, run, dry, dry ? null : fetchFailedOf(note)));
   const planned = new Set();
-  steps.push(finishStart(c, run, notify, { dry, now, sleep, repo: planOn, planned, chosen, journal }));
+  steps.push(finishStart(c, run, notify, { dry, now, sleep, repo: planOn, planned, chosen, journal, boot }));
   const sig = runSignal(c, run, { post: !dry, env: configDirOf(c, chosen?.account) });
-  const lock = checkLock(c, run, notify, { dry, now });
+  const lock = checkLock(c, run, notify, { dry, now, journal, boot, sleep });
   if (lock.step) steps.push(lock.step);
   if (lock.running) {
     // A fault here costs the tick nothing else.
@@ -769,7 +765,7 @@ export function tick({ c = config(), run = runner, now = new Date(), dry = false
     steps.push(`no conductor closed: ${String(error?.message ?? error).split('\n')[0].slice(0, 160)}`);
   }
   if (sig.outcome === 'green' || sig.outcome === 'ambulance') {
-    steps.push(...(lock.blocked ? [`#${sig.train} not started: the lock holds`] : startAfterLock(lock.freed, sig.train, { dry, kick: (why) => kick(c, { run, train: lock.freed, start: (script, env, log) => startTick(script, { ...env, DISPATCH_KICK: why }, log) }), start: () => start(c, run, notify, sig.train, sig.light, { dry, now, sleep, repo: planOn, planned, chosen, journal, go: sig.reason }) })));
+    steps.push(...(lock.blocked ? [`#${sig.train} not started: the lock holds`] : startAfterLock(lock.freed, sig.train, { dry, kick: (why) => kick(c, { run, train: lock.freed, start: (script, env, log) => startTick(script, { ...env, DISPATCH_KICK: why }, log) }), start: () => start(c, run, notify, sig.train, sig.light, { dry, now, sleep, repo: planOn, planned, chosen, journal, go: sig.reason, boot }) })));
   }
   // A dry run checks the plan of a train it would not start too, so a stale plan is seen before its go.
   if (dry) {
@@ -902,14 +898,14 @@ export function status(c, run = runner) {
   return out.join('\n');
 }
 
-const USAGE = 'usage: dispatch.sh --tick | --dry-run [<train>] [--health] | --status | --pause [reason] | --resume | --unlock | --kick [<train>] [--wait] | --doorbell <train> | --watch <train> | --start <train> | --install | --uninstall | --schedule\n';
+const USAGE = 'usage: dispatch.sh --tick | --dry-run [<train>] [--health] | --status | --pause [reason] | --resume | --unlock | --kick [<train>] [--wait] | --doorbell <train> | --watch <train> | --start <train> | --resume-train <train> | --install | --uninstall | --schedule\n';
 
 // Run as a script, by any path: a symlink or a space in it must not turn a tick into a silent no-op.
 if (isMain(import.meta.url)) {
-  /** @type {{ tick?: boolean, 'dry-run'?: boolean, health?: boolean, status?: boolean, pause?: boolean, resume?: boolean, unlock?: boolean, kick?: boolean, doorbell?: boolean, watch?: boolean, start?: boolean, install?: boolean, uninstall?: boolean, schedule?: boolean, wait?: boolean, note?: string }} */
+  /** @type {{ tick?: boolean, 'dry-run'?: boolean, health?: boolean, status?: boolean, pause?: boolean, resume?: boolean, unlock?: boolean, kick?: boolean, doorbell?: boolean, watch?: boolean, start?: boolean, 'resume-train'?: boolean, install?: boolean, uninstall?: boolean, schedule?: boolean, wait?: boolean, note?: string }} */
   let a;
   let positionals, last;
-  const modes = ['tick', 'dry-run', 'status', 'pause', 'resume', 'unlock', 'kick', 'doorbell', 'watch', 'start', 'install', 'uninstall', 'schedule'];
+  const modes = ['tick', 'dry-run', 'status', 'pause', 'resume', 'unlock', 'kick', 'doorbell', 'watch', 'start', 'resume-train', 'install', 'uninstall', 'schedule'];
   try {
     ({ values: a, positionals } = parseArgs({ allowPositionals: true, options: { ...Object.fromEntries(modes.map((m) => [m, { type: 'boolean', default: false }])), health: { type: 'boolean', default: false }, wait: { type: 'boolean', default: false }, note: { type: 'string' } } }));
   } catch (error) {
@@ -918,13 +914,14 @@ if (isMain(import.meta.url)) {
   }
   const chosen = modes.filter((m) => a[m]);
   // --doorbell takes exactly one train: one for no train would never ring.
-  const numbered = a.kick || a['dry-run'] || a.doorbell || a.watch || a.start;
-  const numberBad = numbered && (positionals.length > 1 || ((a.doorbell || a.watch || a.start) && !positionals.length) || (positionals.length === 1 && !/^[1-9]\d*$/.test(positionals[0])));
+  const numbered = a.kick || a['dry-run'] || a.doorbell || a.watch || a.start || a['resume-train'];
+  const numberBad = numbered && (positionals.length > 1 || ((a.doorbell || a.watch || a.start || a['resume-train']) && !positionals.length) || (positionals.length === 1 && !/^[1-9]\d*$/.test(positionals[0])));
   if (chosen.length !== 1 || (positionals.length && !a.pause && !numbered) || numberBad || (a.note && !a.tick) || (a.health && !a['dry-run']) || (a.wait && !a.kick)) {
     process.stderr.write(USAGE);
     process.exit(64);
   }
   const c = config();
+  if (a.tick) exitIfObsolete('tick', () => c.beatDir);
   try {
     if (a.tick || a['dry-run']) {
       const r = runTick({ c, env: process.env, watch: a.tick ? startWatch(c, runner, fileURLToPath(import.meta.url)) : null, dry: a['dry-run'], health: a.health, note: [a.tick ? await ingestLine({ paused: fs.existsSync(filesOf(c).paused) }) : null, a.note].filter(Boolean).join('; ') || null, train: a['dry-run'] && positionals.length ? Number(positionals[0]) : null, heard: (t) => (last = t), hold: a.tick });
@@ -944,9 +941,9 @@ if (isMain(import.meta.url)) {
       const r = unlock(c, runner);
       console.log(r.text);
       process.exit(r.ok ? 0 : 1);
-    } else if (a.kick || a.start) {
+    } else if (a.kick || a.start || a['resume-train']) {
       const train = positionals.length ? Number(positionals[0]) : null;
-      const r = a.kick ? kickGo(train, () => kick(c, { train, wait: a.wait }), { env: c.env }) : startByHand(c, Number(positionals[0]), HAND);
+      const r = a.kick ? kickGo(train, () => kick(c, { train, wait: a.wait }), { env: c.env }) : a.start ? startByHand(c, Number(train), HAND) : await resumeTrain(c, Number(train), HAND, { notify: reportsNotTo((m, about) => notifyCmd(m, { ...about, env: c.env }), Number(train)) });
       console.log(r.text);
       process.exit(r.ok ? 0 : 1);
     } else if (a.doorbell) {

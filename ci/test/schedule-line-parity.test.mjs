@@ -12,7 +12,7 @@ import { hookPlan } from '../../lib/session-hook-install.mjs';
 import { dispatcherSystems, pointerPlan } from '../../lib/skill-pointers.mjs';
 import { systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { MIGRATIONS } from '../../lib/update-migrations.mjs';
-import { install, placesOf, PROCESS_ONLY, readSchedule, SCHEDULE, staleLine, taggedLines } from '../../train/dispatch-cron.mjs';
+import { install, placesOf, PROCESS_ONLY, readSchedule, SCHEDULE, scheduleOf, staleLine, taggedLines } from '../../train/dispatch-cron.mjs';
 import { config, kick, status } from '../../train/dispatch.mjs';
 import { CORE } from '../../train/doctor/core.mjs';
 import { installTw, refreshTw, twPlaces, twState } from '../../train/machine.mjs';
@@ -200,7 +200,7 @@ function linuxInstall(name, cron, env = {}) {
   };
   const vars = { HOME: h, DISPATCH_WORKTREE: wt, DISPATCH_CHECKOUT: '/r', DISPATCH_CRONTAB: 'CRONTAB', ...env };
   const c = { ...placesOf({ env: vars, home: h, checkout: () => '/r', deployment: 'rational-trains' }), home: h, env: vars, repo: '/r', crontab: 'CRONTAB', kickWaitSeconds: 60 };
-  return { c, run, box, wt, line: (/** @type {string} */ env) => scheduleLine({ schedule: SCHEDULE, env, script: path.join(wt, systemPrefix(), 'train/dispatch.sh'), log: c.cronLog, deployment: 'rational-trains' }) };
+  return { c, run, box, wt, line: (/** @type {string} */ env) => scheduleLine({ schedule: scheduleOf('rational-trains'), env, script: path.join(wt, systemPrefix(), 'train/dispatch.sh'), log: c.cronLog, deployment: 'rational-trains' }) };
 }
 
 // protects: [2127-d2f35a] --install dropping the owner's RT_OWNERS, escaping a kept % twice, or the stale check sending the owner to it
@@ -219,10 +219,10 @@ test('[2127-d2f35a] --install over a line with assignments writes them back byte
   const tagged = taggedLines(x.box.cron, 'rational-trains');
   assert.equal(staleLine(x.c, tagged), null);
   const said = status(/** @type {any} */ ({ ...config(x.c.env), ...x.c }), x.run);
-  assert.match(said, /^== installed: 4-59\/20 \* \* \* \* RT_OWNERS=… RT_BILLING_EXPORT=…  P=… /m);
+  assert.match(said, /^== installed: 2-59\/20 \* \* \* \* RT_OWNERS=… RT_BILLING_EXPORT=…  P=… /m);
   assert.ok(!said.includes('!!') && !said.includes('p.d.t'), said);
   const changed = (/** @type {string} */ from, /** @type {string} */ to) => staleLine(x.c, [x.line(kept).replace(from, to)]);
-  assert.match(String(changed('4-59/20', '*/5')), /does not run/, 'another schedule');
+  assert.match(String(changed('2-59/20', '*/5')), /does not run/, 'another schedule');
   assert.match(String(changed('>> ', '>> /elsewhere')), /does not run/, 'another log');
   assert.match(String(changed('2>&1', '2>/dev/null')), /does not run/, 'stderr elsewhere');
   assert.match(String(staleLine(x.c, [UNREAD.replace('broken', 'rational-trains')])), /^the crontab line is not read \(the word after .*\): 4-59\/20 \* \* \* \* RT_OWNERS=… RT_BILLING_EXPORT=… \/s\/x/);
@@ -235,7 +235,7 @@ test('[2127-85652b] --install writes RT_OWNERS and RT_BILLING_EXPORT for the sys
   const x = linuxInstall('own', null, shell);
   const said = install(x.c, x.run);
   assert.equal(x.box.cron, `${x.line('RT_OWNERS=owner-a RT_BILLING_EXPORT=proj-a1.dset.tbl')}\n`);
-  assert.match(said, /== added to the crontab:\n4-59\/20 \* \* \* \* RT_OWNERS=… RT_BILLING_EXPORT=… /);
+  assert.match(said, /== added to the crontab:\n2-59\/20 \* \* \* \* RT_OWNERS=… RT_BILLING_EXPORT=… /);
   assert.ok(!said.includes('owner-a') && !said.includes('proj-a1'), said);
 
   const y = linuxInstall('kept', null, { RT_OWNERS: 'owner-c' });

@@ -51,15 +51,15 @@ export function writeStore() {
 export const RECHECK_MS = 60_000;
 
 /**
- * SQLite where it is written; else the copy while pullReady() and synced within STALE_MS, checked again once RECHECK_MS
- * has passed; BigQuery, once answered, for the rest of the process (#1486).
- * @param {{ write: Store, ready: () => boolean, syncedAt: () => string | null, now: number, held?: Held }} o @returns {Held}
+ * SQLite where it is written; else the copy while pullReady() and synced within the freshness limit, checked again once
+ * RECHECK_MS has passed; BigQuery, once answered, for the rest of the process (#1486).
+ * @param {{ write: Store, ready: () => boolean, syncedAt: () => string | null, now: number, held?: Held, limit?: number }} o @returns {Held}
  */
-export function readStoreOf({ write, ready, syncedAt: synced, now, held: was }) {
+export function readStoreOf({ write, ready, syncedAt: synced, now, held: was, limit = staleMs() }) {
   if (write === 'sqlite') return { store: 'sqlite', at: now };
   if (was && (was.store === 'bigquery' || now - was.at <= RECHECK_MS)) return was;
   const at = ready() ? synced() : null;
-  return { store: at != null && now - Date.parse(at) <= STALE_MS ? 'sqlite' : 'bigquery', at: now };
+  return { store: at != null && now - Date.parse(at) <= limit ? 'sqlite' : 'bigquery', at: now };
 }
 
 /** @returns {Store} */
@@ -120,8 +120,16 @@ export function pullReady({ file = journalFile(), source = pullSource, tables = 
   }
 }
 
-/** Three missed 5-minute pulls (#1331). */
-export const STALE_MS = 15 * 60_000;
+/** A record older than RT_JOURNAL_PULL_MIN asks the 5 minutes every pull ran at before it (#2261). */
+export const LEGACY_PULL_MINUTES = 5;
+/** Past the cadence: a pull's own run (87 s measured, 4 min seen) and the schedule's lateness (#2261). */
+const PULL_RUN_MS = 10 * 60_000;
+
+/** The minutes between two scheduled pulls (RT_JOURNAL_PULL_MIN). @param {{ get: (key: string) => unknown }} [settings] */
+export const pullMinutes = (settings = ownSettings()) => Number(settings.get('journalPullMinutes')) || LEGACY_PULL_MINUTES;
+
+/** The one freshness limit of the copy (#2261): the cadence and a pull's run, so a healthy schedule never reads stale. @param {{ get: (key: string) => unknown }} [settings] */
+export const staleMs = (settings) => pullMinutes(settings) * 60_000 + PULL_RUN_MS;
 
 /**
  * The oldest `synced_at` of `tables` pulled from `source` (#1336): a successful read of a table advances it, a failed one
@@ -146,23 +154,23 @@ export function syncedAt({ file = journalFile(), source = pullSource, tables = p
 /** @typedef {{ store: Store, synced_at: string | null, stale: boolean, why: string | null }} Freshness */
 
 /**
- * How old the journal a read takes is: the local copy's oldest `synced_at`, stale past STALE_MS; BigQuery read directly,
- * or a journal written here, is never behind, and a read from BigQuery past a stale copy keeps that copy's `synced_at`.
- * @param {{ now?: () => number, store?: Store, write?: Store } & Parameters<typeof syncedAt>[0]} [o] @returns {Freshness}
+ * How old the journal a read takes is: the local copy's oldest `synced_at`, stale past the freshness limit; BigQuery read
+ * directly, or a journal written here, is never behind, and a read from BigQuery past a stale copy keeps that copy's `synced_at`.
+ * @param {{ now?: () => number, store?: Store, write?: Store, limit?: number } & Parameters<typeof syncedAt>[0]} [o] @returns {Freshness}
  */
-export function freshness({ now = Date.now, store = readStore(), write = writeStore(), ...o } = {}) {
+export function freshness({ now = Date.now, store = readStore(), write = writeStore(), limit = staleMs(), ...o } = {}) {
   if (write === 'sqlite') return { store, synced_at: null, stale: false, why: null };
   const at = syncedAt(o);
   const age = at == null ? null : now() - Date.parse(at);
-  if (store === 'bigquery') return { store, synced_at: at, stale: false, why: cloudWhy(at, age) };
-  const stale = age == null || !(age <= STALE_MS);
-  return { store, synced_at: at, stale, why: stale ? (at == null ? 'a table of the local copy has no successful pull' : `the local copy was last synced ${at}, over 15 minutes ago: the pull is failing or not scheduled`) : null };
+  if (store === 'bigquery') return { store, synced_at: at, stale: false, why: cloudWhy(at, age, limit) };
+  const stale = age == null || !(age <= limit);
+  return { store, synced_at: at, stale, why: stale ? (at == null ? 'a table of the local copy has no successful pull' : `the local copy was last synced ${at}, over ${limit / 60_000} minutes ago: the pull is failing or not scheduled`) : null };
 }
 
-/** Why a read went to BigQuery: no copy, or one past STALE_MS now or earlier in this process. @param {string | null} at @param {number | null} age */
-const cloudWhy = (at, age) => {
+/** Why a read went to BigQuery: no copy, or one past the limit now or earlier in this process. @param {string | null} at @param {number | null} age @param {number} limit */
+const cloudWhy = (at, age, limit) => {
   if (at == null) return 'no complete local copy of this journal yet (journal-pull.mjs makes it): read from BigQuery';
-  return `the local copy was last synced ${at}, ${Number(age) > STALE_MS ? 'over 15 minutes ago' : 'and was stale earlier in this process'}: read from BigQuery`;
+  return `the local copy was last synced ${at}, ${Number(age) > limit ? `over ${limit / 60_000} minutes ago` : 'and was stale earlier in this process'}: read from BigQuery`;
 };
 
 const pullsHere = () => {
@@ -243,6 +251,12 @@ const INSERT_ID_MAX = 128;
 /** @param {string} id */
 const cappedId = (id) => (id.length <= INSERT_ID_MAX ? id : createHash('sha256').update(id).digest('hex'));
 
+/** A conductor's reply by its words (#2271): the same answer put again is one reply, another answer a new one. @param {unknown} text */
+export const replyKey = (text) => createHash('sha256').update(String(text)).digest('hex').slice(0, 12);
+
+/** A reply's own key, never its message's nor its receipt's (#2271). @type {IdOf} */
+const messageRowId = (r) => cappedId(`${r.repo ?? ''}:${r.message_id}:${r.reply_text == null ? (r.read_at ?? 'sent') : `reply:${replyKey(r.reply_text)}`}`);
+
 /** An empty identity keeps the id written before #1197, so a retried request still collapses; NULL and '' are one. @type {IdOf} */
 const testFileId = (r) => {
   const identity = [r.suite, r.component, r.target].map((v) => v ?? '');
@@ -293,7 +307,7 @@ export const ID_OF = Object.freeze({
   // A message is one row however often its file is taken, and its receipt one more (#1939).
   // One row per action however often its file is taken (#2207).
   finding_actions: (r) => cappedId(`${r.install}:${r.action_id}`),
-  owner_messages: (r) => cappedId(`${r.repo ?? ''}:${r.message_id}:${r.read_at ?? 'sent'}`),
+  owner_messages: messageRowId,
   // A value as long as a car's title would pass BigQuery's 128 characters: hashed past it, the short ids unchanged (#833).
   train_inputs: (r) => cappedId(`${r.event_id}:${r.said_at}`),
   // A task scored again is a new row at its own recorded_at; v_benchmark keeps the newest per repository, task, run and arm. #799

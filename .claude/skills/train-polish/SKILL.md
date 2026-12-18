@@ -340,7 +340,9 @@ a fragment and a version together, and never neither.
    tests on the merged tree, merges, and `prod-verify.mjs` waits for
    production.
 6. **After it:** send the announcement the queue prints to every live peer
-   session (`release.md`: `ListAgents`, then one `SendMessage` each). If a
+   session (`release.md`: `ListAgents`, then one `SendMessage` each), a
+   session of this repository or deployment only, never another product's
+   (#2377); a refused one is one line on the findings issue. If a
    train is running, one comment on its issue: `main` now carries
    `v<version>`, and its conductor merges `origin/main` into its branch
    (Release process, "A hotfix during a train"). The skill never touches that

@@ -1,16 +1,20 @@
-import { allViews } from '../train/ops/core/model.mjs';
+import { allViews, lineView } from '../train/ops/core/model.mjs';
 import { starPill, starView } from '../train/ops/core/star.mjs';
 import { failPending, mergeHeavy, refreshHeavy, refreshQuick } from '../train/ops/core/refresh.mjs';
 import { carsBlock } from './train-cars.mjs';
-import { telemetryTab } from './train-telemetry.mjs';
 import { esc, factoryOf, nodeJson, readHub, tag } from './ui-kit.mjs';
 
 export const PANE = 'trains-dispatcher';
+/** The Telemetry pane of a plugin before #1649, closed into the Train pane on its next draw. */
 export const TELEMETRY = 'trains-telemetry';
 export const TICK_MS = 30_000;
 export const FRESH_MS = 5_000;
 const SERVER = 'trains';
-const TABS = Object.freeze({ train: 'Train', telemetry: 'Telemetry' });
+const TITLE = 'Train';
+/** #2422: a tab an older plugin kept (`telemetry` included) opens the one view. */
+const KEPT_TABS = Object.freeze(['train', 'telemetry']);
+/** #2422: the tools the Train view draws: the status, the depot's tails, health, and the board's closed trains (`paneTrain`). */
+const PANE_TOOLS = Object.freeze(['status', 'depot', 'health', 'board']);
 
 const STALE_S = 90;
 /** #1875: a train no dispatcher started, said in grey, never as a missing conductor. */
@@ -54,10 +58,12 @@ export function waitsOf(triage) {
 export function badgeOf(t, d, waits) {
   if (t.state === 'closed') return ['CLOSED', 'inactive'];
   if (t.state === 'arrived') return ['ARRIVED', 'merged'];
-  if (waits.some((w) => w.train === t.n && (w.wait === 'refused' || w.wait === 'blocked'))) return ['CAR STOPPED', 'error'];
+  const mine = waits.filter((w) => w.train === t.n);
+  if (mine.some((w) => w.car !== null && (w.wait === 'refused' || w.wait === 'blocked'))) return ['CAR STOPPED', 'error'];
   if (t.state === 'running' && d?.gate?.verdict === 'STOP' && d.gate.open) return ['GATE FAIL', 'error'];
-  // #1875: as the band reads it (trains-line.mjs), a train at the owner's go or its conductor at a question waits for you.
-  if (t.state === 'running') return waits.some((w) => w.train === t.n && (w.wait === 'release_go' || w.wait === 'question')) ? ['WAITS FOR YOU', 'warning'] : ['RUNNING', 'success'];
+  // #1875, #2307: as the band reads it (trains-line.mjs), every wait of a running train is yours, and a GitHub limit of any.
+  if (mine.some((w) => t.state === 'running' || w.wait === 'limit')) return ['WAITS FOR YOU', 'warning'];
+  if (t.state === 'running') return ['RUNNING', 'success'];
   if (!t.go_all) return ['WAITS FOR YOU', 'warning'];
   if (t.state === 'draft') return ['DRAFT', 'inactive'];
   // #1812: an Ambulance starts past the tails and the train ahead (signal.mjs), so neither blocks it here.
@@ -241,10 +247,13 @@ function issueMd(repo, n) {
   return url ? `[#${n}](${url})` : `#${n}`;
 }
 
+/** #2309: the last tick's reading, or a move to ready's after it (trains-line.mjs freshFor). @param {any} r */
+const readNow = (r) => r?.at != null && (r.at === r.last_tick || r.observed === true);
+
 /** #2012: why the signal's reading says nothing of this train, by the status line's rule (trains-line.mjs readyOf). @param {any} r @param {number} n */
 function unreadSignal(r, n) {
-  if (!r?.last_tick) return 'no tick has read it yet';
-  if (r.at == null || r.at !== r.last_tick) return `the last tick, ${hm(r.last_tick)}, did not read it`;
+  if (!r?.last_tick && !readNow(r)) return 'no tick has read it yet';
+  if (!readNow(r)) return `the last tick, ${hm(r.last_tick)}, did not read it`;
   if (r.train !== n) return r.train == null ? `it names no train (${r.outcome})` : `it read #${r.train}`;
   return r.first?.kind === 'unread' ? `a condition could not be read: ${cut(String(r.first.text ?? ''))}` : `its outcome is ${r.outcome}`;
 }
@@ -258,7 +267,7 @@ const redSaid = (first) => `the signal's first red, ${first.id}: ${cut(String(fi
  */
 function signalSaid(r, n, { now, old }) {
   const silent = now > Date.parse(r?.silent_after ?? '');
-  const fresh = !silent && r?.at != null && r.at === r.last_tick && r.train === n;
+  const fresh = !silent && readNow(r) && r.train === n;
   const green = fresh && (r.outcome === 'green' || r.outcome === 'ambulance');
   if (green && !old) return ['🟢', `it starts at the next tick${r.next_tick ? `, ~${hm(r.next_tick)}` : ''}`];
   if (fresh && r.outcome === 'red' && r.first?.id && r.first.kind !== 'unread') return ['⏳', redSaid(r.first)];
@@ -328,6 +337,47 @@ function headOf(E, views, t, { cols, now, old, unread }) {
   ];
 }
 
+/** #2310: each arrival's congratulation stands until seen, one record per deployment and train for the band and the pane. @param {string} deployment @param {number} train */
+const cheerKey = (deployment, train) => `cheer:${deployment}:${train}`;
+/** @typedef {{ deployment: string | null, arrivals: any[], seen: Set<string> }} Cheers */
+/** @type {WeakMap<object, Cheers>} */
+const CHEERS = new WeakMap();
+
+/** The hub the band and the pane share carries their one list. @param {object} hub @returns {Cheers} */
+export function cheersOf(hub) {
+  if (!CHEERS.has(hub)) CHEERS.set(hub, { deployment: null, arrivals: [], seen: new Set() });
+  return /** @type {Cheers} */ (CHEERS.get(hub));
+}
+
+/** A read never acknowledges: only Seen writes the record. @param {any} $ @param {object} hub @param {string | null} cwd */
+export async function readCheers($, hub, cwd) {
+  const got = cwd ? await nodeJson($, [`${$.plugin.root}/train/watch/trains-line.mjs`, '--arrivals', cwd], 10_000) : null;
+  const c = cheersOf(hub);
+  const arrivals = got && Array.isArray(got.arrivals) ? got.arrivals : [];
+  const seen = await Promise.all(arrivals.map((/** @type {any} */ a) => $.store.get(cheerKey(got.deployment, a.train))));
+  Object.assign(c, { deployment: got?.deployment ?? null, arrivals: arrivals.filter((/** @type {any} */ a, /** @type {number} */ i) => !seen[i] && !c.seen.has(cheerKey(got.deployment, a.train))) });
+  $.ui.invalidate('ui.render');
+}
+
+/** @param {any} $ @param {object} hub @param {number} train */
+export async function seeCheer($, hub, train) {
+  const c = cheersOf(hub);
+  if (c.deployment == null) return;
+  const key = cheerKey(c.deployment, train);
+  c.seen.add(key);
+  c.arrivals = c.arrivals.filter((a) => a.train !== train);
+  $.ui.invalidate('ui.render');
+  await $.store.set(key, true);
+}
+
+/** @param {any} $ @param {any} E @param {object} hub */
+export const cheerRows = ($, E, hub) =>
+  cheersOf(hub).arrivals.map((a) =>
+    E.Box({ key: `cheer-${a.train}`, flexDirection: 'row', gap: 'sm', alignItems: 'center', flexWrap: 'nowrap', children: [
+      E.Text({ weight: 'semibold', wrap: 'truncate-end', children: `🎉 Congratulations: ${a.title}${a.version ? ` v${a.version}` : ''} arrived` }),
+      E.Button({ key: `seen-${a.train}`, label: 'Seen', onPress: () => void seeCheer($, hub, a.train).catch(() => undefined) }),
+    ] }));
+
 /** The star, then the terminal while the train runs. @param {any} E @param {any} t @param {LinksView} links @param {any} star */
 const topOf = (E, t, links, star) => [...(star ? [star] : []), ...(t?.state === 'running' ? [terminalOf(E, t, links)] : [])];
 
@@ -344,6 +394,7 @@ export function trainPane($, E, { views, cols, now, error, hub, links, bell = nu
   const ways = [factoryOf($, E, hub), ...(t ? [wayOf(E, links.train === t.n ? links.data?.issue : null, `Train #${t.n} ↗`, unreadOf(links)), wayOf(E, links.data?.guard, 'Train Guard ↗', unreadOf(links))] : [])];
   return E.Box({ flexDirection: 'column', gap: 'sm', paddingX: 1, children: [
     ...headOf(E, views, t, { cols, now, old: oldReading(m, now), unread }),
+    ...cheerRows($, E, hub),
     ...(m.activation ? [stopBox(E, m.activation)] : []),
     E.Box({ key: 'links', flexDirection: 'row', gap: 'md', flexWrap: 'wrap', children: ways }),
     ...topOf(E, t, links, star),
@@ -533,11 +584,14 @@ function widened(name, got) {
   return name === 'train_figures' && got.data?.board ? { ...got, data: { ...got.data, board: widenBoard(got.data.board) } } : got;
 }
 
-/** @param {any} $ @param {string} server */
-const toolOf = ($, server) => async (/** @type {string} */ name, args = {}) => {
+/** #2255: the light status carries the cars of the train the pane shows, `shown()`, alone. @param {string} name @param {any} args @param {number | null} shown */
+const lightArgs = (name, args, shown) => (!LIGHT.has(name) ? args : { ...args, light: true, ...(name === 'status' && shown != null && { train: shown }) });
+
+/** @param {any} $ @param {string} server @param {() => number | null} [shown] */
+const toolOf = ($, server, shown = () => null) => async (/** @type {string} */ name, args = {}) => {
   const t0 = Date.now();
   try {
-    return { ...widened(name, answerOf(await $.mcp.call(server, name, LIGHT.has(name) ? { ...args, light: true } : args))), ms: Date.now() - t0 };
+    return { ...widened(name, answerOf(await $.mcp.call(server, name, lightArgs(name, args, shown())))), ms: Date.now() - t0 };
   } catch (e) {
     return { ok: false, error: String(/** @type {any} */ (e)?.message ?? e), ms: Date.now() - t0 };
   }
@@ -580,6 +634,20 @@ function keptStatus(raw, prev) {
   return { why: got?.error ?? 'no answer', kept: good?.ok ? raw.calls.status.kept_from : null };
 }
 
+/**
+ * #2255: the train the pane shows next asks for its cars; one the status carried head-only (the first read, a new train)
+ * is asked for again at once, and a failed second read keeps the first.
+ * @param {any} s @param {(name: string, args?: any) => Promise<any>} callTool
+ */
+async function shownCars(s, callTool) {
+  if (!s.raw.calls.status?.ok) return;
+  const shown = paneTrain(lineView(s.raw));
+  s.train = shown?.n ?? null;
+  if (!shown?.cars_unread) return;
+  const again = await callTool('status');
+  if (again.ok) s.raw.calls.status = again;
+}
+
 /** The journal is read only while the pane is drawn (#1275). @param {any} $ @param {any} s */
 async function tick($, s) {
   if (s.busy) return;
@@ -592,9 +660,10 @@ async function tick($, s) {
     s.at = await $.clock.now();
     const up = await $.mcp.connect(SERVER);
     if (!up.isConnected) throw new Error(up.message);
-    const callTool = toolOf($, up.server);
+    const callTool = toolOf($, up.server, () => s.train);
     const prev = s.raw;
-    s.raw = await refreshQuick(callTool, prev, { now: s.at });
+    s.raw = await refreshQuick(callTool, prev, { now: s.at, reads: PANE_READS });
+    await shownCars(s, callTool);
     s.unread = keptStatus(s.raw, prev);
     s.error = null;
     if (s.raw.heavy_due && !s.heavy) {
@@ -609,6 +678,14 @@ async function tick($, s) {
   }
 }
 
+/** #2422: the shown train's figures alone; a closed one draws none. @param {any} raw */
+const figuredTrain = (raw) => {
+  const t = paneTrain(lineView(raw));
+  return t && t.state !== 'closed' ? t.n : null;
+};
+/** @type {import('../train/ops/core/refresh.mjs').Reads} */
+const PANE_READS = Object.freeze({ tools: PANE_TOOLS, shown: figuredTrain });
+
 /** A reload drops the timers, not the pane; the second only redraws, so the read's age counts on between ticks. @param {any} $ @param {any} s */
 function keepFresh($, s) {
   if (s.timer) return;
@@ -622,54 +699,36 @@ async function keptKey($) {
   return `pane:${await $.session.cwd()}`;
 }
 
-/** #1650: the open pane's tab outlives the session's process. @param {any} $ @param {any} s @param {keyof typeof TABS} tab */
-function keepTab($, s, tab) {
-  Object.assign(s, { tab, kept: tab });
+/** #1650: the open pane outlives the session's process; `tab` stays in the record an older plugin reads. @param {any} $ @param {any} s */
+function keepPane($, s) {
+  s.kept = true;
   // #1731: a -p run opens no pane in the next interactive session.
   if (s.headless) return;
-  void keptKey($).then((key) => $.store.set(key, { tab })).catch(() => undefined);
+  void keptKey($).then((key) => $.store.set(key, { tab: 'train' })).catch(() => undefined);
 }
 
-/** #1649: every way in opens the one pane, at the tab it names. @param {any} $ @param {any} s @param {keyof typeof TABS} tab */
-async function openPane($, s, tab) {
-  keepTab($, s, tab);
-  const placed = await $.ui.open({ id: PANE, title: TABS.train });
+/** #1649: every way in opens the one pane. @param {any} $ @param {any} s */
+async function openPane($, s) {
+  keepPane($, s);
+  const placed = await $.ui.open({ id: PANE, title: TITLE });
   keepFresh($, s);
   $.ui.invalidate('ui.render');
-  return { text: placed.isPlaced ? `The Train pane is open on ${TABS[tab]}.` : `The Train pane waits: ${placed.reason}` };
+  return { text: placed.isPlaced ? 'The Train pane is open.' : `The Train pane waits: ${placed.reason}` };
 }
 
 /** #1646: the terminal's Svg draws an empty Box, so a terminal draws the text twin. @param {any} $ @param {any} e */
 const surfaceOf = ($, e) => (e.surface === 'terminal' ? { ...$.ui.resolve(e), Svg: undefined } : $.ui.resolve(e));
 
-/** @param {any} $ @param {any} E @param {any} s */
-function tabsRow($, E, s) {
-  const press = (/** @type {keyof typeof TABS} */ tab) => () => {
-    keepTab($, s, tab);
-    $.ui.invalidate('ui.render');
-  };
-  const button = (/** @type {keyof typeof TABS} */ tab) => E.Button({ key: `tab-${tab}`, label: TABS[tab], variant: s.tab === tab ? 'primary' : 'secondary', onPress: press(tab) });
-  return E.Box({ key: 'tabs', flexDirection: 'row', gap: 'sm', paddingX: 1, children: [button('train'), button('telemetry')] });
-}
-
-/** @param {any} E @param {any} views @param {any} s @param {number} now */
-function telemetryBody(E, views, s, now) {
-  const m = views.line.meta;
-  const tail = [...toolLines(s.unread ? { ...m, status_error: unreadWhy(s.unread) } : m, s.error), freshLine(m, now)].map((l) => lineOf(E, l));
-  return E.Box({ key: 'telemetry', flexDirection: 'column', gap: 'sm', paddingX: 1, children: [...telemetryTab(E, views, s.open), ...tail] });
-}
-
 /** The train's ways are read once it is known, beside the drawing. @param {any} $ @param {any} E @param {{ views: any, cols: number, s: any, hub: import('./ui-kit.mjs').Hub, links: LinksView }} o */
 async function paneTree($, E, { views, cols, s, hub, links }) {
   const now = await $.clock.now();
-  if (s.tab === 'telemetry') return E.Box({ flexDirection: 'column', gap: 'sm', children: [tabsRow($, E, s), telemetryBody(E, views, s, now)] });
   const t = shownTrain(views, s.unread);
   void readLinks($, { links, hub }, t?.n ?? null, now).catch(() => undefined);
   void keepHub($, { links, hub }, now).catch(() => undefined);
   void readBell($, s.bell, now).catch(() => undefined);
   void readEvery($, s.release, now, { script: 'train/watch/release-check.mjs', ms: 20_000 }).catch(() => undefined);
   void readEvery($, s.star, now, { script: STAR_SCRIPT, ms: STAR_READ_MS }).catch(() => undefined);
-  return E.Box({ flexDirection: 'column', gap: 'sm', children: [tabsRow($, E, s), trainPane($, E, { views, cols, now, error: s.error, unread: s.unread, hub, links, bell: bellRow($, E, s.bell), release: releaseBox(E, s.release), star: starBox($, E, s.star, views.health) })] });
+  return trainPane($, E, { views, cols, now, error: s.error, unread: s.unread, hub, links, bell: bellRow($, E, s.bell), release: releaseBox(E, s.release), star: starBox($, E, s.star, views.health) });
 }
 
 /** @param {any} $ @param {any} e @param {any} s @param {(E: any, views: any, cols: number) => any} treeOf */
@@ -678,12 +737,12 @@ async function drawPane($, e, s, treeOf) {
   keepFresh($, s);
   // #1650: placed again, or drawn after a sleep that held the timer, reads now, never at the next tick.
   if (s.unplaced || (await $.clock.now()) - s.at > TICK_MS + FRESH_MS) void tick($, s);
-  if (s.kept !== s.tab) keepTab($, s, s.tab);
+  if (!s.kept) keepPane($, s);
   if (!s.raw) return E.Text({ dimColor: true, children: s.error ? `The status MCP could not be read: ${s.error}` : 'Reading the status MCP…' });
   return treeOf(E, allViews(s.raw), e.props?.bodyColumns ?? e.viewport?.columns ?? 80);
 }
 
-/** #1649: a Telemetry pane opened before the one pane closes into its tab; a refused close is said, and tried once only. @param {any} $ @param {any} e @param {any} s */
+/** #1649 #2422: a Telemetry pane left open closes and opens Train; a refused close is said, and tried once only. @param {any} $ @param {any} e @param {any} s */
 function retire($, e, s) {
   if (!s.retired && !s.retiring && s.retireError == null) {
     s.retiring = true;
@@ -691,7 +750,7 @@ function retire($, e, s) {
       .close({ id: TELEMETRY })
       .then(() => {
         s.retired = true;
-        return openPane($, s, 'telemetry');
+        return openPane($, s);
       })
       .catch((/** @type {any} */ err) => {
         if (!s.retired) s.retireError = cut(String(err?.message ?? err));
@@ -701,38 +760,30 @@ function retire($, e, s) {
         $.ui.invalidate('ui.render');
       });
   }
-  const text = s.retireError == null ? 'Telemetry is now a tab of the Train pane.' : `This Telemetry pane could not be closed (${s.retireError}): close it, and open /trains-telemetry`;
+  const text = s.retireError == null ? "The telemetry is in the Factory Center now; the Train pane opens in this pane's place." : `This Telemetry pane could not be closed (${s.retireError}): close it, and open /trains-dispatcher`;
   return surfaceOf($, e).Text({ dimColor: s.retireError == null, ...(s.retireError == null ? {} : { color: 'warning' }), children: text });
 }
 
-/** @param {unknown} args */
-const trainArg = (args) => {
-  const n = Number(String(args ?? '').trim().replace(/^#/, ''));
-  return Number.isInteger(n) && n > 0 ? n : null;
-};
+/** The pane's own state: its read, its timers, whether it is remembered. */
+export const paneView = () => ({ raw: null, train: /** @type {number | null} */ (null), unread: null, busy: false, heavy: false, timer: null, fresh: null, error: null, retired: false, retiring: false, retireError: null, headless: false, at: 0, unplaced: false, kept: false, release: /** @type {Release} */ ({ data: null, at: 0, reading: false }), star: /** @type {Star} */ ({ data: null, at: 0, reading: false, pressing: false, thanked: false, gone: false, failed: null }), bell: /** @type {Bell} */ ({ level: null, at: 0, reading: false, unwritten: null, presses: 0, writes: Promise.resolve() }) });
 
-/** The pane's own state: its read, its timers, its tab. */
-export const paneView = () => ({ raw: null, unread: null, busy: false, heavy: false, timer: null, fresh: null, error: null, open: null, tab: 'train', retired: false, retiring: false, retireError: null, headless: false, at: 0, unplaced: false, kept: null, release: /** @type {Release} */ ({ data: null, at: 0, reading: false }), star: /** @type {Star} */ ({ data: null, at: 0, reading: false, pressing: false, thanked: false, gone: false, failed: null }), bell: /** @type {Bell} */ ({ level: null, at: 0, reading: false, unwritten: null, presses: 0, writes: Promise.resolve() }) });
-
-/** #1650: a new process opens the pane its last one left open, at its tab; a reload finds it still open. @param {any} $ @param {any} s @param {{ isInteractive?: boolean }} e */
+/** #1650: a new process opens the pane its last one left open; a reload finds it still open. @param {any} $ @param {any} s @param {{ isInteractive?: boolean }} e */
 export async function reopenPane($, s, e) {
   if (!e.isInteractive) return;
   const tab = /** @type {any} */ (await $.store.get(await keptKey($)))?.tab;
-  if (!Object.hasOwn(TABS, tab)) return;
-  s.tab = tab;
-  if (!(await $.ui.panes()).some((/** @type {any} */ p) => p.id === PANE)) await openPane($, s, tab);
+  if (!KEPT_TABS.includes(tab)) return;
+  if (!(await $.ui.panes()).some((/** @type {any} */ p) => p.id === PANE)) await openPane($, s);
 }
 
 /** @param {(event: string, ...hook: any[]) => unknown} on @param {import('./ui-kit.mjs').Hub} hub the band's, so both draw one Factory Center link @param {any} s */
 export function registerPane(on, hub, s) {
   const links = linksView();
-  on('command.run', { command: PANE }, async (/** @type {any} */ $) => openPane($, s, 'train'));
-  on('command.run', { command: TELEMETRY }, async (/** @type {any} */ $, /** @type {any} */ e) => openPane($, Object.assign(s, { open: trainArg(e?.args) }), 'telemetry'));
+  on('command.run', { command: PANE }, async (/** @type {any} */ $) => openPane($, s));
   on('ui.render', { component: 'Pane', requestId: PANE }, async (/** @type {any} */ $, /** @type {any} */ e) => drawPane($, e, s, (E, views, cols) => paneTree($, E, { views, cols, s, hub, links })));
   on('ui.render', { component: 'Pane', requestId: TELEMETRY }, (/** @type {any} */ $, /** @type {any} */ e) => retire($, e, s));
   on('ui.close', { id: PANE }, (/** @type {any} */ $, /** @type {any} */ e, /** @type {(e: any) => Promise<unknown>} */ next) => {
     if (e.origin?.kind !== 'person') return next(e);
-    s.kept = null;
+    s.kept = false;
     void keptKey($).then((key) => $.store.delete(key)).catch(() => undefined);
     return next(e);
   });
@@ -740,6 +791,5 @@ export function registerPane(on, hub, s) {
 
 /** @param {any} $ */
 export async function paneCommand($) {
-  await $.command.register({ name: PANE, description: "Open the train pane beside the chat: this product's train, its stages and links, the conductor's terminal, what waits for you, health; its Telemetry tab beside it" });
-  await $.command.register({ name: TELEMETRY, description: "Open the train pane at its Telemetry tab: the trends, the models, the trains side by side; `/trains-telemetry <train>` opens a train's cars" });
+  await $.command.register({ name: PANE, description: "Open the train pane beside the chat: this product's train, its stages and links, the conductor's terminal, what waits for you, health; the telemetry is the Factory Center's" });
 }

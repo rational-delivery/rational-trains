@@ -1416,6 +1416,20 @@ system can fill only the first.
    prints the block again, and the doctor warns once for each account
    without a line naming the factory, and once when the product's settings
    lack one of its rules.
+3. **The conductor's announcements** (#2377): `SendMessage` and `ListAgents`
+   are in the same template, allowed by name, the only bare tools its check
+   lets through, so setup and the update write them into the product's
+   settings with the rest. A headless conductor also needs
+   `"crossSessionInbound": "accept"` in its account's own `settings.json`, or
+   a message to it expires after 5 minutes; that is a user-scope setting, so
+   this step prints the line with each account's file that lacks it and
+   writes none. The doctor's row `conductor.announce` reads both through the
+   conductor host's adapter (`CLAUDE_ANNOUNCE` in `lib/conductor-worktree.mjs`):
+   the project's rules once, an account's own rule standing in, and the key
+   in each conductor account (with fewer than two accounts, the one the
+   start inherits: `CLAUDE_CONFIG_DIR`, else `~/.claude`); a host without the
+   contract has no row. The uninstall leaves the two bare tools, which name
+   no script and may be the product's own.
 
 ## The check
 

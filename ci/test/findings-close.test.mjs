@@ -324,12 +324,12 @@ test('the inbox contract of a finding\'s action (#2207): validation, a foreign i
   assert.deepEqual(rebuilt?.closed, {}, 'rebuilt from the journal, the later reopen holds');
 });
 
-// protects: a Close that a paused dispatcher never applies, or a paused tick that takes anything else of the inbox
-test('a paused tick takes the finding actions alone (#2207, round 1: S1, C1)', async () => {
+// protects: a Close that a paused dispatcher never applies, or a paused tick that takes anything but them and push requests (#2524)
+test('a paused tick takes the finding actions and push requests alone (#2207, round 1: S1, C1)', async () => {
   /** @type {any[]} */
   const asked = [];
   const line = await ingestLine({ paused: true, inbox: async (o) => (asked.push(o), 'inbox: 1 appended'), inputs: async () => assert.fail('no inputs while paused'), telemetry: async () => assert.fail('no telemetry while paused') });
-  assert.deepEqual([line, asked], ['inbox: 1 appended', [{ kinds: ['finding-action'] }]]);
+  assert.deepEqual([line, asked], ['inbox: 1 appended', [{ kinds: ['finding-action', 'push-request'] }]]);
   assert.match(fs.readFileSync(path.join(ROOT, 'train', 'dispatch.mjs'), 'utf8'), /a\.tick \? await ingestLine\(\{ paused: fs\.existsSync\(filesOf\(c\)\.paused\) \}\) : null/);
   await box.put(findingActionFile({ repo: REPO, row: closeRow({ action_id: 'aa11bb22cc33', acted_at: at(60) }), producer: 'say.mjs', now: new Date(NOW) }));
   fs.writeFileSync(path.join(BOX, 'owner-message.0123456789abcdef0123456789abcdef.json'), '{}');

@@ -25,7 +25,7 @@ import { readTrainReviews, recordTrainReview, recordTrainVerdicts } from '../../
 import { fixtureJournal } from '../../quality/check-views/sqlite.mjs';
 import { ingestInbox, lateColumnsOf } from '../../quality/ingest-inbox.mjs';
 import { LATE_COLUMNS } from '../../quality/record.mjs';
-import { envelope, SCHEMA_DIR } from '../../lib/result-file.mjs';
+import { envelope, fileName, SCHEMA_DIR } from '../../lib/result-file.mjs';
 import { folderTransport, inbox } from '../../lib/inbox.mjs';
 
 const V = METHODOLOGY_VERSION;
@@ -261,7 +261,7 @@ test('the inbox takes a file whose table lacks a late column without that column
   assert.match(ledger.reason, /^taken without car_events\.detail, which the journal has no column for yet \(bash rational-trains\/quality\/setup\.sh --tables adds it\)$/);
   const strict = await take({});
   assert.equal(strict.s.appended, 0, 'a column that is not late is no reason to drop it');
-  assert.match(String(strict.s.stopped?.error), /no such field: detail/);
+  assert.deepEqual([strict.s.stopped, strict.s.waiting], [null, [`${fileName(file)} (car_events.detail)`]], 'it waits whole for the tables step, the run goes on (#2524)');
   assert.deepEqual(lateColumnsOf(new Error('review_runs: row 0 refused: no such field: methodology_version.'), 'review_runs', [{ methodology_version: '1' }]), ['methodology_version']);
   assert.deepEqual(lateColumnsOf(new Error('review_runs: no such field: x (an earlier request wrote the first 500 of 900 rows)'), 'review_runs', [{ methodology_version: '1' }]), [], 'never after part of the write landed');
   assert.ok(LATE_COLUMNS.review_runs.includes('methodology_version') && LATE_COLUMNS.findings.includes('methodology_version'));

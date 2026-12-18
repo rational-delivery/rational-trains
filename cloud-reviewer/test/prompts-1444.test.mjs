@@ -95,10 +95,11 @@ test("#1444 the image builds the same prompt from its own prompts, the facts fro
 
 test("#1444 the conductor's start prompt is the one it was, byte for byte", () => {
   const r = { conductorModel: 'claude-opus-5-5', conductorEffort: 'medium', subagentModel: 'claude-opus-5-5', developerEffort: 'high' };
-  const c = { checkout: '/x', claude: 'claude', roles: r };
+  const c = { checkout: '/x', claude: 'claude', roles: r, env: { ...process.env, WATCHDOG_NOTIFY_CMD: 'stand-in-push' } };
+  const push = `the push channel of this deployment is its push command: send every push of yours after the start one above through it, the message on stdin: node ${systemPrefix()}train/conductor-push.mjs --send (exit 0 sent, 1 not delivered, 2 off: send none, 3: send it as your own push notification).`;
   for (const [light, base] of [[LIGHTS.green, null], [LIGHTS.green, '0123456789abcdef0123456789abcdef01234567'], [LIGHTS.ambulance, 'abc1234']]) {
     const on = light === LIGHTS.ambulance ? '🚑' : 'green';
-    assert.equal(conductorCommand(c, 1447, light, r, base).at(-1), conductorPrompt({ n: 1447, light, on, r, base, reads: SETS.conductor.reads, doorbell: doorbellCommand(c, 1447) }), `${light} ${base ?? 'no base'}`);
+    assert.equal(conductorCommand(c, 1447, light, r, base).at(-1), conductorPrompt({ n: 1447, light, on, r, base, reads: SETS.conductor.reads, doorbell: doorbellCommand(c, 1447), push }), `${light} ${base ?? 'no base'}`);
   }
 });
 
