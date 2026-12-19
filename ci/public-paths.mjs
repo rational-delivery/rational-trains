@@ -10,7 +10,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
-import { rtVersion, SEMVER } from '../lib/version.mjs';
+import { compareReleases, isRelease } from '../lib/release.mjs';
+import { rtVersion } from '../lib/version.mjs';
 import { WATCHDOG_FILES, WATCHDOG_READER } from '../train/machine.mjs';
 
 /** @typedef {'bin' | 'command' | 'product' | 'spawn' | 'unit' | 'watchdog' | 'image'} Kind */
@@ -127,11 +128,7 @@ export function writeBaseline(root, m) {
   return paths;
 }
 
-/** @param {string} a @param {string} b */
-export const compareVersions = (a, b) => {
-  const [x, y] = [a, b].map((v) => v.split('.').map(Number));
-  return x.map((n, i) => n - y[i]).find((d) => d !== 0) ?? 0;
-};
+export const compareVersions = compareReleases;
 
 /** The earliest release that may delete a shim renamed in `since`: the next minor (#1168). @param {string} since */
 export const removableFrom = (since) => {
@@ -143,7 +140,7 @@ export const removableFrom = (since) => {
 function previousRelease(root = ROOT, git = (/** @type {string[]} */ args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 })) {
   const base = git(['merge-base', 'HEAD', 'origin/main']).trim();
   const version = git(['show', `${base}:./VERSION`]).trim();
-  if (!SEMVER.test(version)) throw new Error(`VERSION at ${base.slice(0, 8)} reads ${JSON.stringify(version)}`);
+  if (!isRelease(version)) throw new Error(`VERSION at ${base.slice(0, 8)} reads ${JSON.stringify(version)}`);
   return { version, ...parseRecorded(git(['show', `${base}:./${BASELINE}`])) };
 }
 
@@ -153,7 +150,7 @@ function readPrevious(root = ROOT) {
   if (!fs.existsSync(file)) return previousRelease(root);
   const read = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (read.error) throw new Error(read.error);
-  if (!SEMVER.test(read.version) || typeof read.paths !== 'object' || typeof read.renamed !== 'object') throw new Error(`${PREVIOUS} holds no version, paths and renamed`);
+  if (!isRelease(read.version) || typeof read.paths !== 'object' || typeof read.renamed !== 'object') throw new Error(`${PREVIOUS} holds no version, paths and renamed`);
   return read;
 }
 
@@ -242,7 +239,7 @@ function newRenameProblems({ root, version, previous }, rel, r) {
 /** @param {Policy} p */
 function renamedProblems(p) {
   return Object.entries(p.recorded.renamed).flatMap(([rel, r]) => {
-    if (!Array.isArray(r.kinds) || !r.to || ![r.since, r.until].every((v) => SEMVER.test(v))) return [`${rel}'s "renamed" entry in ${BASELINE} needs kinds, to, since and until (x.y.z)`];
+    if (!Array.isArray(r.kinds) || !r.to || ![r.since, r.until].every((v) => isRelease(v))) return [`${rel}'s "renamed" entry in ${BASELINE} needs kinds, to, since and until (x.y.z or x.y.z.w)`];
     const target = Object.hasOwn(p.recorded.paths, r.to) ? [] : [`${rel} renames to ${r.to}, which is not in ${BASELINE}'s paths`];
     return [...target, ...(Object.hasOwn(p.previous.renamed, rel) ? [] : newRenameProblems(p, rel, r))];
   });
@@ -250,7 +247,7 @@ function renamedProblems(p) {
 
 /** From 0.8.0 the previous release's manifest holds every path it promised (#842 N5). @param {string} root @param {{ version: string | null, recorded: Recorded, previous: () => Previous }} o @returns {string[]} */
 function policyProblems(root, { version, recorded, previous }) {
-  if (!version) return [`VERSION is missing or not x.y.z: which side of ${POLICY_FROM} this tree is on cannot be read`];
+  if (!version) return [`VERSION is missing or not x.y.z or x.y.z.w: which side of ${POLICY_FROM} this tree is on cannot be read`];
   if (compareVersions(version, POLICY_FROM) < 0) return [];
   let before;
   try {

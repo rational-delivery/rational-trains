@@ -17,6 +17,7 @@ import { touchCells } from '../../train/release-queue.mjs';
 import { whatsNewOf } from '../../train/train-release.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { productLabel } from '../../lib/product.mjs';
+import { NO_LINE, SYSTEM_LINE } from '../../train/versions.mjs';
 import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -110,6 +111,20 @@ test('#1422 the train: head lines and the version as a queue', () => {
   const cart = { ...ok, head: { ...ok.head, kind: 'cart', version: '0.5.26.2' }, vehicles: [{ number: 1349, state: 'draft', kind: 'cart', version: '0.5.26.1' }] };
   assert.equal(lintMakeUp(cart).sections[0].items[2].level, 'ok');
   assert.equal(lintMakeUp({ ...ok, head: { ...ok.head, state: 'running', stateWord: 'running', version: '0.5.26' } }).sections[0].items[2].level, 'ok');
+});
+
+// protects: [2548-3653a8] a cart formed behind a train refused for its number, or a gap in the fourth digit passed
+test('in the system\'s own repository a cart takes the fourth digit after main, or after a train formed ahead', () => {
+  const ok = factsOf(CHAINED);
+  const train = { number: 2298, state: 'draft', kind: 'standard', version: '0.8.8' };
+  const item = (version, { kind = 'cart', line = SYSTEM_LINE, vehicles = [train] } = {}) => lintMakeUp({ ...ok, line, head: { ...ok.head, kind, version }, check: { ...ok.check, version: { main: '0.8.7' } }, vehicles }).sections[0].items[2];
+  assert.match(item('0.8.8.1').text, /^\*\*Version:\*\* 0\.8\.8\.1, the next free fourth digit after main's 0\.8\.7 and the 1 vehicle formed ahead$/);
+  assert.deepEqual(['0.8.8.1', '0.8.7.1', '0.8.9', '0.8.8.2', '0.8.7.2'].map((v) => item(v).level), ['ok', 'ok', 'ok', 'warn', 'warn']);
+  assert.match(item('0.8.8.2').text, /but the next free fourth digit .* is 0\.8\.8\.1: a higher number waits/);
+  assert.equal(item('0.8.8.2', { vehicles: [train, { number: 2426, state: 'ready', kind: 'cart', version: '0.8.8.1' }] }).level, 'ok');
+  assert.equal(item('0.8.8.1', { vehicles: [] }).level, 'warn', 'no train formed on 0.8.8');
+  assert.equal(item('0.8.8.1', { kind: 'standard' }).level, 'error');
+  assert.equal(item('0.8.8.1', { line: NO_LINE }).level, 'warn', 'a product with no line has no fourth digit');
 });
 
 test('#1422 the cars: every point named, per car', () => {

@@ -130,6 +130,28 @@ file of the doctor's own (`train/doctor.mjs`, `train/doctor/`) names `gh`
   keeps is no duplicate while the overrides hide it; a skill still listed
   twice is a `warn` per account, naming the skills and that account's own
   file as the place for the overrides where the plugin is on there alone;
+- **the plugin's interface loads** (`plugin.interface`, #2549): whether this
+  machine's own Claude Code, which may be newer than the one a release was
+  checked under, accepts the installed plugin's hooks module (`claude plugin
+  validate`, read by `lib/plugin-interface.mjs`). `claude plugin list` shows a
+  refused plugin as enabled, and no session draws its status line, band or
+  pane: a refusal is a `FAIL` naming the file, the line and the cure. Where the
+  product holds a copy newer than the plugin, that is the plugin's refresh to
+  the copy's release (`lib/plugin-refresh.mjs --refresh --to <release>`, with
+  `--config-dir` where `CLAUDE_CONFIG_DIR` names the account asked), and beside
+  any other copy the copy's update (`train/update.mjs`); with no copy, the
+  marketplace's and the plugin's own update. With no plugin here, no CLI or no
+  verdict the row is a `warn`, "not read", never an `ok`. An absent plugin's
+  cure is a teammate's two commands, the marketplace at the product's pin and
+  the install at the project's scope, where `.claude/settings.json` registers
+  the plugin, else the wizard's plugin step (`wizard.mjs --only plugin`, with
+  `--root` where the doctor read another checkout than its own). A run of the
+  CLI that fails is named by its code (`ETIMEDOUT`), never by its path. The
+  system's own repository, which never loads the plugin, has no row (#2557). It
+  asks in the account the doctor runs in (`CLAUDE_CONFIG_DIR`, else
+  `~/.claude`). The probe, the plugin's discovery and the cure are the
+  conductor host's adapter's (`train/doctor/claude-host.mjs`); the core renders
+  what a host reports, and a host with no such probe has no row;
 - **the settings**: `checkSettings` once, `ok` with no required group
   missing, else a `FAIL` naming the groups, its fix `node
   rational-trains/lib/config.mjs --check`, whose lines say what each item

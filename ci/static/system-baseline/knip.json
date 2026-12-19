@@ -3,7 +3,7 @@
   "mode": "enforce",
   "note": "The factory's own first baseline (#881), from its car's cloud run, approved by the owner's go on #889 (D3): knip over RT_STATIC_SOURCE by the root's knip.config.mjs, whose entries are read from ci/public-paths.json, the factory's own starters and its tests. A rule not named here is allowed 0. docs/designs/static-analysis/knip.md has the rules.",
   "rules": {
-    "unused-exports": 84
+    "unused-exports": 83
   },
   "reportOnly": {}
 }

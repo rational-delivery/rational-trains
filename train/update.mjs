@@ -20,9 +20,10 @@ import { systemFolderOf } from '../ci/system-smoke.mjs';
 import { clearPendingNames, deploymentOf, stateDir } from '../lib/files.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { obsoleteOf, skipLine } from '../lib/deployment-obsolete.mjs';
+import { isRelease } from '../lib/release.mjs';
 import { isNewer, parseRemote, primaryCheckout } from '../lib/settings.mjs';
 import { FACTORY_REPO, productRoot } from '../lib/system-root.mjs';
-import { keepUpdate, ledgerFile, moveSources, readLedger, sourceMoves } from '../lib/update-migrations.mjs';
+import { keepUpdate, ledgerFile, moveSources, readLedger, readsThreeParts, sourceMoves } from '../lib/update-migrations.mjs';
 import { ghText } from '../quality/gh.mjs';
 import { activate as activateRelease } from './activate.mjs';
 import { quote } from './command-result.mjs';
@@ -383,7 +384,7 @@ async function trialPassed(u) {
 }
 
 /** @param {string} onMain @param {any} stand */
-const onMainNewer = (onMain, stand) => /^\d+\.\d+\.\d+$/.test(onMain) && (stand.down ? onMain === stand.to : compareVersions(stand.to, onMain) <= 0);
+const onMainNewer = (onMain, stand) => isRelease(onMain) && (stand.down ? onMain === stand.to : compareVersions(stand.to, onMain) <= 0);
 
 /** origin/main already carries the target: the trial discarded, and main to pull. @param {Here} u */
 function onMainAlready(u) {
@@ -402,6 +403,24 @@ function onMainAlready(u) {
 /** @param {Here} u */
 const releaseArgs = (u) => ['--from', u.stand.from, '--to', u.stand.to, '--source', u.stand.source];
 
+/** Where the installed copy stands in the trial while its release step runs there: a tool reads the product that holds it. */
+const INSTALLED_DIR = '.rational-trains-installed';
+
+/** The release step that writes the version and the notes: the new copy's, or the installed one's where the new copy reads no fourth digit (#2556). @param {Here} u @param {string[]} [more] */
+function notesStep(u, more = []) {
+  const args = [...releaseArgs(u), ...more];
+  if (!u.stand.down || !readsThreeParts(u.stand.to)) return releaseStep(u, args);
+  const held = path.join(u.t.worktree, INSTALLED_DIR);
+  try {
+    fs.cpSync(path.join(u.root, SYSTEM_DIR), held, { recursive: true, filter: (f) => path.basename(f) !== 'node_modules' });
+    return releaseStep(u, args, INSTALLED_DIR);
+  } catch (error) {
+    return { out: null, why: `the installed copy was not read: ${firstOf(error)}` };
+  } finally {
+    fs.rmSync(held, { recursive: true, force: true });
+  }
+}
+
 /** @param {{ out: any, why: string | null } | null} would */
 const wouldLine = (would) => (!would ? `the release: none, the new copy has no ${RELEASE_STEP}; its PR would be left open for your own process` : would.why ? `the release: it would stop (${would.why})` : would.out.version ? `the release: v${would.out.version} (${would.out.files.join(', ')}), through your queue` : would.out.copyUpdate === 'none' ? `the release: none, ${COPY_ONLY}; through your queue` : "the release: none, the product has no version file; its PR would be merged as it is");
 
@@ -410,7 +429,7 @@ const toLine = (u) => `to ${u.stand.down ? 'roll back' : 'update'}: node ${SYSTE
 
 /** --check: the release step's dry run, then the trial discarded. @param {Here} u */
 function checked(u) {
-  const would = u.hasStep ? releaseStep(u, [...releaseArgs(u), '--dry-run']) : null;
+  const would = u.hasStep ? notesStep(u, ['--dry-run']) : null;
   drop(u);
   u.s.did.push('the trial: passed, then discarded (--check): nothing was changed');
   u.s.did.push(wouldLine(would));
@@ -446,7 +465,7 @@ const releaseLine = (out, released) => (out.version ? `the release: v${out.versi
 /** The release step's version and notes, none without the step. @param {Here} u @returns {{ released: Release | null, staged: string[], why: string | null }} */
 function releaseMade(u) {
   if (!u.hasStep) return { released: null, staged: [], why: null };
-  const r = releaseStep(u, releaseArgs(u));
+  const r = notesStep(u);
   if (!r.out) return { released: null, staged: [], why: `the release step failed: ${r.why}` };
   const released = releasedOf(r.out);
   u.s.did.push(releaseLine(r.out, released));

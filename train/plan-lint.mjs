@@ -17,7 +17,7 @@ import { inTouch, issueOfBranch, issueOfTitle, RELEASE_FILES } from './release-q
 import { scan } from './night-hazards.mjs';
 import { docsPages } from './queue-order.mjs';
 import { upsertComment } from './signal-post.mjs';
-import { compare, full, next, NO_LINE, parse, trainLine } from './versions.mjs';
+import { compare, full, next, NO_LINE, parse, SYSTEM_LINE, trainLine } from './versions.mjs';
 import { trainLabel, trainSideProblem } from './touches.mjs';
 import { carMaxCodeLines, carSplitCodeLines } from '../quality/pr-size.mjs';
 import { carSide, holdsCopy, SIDE_LABELS, sideOfLabel } from '../lib/boundary.mjs';
@@ -341,6 +341,19 @@ export function tripwireItems(f, open, where = {}) {
   return items.length && f.go?.unread ? [...items, item('info', `the go's grant could not be read (${clip(f.go.unread, 120)}): whether it approves each predicted trip is not checked`)] : items;
 }
 
+/** Whether a vehicle's number has a fourth digit: in the system's own repository a cart may name it or keep three parts (#2548). */
+const takesFourth = (cart, p, line) => cart && (line === SYSTEM_LINE ? p[3] > 0 : line !== NO_LINE);
+
+/** The next number no formed vehicle holds, after main, or after the train formed ahead whose number the cart's starts with. */
+function nextFree({ p, cart, fourth, line, main, held }) {
+  const base = full([p[0], p[1], p[2], 0]);
+  const from = line === SYSTEM_LINE && fourth && held(base) ? base : main;
+  const manual = fourth || (cart && line !== SYSTEM_LINE);
+  let free = next(from, manual ? { kind: 'manual', line } : { kind: 'train', phase: p[1], line });
+  while (held(full(free))) free = fourth ? [free[0], free[1], free[2], free[3] + 1] : [free[0], free[1], free[2] + 1, 0];
+  return free;
+}
+
 function versionItem(f) {
   const h = f.head;
   const said = h.version;
@@ -348,7 +361,7 @@ function versionItem(f) {
   const p = parse(said);
   const cart = h.kind === 'cart';
   const line = f.line ?? trainLine();
-  const fourth = cart && line !== NO_LINE;
+  const fourth = takesFourth(cart, p, line);
   if (fourth && p[3] === 0) return item('error', `**Version:** ${said}: a cart takes a fourth digit (\`versions.mjs next --manual\`)`);
   if (!cart && p[3] > 0) return item('error', `**Version:** ${said}: a${h.kind === 'ambulance' ? 'n ambulance' : ' standard train'} takes a train number, no fourth digit (\`versions.mjs next --train\`)`);
   const held = (v) => (f.vehicles ?? []).find((t) => FORMED.includes(t.state) && parse(t.version) && compare(t.version, v) === 0);
@@ -358,8 +371,7 @@ function versionItem(f) {
   if (!parse(main)) return item('warn', `**Version:** ${said}, not checked against main: ${f.check?.version?.why ?? "main's VERSION could not be read"}`);
   if (RAN.includes(h.state)) return item('ok', `**Version:** ${said} (taken; the train is ${h.state})`);
   if (compare(said, main) <= 0) return item('error', `**Version:** ${said} is not past main's ${short(main)}: that number is released already`);
-  let free = next(main, cart ? { kind: 'manual', line } : { kind: 'train', phase: p[1], line });
-  while (held(full(free))) free = fourth ? [free[0], free[1], free[2], free[3] + 1] : [free[0], free[1], free[2] + 1, 0];
+  const free = nextFree({ p, cart, fourth, line, main, held });
   const ahead = (f.vehicles ?? []).filter((t) => FORMED.includes(t.state) && parse(t.version) && compare(t.version, said) < 0).length;
   if (compare(free, said) === 0) return item('ok', `**Version:** ${said}, the next free ${fourth ? 'fourth digit' : 'train number'} after main's ${short(main)}${ahead ? ` and the ${plural(ahead, 'vehicle')} formed ahead` : ''}`);
   return item('warn', `**Version:** ${said}, but the next free ${fourth ? 'fourth digit' : 'train number'} after main's ${short(main)} and the vehicles formed is ${short(full(free))}: a higher number waits behind every lower one in the queue (train-groom, step 2)`);

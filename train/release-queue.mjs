@@ -9,7 +9,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
-import { compare, display, full, isTrainLine, manifest, next, parse, releaseVersion, versionToken, written } from './versions.mjs';
+import { compare, display, isTrainLine, manifestOf, next, parse, releaseVersion, SYSTEM_LINE, trainLine, versionToken, written } from './versions.mjs';
 import { readStatus } from '../quality/statuses.mjs';
 import { queueExec, sleepSync } from './gh-bounded.mjs';
 import { productFacts, REPO_ROOT } from '../lib/product.mjs';
@@ -505,8 +505,8 @@ function lostLinesRefusal(resolved, target) {
 /** Null for a car into a train branch: only a merge that takes a version is announced. */
 export function announcement({ pr, version = null, targetBranch, targetSha, tipSha = null, files }) {
   if (isTrainBranch(targetBranch)) return null;
-  // On the train line there are two next versions: a release outside a train, and the next train's.
-  const free = !version ? '' : isTrainLine(version) ? ` Next free version: ${full(next(version, { kind: 'manual' }))} (a manual release), ${full(next(version, { kind: 'train' }))} (the next train).` : ` Next free version: ${display(next(version, { kind: 'manual' }))}.`;
+  // On the train line and in the system's own repository there are two next versions: a release outside a train, and the next train's.
+  const free = !version ? '' : isTrainLine(version) || trainLine() === SYSTEM_LINE ? ` Next free version: ${written(next(version, { kind: 'manual' }))} (a manual release), ${written(next(version, { kind: 'train' }))} (the next train).` : ` Next free version: ${display(next(version, { kind: 'manual' }))}.`;
   // "is now" is the branch's tip: when another merge landed after this one, the two are said apart.
   const where = tipSha && tipSha !== targetSha ? `its merge commit is ${targetSha}, and ${targetBranch} is now ${tipSha}, another merge after it` : `${targetBranch} is now ${targetSha}`;
   return [
@@ -690,7 +690,7 @@ async function releaseSteps({ pr, target = 'main', train = null, dryRun = false,
       // Set by reading the JSON and checked as written: one that cannot be set stops here.
       if (release.manifest) {
         const text = readFile(release.manifest);
-        const next = withManifestVersion(text, manifest(version), release.manifest);
+        const next = withManifestVersion(text, manifestOf(version), release.manifest);
         if (next !== text) writeFile(release.manifest, next);
       }
     });

@@ -61,7 +61,7 @@ test('#1749 #937 every journal table carries the nullable rt_version, and the wr
 
 test('#1749 a table with the column: every row stamped with rtVersion(), the schema read once', async () => {
   const version = rtVersion();
-  assert.match(version ?? '', /^\d+\.\d+\.\d+$/, 'rational-trains/VERSION is readable here');
+  assert.match(version ?? '', /^\d+\.\d+\.\d+(?:\.[1-9]\d*)?$/, 'rational-trains/VERSION is readable here');
   const w = warehouse({ columns: { trains: ['event_id', REPO_COLUMN, SYSTEM_VERSION_COLUMN], cars: ['pr', SYSTEM_VERSION_COLUMN] } });
   await append('trains', [ROW], { token: 't', fetchImpl: w.fetchImpl, project: 'p-has', dataset: 'd', repo: null });
   await append('trains', [ROW, ROW], { token: 't', fetchImpl: w.fetchImpl, project: 'p-has', dataset: 'd', repo: null });

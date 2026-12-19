@@ -10,5 +10,6 @@ ci/test-selection.json
 ci/test-durations.json
 ci/public-paths-previous.json
 ci/factory-era.tgz
+ci/plugin-export.tar
 ci/static-adapters.json
 ci/static-adapters/

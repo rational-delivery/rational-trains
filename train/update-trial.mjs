@@ -14,10 +14,11 @@ import { ignoredFiles, SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { compareVersions, fetchRelease, FLOOR, refresh, Refused, SOURCE, TAG } from '../ci/copy-refresh.mjs';
 import { FAILED_MARK, systemFolderOf } from '../ci/system-smoke.mjs';
 import { deploymentOf, named } from '../lib/files.mjs';
+import { compareReleases } from '../lib/release.mjs';
 import { runtimeVerdict } from '../lib/runtime.mjs';
 import { ENV_FILE, localFilesOf, machinePath, NONE, ownVersion, parseEnvFile, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../lib/settings.mjs';
 import { productRoot } from '../lib/system-root.mjs';
-import { bridgedDown, bridgeRefusal, migrateText, namesIn, namesOut, rollbackBridges, sessionsBack, valueBridges } from '../lib/update-migrations.mjs';
+import { bridgedDown, bridgeRefusal, migrateText, namesIn, namesOut, rangeArgs, rollbackBridges, sessionsBack, valueBridges } from '../lib/update-migrations.mjs';
 import { quote } from './command-result.mjs';
 import { COPY_VERSION } from './copy-offer.mjs';
 import { ownedAt, withoutOwned } from './setup/claude-settings.mjs';
@@ -149,16 +150,11 @@ const labelKey = (label) => label.replace(/ \((?:[\w.-]+\/[\w.-]+)?#\d+\)|, (?:[
 export const markLine = (m) => `${FAILED_MARK} ${m.label}${m.note ? `: ${m.note}` : ''}`;
 
 /** skewLine's words in lib/plugin-version.mjs */
-const SKEW = /^the plugin is (\d+(?:\.\d+){2}) and this product's copy (\d+(?:\.\d+){2}):/;
-/** @param {string} a @param {string} b */
-const newer = (a, b) => {
-  const [x, y] = [a, b].map((v) => v.split('.').map(Number));
-  return (x[0] - y[0] || x[1] - y[1] || x[2] - y[2]) > 0;
-};
+const SKEW = /^the plugin is (\d+(?:\.\d+){2,3}) and this product's copy (\d+(?:\.\d+){2,3}):/;
 
 /** hookVerdict's label in train/deployment.mjs and its words in lib/session-hook-install.mjs, the older copy its one lack (#2410: the gaps its machine step lays follow the command) */
 const HOOK_ITEM = 'the session hook (the primary checkout follows main)';
-const HOOK_SKEW = /^not installed as it should be \(its copy is (\d+(?:\.\d+){2}), older than (\d+(?:\.\d+){2})\):/;
+const HOOK_SKEW = /^not installed as it should be \(its copy is (\d+(?:\.\d+){2,3}), older than (\d+(?:\.\d+){2,3})\):/;
 
 /** #2260: a rollback below 0.8.7 finds the tick at its deployment's minute until the activation moves it back. */
 const TICK_ITEMS = Object.freeze(["the dispatcher's crontab line", "the dispatcher's schedule (LaunchAgent)"]);
@@ -172,7 +168,7 @@ const followsCopy = (m, down) => {
   const key = labelKey(m.label);
   if (down && TICK_ITEMS.includes(key) && /does not run /.test(m.note)) return true;
   const skew = key === VERSIONS_ITEM ? SKEW.exec(m.note) : key === HOOK_ITEM && !down ? HOOK_SKEW.exec(m.note) : null;
-  return skew != null && (down ? newer(skew[1], skew[2]) : newer(skew[2], skew[1]));
+  return skew != null && compareReleases(skew[down ? 1 : 2], skew[down ? 2 : 1]) > 0;
 };
 
 /**
@@ -217,7 +213,7 @@ export function smokeStep(root, run = runCommand, env = {}) {
 export function migrateStep(root, from, to, run = runCommand, env = {}) {
   const tool = path.join(root, systemFolderOf(root), MIGRATE);
   if (!fs.existsSync(tool)) return { ok: true, files: [], localDir: null, lines: [], machine: null };
-  const r = run(process.execPath, [tool, '--settings', '--root', root, '--from', from, '--to', to], { cwd: root, env: { ...env, RT_PRODUCT_ROOT: root } });
+  const r = run(process.execPath, [tool, '--settings', '--root', root, ...rangeArgs({ from, to }, to)], { cwd: root, env: { ...env, RT_PRODUCT_ROOT: root } });
   const out = lastJson(r.stdout);
   const machine = Array.isArray(out?.machine?.lines) && Array.isArray(out?.steps) ? out.machine : null;
   if ((r.status === 0 && out?.ok === true) || machine) return { ok: true, files: out.files, localDir: out.localDir ?? null, lines: out.steps.map((/** @type {string} */ l) => `the settings migration: ${l}`), machine };

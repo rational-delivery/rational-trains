@@ -305,7 +305,8 @@ test("the wizard's question names Omicron, says anonymous, shows --sample's enve
   assert.match(yes.file, /^RT_TELEMETRY=on$/m);
   assert.match(yes.text, /^✅ registered: this machine's token is in \S+ \(mode 600\), never shown$/m);
   assert.equal(fs.statSync(p.token()).mode & 0o777, 0o600);
-  assert.deepEqual(JSON.parse(r.calls[0].body), { v: FIELDS.v, rt_version: rtVersion(), os: SAMPLE.setup.os });
+  const running = String(rtVersion());
+  assert.deepEqual(JSON.parse(r.calls[0].body), { v: FIELDS.v, rt_version: running.split('.').length === 3 ? running : null, os: SAMPLE.setup.os }, '#2556: four parts are sent as null');
   const whole = JSON.parse((await p.go(['--plan', '--json'])).text).steps[0];
   assert.deepEqual([whole.questions, whole.settled], [[], [{ name: 'telemetry.sync', by: 'RT_TELEMETRY=on' }]], 'a whole run asks again only with --only telemetry, and shows the value kept');
   assert.ok((await p.go(['--only', 'telemetry', '--plan'])).text.includes('telemetry.sync'));

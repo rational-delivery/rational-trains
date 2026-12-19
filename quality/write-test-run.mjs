@@ -23,6 +23,7 @@ import { measuredSources } from '../ci/static/crapper.mjs';
 import { ROOT } from '../ci/static/ratchet.mjs';
 import { profileOf, readJunit } from '../ci/junit.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isRelease } from '../lib/release.mjs';
 import { ghText } from './gh.mjs';
 
 const say = (line) => console.log(`== quality data: ${line}`);
@@ -103,7 +104,7 @@ export const executedOn = (carrier) => provenanceOf({ node_version: carrier?.nod
  */
 export const RUNNER_SINCE = '0.8.6';
 /** @param {unknown} version a producer's rt_version */
-export const writesRunner = (version) => typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version) && !isNewer(RUNNER_SINCE, version);
+export const writesRunner = (version) => isRelease(version) && !isNewer(RUNNER_SINCE, version);
 /** @param {Record<string, unknown>} row */
 const withoutRunner = (row) => Object.fromEntries(Object.entries(row).filter(([column]) => !RUNNER_COLUMNS.includes(column)));
 

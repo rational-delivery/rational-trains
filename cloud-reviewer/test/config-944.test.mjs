@@ -197,7 +197,7 @@ test("cron's environment: the file is found from the code's place, not the worki
   try {
     fs.mkdirSync(path.join(dir, 'rational-trains', 'lib'), { recursive: true });
     fs.copyFileSync(CONFIG, path.join(dir, 'rational-trains', 'lib', 'config.mjs'));
-    for (const f of ['settings.mjs', 'env-names.mjs']) fs.copyFileSync(path.join(systemRoot(), 'lib', f), path.join(dir, 'rational-trains', 'lib', f));
+    for (const f of ['release.mjs', 'settings.mjs', 'env-names.mjs']) fs.copyFileSync(path.join(systemRoot(), 'lib', f), path.join(dir, 'rational-trains', 'lib', f));
     fs.copyFileSync(path.join(systemRoot(), 'lib/system-root.mjs'), path.join(dir, 'rational-trains', 'lib', 'system-root.mjs'));
     const cron = { HOME: home, LOGNAME: 'test', SHELL: '/bin/sh', PATH: stubbedPath('/usr/bin:/bin') };
     const ask = (...args) => spawnSync(process.execPath, [path.join(dir, 'rational-trains/lib/config.mjs'), ...args], { cwd: home, env: cron, encoding: 'utf8', timeout: 30_000 });
@@ -286,7 +286,7 @@ test('setup.sh renders each view from the config, and sends nothing without one'
     assert.match(sent[1].body.view.query, /CONCAT\('https:\/\/github\.com\/', c\.repo, '\/issues\/'/, "v_cars's links name the row's own repository");
     assert.ok(!sent[1].body.view.query.includes(`${FAKE.repoOwner}/${FAKE.repoName}`), "v_cars names no repository of the checkout's");
 
-    for (const rel of ['quality/setup.sh', 'lib/config.mjs', 'lib/settings.mjs', 'lib/env-names.mjs', 'lib/system-root.mjs']) {
+    for (const rel of ['quality/setup.sh', 'lib/config.mjs', 'lib/release.mjs', 'lib/settings.mjs', 'lib/env-names.mjs', 'lib/system-root.mjs']) {
       fs.mkdirSync(path.dirname(path.join(box, 'rational-trains', rel)), { recursive: true });
       fs.copyFileSync(path.join(systemRoot(), rel), path.join(box, 'rational-trains', rel));
     }

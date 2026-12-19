@@ -538,9 +538,20 @@ test `cloud-reviewer/test/plugin-ui/train-pane.test.ts`.
 
 ## Checking it
 
-A lane in tmux sees none of this: only Claude Desktop draws it. Every car that draws passes `claude plugin validate`, `tsc` on
-the types its machine writes (`.claude-plugin/types`), and its render tests (`claude plugin test`, surface `desktop`), which
-hold the tree, not the look. The look is the owner's: after the release, in Desktop, against the screenshots.
+A lane in tmux sees none of this: only Claude Desktop draws it. **The real Claude Code checks the plugin in every cloud run of
+this repository** (#2547): `ci/plugin-check.mjs`, the lane `plugin` of `ci/factory-lanes.json`, which this repository's own
+`RT_TEST_LANES` names, so no product has it and a red one fails the run. `ci/cloud-test.sh` exports the plugin with
+`git archive` before the upload and packs it beside the source, as the run has no `.git`; the check runs
+`claude plugin validate --strict` on that export, then the render tests (`claude plugin test`, surface `desktop`) on the whole
+tree, once every exported file is the tree's. The CLI is the one `package.json` pins, with an empty HOME and no login. What
+could not run (no CLI, no export, no hooks module, no test file, no test run, a timeout) is a failure with its reason, never a
+skip: 0.8.7 shipped an interface no session drew, as nothing ran either command. The check's head
+comment has the two commands that run it here. `lib/plugin-interface.mjs` is the verdict alone, on any plugin folder by any
+Claude Code. A car that draws also passes `tsc` on the types its machine writes (`.claude-plugin/types`). The render tests hold
+the tree, not the look. The look is the owner's: after the release, in Desktop, against the screenshots.
+
+Claude Code follows `$` past an import only into a function declaration: a helper another module gives `$` is
+`export function`, never an arrow.
 
 The smoke (#1655, `cloud-reviewer/test/plugin-ui-smoke-1655.test.mjs`) walks one product end to end on a fake mod host
 (`register` with a fake `$`, its host in `plugin-ui-smoke-host.mjs`): a formed train (`👉 your go`, WAITS FOR YOU), its

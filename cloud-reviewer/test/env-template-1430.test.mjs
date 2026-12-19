@@ -242,7 +242,7 @@ test('the CLI: config.mjs --check prints the groups, never a value', () => {
   const dir = tmp('rt-check-cli-');
   try {
     fs.mkdirSync(path.join(dir, '.git'));
-    for (const rel of ['rational-trains/lib/settings.mjs', 'rational-trains/lib/env-names.mjs', 'rational-trains/lib/config.mjs', 'rational-trains/lib/system-root.mjs', 'rational-trains/settings.defaults.conf', 'rational-trains.product.conf']) write(path.join(dir, rel), fs.readFileSync(checkoutFile(rel), 'utf8'));
+    for (const rel of ['rational-trains/lib/release.mjs', 'rational-trains/lib/settings.mjs', 'rational-trains/lib/env-names.mjs', 'rational-trains/lib/config.mjs', 'rational-trains/lib/system-root.mjs', 'rational-trains/settings.defaults.conf', 'rational-trains.product.conf']) write(path.join(dir, rel), fs.readFileSync(checkoutFile(rel), 'utf8'));
     write(path.join(dir, ENV_FILE), `RT_REPO_OWNER=example-owner\nRT_REPO_NAME=example-repo\nCLOUDFLARE_API_TOKEN=${SECRET}\n`, 0o600);
     const bin = path.join(dir, 'bin');
     write(path.join(bin, 'claude'), '#!/bin/sh\necho \'{"loggedIn":true,"authMethod":"claude.ai","email":"someone@example.com"}\'\n', 0o755);

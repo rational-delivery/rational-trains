@@ -15,6 +15,7 @@ import { activationLock, holdActivation } from '../lib/files.mjs';
 import { main as refreshMain, refreshPlan } from '../lib/plugin-refresh.mjs';
 import { guiDomain } from '../lib/launchd.mjs';
 import { platformOf } from '../lib/platform.mjs';
+import { isRelease } from '../lib/release.mjs';
 import { busyRunner, gitRunner, isDeploymentRepo, moveCheckout, moveSettings, primaryOf, servedCopy, startAfterMove, startRefresh } from '../lib/session-hook.mjs';
 import { ConfigError, isMainModule, isNewer, stateFolder, stateRoot } from '../lib/settings.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
@@ -32,7 +33,6 @@ const UNSAID = 'open a new session: its status MCP does not say its version';
 const POST_MS = 10_000;
 /** #2217: a supervised hub's restart, its own on new code within SELF_CHECK_MS once no page loads, or its service's. */
 const HUB_WAIT_MS = 60_000;
-const VERSION = /^\d+\.\d+\.\d+$/;
 
 /** @typedef {import('../lib/session-hook.mjs').Run} Run */
 /** @typedef {(o?: { home?: string }) => Promise<{ url: string } | null>} HubAt */
@@ -172,7 +172,7 @@ function copyOnMain(primary, run) {
   for (const file of [`${SYSTEM_FOLDER}/VERSION`, 'VERSION']) {
     if (file === 'VERSION' && !fs.existsSync(path.join(primary, 'train', 'dispatch.sh'))) continue;
     const r = run('git', ['-C', primary, 'show', `origin/main:${file}`], { timeout: 10_000 });
-    if (r.status === 0) return VERSION.test(r.stdout.trim()) ? r.stdout.trim() : null;
+    if (r.status === 0) return isRelease(r.stdout.trim()) ? r.stdout.trim() : null;
   }
   return null;
 }
@@ -289,7 +289,7 @@ export function argsOf(argv) {
     if (argv[i] === '--dry-run') o.dryRun = true;
     else if (argv[i] === '--in-page') o.inPage = true;
     else if (argv[i] === '--repo' && argv[i + 1]) o.repo = argv[(i += 1)];
-    else if (argv[i] === '--to' && VERSION.test(argv[i + 1] ?? '')) o.to = argv[(i += 1)];
+    else if (argv[i] === '--to' && isRelease(argv[i + 1])) o.to = argv[(i += 1)];
     else return null;
   }
   return o;

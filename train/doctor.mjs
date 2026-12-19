@@ -91,7 +91,7 @@ export function defaultIo({ env = process.env, root = checkoutRoot(), beforeSetu
     node: process.versions.node,
     user: env.USER || os.userInfo().username,
     run: (cmd, args, o = {}) => {
-      const r = spawnSync(cmd, args, { encoding: 'utf8', env, timeout: o.timeoutMs ?? 30_000, stdio: ['ignore', 'pipe', 'pipe'] });
+      const r = spawnSync(cmd, args, { encoding: 'utf8', env, cwd: o.cwd, timeout: o.timeoutMs ?? 30_000, stdio: ['ignore', 'pipe', 'pipe'] });
       return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', ...(r.error ? { error: r.error } : {}) };
     },
     read,

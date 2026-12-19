@@ -24,6 +24,7 @@ import { identity, userOwner } from '../lib/code-host/github/owners.mjs';
 import { activationFile, activationHolder, activationLock, heldBy, holdActivation, installId, journalRepo, readJson, stateDir } from '../lib/files.mjs';
 import { DIRECTION_SINCE, DIRECTION_STRENGTHS_SINCE, directionFilesAt, placesAt, SESSIONS_RULE_SINCE, sessionsRuleFilesAt, strengthsFilesAt, TODO_RULE_SINCE, todoRuleFilesAt, uncarried } from '../lib/instructions.mjs';
 import { OLD_WORKTREE_PREFIX } from '../lib/product.mjs';
+import { isRelease, RELEASE_HEAD } from '../lib/release.mjs';
 import { ENV_FILE, isDeployment, isValid, localFilesOf, MACHINE_DIR, machinePath, NONE, OLD_MACHINE_NAMES, ownVersion, parseEnvFile, parseRemote, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../lib/settings.mjs';
 import { productRoot, SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
 import { inRange, order, outsideLine, reinstallLine, supportedRange } from '../lib/version.mjs';
@@ -39,7 +40,6 @@ import { LOCAL_SETTINGS, runCommand, TIMEOUT_MS } from './update-trial.mjs';
 const USAGE = 'node rational-trains/train/update-migrate.mjs --settings --root <trial> --from <version> --to <version> | --prepare --stage <dir> --from <version> --to <version> | --machine [--from <version> --to <version>] [--held | --dry-run] | --restore --update <from>-<to> [--dry-run]';
 /** #678: below the first release with a machine step, so a machine with no ledger runs them all; each one is repeatable. */
 export const MIGRATION_FLOOR = '0.7.17';
-const SEMVER = /^\d+\.\d+\.\d+$/;
 const LOCAL_VIEW = 'rational-trains-settings';
 
 /**
@@ -964,7 +964,7 @@ export function migrateOwnMachine({ env: given, root = systemRoot(), run = runCo
  * @param {string} [changelog] @returns {string | null}
  */
 export function outsideRange({ from, to }, root, changelog = path.join(systemRoot(), 'CHANGELOG.md')) {
-  const releases = [...(readIfThere(changelog) ?? '').matchAll(/^## (\d+\.\d+\.\d+)\b/gm)].map((m) => m[1]);
+  const releases = [...(readIfThere(changelog) ?? '').matchAll(new RegExp(RELEASE_HEAD, 'gm'))].map((m) => m[1]);
   const range = order(from, to) < 0 ? supportedRange(to, releases) : null;
   const source = /^source (\S+)$/m.exec(readIfThere(path.join(root, COPY_FILE)) ?? '')?.[1] ?? null;
   return range && !inRange(from, range) ? `${outsideLine(from, to, range)}: ${reinstallLine({ to, root: primaryCheckout(root) ?? root, source })}` : null;
@@ -992,7 +992,8 @@ function restoreCli({ update, dry }) {
   const hold = holdActivation({ home, held: dry });
   if (!hold) return { ok: false, why: `an activation runs (it holds ${activationLock(home)}; ${heldBy(activationHolder(home))}): run the restore again once it ends` };
   try {
-    const r = restoreOwned({ ledger: ledgerFile(home, deployment), update, dry });
+    const [from, to] = update.split('-');
+    const r = restoreOwned({ ledger: ledgerFile(home, deployment), update: updateId({ from, to }), dry });
     for (const line of r.lines) console.log(line);
     return { ok: r.ok, ...(dry ? { dry: true } : {}), update, restored: r.restored, left: r.left, ...(r.why ? { why: r.why } : {}) };
   } finally {
@@ -1010,7 +1011,7 @@ if (isMain(import.meta.url)) {
   }
   const own = !!a?.machine && a.from === undefined && a.to === undefined;
   const modes = [a?.settings, a?.prepare, a?.machine, a?.restore].filter(Boolean).length;
-  const versions = a?.restore ? a.from === undefined && a.to === undefined && UPDATE_ID.test(a.update ?? '') : own || (SEMVER.test(a?.from ?? '') && SEMVER.test(a?.to ?? ''));
+  const versions = a?.restore ? a.from === undefined && a.to === undefined && UPDATE_ID.test(a.update ?? '') : own || (isRelease(a?.from) && isRelease(a?.to));
   if (!a || modes !== 1 || !versions || !a.settings !== !a.root || !a.prepare !== !a.stage || !a.restore !== !a.update || (a.held && !a.machine) || (a['dry-run'] && !a.restore && (!a.machine || a.held || own))) {
     console.error(USAGE);
     process.exit(2);

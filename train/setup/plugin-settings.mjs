@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { isRelease } from '../../lib/release.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { CLAUDE_SETTINGS, withoutRules } from './claude-settings.mjs';
 
@@ -81,7 +82,7 @@ export const pinRef = (version) => `v${version}`;
 export function copyRelease(system = systemRoot()) {
   const file = path.join(system, 'VERSION');
   const version = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : '';
-  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`${file} names no release (x.y.z), so the plugin has no version to be pinned to: update the copy first`);
+  if (!isRelease(version)) throw new Error(`${file} names no release (x.y.z), so the plugin has no version to be pinned to: update the copy first`);
   return version;
 }
 

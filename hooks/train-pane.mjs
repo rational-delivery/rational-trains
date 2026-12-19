@@ -371,12 +371,14 @@ export async function seeCheer($, hub, train) {
 }
 
 /** @param {any} $ @param {any} E @param {object} hub */
-export const cheerRows = ($, E, hub) =>
-  cheersOf(hub).arrivals.map((a) =>
+export function cheerRows($, E, hub) {
+  // #2547: past an import, Claude Code follows $ into a function declaration only.
+  return cheersOf(hub).arrivals.map((a) =>
     E.Box({ key: `cheer-${a.train}`, flexDirection: 'row', gap: 'sm', alignItems: 'center', flexWrap: 'nowrap', children: [
       E.Text({ weight: 'semibold', wrap: 'truncate-end', children: `🎉 Congratulations: ${a.title}${a.version ? ` v${a.version}` : ''} arrived` }),
       E.Button({ key: `seen-${a.train}`, label: 'Seen', onPress: () => void seeCheer($, hub, a.train).catch(() => undefined) }),
     ] }));
+}
 
 /** The star, then the terminal while the train runs. @param {any} E @param {any} t @param {LinksView} links @param {any} star */
 const topOf = (E, t, links, star) => [...(star ? [star] : []), ...(t?.state === 'running' ? [terminalOf(E, t, links)] : [])];

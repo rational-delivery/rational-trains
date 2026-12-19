@@ -9,6 +9,7 @@ import { readJson } from '../../lib/files.mjs';
 import { REHEARSAL } from '../../lib/plugin-refresh.mjs';
 import { MANIFEST } from '../../lib/plugin-version.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
+import { readsThreeParts } from '../../lib/update-migrations.mjs';
 import { supportedRange } from '../../lib/version.mjs';
 import { MARK } from '../deployment.mjs';
 import { assetNames, MANIFEST as ARTIFACT, SUMS, sumsOf } from '../release-artifact.mjs';
@@ -163,13 +164,18 @@ export function deleteReleases(c, sys) {
   return 0;
 }
 
+/** #2561: the candidate's version a check was made for, and the number it was rehearsed under where that is another. @param {import('./rehearsal.mjs').System} sys */
+const madeFor = (sys) => (sys.real ? `v${sys.real} as v${sys.target}` : `v${sys.target}`);
+/** #2561: a given --target is matched to the number rehearsed, else the candidate's VERSION to the version it was made for. @param {import('./rehearsal.mjs').System} sys @param {string | null} target @param {string | null} version */
+const sameVersion = (sys, target, version) => (target ? sys.target === target : (sys.real ?? sys.target) === version);
+
 /**
  * #1247: a kept check resumes only for the candidate it was made for; one with no releases recorded for none.
  * @param {Ctx['io']} io @param {import('./rehearsal.mjs').State | null} kept @param {string} candidate @param {string | null} target
  */
 export const rehearses = (io, kept, candidate, target) => {
   const sys = kept?.system;
-  return Boolean(sys?.commit && sys.target === (target ?? versionAt(path.join(candidate, 'VERSION'))) && sys.commit === headOf(io, candidate));
+  return Boolean(sys?.commit && sameVersion(sys, target, versionAt(path.join(candidate, 'VERSION'))) && sys.commit === headOf(io, candidate));
 };
 
 const NOTES = /^(?:CHANGELOG\.md|changelog\.d\/[^/]+\.md)$/;
@@ -181,8 +187,8 @@ const NOTES = /^(?:CHANGELOG\.md|changelog\.d\/[^/]+\.md)$/;
 export function notesMoved(io, kept, candidate, target) {
   const sys = kept.system;
   if (!sys?.commit) return { why: 'its releases are no longer recorded' };
-  const version = target ?? versionAt(path.join(candidate, 'VERSION'));
-  if (sys.target !== version) return { why: `it rehearses v${sys.target}, and the candidate is v${version}` };
+  const version = versionAt(path.join(candidate, 'VERSION'));
+  if (!sameVersion(sys, target, version)) return { why: `it rehearses ${madeFor(sys)}, and the candidate is v${target ?? version}` };
   const to = headOf(io, candidate);
   const diff = io.run('git', ['-C', candidate, 'diff', '--name-only', sys.commit, to]);
   if (diff.status !== 0) return { why: `its commit ${sys.commit.slice(0, 12)} is not read in the candidate (${lastLine(diff)})` };
@@ -213,7 +219,7 @@ export function carryOn(io, moved, kept, scratch) {
  */
 export function settle(io, kept, scratch) {
   const sys = kept.system;
-  const was = `the release check in ${scratch} was made for another candidate (${sys ? `v${sys.target} at ${sys.commit?.slice(0, 12) ?? 'an unrecorded commit'}` : 'its releases no longer recorded'})`;
+  const was = `the release check in ${scratch} was made for another candidate (${sys ? `${madeFor(sys)} at ${sys.commit?.slice(0, 12) ?? 'an unrecorded commit'}` : 'its releases no longer recorded'})`;
   const over = kept.repos.every((r) => r.rungs.delete?.mark === MARK.ok || r.rungs.delete?.mark === OWED) && !(sys && !sys.deleted && !sys.owed);
   if (!over) return (io.say(`rehearsal: refused, nothing done: ${was} and is under way: --delete it first, or give another --scratch; then --release-check again`), true);
   const c = /** @type {Ctx} */ (/** @type {unknown} */ ({ io, state: kept }));
@@ -297,6 +303,17 @@ function leftOut(c, candidate, head) {
   return said;
 }
 
+/**
+ * #2561: the number N+1 is built under: a four-part version's next three-part release, where a release the check updates from
+ * reads three parts and gets this code only there. @param {Ctx} c @param {string} source @param {string} version @param {string[]} starts N and the walk's
+ */
+export function numberFor(c, source, version, starts) {
+  const [major, minor, patch, hotfix] = version.split('.');
+  if (hotfix === undefined) return version;
+  const last = supportedRange(version, releasedIn(c, source).versions ?? [])?.last;
+  return [...starts, ...(last ? [last] : [])].some(readsThreeParts) ? `${major}.${minor}.${Number(patch) + 1}` : version;
+}
+
 /** Both released with their artifacts, which the updater, bootstrap and the marketplace read as the system's own. @param {Ctx} c @param {string} name @param {Versions} v @returns {Said} */
 function releases(c, name, { initial, target, candidate, source, walk = [] }) {
   const dir = path.join(c.scratch, name);
@@ -305,17 +322,18 @@ function releases(c, name, { initial, target, candidate, source, walk = [] }) {
   if (cloned.status !== 0) return bad(`git clone of the candidate: ${lastLine(cloned)}`);
   const head = c.io.run('git', ['-C', dir, 'rev-parse', '--short', 'HEAD']).stdout.trim();
   const uncommitted = leftOut(c, candidate, head);
-  const to = target ?? versionAt(path.join(dir, 'VERSION'));
-  const from = initial ?? (to && newestBefore(c, source, to));
-  if (!to || !from || compareVersions(from, to) >= 0) return bad(`N and N+1 not read: N ${from ? `v${from}` : `no release of ${source} before the candidate`}, N+1 ${to ? `v${to}` : 'the candidate reads no VERSION'}; give --initial and --target, the target the later`);
-  if (walk.some((v) => compareVersions(v, to) >= 0)) return bad(`the bridge walk's v${walk.join(' and v')} is not below N+1, v${to}: give --walk below it`);
+  const version = target ?? versionAt(path.join(dir, 'VERSION'));
+  const from = initial ?? (version && newestBefore(c, source, version));
+  if (!version || !from || compareVersions(from, version) >= 0) return bad(`N and N+1 not read: N ${from ? `v${from}` : `no release of ${source} before the candidate`}, N+1 ${version ? `v${version}` : 'the candidate reads no VERSION'}; give --initial and --target, the target the later`);
+  if (walk.some((v) => compareVersions(v, version) >= 0)) return bad(`the bridge walk's v${walk.join(' and v')} is not below N+1, v${version}: give --walk below it`);
   const olds = [...new Set([from, ...walk])];
+  const to = target ?? numberFor(c, source, version, olds);
   const why = olds.reduce((/** @type {string | null} */ w, v) => w ?? previous(c, { version: v, source, dir, out: out(v) }), null) ?? candidateAt(c, { version: to, dir, out: out(to), head });
   if (why) return bad(why);
   const made = repoAct(c, 'create', name, "A Rational Trains rehearsal's own system releases: rehearsal.mjs --delete removes it");
   if (made) return bad(made);
   const full = `${c.state.owner}/${name}`;
-  c.state.system = { name, repo: full, dir, initial: from, target: to, commit: headOf(c.io, candidate), ...(walk.length ? { walk } : {}), uncommitted };
+  c.state.system = { name, repo: full, dir, initial: from, target: to, ...(to === version ? {} : { real: version }), commit: headOf(c.io, candidate), ...(walk.length ? { walk } : {}), uncommitted };
   const notes = [...olds.map((v) => [v, v === from ? `N, ${source}'s own release` : `bridge walk's ${source} release`]), [to, `N+1, the candidate's ${head}`]];
   const unpublished = publish(c, full, dir, notes, out);
   if (unpublished) return bad(unpublished);

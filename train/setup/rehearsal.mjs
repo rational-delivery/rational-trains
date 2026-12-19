@@ -17,7 +17,7 @@ import { conductorsDir, INSTALL_FILE, installOf, named, readJson, stateDir, stat
 import { labelOf } from '../../lib/launchd.mjs';
 import { platformOf } from '../../lib/platform.mjs';
 import { LOCKS, LOG as REFRESH_LOG } from '../../lib/plugin-refresh.mjs';
-import { listed as pluginEntries, pluginVersion, servesHere } from '../../lib/plugin-version.mjs';
+import { pluginVersion } from '../../lib/plugin-version.mjs';
 import { AFTER_LOG } from '../../lib/session-hook.mjs';
 import { ENV_FILE, isMainModule, localFilesOf, MACHINE_NAMES, machinePath, OLD_MACHINE_NAMES, PRODUCT_FILE } from '../../lib/settings.mjs';
 import { SKILLS_HOST } from '../../lib/skills.mjs';
@@ -35,7 +35,8 @@ import { catalog, CLAUDE_SETTINGS, copyRelease, enables, pinnedSource, readClaud
 import { argsOf, misused, modeRefusal, stateRefusal, tagOf, USAGE, versionRefusal, VIAS, walkOf, walkRefusal } from './rehearsal-args.mjs';
 import { changedIn, checkRed, contentOf, digestOf, inside, layMachines, LOGIN, MACHINE_MARK, OWN_MACHINE, profileEnv, rulesLeft, SIGN_IN, ticksLines, trustOn, untouched, updateApart, updateEnv, updateWhere } from './rehearsal-machine.mjs';
 import { bad, carried, carryOn, create, deleteOf, deleteReleases, failedWhole, follow, gh, lastLine, leftIn, NAME, notesMoved, ok, OWED, owedOf, ownerStep, PREFIX, rehearses, repoAct, runTool, sayOwed, settle, TEAMMATES, TO_MAIN, tried, urlOf, WAIT, waiting, wizardCommits } from './rehearsal-repos.mjs';
-import { pathsOf, reportOf, writeReport } from './rehearsal-report.mjs';
+import { pathsOf, reportOf, standInOf, writeReport } from './rehearsal-report.mjs';
+import { installedIn, sessionOf, trust } from './rehearsal-session.mjs';
 import { BRIDGE_WALK, HOOKS, WALK, WALK_RUNGS } from './rehearsal-walk.mjs';
 import { fileTrain } from './steps/95-proof.mjs';
 
@@ -67,7 +68,7 @@ const NODE = /^node(?:\.exe)?$/;
  *   canary?: number, ready?: boolean, lines?: Record<string, string[]>, plugin?: { root: string, version: string }, removal?: { done: string[] },
  *   settings?: Record<string, string>, parsed?: string | null, walk?: boolean, line?: boolean, injected?: { sha: string, over: string }, trusted?: string[] }} Repo line: installed at the last of the line before (#1983); settings: its settings files' digests before the update, parsed: its .claude/settings.json's content then (#1092); walk: the bridge walk's (#958); trusted: the folders its own machine's account trusts (#1063)
  * @typedef {{ from?: string, why?: string, same?: boolean }} Line the last of the line before, which a repository walks, or why none does (#1983)
- * @typedef {{ name: string, repo: string, dir: string, initial: string, target: string, commit?: string, built?: string, walk?: string[], line?: Line, deleted?: string, owed?: string, uncommitted?: string }} System the rehearsal's own N and N+1 of the system (#781, #957), and the bridge walk's releases (#958); commit: the candidate's head (#1247); built: the commit N+1 was built from, once the candidate moved in its notes alone (#1422); owed: why the check could not delete it, left for the owner (#1095); uncommitted: what of the candidate's checkout N+1 left out (#1813)
+ * @typedef {{ name: string, repo: string, dir: string, initial: string, target: string, real?: string, commit?: string, built?: string, walk?: string[], line?: Line, deleted?: string, owed?: string, uncommitted?: string }} System the rehearsal's own N and N+1 of the system (#781, #957), and the bridge walk's releases (#958); real: the candidate's own version where target, the number it is rehearsed under, is another (#2561); commit: the candidate's head (#1247); built: the commit N+1 was built from, once the candidate moved in its notes alone (#1422); owed: why the check could not delete it, left for the owner (#1095); uncommitted: what of the candidate's checkout N+1 left out (#1813)
  * @typedef {{ from: string, to: string, files: string[] } | { why: string }} Moved
  * @typedef {{ date: string, owner: string, project?: string | null, repos: Repo[], report?: string, via?: Via, system?: System, check?: boolean, created?: boolean, machine?: number,
  *   untouched?: { at: string, files: Record<string, string>, line?: string, between?: string } }} State machine: a release check's MACHINE_MARK (#1082)
@@ -142,9 +143,6 @@ const ticksApart = (c, repo) => !c.state.check && viaOf(c, repo) === 'plugin';
 const checkArgs = (c, repo) => ['--check', '--root', path.join(c.scratch, repo.name), ...(ticksApart(c, repo) ? ['--ticks-home', c.io.home] : [])];
 /** The person's terminal gets the same profile. @param {Ctx} c @param {Repo} repo */
 const handoff = (c, repo, env = envOf(c, repo)) => (env ? `env ${HANDED.filter((k) => env[k]).map((k) => `${k}=${quoted(String(env[k]))}`).join(' ')} ` : '');
-/** @param {string} line @returns {any} */
-const lineJson = (line) => tried(() => JSON.parse(line));
-
 /** @param {Ctx} c @param {Repo} repo @param {string} rel @param {string[]} args @param {{ timeoutMs?: number, env?: NodeJS.ProcessEnv }} [o] */
 const tool = (c, repo, rel, args, o = {}) => {
   const dir = path.join(c.scratch, repo.name);
@@ -156,42 +154,6 @@ const statesOf = (c, repo) => tool(c, repo, 'train/ride-check.mjs', ['--train', 
 const git = (c, repo, args) => c.io.run('git', ['-C', path.join(c.scratch, repo.name), ...args], { env: envOf(c, repo) });
 /** The version the plugin must install: --to's, else its source's own. @param {Ctx} c */
 const underTest = (c) => (c.to ? c.to.replace(/^v/, '') : pluginVersion(c.from && fs.existsSync(c.from) ? c.from : systemRoot()).version);
-
-/** The installation serving `dir` in the profile of `env`, or why none. @param {Ctx} c @param {string} dir @param {NodeJS.ProcessEnv} env @returns {{ at: string, version: string | null } | string} */
-function installedIn(c, dir, env) {
-  const { key } = catalog();
-  const entries = pluginEntries(c.io.run('claude', ['plugin', 'list', '--json'], { cwd: dir, env }));
-  if (typeof entries === 'string') return entries;
-  const at = entries.find((e) => e?.id === key && e.enabled === true && servesHere(e, dir))?.installPath;
-  if (typeof at !== 'string' || !inside(at, String(env.CLAUDE_CONFIG_DIR))) return `claude plugin list names no installation of ${key} for the clone in its isolated profile`;
-  return { at, version: pluginVersion(at).version };
-}
-
-/** The folder's trust, as accepting Claude Code's dialog records it in the profile of `env`. @param {string} dir @param {NodeJS.ProcessEnv} env */
-function trust(dir, env) {
-  const file = path.join(String(env.CLAUDE_CONFIG_DIR), '.claude.json');
-  const was = readJson(file, {}) ?? {};
-  fs.writeFileSync(file, `${JSON.stringify({ ...was, projects: { ...was.projects, [fs.realpathSync(dir)]: { hasTrustDialogAccepted: true } } })}\n`, { mode: 0o600 });
-}
-
-/**
- * A real session on `dir`'s trust, in the profile of `env`: the plugin loaded and each skill of the copy listed once, or why not.
- * @param {Ctx} c @param {string} dir @param {NodeJS.ProcessEnv} env @returns {{ version: string, skills: number } | string}
- */
-function sessionOf(c, dir, env) {
-  const cat = catalog();
-  trust(dir, env);
-  const r = c.io.run('claude', ['-p', 'List your skills.', '--output-format', 'stream-json', '--verbose', '--max-turns', '1'], { cwd: dir, env, timeoutMs: 5 * 60_000 });
-  const init = r.stdout.split('\n').map(lineJson).find((m) => m?.type === 'system' && m.subtype === 'init');
-  if (!init) return `claude started no session (exit ${r.status}: ${lastLine(r)})`;
-  const loaded = (init.plugins ?? []).find((/** @type {any} */ p) => p?.source === cat.key);
-  if (!loaded) return `${cat.key} did not load in a session on the trusted folder`;
-  const skills = skillsIn(path.join(dir, SYSTEM_DIR));
-  const off = skills.map((n) => ({ n, k: (init.skills ?? []).filter((/** @type {unknown} */ s) => String(s).split(':').at(-1) === n).length })).filter((s) => s.k !== 1);
-  if (!skills.length) return `the clone's ${SYSTEM_DIR}/ ships no skill`;
-  if (off.length) return `not listed exactly once in the session: ${off.map((s) => `${s.n} ${s.k} times`).join(', ')}`;
-  return { version: String(loaded.version ?? ''), skills: skills.length };
-}
 
 /** What of the system a checkout still holds. @param {string} dir @param {string[]} skills @param {import('./plugin-settings.mjs').Catalog} cat */
 function checkoutLeft(dir, skills, cat) {
@@ -987,6 +949,8 @@ async function rehearse(c, a, p, count) {
   const code = check && !c.state.created ? releaseCheck(c, versions) : null;
   const sys = a.install || check ? c.state.system : undefined;
   Object.assign(c, { from: sys || check ? null : (a.from ?? null), to: sys ? `v${sys.initial}` : (a.to ?? null) });
+  const standIn = standInOf(sys);
+  if (standIn) c.io.say(`== ${standIn}`);
   if (a.install || (check && c.state.created)) return installAll(c, check, sys);
   if (check) return /** @type {number} */ (code);
   const r = a.create ? create(c, count, p.initial && p.target ? versions : null) : await remove(c);

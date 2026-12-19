@@ -17,12 +17,13 @@ import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { activationFile, activationHolder, activationLock, clearPendingNames, deploymentOf, heldBy, holdLock, markActivation, readJson, stateDir, tickLock, trainLock, writePendingNames } from '../lib/files.mjs';
 import { holdWithin, letGo } from '../lib/lock.mjs';
 import { REHEARSAL, rehearsalProfile } from '../lib/plugin-refresh.mjs';
+import { isRelease } from '../lib/release.mjs';
 import { runtimeVerdict } from '../lib/runtime.mjs';
 import { COPIED, copyDir, withEntry } from '../lib/session-hook-install.mjs';
 import { ENV_FILE, isNewer, ownVersion, PENDING_NAMES, primaryCheckout, PRODUCT_FILE, readIfThere } from '../lib/settings.mjs';
 import { configFolders } from '../lib/skill-pointers.mjs';
 import { productRoot, systemRoot } from '../lib/system-root.mjs';
-import { bridgedDown, bridgeRefusal, keepMigrated, keepRolledBack, ledgerFile, namesOut, readLedger, restoreOwned, rollbackBridges, valueBridges } from '../lib/update-migrations.mjs';
+import { bridgedDown, bridgeRefusal, keepMigrated, keepRolledBack, ledgerFile, namesOut, rangeArgs, readLedger, restoreOwned, rollbackBridges, valueBridges } from '../lib/update-migrations.mjs';
 import { moveTickMinute, placesOf } from './dispatch-cron.mjs';
 import { isHealthHold, PAUSED } from './dispatch-pause.mjs';
 import { hubFiles, hubRecord, hubUnits, relaunchHub, restoreHubUnits, retireLegacy, watchdogFiles } from './machine.mjs';
@@ -172,7 +173,7 @@ function systemAt(git, sha) {
     const at = (/** @type {string} */ file) => `${sha}:${dir ? `${dir}/` : ''}${file}`;
     if (git(['cat-file', '-e', at('lib/system-root.mjs')]).status !== 0) continue;
     const version = git(['show', at('VERSION')]).stdout.trim();
-    return /^\d+\.\d+\.\d+$/.test(version) ? { dir, version } : null;
+    return isRelease(version) ? { dir, version } : null;
   }
   return null;
 }
@@ -465,7 +466,7 @@ function prepare(x, range) {
   const tool = path.join(sys, MIGRATE);
   if (!fs.existsSync(tool)) throw new Error(`the candidate has no ${path.join(there, MIGRATE)}`);
   x.stage = path.join(git(cand, ['rev-parse', '--absolute-git-dir']).stdout.trim(), STAGE);
-  const p = run(process.execPath, [tool, '--prepare', '--stage', x.stage, '--from', range.from, '--to', range.to], { cwd: cand, env });
+  const p = run(process.execPath, [tool, '--prepare', '--stage', x.stage, ...rangeArgs(range, String(x.target.version))], { cwd: cand, env });
   const out = lastJson(p);
   if (p.status !== 0 || out?.ok !== true || !Array.isArray(out.files)) throw new Error(out?.why ?? said(p));
   /** @type {Staged[]} */
@@ -543,7 +544,7 @@ function install(x, range, there, files) {
     const bytes = fs.readFileSync(f.staged);
     if (!holds(f.live, bytes, modeOf(f.live))) put(f.live, bytes, modeOf(f.live));
   }
-  const m = x.run(process.execPath, [path.join(x.wt, there, MIGRATE), '--machine', '--held', '--from', range.from, '--to', range.to], { cwd: x.wt, env: { ...x.claude, RT_PRODUCT_ROOT: x.wt, [TICK_READER]: '1' } });
+  const m = x.run(process.execPath, [path.join(x.wt, there, MIGRATE), '--machine', '--held', ...rangeArgs(range, String(x.target.version))], { cwd: x.wt, env: { ...x.claude, RT_PRODUCT_ROOT: x.wt, [TICK_READER]: '1' } });
   const out = lastJson(m);
   x.did.push(...(out?.did ?? []));
   x.left.push(...(out?.left ?? []));

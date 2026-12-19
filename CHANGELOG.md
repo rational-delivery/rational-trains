@@ -13,6 +13,24 @@ entry here in the same commit.
 
 <!-- new entries go directly below this line -->
 
+## 0.8.7.1 — 2026-12-19
+
+- **A hotfix or a cart of the system takes a fourth digit** (#2548, part of #2239), as a product's does: `train-release.mjs --system --system-bump hotfix`, `versions.mjs next --manual`, and a cart's Version line. No formed train is renumbered, and the next train takes the next third part. A product's own versions are numbered as before.
+- **Every reader of the system's version reads it** (#2548): `lib/release.mjs` owns a release's words and order in place of some thirty patterns, so a hotfix orders after its release and before the next, the installed session hook, the result files and the views keep working at one, and the plan check, the Gemini job's label and the renamed paths' policy no longer misread it.
+- **A copy at 0.8.7 or older passes over a four-part release** (#2548) and updates straight to the next three-part one; Claude Code's plugin takes the hotfix. A machine that follows the system's own `main` from 0.8.7 or older activates one by hand, once no train runs there: `node <a checkout of the release>/train/activate.mjs --check`. A rollback from 0.8.7.1 to 0.8.7 works (PR #2552).
+- **The plugin draws again in Claude Desktop** (#2547): 0.8.7's status line, band and Train pane were drawn in no session, because Claude Code refused the plugin's hooks module: a helper of #2310 was an arrow function given `$` past an import, and is now a function declaration. Update the plugin (`claude plugin marketplace update rational-delivery`, then `claude plugin update rational-trains@rational-delivery`) and start a new session.
+- **The real Claude Code checks the plugin in every cloud run of this repository** (#2547): the lane `plugin` (`ci/plugin-check.mjs`) validates the plugin as `git archive` ships it and runs its render tests under the Claude Code `package.json` pins; what cannot run fails the run with its reason. A product has no such lane and installs nothing new.
+- The render tests hold again: two had drifted unseen from #1835 and #2012 (#2547).
+- `plugin-1081.test.mjs` no longer passes the checks it could not run; they are the lane's (#2547).
+- **The doctor says when this machine's Claude Code refuses the plugin** (#2549): a new row, "the plugin's interface loads", is a `FAIL` with the file, the line and the cure where the CLI refuses the installed plugin, and "not read", a warning, with no plugin, no CLI or no verdict. `claude plugin list` shows such a plugin as enabled.
+- **The release check stops on a plugin this machine's Claude Code refuses** (#2549): the rungs that start a session ask `claude plugin validate` about the release under test, and a refusal or no verdict is the rung's ❌ with the CLI's words; the published release it updates from is not asked.
+- **A product on 0.8.7.1 rolls back to 0.8.7 through its release step** (#2556): 0.8.7's own tool refuses a four-part version, so the installed release's tool writes the product's version and the note there, with both versions and the direction.
+- **A machine on a four-part release registers for telemetry** (#2556): `--register`, `--reset`, the daily send and the setup's step post the version as null, where the receiver answered 400 to four parts.
+- **The telemetry receiver left on a hotfix is deployed again by the next update** (#2556): its four-part version was read as no health, so the update stopped before it compared or deployed, and a hotfix's own deploy was reported as failed.
+- **The doctor's row for the plugin's interface names a cure that works** (#2557): a refused plugin older than the product's copy gets the plugin's refresh, not an update that answers "nothing to update"; an absent one gets the marketplace's add and the install at the project's scope, or the wizard's plugin step where the product does not register it.
+- **The row prints no home path, and the system's own repository has no such row** (#2557): a run of Claude Code that times out or does not start is named by its code, such as `ETIMEDOUT`.
+- **The release check rehearses a four-part release under the number older products get it** (#2561): `rehearsal.mjs --release-check` of a hotfix or a cart builds the candidate's commit as the next three-part release (0.8.7.1 as 0.8.8) where a release it updates from is older than 0.8.7.1 and passes over four parts (#2548). It asked such a release for `--to v0.8.7.1`, which its `update.mjs` refuses, so every path was ❌. The output and the report name both numbers and the reason; a given `--target` still wins (PR #2562).
+
 ## 0.8.7 — 2026-12-18
 
 Breaking:

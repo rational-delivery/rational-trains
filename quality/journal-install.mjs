@@ -15,6 +15,7 @@ import { parseArgs } from 'node:util';
 
 import { config, renderTemplate } from '../lib/config.mjs';
 import { tryHold } from '../lib/lock.mjs';
+import { isRelease } from '../lib/release.mjs';
 import { isMainModule, stateRoot } from '../lib/settings.mjs';
 import { rtVersion } from '../lib/version.mjs';
 import { body } from './check-views/fixture.mjs';
@@ -362,7 +363,10 @@ async function withMoments(r, store, target, log) {
 /** A label value takes no dot: 0.7.24 is labelled 0_7_24. @param {string} version */
 const labelOf = (version) => version.replaceAll('.', '_');
 /** @param {unknown} label @returns {string | null} */
-const versionOf = (label) => (typeof label === 'string' && /^\d+_\d+_\d+$/.test(label) ? label.replaceAll('_', '.') : null);
+const versionOf = (label) => {
+  const version = typeof label === 'string' && !label.includes('.') ? label.replaceAll('_', '.') : null;
+  return isRelease(version) ? version : null;
+};
 /** @param {string | null} version */
 const ownedBy = (version) => (version ? `rt_version ${version}` : 'no rt_version');
 

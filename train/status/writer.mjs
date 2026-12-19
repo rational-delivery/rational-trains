@@ -4,19 +4,19 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { isRelease } from '../../lib/release.mjs';
 import { isNewer, ownVersion } from '../../lib/settings.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 
 export const HELD_MS = 15 * 60_000;
 /** lib/files.mjs activationFile's name, in the deployment's state folder beside snapshot.json. */
 export const ACTIVATION = 'activation.json';
-const SEMVER = /^\d+\.\d+\.\d+$/;
 const SHA = /^[0-9a-f]{40}$/;
 
 /** @typedef {{ version: string | null, sha: string | null }} Writer */
 
 /** @param {unknown} a @param {unknown} b */
-const newerThan = (a, b) => typeof a === 'string' && typeof b === 'string' && SEMVER.test(a) && SEMVER.test(b) && isNewer(a, b);
+const newerThan = (a, b) => isRelease(a) && isRelease(b) && isNewer(a, b);
 
 /** This copy's release and commit, each null where it cannot be read. @param {string} [root] @returns {Writer} */
 export function ownWriter(root = systemRoot()) {

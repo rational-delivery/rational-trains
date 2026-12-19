@@ -78,12 +78,31 @@ The reasons are the product's Release Process page
   major only with `--system-bump`. It writes one `CHANGELOG.md` entry and
   `.claude-plugin/plugin.json`'s version; there are no client notes and no
   second release on top. The train's `**Version:**` line names that number
-  (`0.7.5`, never a fourth digit); a cart takes the next patch as a train
-  does, and `--manual` or `--phase` is refused. The product file says
-  `RT_VERSION_LINE=none`: no train line, so `versions.mjs next` prints the next
-  patch, the queue writes `VERSION` with three parts, and the tag is
-  `v<version>` (`rt-v<version>` beside a product). A hotfix there runs
-  `train-release.mjs --system`, and that is its whole bump.
+  (`0.7.5`, never a fourth digit for a standard train or an Ambulance). The
+  product file says `RT_VERSION_LINE=none`: no train line, so
+  `versions.mjs next --train` prints the next patch, the queue writes `VERSION`
+  with three parts, and the tag is `v<version>` (`rt-v<version>` beside a
+  product). `train-release.mjs` refuses `--manual` and `--phase`.
+- **A hotfix or a cart of the system takes the fourth digit** (#2548), as a
+  product's does, and no formed train's number moves: `0.7.5` → `0.7.5.1` →
+  `0.7.5.2`, and the train after them is `0.7.6`. `versions.mjs next --manual`
+  prints it there.
+  - A hotfix runs `train-release.mjs --system --system-bump hotfix`, and
+    that is its whole bump.
+  - A cart names it on its `**Version:**` line, after `main`'s release or
+    after a train formed ahead (`0.7.6.1` behind a train on `0.7.6`), and is
+    released from `train/<the four parts>`. A cart formed with three parts
+    keeps them.
+  - `VERSION`, `.claude-plugin/plugin.json`, the changelog and the tag carry
+    the same four parts; `lib/release.mjs` owns a release's words and order.
+    Telemetry sends such a release with no version, since its receiver takes
+    three parts.
+  - A copy at 0.8.7 or older passes over a four-part release and updates
+    straight to the next three-part one; Claude Code's plugin takes it.
+  - A machine that follows the system's own `main` from 0.8.7 or older cannot
+    activate a four-part release by its own tick (it reads the number as no
+    version). Once the train has ended, run
+    `node <a checkout of the release>/train/activate.mjs --check` on it.
 - **Where the product holds the system as a copy** (`rational-trains.copy`
   at its root, #86), the copy is the product's own: it is refreshed from the
   system's repository, which alone releases and tags the system. Nothing in

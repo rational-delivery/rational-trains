@@ -51,7 +51,7 @@ test('past until, the retired key is refused with the retired hint, in either fi
   assert.throws(() => local.check(), refused(localFiles[1]));
 });
 
-const RELEASED = [...fs.readFileSync(new URL('../../CHANGELOG.md', import.meta.url), 'utf8').matchAll(/^## (\d+\.\d+\.\d+) /gm)].map((m) => m[1]);
+const RELEASED = [...fs.readFileSync(new URL('../../CHANGELOG.md', import.meta.url), 'utf8').matchAll(/^## (\d+(?:\.\d+){2,3}) /gm)].map((m) => m[1]);
 const previousRelease = (version) => RELEASED.filter((v) => isNewer(version, v)).reduce((a, v) => (isNewer(v, a) ? v : a), '0.0.0');
 
 const windowGaps = (migrations, own, retired = RETIRED, registry = REGISTRY) => {

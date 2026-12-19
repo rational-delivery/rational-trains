@@ -249,7 +249,7 @@ test('the CLI: --show, one NAME, a refused line; config.mjs --show as before', (
   const home = tmp('rt-settings-home-');
   try {
     fs.mkdirSync(path.join(dir, '.git'));
-    for (const rel of ['rational-trains/lib/settings.mjs', 'rational-trains/lib/env-names.mjs', 'rational-trains/lib/config.mjs', 'rational-trains/lib/system-root.mjs', 'rational-trains/settings.defaults.conf', PRODUCT_FILE]) write(path.join(dir, rel), fs.readFileSync(checkoutFile(rel), 'utf8'));
+    for (const rel of ['rational-trains/lib/release.mjs', 'rational-trains/lib/settings.mjs', 'rational-trains/lib/env-names.mjs', 'rational-trains/lib/config.mjs', 'rational-trains/lib/system-root.mjs', 'rational-trains/settings.defaults.conf', PRODUCT_FILE]) write(path.join(dir, rel), fs.readFileSync(checkoutFile(rel), 'utf8'));
     write(path.join(dir, ENV_FILE), 'RT_DATASET=a_dataset\n');
     write(path.join(home, '.config', OLD_MACHINE_NAMES.dir, 'dispatch.env'), 'RT_BOARD_NUMBER=7\nDISPATCH_DEVELOPER_EFFORT=high\n');
     const env = { HOME: home, PATH: stubbedPath('/usr/bin:/bin'), RT_SYSTEM_NAME: 'Some Trains' };

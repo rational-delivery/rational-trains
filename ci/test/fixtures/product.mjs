@@ -45,7 +45,7 @@ export const oneSide = () => (systemPrefix() === '' ? "the system is the reposit
  * repository's names its trains (#1415). @param {string} dir @param {string[]} files @returns {string} the copy's folder
  */
 export function unnamedCopy(dir, files) {
-  for (const rel of ['lib/settings.mjs', 'lib/env-names.mjs', 'lib/system-root.mjs', 'settings.defaults.conf', ...files]) {
+  for (const rel of ['lib/release.mjs', 'lib/settings.mjs', 'lib/env-names.mjs', 'lib/system-root.mjs', 'settings.defaults.conf', ...files]) {
     const to = path.join(dir, SYSTEM_FOLDER, rel);
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.copyFileSync(path.join(systemRoot(), rel), to);

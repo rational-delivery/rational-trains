@@ -9,7 +9,7 @@ import path from 'node:path';
 import { atTheUpdate, candidate, DATE, dir, FACTORY, git, names, onMain, OWNER, published, stateOf, SYSTEM, world } from '../../ci/test/fixtures/rehearsal-world.mjs';
 import { stateDir, stateRoot } from '../../lib/files.mjs';
 import { assetNames, buildArtifact } from '../../train/release-artifact.mjs';
-import { PREFIX, repoAct } from '../../train/setup/rehearsal-repos.mjs';
+import { notesMoved, numberFor, PREFIX, rehearses, repoAct } from '../../train/setup/rehearsal-repos.mjs';
 
 const sums = (/** @type {string} */ at) => fs.readdirSync(at).sort().map((f) => `${f} ${crypto.createHash('sha256').update(fs.readFileSync(path.join(at, f))).digest('hex')}`);
 const versions = ['--initial', 'v0.2.0', '--target', 'v0.3.0', '--source', FACTORY];
@@ -207,4 +207,81 @@ test('#838 the update rung: an unpinned install, and an update without the pin, 
   assert.equal(t.code, 1, t.text);
   assert.match(t.text, new RegExp(`❌ ${two} update: update\\.mjs left nothing, and still: \\.claude/settings\\.json registers rational-delivery as .*"ref":"v0\\.2\\.0".*, not \\S+ pinned at v0\\.3\\.0`));
   assert.equal(stateOf(v).repos[0].plugin.version, '0.2.0', 'the plugin never moved');
+});
+
+const cart = () => candidate('0.8.7', '0.8.7.1', '0.7.47');
+const cartWorld = () => {
+  const w = world();
+  const { candidate: from, n, line } = cart();
+  published(w, { n: '0.8.7', from, artifact: n, line });
+  return w;
+};
+const cartCheck = ['--release-check', '--source', FACTORY, '--walk', 'v0.1.0,v0.8.7'];
+
+// protects: #2561 a four-part candidate over releases that read three parts is rehearsed as the next three-part release on every path, N still the newest before its own version; the same command resumes it, and the output and the report name both numbers and why
+test('#2561 --release-check of a four-part candidate: built as the next three-part release, updated to it and back, resumed by the same command', async () => {
+  const w = cartWorld();
+  // The candidate's own release, already out: never its N.
+  fs.mkdirSync(path.join(w.hub, `${FACTORY}.releases`, 'v0.8.7.1'));
+  const check = [...cartCheck, '--from', cart().candidate];
+  const [one, two, three, own, five] = names(5);
+  const why = "The candidate's own version is v0.8.7.1, rehearsed here as v0.8.8, never as v0.8.7.1 itself: a product at v0.8.7, v0.1.0 or v0.7.47 reads three parts, passes over a four-part release and gets this code as the next three-part one (#2548)";
+  w.set({ updateFailsFrom: '0.7.47' });
+  const first = await w.run(check);
+  assert.equal(first.code, 1, first.text);
+  assert.ok(first.text.split('\n').includes(`== ${why}`), first.text);
+  assert.deepEqual(onMain(w, own, ['tag', '--list']).trim().split('\n'), ['v0.1.0', 'v0.7.47', 'v0.8.7', 'v0.8.8']);
+  assert.equal(onMain(w, own, ['rev-parse', 'v0.8.8^{commit}~1']).trim(), git(cart().candidate, 'rev-parse', 'HEAD'), "the candidate's commit, under one that gives it the number");
+  for (const name of [one, two]) {
+    assert.match(first.text, new RegExp(`^✅ ${name} update: .* at v0\\.8\\.8, nothing left`, 'm'));
+    assert.match(first.text, new RegExp(`^✅ ${name} rollback: update\\.mjs --to v0\\.8\\.7 --yes, the release before v0\\.8\\.8: `, 'm'));
+  }
+  assert.match(first.text, new RegExp(`^✅ ${three} candidate: update\\.mjs --to v0\\.8\\.8 --yes`, 'm'));
+  assert.ok(!w.calls().some((l) => l.startsWith('train/update.mjs --to v0.8.7.1 ')), 'no update to the four-part number');
+
+  w.set({ updateFailsFrom: null });
+  const again = await w.run(check);
+  assert.equal(again.code, 0, again.text);
+  assert.ok(again.text.split('\n').includes(`== ${why}`), again.text);
+  assert.match(again.text, new RegExp(`^✅ ${five} update: .* at v0\\.8\\.8, nothing left`, 'm'));
+  assert.equal(w.calls().filter((l) => l.startsWith('gh repo create')).length, 5, 'the kept check resumed, no new one made');
+  assert.ok(w.report().split('\n').includes(`${why}.`), w.report());
+});
+
+// protects: #2561 a given --target, the four-part number itself included, is the number rehearsed, with no stand-in said
+test("#2561 --release-check with a --target rehearses that number, a four-part candidate's own included", async () => {
+  const w = cartWorld();
+  w.set({ installFails: true });
+  const r = await w.run([...cartCheck, '--from', cart().candidate, '--target', 'v0.8.7.1']);
+  assert.equal(stateOf(w).system?.target, '0.8.7.1', r.text);
+  assert.equal(stateOf(w).system.real, undefined);
+  assert.doesNotMatch(`${r.text}\n${w.report()}`, /rehearsed here as/);
+});
+
+// protects: #2561 #1422 a check under a stand-in number is matched by the candidate's own version, its notes moved included, and a --target by the number rehearsed, the refusal naming both
+test("#2561 a kept check under a stand-in number: the candidate's own version resumes it, another --target does not", () => {
+  const { io } = world();
+  const at = fs.mkdtempSync(path.join(dir, 'cart-notes-'));
+  git(dir, 'clone', '-q', cart().candidate, at);
+  const kept = /** @type {any} */ ({ system: { initial: '0.8.7', target: '0.8.8', real: '0.8.7.1', commit: git(at, 'rev-parse', 'HEAD') }, repos: [] });
+  const asked = (/** @type {string | null} */ target) => rehearses(/** @type {any} */ (io), kept, at, target);
+  assert.deepEqual([asked(null), asked('0.8.8'), asked('0.8.7.1')], [true, true, false]);
+  fs.appendFileSync(path.join(at, 'CHANGELOG.md'), '- one more\n');
+  git(at, 'commit', '-qam', 'its notes');
+  const moved = (/** @type {string | null} */ target) => notesMoved(/** @type {any} */ (io), kept, at, target);
+  assert.deepEqual(moved(null), { from: kept.system.commit, to: git(at, 'rev-parse', 'HEAD'), files: ['CHANGELOG.md'] });
+  assert.deepEqual(moved('0.8.7.1'), { why: 'it rehearses v0.8.7.1 as v0.8.8, and the candidate is v0.8.7.1' });
+});
+
+// protects: #2561 the number changes only for a four-part version with a start that reads three parts, N, the walk's or the last of the line before alone
+test('#2561 numberFor: the next three-part release only where a four-part version meets a release that reads three', () => {
+  const c = /** @type {any} */ ({ io: { gh: () => JSON.stringify([{ tagName: 'v0.8.7' }, { tagName: 'v0.9.0' }]) } });
+  const cases = /** @type {[string, string[], string][]} */ ([
+    ['0.8.8', ['0.8.7', '0.7.23', '0.7.24'], '0.8.8'],
+    ['0.8.7.1', ['0.8.7'], '0.8.8'],
+    ['0.8.9.2', ['0.8.9', '0.7.23', '0.8.8'], '0.8.10'],
+    ['0.8.9.1', ['0.8.9', '0.8.7.1', '0.8.8'], '0.8.9.1'],
+    ['0.9.0.1', ['0.9.0'], '0.9.1'],
+  ]);
+  for (const [version, starts, want] of cases) assert.equal(numberFor(c, FACTORY, version, starts), want, `${version} from ${starts.join(', ')}`);
 });

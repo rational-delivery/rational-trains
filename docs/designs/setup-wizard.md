@@ -1613,7 +1613,14 @@ read where `update.mjs` wrote them.
 | bootstrap | the **installed plugin's** `train/setup/bootstrap.mjs` (its folder in the profile's plugin cache, the entry `rt-setup` uses), never this checkout's | exit 0 |
 | wizard | as above; where every ❌ before the machine is the profile's Claude sign-in (`claude auth login` in its line: the machine and keys steps' refusal in a profile nothing signed in to, #871 F1), it is a person's step: `env HOME=… CLAUDE_CONFIG_DIR=… claude auth login` printed for your terminal, exit 3, and `--resume` runs the wizard again, which reads the sign-in back. Any other ❌ beside it is the rung's ❌ | as above |
 | conf | as above | as above |
-| teammate | after the push: a fresh clone of the remote and a second, empty profile, `<repository>.profiles/teammate/`; the clone's `.claude/settings.json` read for the marketplace and the plugin; then a teammate's acts (#871 F2, #1064): the folder trusted, and the two commands the README names, `claude plugin marketplace add` of the source the clone's settings pin (`<repo>@<ref>`) and `claude plugin install rational-trains@rational-delivery --scope project`, in the clone; then the clone's tree read, and a real `claude -p` session, whose start (`stream-json`'s `init`) lists the plugins and skills. No `--plugin-dir`, nothing of the first profile | the install exit 0 and the tree left clean (F5; while N predates #1064, whose wizard writes Claude Code's key order, a `.claude/settings.json` Claude Code only reordered, the same parsed content, is listed and put back as committed, #1092), the plugin loaded at the clone's copy's version (`rational-trains/VERSION`, the pin's: F4), and each skill of the copy listed exactly once; reading the files alone never passes |
+| teammate | after the push: a fresh clone of the remote and a second, empty profile, `<repository>.profiles/teammate/`; the clone's `.claude/settings.json` read for the marketplace and the plugin; then a teammate's acts (#871 F2, #1064): the folder trusted, and the two commands the README names, `claude plugin marketplace add` of the source the clone's settings pin (`<repo>@<ref>`) and `claude plugin install rational-trains@rational-delivery --scope project`, in the clone; then the clone's tree read, and a real `claude -p` session, whose start (`stream-json`'s `init`) lists the plugins and skills, and the plugin's interface asked of this machine's own Claude Code (below, #2549). No `--plugin-dir`, nothing of the first profile | the install exit 0 and the tree left clean (F5; while N predates #1064, whose wizard writes Claude Code's key order, a `.claude/settings.json` Claude Code only reordered, the same parsed content, is listed and put back as committed, #1092), the plugin loaded at the clone's copy's version (`rational-trains/VERSION`, the pin's: F4), and each skill of the copy listed exactly once; reading the files alone never passes |
+
+**The plugin's interface** (#2549): a session says nothing of a hooks module it
+refuses, so wherever a rung starts a session on the release under test it also
+asks this machine's own `claude plugin validate` about the installed plugin, and
+a refusal, in the CLI's words, or no verdict is the rung's ❌. The release it
+updates from is not asked: a published N that Claude Code refuses (0.8.7) cannot
+be mended, and would hold the very release that mends it.
 
 **A teammate ❌ is the finding, not a stop** (#871 F6): it is kept in the state
 at once, and the rungs after it still run (machine, check, proof, update,
@@ -1687,7 +1694,18 @@ rehearsal (the owner `gh`'s login without `--owner`; N+1 the candidate's
 `VERSION` without `--target`; N the newest release of the source before it
 without `--initial`) with one local repository per channel, a checkout's and
 the plugin's, and a third checkout for the walk, and walks all three with
-nothing run by hand (#1063, below). **Both paths of the supported range**
+nothing run by hand (#1063, below). **A four-part candidate is rehearsed as
+the next three-part release** (#2561): a release older than 0.8.7.1 reads three
+parts, passes over a hotfix or a cart and gets its code as the next three-part
+release (#2548), so where N, a release of the walk or the last of the line before
+is one of those, a check of `0.8.7.1` without `--target` builds the candidate's
+commit as `0.8.8`, and every rung updates to that number and rolls back from
+it. N is still the newest release before the candidate's own version, the
+same command again resumes the same check, and the output and the report say
+in one line the candidate's own version, the number it was rehearsed under
+and why. A given `--target` wins, and where every release it starts from
+reads four parts the candidate keeps its own number.
+**Both paths of the supported range**
 (#1983, [Which releases an update reaches](updating.md#which-releases-an-update-reaches-1982)):
 the two channels' update is the path from the release before; the last
 release of the line before, read by `supportedRange` from the source's

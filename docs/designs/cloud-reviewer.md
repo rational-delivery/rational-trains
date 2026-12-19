@@ -2876,7 +2876,7 @@ a laptop that is the person's own accounts.
 - **A test of a real tool runs only where it is opted in:**
   `RT_TEST_REAL_TOOLS=pnpm` (a comma list, or `all`) makes the named stubs
   run the next tool of that name on PATH, and the tests that check the tool
-  itself (`pnpm ls`'s selection, `claude plugin validate`, the pinned Gemini
+  itself (`pnpm ls`'s selection, `claude plugin test`, the pinned Gemini
   CLI's request) run only then, `unlessReal(tool)` skipping them otherwise.
   Even then the tool runs with the test's own HOME, so with no login. The
   cloud run's system lanes name `pnpm` (`run-tests.sh`): the image's pnpm has

@@ -9,8 +9,10 @@ import { parseArgs } from 'node:util';
 
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { compareVersions, SOURCE } from '../ci/copy-refresh.mjs';
+import { systemFolderOf } from '../ci/system-smoke.mjs';
 import { BASELINE_DIR, lowerBaselines, releaseLines } from '../ci/static/ratchet.mjs';
 import { REPO_ROOT } from '../lib/product.mjs';
+import { isRelease } from '../lib/release.mjs';
 import { systemRoot } from '../lib/system-root.mjs';
 import { releaseFiles } from './release-files.mjs';
 import { sideLabel } from './setup/bootstrap.mjs';
@@ -19,11 +21,10 @@ import { copyUpdateNone } from './copy-update.mjs';
 import { releaseDay, withChangelog, withWhatsNew } from './release-queue.mjs';
 import { changelogEntry, loadReleaseTextCheck } from './train-release.mjs';
 import { changelogBullets, cumulativeChanges } from './update-changes.mjs';
-import { display, next, NO_LINE, trainLine, writeVersion, written } from './versions.mjs';
+import { display, hasNoLine, next, trainLine, writeVersion, written } from './versions.mjs';
 
 const USAGE = 'node rational-trains/train/update-release.mjs --from <old> --to <new> --source <owner/repo> [--dry-run] | --lower --commit <sha>';
 export const CLIENT_NOTE = 'Nothing you can see changes in this release: it updates the tools we use to build, test and release it.';
-const SEMVER = /^\d+\.\d+\.\d+$/;
 
 /**
  * @typedef {ReturnType<typeof releaseFiles>} Files
@@ -47,16 +48,16 @@ export function refreshTemplates({ root, sysRoot = systemRoot(), dryRun = false,
 }
 
 /**
- * Every text is made before the first write: a refusal leaves the tree as it was.
+ * Every text is made before the first write: a refusal leaves the tree as it was. `sysRoot` is the copy laid in `root`, not the running one where the installed release writes a rollback (#2556).
  * @param {{ from: string, to: string, source: string, dryRun?: boolean, root?: string, release?: Files, line?: import('./versions.mjs').Line,
- *   textCheck?: import('./train-release.mjs').TextCheck, today?: () => string, changelog?: string, readFile?: (f: string) => string, writeFile?: (f: string, t: string) => void, none?: boolean }} o
+ *   textCheck?: import('./train-release.mjs').TextCheck, today?: () => string, sysRoot?: string, changelog?: string, readFile?: (f: string) => string, writeFile?: (f: string, t: string) => void, none?: boolean }} o
  * @returns {Promise<Release>}
  */
-export async function updateRelease({ from, to, source, dryRun = false, root = REPO_ROOT, release = releaseFiles(), line, textCheck, today = releaseDay, changelog = path.join(systemRoot(), 'CHANGELOG.md'), readFile = (f) => fs.readFileSync(f, 'utf8'), writeFile = (f, t) => fs.writeFileSync(f, t), none = copyUpdateNone() }) {
+export async function updateRelease({ from, to, source, dryRun = false, root = REPO_ROOT, release = releaseFiles(), line, textCheck, today = releaseDay, sysRoot = systemRoot(), changelog = path.join(sysRoot, 'CHANGELOG.md'), readFile = (f) => fs.readFileSync(f, 'utf8'), writeFile = (f, t) => fs.writeFileSync(f, t), none = copyUpdateNone() }) {
   const baselines = BASELINE_DIR !== null;
   /** @type {[string, string][]} */
   const writes = [];
-  const t = refreshTemplates({ root, writeFile: (f, x) => writes.push([f, x]) });
+  const t = refreshTemplates({ root, sysRoot, writeFile: (f, x) => writes.push([f, x]) });
   if (none || !hasAdapter({ release, root }) || !release.version) {
     if (!dryRun) for (const [f, x] of writes) writeFile(f, x);
     return { version: null, shown: null, files: t.files, baselines, templates: t.lines, ...(none ? { copyUpdate: /** @type {'none'} */ ('none') } : {}) };
@@ -77,7 +78,7 @@ export async function updateRelease({ from, to, source, dryRun = false, root = R
     writes.push([at(release.client), withWhatsNew(readFile(at(release.client)), `## ${shown}\n\n${CLIENT_NOTE}\n`, shown, shown)]);
   }
   if (!dryRun) for (const [f, t] of writes) writeFile(f, t);
-  return { version: written(v, lineOf), shown, files: writes.map(([f]) => path.relative(root, f)), baselines, templates: t.lines, versionFile: release.version, line: lineOf === NO_LINE ? 'none' : lineOf };
+  return { version: written(v, lineOf), shown, files: writes.map(([f]) => path.relative(root, f)), baselines, templates: t.lines, versionFile: release.version, line: hasNoLine(lineOf) ? 'none' : lineOf };
 }
 
 /** @typedef {(o: { commit: string }) => ReturnType<typeof lowerBaselines>} Lower */
@@ -97,12 +98,12 @@ if (isMain(import.meta.url)) {
     a = null;
   }
   const lowering = Boolean(a?.lower) && /^[0-9a-f]{40}$/.test(a?.commit ?? '');
-  if (!a || (!lowering && !(SEMVER.test(a.from ?? '') && SEMVER.test(a.to ?? '') && SOURCE.test(a.source ?? '')))) {
+  if (!a || (!lowering && !(isRelease(a.from) && isRelease(a.to) && SOURCE.test(a.source ?? '')))) {
     console.error(USAGE);
     process.exit(2);
   }
   try {
-    const out = lowering ? lowerUpdate({ commit: /** @type {string} */ (a.commit) }) : await updateRelease({ from: /** @type {string} */ (a.from), to: /** @type {string} */ (a.to), source: /** @type {string} */ (a.source), dryRun: a['dry-run'] });
+    const out = lowering ? lowerUpdate({ commit: /** @type {string} */ (a.commit) }) : await updateRelease({ from: /** @type {string} */ (a.from), to: /** @type {string} */ (a.to), source: /** @type {string} */ (a.source), dryRun: a['dry-run'], sysRoot: path.join(REPO_ROOT, systemFolderOf(REPO_ROOT)) });
     console.log(JSON.stringify(out));
   } catch (error) {
     console.error(`update-release: ${String(/** @type {Error} */ (error)?.message ?? error).trim().split('\n')[0]}`);

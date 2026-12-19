@@ -4,10 +4,9 @@ import { execFileSync } from 'node:child_process';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { COPY_FILE } from '../ci/copy-integrity.mjs';
 import { isCopy } from '../ci/static/ratchet.mjs';
+import { isRelease } from '../lib/release.mjs';
 
 const PREFIX = systemPrefix();
-
-const SEMVER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 
 /** `v<version>` where the system is the repository's root, `rt-v<version>` beside a product: rt#2208 @param {string} version @param {string} [prefix] */
 export const tagName = (version, prefix = PREFIX) => `${prefix ? 'rt-' : ''}v${version}`;
@@ -20,7 +19,7 @@ export function releasedSystemVersion({ sh, sha, prefix = PREFIX }) {
   const at = (rev) => {
     try {
       const v = String(sh('git', ['show', `${rev}:${prefix}VERSION`])).trim();
-      return SEMVER.test(v) ? v : null;
+      return isRelease(v) ? v : null;
     } catch {
       return null;
     }

@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,11 +8,9 @@ import { filesUnder, skillOf, SKILLS_SOURCE } from '../../lib/skills.mjs';
 import { linksOf } from '../../lib/instructions.mjs';
 import { rtVersion } from '../../lib/version.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
-import { realTool } from './fixtures/stubs.mjs';
 
 const root = productRoot();
 const PLUGIN = 'rational-trains';
-const DIR = systemPrefix().slice(0, -1) || '.';
 const MANIFEST = `${systemPrefix()}.claude-plugin/plugin.json`;
 const MARKETPLACE = 'rational-delivery';
 const CATALOG = `${systemPrefix()}.claude-plugin/marketplace.json`;
@@ -21,16 +18,6 @@ const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 const skills = () => [...new Set(filesUnder(root, SKILLS_SOURCE).map(skillOf))].filter(Boolean).sort();
 const FIELDS = ['name', 'version', 'description', 'author', 'license', 'keywords'];
 const FIXTURES = path.join(import.meta.dirname, 'fixtures');
-/** null only where `tool` is not installed; a run that times out or fails to start throws. @param {string} tool @param {string[]} args @param {{ cwd?: string, timeout?: number }} [opts] */
-const spawnTool = (tool, args, { cwd = root, timeout = 60_000 } = {}) => {
-  const run = spawnSync(tool, args, { cwd, encoding: 'utf8', timeout });
-  const error = /** @type {NodeJS.ErrnoException | undefined} */ (run.error);
-  if (!error) return run;
-  if (error.code === 'ENOENT') return null;
-  throw new Error(`${tool} ${args.join(' ')}: ${error.code === 'ETIMEDOUT' ? `timed out after ${timeout} ms` : error.message}`);
-};
-/** @param {string[]} args @param {string} [cwd] */
-const cli = (args, cwd = root) => (realTool('claude') ? spawnTool('claude', args, { cwd }) : null);
 /** What keeps `catalog` from listing `manifest`'s plugin at its root. @param {any} catalog @param {any} manifest */
 const catalogProblems = (catalog, manifest) => {
   const [entry] = catalog.plugins ?? [];
@@ -43,7 +30,7 @@ const catalogProblems = (catalog, manifest) => {
   ].filter(Boolean);
 };
 
-test('#1445 rational-trains/ is a plugin root: its manifest, and `claude plugin validate --strict`', () => {
+test('#1445 rational-trains/ is a plugin root: its manifest (ci/plugin-check.mjs has claude validate it, #2547)', () => {
   assert.ok(fs.existsSync(path.join(root, MANIFEST)), `${MANIFEST} exists`);
   const manifest = JSON.parse(read(MANIFEST));
   assert.deepEqual(Object.keys(manifest).filter((k) => !FIELDS.includes(k)), [], 'no field outside the L1 set');
@@ -54,8 +41,6 @@ test('#1445 rational-trains/ is a plugin root: its manifest, and `claude plugin 
   assert.ok(manifest.author?.name, 'author.name, which Claude Code requires of an author');
   assert.ok(!fs.existsSync(path.join(systemRoot(), 'CLAUDE.md')), 'a CLAUDE.md at a plugin root is never loaded');
   assert.ok(skills().length >= 6, 'the skills sit under the default skills/');
-  const run = cli(['plugin', 'validate', '--strict', MANIFEST]);
-  if (run) assert.equal(run.status, 0, `claude plugin validate --strict ${MANIFEST}:\n${run.stdout}${run.stderr}`);
 });
 
 // protects: the marketplace (L2, #762) lists this plugin at its root under the name products' enabledPlugins carry.
@@ -65,31 +50,16 @@ test('#762 the system\'s root is a marketplace: one entry, the manifest\'s plugi
   const manifest = JSON.parse(read(MANIFEST));
   assert.equal(catalog.name, MARKETPLACE, 'never renamed once published: products key enabledPlugins by it');
   assert.deepEqual(catalogProblems(catalog, manifest), []);
-  const run = cli(['plugin', 'validate', '--strict', DIR]);
-  if (run) assert.equal(run.status, 0, `claude plugin validate --strict ${DIR}:\n${run.stdout}${run.stderr}`);
 });
 
-// protects: a validate that hangs fails with its command and time, never reads as "claude not installed" (#129)
-test('#765 a tool run that times out fails with its command and time; a tool not installed is null', () => {
-  assert.throws(() => spawnTool(process.execPath, ['-e', 'setTimeout(() => {}, 10_000)'], { timeout: 200 }), /-e setTimeout.* timed out after 200 ms/);
-  assert.equal(spawnTool('rt-765-no-such-tool', ['--version']), null);
-});
-
-// protects: the manifest and catalog checks are shown red on a broken plugin, not only green on ours (#42)
-test('#765 a broken manifest fails validate --strict; a catalog entry naming another plugin fails the catalog check', () => {
-  const broken = path.join(FIXTURES, 'plugin-broken-manifest', '.claude-plugin', 'plugin.json');
-  const run = cli(['plugin', 'validate', '--strict', broken]);
-  if (run) {
-    assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
-    assert.match(run.stdout, /name: Plugin name cannot contain spaces/);
-    assert.match(run.stdout, /version: Invalid input: expected string, received number/);
-  }
+// protects: the catalog check is shown red on a broken plugin, not only green on ours (#42)
+test('#765 a catalog entry naming another plugin fails the catalog check', () => {
   const other = path.join(FIXTURES, 'plugin-other-name', '.claude-plugin');
   const problems = catalogProblems(JSON.parse(fs.readFileSync(path.join(other, 'marketplace.json'), 'utf8')), JSON.parse(fs.readFileSync(path.join(other, 'plugin.json'), 'utf8')));
   assert.deepEqual(problems, ['the entry names another-name, the manifest fixture-plugin']);
 });
 
-test('#1445 the plugin loads its skills from a scratch folder, and the files they name travel with it', () => {
+test('#1445 the files the skills name travel with the plugin', () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-1081-'));
   try {
     for (const dir of ['.claude-plugin', 'skills', 'instructions']) {
@@ -104,13 +74,6 @@ test('#1445 the plugin loads its skills from a scratch folder, and the files the
         assert.ok(target.startsWith(path.join(scratch, PLUGIN) + path.sep), `${skill}: ${link} stays inside the plugin`);
         assert.ok(fs.existsSync(target), `${skill}: ${link} travels with the plugin`);
       }
-    }
-    const run = cli(['--plugin-dir', PLUGIN, 'plugin', 'details', `${PLUGIN}@inline`], scratch);
-    if (run) {
-      assert.equal(run.status, 0, run.stderr);
-      const listed = run.stdout.match(/Skills \((\d+)\)\s+(.*)/);
-      assert.ok(listed, run.stdout);
-      assert.deepEqual(listed[2].split(',').map((s) => s.trim()).sort(), skills());
     }
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });

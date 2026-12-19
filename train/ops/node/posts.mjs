@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { readJson } from '../../../lib/files.mjs';
+import { isRelease } from '../../../lib/release.mjs';
 import { isNewer, ownVersion, primaryCheckout } from '../../../lib/settings.mjs';
 import { systemPrefix } from '../../../lib/system-root.mjs';
 import { actOnFinding } from '../../say.mjs';
@@ -92,7 +93,7 @@ function stepResult(id, { code, out, err }) {
 }
 
 /** #2209: from the release this deployment's activation runs while it has not reached this copy's, as the #2210 notice reads it. @param {unknown} activated @param {string | null} own */
-const fromRelease = (activated, own) => (typeof activated === 'string' && /^\d+\.\d+\.\d+$/.test(activated) && own && isNewer(own, activated) ? ['--from', `v${activated}`] : []);
+const fromRelease = (activated, own) => (isRelease(activated) && own && isNewer(own, activated) ? ['--from', `v${activated}`] : []);
 
 /** #2399: a run its server stopped under is never read as running. @param {Record<string, any> | null} runs */
 const restored = (runs) => Object.fromEntries(Object.entries(runs ?? {}).map(([id, r]) => [id, r?.state === 'running' ? { ...r, state: 'refused', why: STOPPED } : r]));
@@ -101,7 +102,7 @@ const restored = (runs) => Object.fromEntries(Object.entries(runs ?? {}).map(([i
 function mainRelease(dir, prefix) {
   const r = spawnSync('git', ['-C', dir, 'show', `origin/main:${prefix}VERSION`], { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] });
   const v = r.status === 0 ? String(r.stdout).trim() : '';
-  return /^\d+\.\d+\.\d+$/.test(v) ? v : null;
+  return isRelease(v) ? v : null;
 }
 
 /**

@@ -4,11 +4,11 @@
   "note": "The factory's own first baseline (#880), from its car's cloud run, approved by the owner's go on #889 (D3): ESLint with eslint-plugin-sonarjs over RT_STATIC_SOURCE by eslint.factory.config.mjs (RT_ESLINT_CONFIG), the first product's measured set, every rule a warning. A rule of that config not named here is allowed 0, as are eslint/fatal and eslint/unnamed. docs/designs/static-analysis/eslint.md has the rules.",
   "rules": {
     "complexity": 221,
-    "complexity:excess": 2679,
+    "complexity:excess": 2675,
     "max-params": 88,
     "no-restricted-syntax": 42,
     "sonarjs/cognitive-complexity": 274,
-    "sonarjs/cognitive-complexity:excess": 4050,
+    "sonarjs/cognitive-complexity:excess": 4044,
     "sonarjs/no-identical-functions": 2,
     "sonarjs/prefer-immediate-return": 2
   },

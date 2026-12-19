@@ -67,6 +67,21 @@ test("the new release's step, as an older updater runs it, returns the refreshed
   }
 });
 
+// protects: #2556 a rollback written by the installed release's tool laying that release's templates over the older copy's
+test("#2556 the release step run from the installed copy beside the one laid reads the laid copy's templates", () => {
+  const root = product({ [`${TEMPLATE_DIR}/autopilot-train.md`]: OLD });
+  for (const [folder, text] of [['rational-trains', 'labels: LAID\n'], ['.rational-trains-installed', 'labels: INSTALLED\n']]) {
+    const sys = copySystem(path.join(root, folder), { tests: false });
+    const m = structuredClone(manifest);
+    m['autopilot-train.md'] = { ...m['autopilot-train.md'], text, released: { [fingerprint(OLD)]: '0.8.7.1' } };
+    fs.writeFileSync(path.join(sys, MANIFEST), JSON.stringify(m));
+    fs.writeFileSync(path.join(sys, path.dirname(MANIFEST), 'templates', 'autopilot-train.md'), text);
+  }
+  const r = spawnSync(process.execPath, [path.join(root, '.rational-trains-installed/train/update-release.mjs'), '--from', '0.8.7.1', '--to', '0.8.7', '--source', 'example-owner/example-system'], { encoding: 'utf8', env: { ...env, RT_PRODUCT_ROOT: root } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(fs.readFileSync(path.join(root, TEMPLATE_DIR, 'autopilot-train.md'), 'utf8'), /LAID/);
+});
+
 // protects: a refused release step leaves the product's templates as they were
 test('a release step refused after its templates were planned writes none of them', () => {
   const root = product({ [`${TEMPLATE_DIR}/autopilot-train.md`]: manifest['autopilot-train.md'].text.replace(`labels: ${OLD_PRODUCT_LABEL}`, 'labels: x'), VERSION: '1.2.3\n', 'CHANGELOG.md': CHANGELOG_START, 'rational-trains.product.conf': 'RT_PRODUCT_LABEL=shop\nRT_APP_DIR=.\nRT_QA_DIR=none\nRT_FLAG_REGISTRY=none\nRT_VERSION_FILE=VERSION\n', 'package.json': '{}\n' });

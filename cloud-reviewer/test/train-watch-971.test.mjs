@@ -176,7 +176,7 @@ test('#971: train-watch draws a train that has no conductor', () => {
       assert.match(r.stdout, /^last heartbeat \d\d:\d\d:\d\d \(.+ ago\): 1 of 5 done; in progress: #971 \(lane 1\)$/m);
       assert.match(r.stdout, /^ car *│ ?state/m);
       assert.match(r.stdout, /^ #964 *│ ?merged *│.*Lanes: three cars$/m);
-      assert.match(r.stdout, /^Now: between cars\. Next: car 2, #971, not started\. · in this state for .+ · snapshot written \d\d:\d\d:\d\d by heartbeat \d+\.\d+\.\d+$/m);
+      assert.match(r.stdout, /^Now: between cars\. Next: car 2, #971, not started\. · in this state for .+ · snapshot written \d\d:\d\d:\d\d by heartbeat \d+(?:\.\d+){2,3}$/m);
       const out = r.stdout.split('\n');
       assert.equal(out[out.findIndex((l) => l.startsWith(' #971')) + 2], " train: Railgun Speed — (no car's lines are visible yet: 1 car with a GO, none with a readable diff)", "the car's GO is the snapshot's: no journal read here");
       const bar = out.slice(out.findIndex((l) => l.startsWith(' #971')) + 3, out.findIndex((l) => l.startsWith('Now:')));

@@ -9,12 +9,11 @@ import { COPY_FILE, parseRecord, SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { compareVersions, FIRST_ARTIFACT, versionAt } from '../ci/copy-refresh.mjs';
 import { releaseArtifact, releaseTags } from '../lib/code-host/github/releases.mjs';
 import { sourceIn } from '../lib/plugin-refresh.mjs';
+import { RELEASE_TAG } from '../lib/release.mjs';
 import { catalog } from './setup/plugin-settings.mjs';
 
 /** @typedef {{ ok: boolean | null, note?: string, warn?: boolean }} Verdict */
 /** @typedef {(args: string[]) => string} Gh */
-
-const RELEASE_REF = /^v(\d+\.\d+\.\d+)$/;
 
 /** @param {unknown} error */
 const firstOf = (error) => String(/** @type {any} */ (error)?.stderr || /** @type {any} */ (error)?.message || error).trim().split('\n')[0].slice(0, 160);
@@ -55,7 +54,7 @@ function marketplaceReleaseVerdict(accounts, gh) {
   const { marketplace } = catalog();
   const notes = accounts.flatMap((account) => {
     const source = sourceIn(account, marketplace);
-    const version = source?.source === 'github' && typeof source.repo === 'string' ? RELEASE_REF.exec(String(source.ref ?? ''))?.[1] : undefined;
+    const version = source?.source === 'github' && typeof source.repo === 'string' ? RELEASE_TAG.exec(String(source.ref ?? ''))?.[1] : undefined;
     return version ? [{ account, ...heldBy(gh, source.repo, version, false) }] : [];
   });
   if (!notes.length) return { ok: true, note: `not applicable: no account registers ${marketplace} at a release of a GitHub repository` };

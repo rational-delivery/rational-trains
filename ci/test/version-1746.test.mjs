@@ -13,7 +13,7 @@ const SCRIPT = path.join(systemRoot(), 'lib/version.mjs');
 
 test('#1746 rtVersion() reads rational-trains/VERSION from the code\'s own place, whatever the working directory', () => {
   assert.equal(VERSION_FILE, path.join(systemRoot(), 'VERSION'));
-  assert.match(rtVersion() ?? '', /^\d+\.\d+\.\d+$/);
+  assert.match(rtVersion() ?? '', /^\d+\.\d+\.\d+(?:\.[1-9]\d*)?$/);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'version-1746-'));
   try {
     const run = spawnSync(process.execPath, [SCRIPT], { cwd: scratch, encoding: 'utf8' });

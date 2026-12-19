@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { readsThreeParts } from '../../lib/update-migrations.mjs';
 import { MARK } from '../deployment.mjs';
 import { OWN_MACHINE } from './rehearsal-machine.mjs';
 import { bad, ok, owedOf, ownerStep, WAIT, waiting } from './rehearsal-repos.mjs';
@@ -50,6 +51,14 @@ export function pathsOf(c) {
   ];
 }
 
+/** #2561: the candidate's own version, the number it was rehearsed under and why; null where they are one. @param {System | undefined} sys */
+export function standInOf(sys) {
+  if (!sys?.real) return null;
+  const older = [...new Set([sys.initial, ...(sys.walk ?? []), ...(sys.line?.from ? [sys.line.from] : [])])].filter(readsThreeParts).map((v) => `v${v}`);
+  const names = [older.slice(0, -1).join(', '), older.at(-1)].filter(Boolean).join(' or ');
+  return `The candidate's own version is v${sys.real}, rehearsed here as v${sys.target}, never as v${sys.real} itself: a product at ${names} reads three parts, passes over a four-part release and gets this code as the next three-part one (#2548)`;
+}
+
 /** No value of any setting: the owner and the project by name. @param {Ctx} c @param {string} text */
 const plain = (c, text) =>
   [[c.state.owner, '<owner>'], [c.project, '<project>']]
@@ -91,6 +100,8 @@ export function writeReport(c) {
   if (c.state.check) out.push(OWN_MACHINE, '');
   const sys = c.state.system;
   if (sys) out.push(`The releases: v${sys.initial}, the system's own with its artifact verified, and v${sys.target}, the candidate's${builtAt(sys)}${sys.walk ? `; the bridge walk's v${sys.walk.join(' and v')}, the system's own too` : ''}${sys.deleted ? `; their repository deleted at ${sys.deleted.slice(11, 16)}` : ''}.`, '');
+  const standIn = standInOf(sys);
+  if (standIn) out.push(`${standIn}.`, '');
   out.push(...owedReport(c));
   out.push(...pathsReport(c));
   for (const repo of c.state.repos) out.push(...repoReport(c, repo));

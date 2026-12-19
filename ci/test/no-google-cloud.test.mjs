@@ -63,7 +63,7 @@ test('the CLI: project exits 1 with the line, cloud prints off, reportsDir the s
 
     const lone = path.join(dir, 'lone', 'rational-trains', 'lib');
     fs.mkdirSync(lone, { recursive: true });
-    for (const f of ['config.mjs', 'settings.mjs', 'env-names.mjs', 'system-root.mjs']) fs.copyFileSync(path.join(systemRoot(), 'lib', f), path.join(lone, f));
+    for (const f of ['config.mjs', 'release.mjs', 'settings.mjs', 'env-names.mjs', 'system-root.mjs']) fs.copyFileSync(path.join(systemRoot(), 'lib', f), path.join(lone, f));
     const run = (name) => spawnSync(process.execPath, [path.join(lone, 'config.mjs'), name], { encoding: 'utf8', env: offEnv() });
     assert.equal(run('cloud').stdout, 'off\n', 'a copy beside settings.mjs alone still loads');
     assert.match(run('reportsDir').stderr, /lib\/files\.mjs, which is not beside/);

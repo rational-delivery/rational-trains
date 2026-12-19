@@ -29,7 +29,7 @@ test('#777 #871 --via plugin: marketplace, install, bootstrap from the plugin, t
   assert.equal(settings.enabledPlugins['rational-trains@rational-delivery'], true);
   assert.equal(settings.extraKnownMarketplaces['rational-delivery'].source.source, 'github');
   const claude = w.calls().filter((l) => l.startsWith('claude '));
-  assert.deepEqual(claude.map((l) => l.split(' as ')[1]), ['profile', 'profile', 'profile', 'teammate', 'teammate', 'teammate'], 'every claude in a scratch profile, the teammate in its own');
+  assert.deepEqual(claude.map((l) => l.split(' as ')[1]), ['profile', 'profile', 'profile', ...Array(5).fill('teammate')], 'every claude in a scratch profile, the teammate in its own');
   assert.deepEqual(claude.filter((l) => / install /.test(l)).map((l) => l.split(' as ')[1]), ['profile', 'teammate'], "the teammate's install");
   assert.ok(!claude.some((l) => l.includes('--plugin-dir')));
   assert.ok(claude.at(-1)?.includes(` in ${one}.teammate as `), 'the teammate runs in its own clone');

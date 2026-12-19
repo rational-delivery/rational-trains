@@ -253,9 +253,9 @@ carries `name` (`rational-trains`), `version`, `description`, `author` and
 `keywords`, and no component path, so Claude Code scans its default
 `skills/`, which is where the sources above already are. Its skills load as
 `rational-trains:<name>`. `rational-trains/ci/test/plugin-1081.test.mjs`
-holds the manifest's shape, runs `claude plugin validate --strict` where the
-CLI is installed, and loads the plugin with `claude --plugin-dir` from a
-scratch folder that has no `.claude/skills/`, checking it lists every skill.
+holds the manifest's shape, and `ci/plugin-check.mjs` has the pinned Claude
+Code validate the plugin as it ships and read every skill, in every cloud run
+of the system's repository ([Checking it](plugin-ui.md#checking-it), #2547).
 
 - **This repository never loads the plugin** while `.claude/skills/` holds
   the copies (until the move, step 9 of #1079): a session would list each
@@ -302,8 +302,8 @@ scratch folder that has no `.claude/skills/`, checking it lists every skill.
   methodology, the umbrella for later plugins) and lists one entry,
   `rational-trains` at `./`. Its name is never renamed once published:
   products' `enabledPlugins` keys carry it (`rational-trains@rational-delivery`).
-  The test checks the entry against the manifest and runs
-  `claude plugin validate --strict` on both.
+  The test checks the entry against the manifest, and `ci/plugin-check.mjs`
+  has Claude Code validate both.
 - **Not in yet:** a separate marketplace repository, and Anthropic's
   directory (L6), the only one that requires a `LICENSE`.
 

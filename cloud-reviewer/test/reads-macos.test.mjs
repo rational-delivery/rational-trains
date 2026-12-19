@@ -148,7 +148,7 @@ function packBox() {
   const repo = path.join(dir, 'repo');
   const extra = path.join(dir, 'extra');
   const tmp = path.join(dir, 'tmp');
-  for (const file of ['ci/lib.sh', 'cloud-reviewer/lib/scrub.mjs', 'lib/env-names.mjs', 'lib/gcloud.mjs', 'lib/settings.mjs', 'lib/system-root.mjs']) {
+  for (const file of ['ci/lib.sh', 'cloud-reviewer/lib/scrub.mjs', 'lib/env-names.mjs', 'lib/gcloud.mjs', 'lib/release.mjs', 'lib/settings.mjs', 'lib/system-root.mjs']) {
     fs.mkdirSync(path.join(repo, path.dirname(file)), { recursive: true });
     fs.copyFileSync(path.join(RT, file), path.join(repo, file));
   }
@@ -168,7 +168,7 @@ function packBox() {
   const listed = () => execFileSync('tar', ['-tzf', path.join(tmp, 'source.tgz')], { encoding: 'utf8' }).split('\n').filter(Boolean).sort();
   return { dir, repo, tmp, pack, listed, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
-const PACKED = ['a.txt', 'ci/flag-context.json', 'ci/lib.sh', 'cloud-reviewer/lib/scrub.mjs', 'dir/b.txt', 'lib/env-names.mjs', 'lib/gcloud.mjs', 'lib/settings.mjs', 'lib/system-root.mjs', 'top.json', 'untracked.txt'];
+const PACKED = ['a.txt', 'ci/flag-context.json', 'ci/lib.sh', 'cloud-reviewer/lib/scrub.mjs', 'dir/b.txt', 'lib/env-names.mjs', 'lib/gcloud.mjs', 'lib/release.mjs', 'lib/settings.mjs', 'lib/system-root.mjs', 'top.json', 'untracked.txt'];
 
 // protects: the cloud upload's file list, with find -print0 and the archive built in three steps
 test('#190 pack_source: the same file list, the extra files at their paths, no ._ entry', () => {

@@ -13,9 +13,9 @@ import { loadReleaseFiles } from '../../train/release-files.mjs';
 import { announcement, releaseCar, retitle, stopHint, PR_HEAD_FIELDS } from '../../train/release-queue.mjs';
 import { tagName, tagRelease } from '../../train/release-tag.mjs';
 import { publishReleases } from '../../train/queue-artifacts.mjs';
-import { rootPlan, trainRelease } from '../../train/train-release.mjs';
+import { releasePlan, rootPlan, trainRelease } from '../../train/train-release.mjs';
 import { migrateProductFile } from '../../train/update-migrate.mjs';
-import { display, isTrainLine, next, NO_LINE, releaseVersion, trainLine, written } from '../../train/versions.mjs';
+import { display, isTrainLine, manifestOf, next, NO_LINE, releaseVersion, SYSTEM_LINE, trainLine, written } from '../../train/versions.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 
 // The root's product file says none; set before any version is read, since the line is read once per process.
@@ -34,8 +34,8 @@ fs.writeFileSync(path.join(CONF, 'rational-trains.product.conf'), OWN_PRODUCT_CO
 const OWN = loadSettings({ env: {}, root: null, localDir: null, repoRoot: CONF });
 const ROOT_RELEASE = loadReleaseFiles({ fact: (key) => OWN.get(key) ?? null });
 
-/** The system's own repository: its files at the root, main at 0.7.4, a train branch with the cars' notes. */
-function rootRepo(notes, branch = 'train/0.7.5') {
+/** The system's own repository: its files at the root, main at `main`, a train branch with the cars' notes. */
+function rootRepo(notes, branch = 'train/0.7.5', main = '0.7.4') {
   const dir = tmp('rt-2208-repo-');
   execFileSync('git', ['init', '-q', '--bare', 'origin.git'], { cwd: dir });
   const work = path.join(dir, 'work');
@@ -48,9 +48,9 @@ function rootRepo(notes, branch = 'train/0.7.5') {
   g('init', '-q', '-b', 'main');
   g('config', 'user.email', 't@t');
   g('config', 'user.name', 't');
-  w('VERSION', '0.7.4\n');
-  w('.claude-plugin/plugin.json', PLUGIN('0.7.4'));
-  w('CHANGELOG.md', CHANGELOG);
+  w('VERSION', `${main}\n`);
+  w('.claude-plugin/plugin.json', PLUGIN(main));
+  w('CHANGELOG.md', CHANGELOG.replace('0.7.4', main));
   w('changelog.d/README.md', 'fragments\n');
   g('add', '-A');
   g('commit', '-qm', 'base');
@@ -90,7 +90,7 @@ const NOTES = {
 };
 
 test("the new repository's own product file: the root's release files, and every product-file check of the deployment passes", async () => {
-  assert.equal(trainLine((k) => OWN.get(k)), NO_LINE);
+  assert.equal(trainLine((k) => OWN.get(k)), SYSTEM_LINE);
   assert.deepEqual({ ...ROOT_RELEASE }, { version: 'VERSION', manifest: '.claude-plugin/plugin.json', changelog: 'CHANGELOG.md', client: null, generate: null, generated: null, list: ['VERSION', '.claude-plugin/plugin.json', 'CHANGELOG.md'] });
   for (const deployment of [null, 'rt']) {
     const dir = tmp('rt-2208-deploy-');
@@ -116,22 +116,22 @@ test("the new repository's own product file: the root's release files, and every
   }
 });
 
-test('no train line: three parts, every release the next third, the minor on its own word', () => {
-  assert.equal(trainLine(), NO_LINE);
+test('no train line: three parts, a train the next third, the minor on its own word', () => {
+  assert.equal(trainLine(), SYSTEM_LINE);
   assert.equal(isTrainLine('0.7.5'), false);
   assert.equal(display('0.7.5'), '0.7.5');
   assert.deepEqual(next('0.7.4', { kind: 'train' }), [0, 7, 5, 0]);
-  assert.deepEqual(next('0.7.4', { kind: 'manual' }), [0, 7, 5, 0]);
+  assert.deepEqual(next('0.7.4', { kind: 'manual' }), [0, 7, 4, 1]);
   assert.deepEqual(next('0.7.4', { kind: 'train', phase: 8 }), [0, 8, 0, 0]);
   assert.throws(() => next('0.7.4', { kind: 'train', phase: 6 }), /phase 6 is behind/);
   assert.equal(written('0.7.5.0'), '0.7.5');
   assert.equal(written('0.5.42.0', [0, 5]), '0.5.42.0', "a train line's version keeps its four parts");
   for (const [car, main, want] of [['0.7.5', '0.7.4', '0.7.5'], ['0.7.5', '0.7.5', '0.7.6'], ['0.8.0', '0.7.4', '0.8.0'], ['0.7.5', '0.8.0', '0.8.1']]) assert.equal(written(releaseVersion(car, main)), want, `${car} onto ${main}`);
   assert.equal(retitle('v0.7.5 train: Root (#2210)', '0.7.6.0'), 'v0.7.6 train: Root (#2210)');
-  assert.match(announcement({ pr: 900, version: '0.7.5.0', targetBranch: 'main', targetSha: 'a'.repeat(40), files: [] }), /as v0\.7\.5; main is now a{40}\. Next free version: 0\.7\.6\./);
+  assert.match(announcement({ pr: 900, version: '0.7.5.0', targetBranch: 'main', targetSha: 'a'.repeat(40), files: [] }), /as v0\.7\.5; main is now a{40}\. Next free version: 0\.7\.5\.1 \(a manual release\), 0\.7\.6 \(the next train\)\./);
   assert.match(stopHint({ error: { merged: true, version: '0.7.5.0' }, pr: 900, target: 'main' }), /is merged\*\* as v0\.7\.5; .*--version 0\.7\.5 --pr 900/);
   const cli = (...args) => execFileSync(process.execPath, [VERSIONS, 'next', ...args], { encoding: 'utf8', env: { ...process.env, RT_VERSION_LINE: 'none' } });
-  assert.deepEqual([cli('--train', '--from', '0.7.4'), cli('--manual', '--from', '0.7.4'), cli('--train', '--phase', '8', '--from', '0.7.4')], ['0.7.5\n', '0.7.5\n', '0.8.0\n']);
+  assert.deepEqual([cli('--train', '--from', '0.7.4'), cli('--manual', '--from', '0.7.4'), cli('--train', '--phase', '8', '--from', '0.7.4')], ['0.7.5\n', '0.7.4.1\n', '0.8.0\n']);
 });
 
 test("at the root: one version, the next patch, one entry, the manifest's version, no client notes, the tag v<version>", () => {
@@ -190,7 +190,7 @@ test('at the root the Version line must name the next patch, and the product num
   assert.match(plan('').note, /released as 0\.7\.5, the system's next after main's 0\.7\.4/);
   assert.throws(() => plan('**Version:** 0.7.6'), /says 0\.7\.6, but the system's next release after main's 0\.7\.4 is 0\.7\.5: fix the Version line/);
   assert.throws(() => plan('**Version:** 0.7.5', { bump: 'minor' }), /is 0\.8\.0 \(--system-bump minor\)/);
-  assert.throws(() => plan('**Version:** 0.7.5.1'), /fourth digit is never bumped, a reader sees the same 0\.7\.5/);
+  assert.throws(() => plan('**Version:** 0.7.5.1'), /fourth digit is never bumped/);
   for (const o of [{ manual: true }, { phase: 8 }]) assert.throws(() => plan('', o), /numbers a product beside the system: .*the minor or major moves with --system-bump/);
   const kindless = rootRepo({ 'changelog.d/613.md': '- **No kind** (#613).\n' });
   try {
@@ -202,7 +202,7 @@ test('at the root the Version line must name the next patch, and the product num
   }
 });
 
-function rootQueue(r, extra = {}) {
+function rootQueue(r, extra = {}, { branch = 'train/0.7.5', title = 'v0.7.5 train: Root (#2210)' } = {}) {
   const calls = [];
   const lines = [];
   const pushes = [];
@@ -212,15 +212,15 @@ function rootQueue(r, extra = {}) {
     calls.push([cmd, ...args]);
     if (cmd === `${systemPrefix()}ci/cloud-test.sh` || cmd === 'node') return '';
     if (cmd === 'gh') {
-      if (args.includes(PR_HEAD_FIELDS)) return JSON.stringify({ headRefName: 'train/0.7.5', headRefOid: g('rev-parse', 'HEAD').trim(), title: 'v0.7.5 train: Root (#2210)' });
+      if (args.includes(PR_HEAD_FIELDS)) return JSON.stringify({ headRefName: branch, headRefOid: g('rev-parse', 'HEAD').trim(), title });
       if (args[1] === 'merge') {
         merged = g('rev-parse', 'HEAD').trim();
         g('push', '-q', 'origin', `${merged}:refs/heads/main`);
         return '';
       }
-      if (args[1] === 'view' && args.includes('title')) return 'v0.7.5 train: Root (#2210)\n';
+      if (args[1] === 'view' && args.includes('title')) return `${title}\n`;
       if (args[1] === 'view' && args.includes('state')) return 'MERGED\n';
-      if (args[1] === 'view' && args.includes('headRefName')) return 'train/0.7.5\n';
+      if (args[1] === 'view' && args.includes('headRefName')) return `${branch}\n`;
       if (args[1] === 'view' && args.includes('headRefOid')) return `${g('rev-parse', 'HEAD').trim()}\n`;
       if (args[1] === 'view' && args.includes('mergeCommit')) return `${merged}\n`;
       return '';
@@ -297,10 +297,65 @@ test('the queue takes the root release into main with its three parts and tags i
     assert.deepEqual(calls.find((c) => c[0] === 'node').slice(2, 4), ['--version', '0.7.5']);
     assert.equal(g('rev-parse', 'v0.7.5^{commit}').trim(), merged());
     assert.deepEqual(pushes, [['push', 'origin', 'refs/tags/v0.7.5']]);
-    assert.ok(lines.some((l) => /^Release announcement: PR #900 merged into main as v0\.7\.5; .*Next free version: 0\.7\.6\./.test(l)), lines.join('\n'));
+    assert.ok(lines.some((l) => /^Release announcement: PR #900 merged into main as v0\.7\.5; .*Next free version: 0\.7\.5\.1 \(a manual release\), 0\.7\.6 \(the next train\)\./.test(l)), lines.join('\n'));
   } finally {
     fs.rmSync(r.dir, { recursive: true, force: true });
   }
+});
+
+// protects: [2548-76935e] the cart's number cut to three parts at any step of its release, in a file, the branch, the tag or the next train's number
+test('a cart on 0.8.7.1 is released as 0.8.7.1 from train/0.8.7.1, through the train release and the queue; the train after it is 0.8.8', async () => {
+  const r = rootRepo(NOTES, 'train/0.8.7.1', '0.8.7');
+  try {
+    const head = '**Kind:** cart\n**Version:** 0.8.7.1. The number first.';
+    assert.equal(release(r, head, { dryRun: true }).out.version, '0.8.7.1');
+    const { out, calls } = release(r, head);
+    assert.deepEqual([out.version, out.kind, out.branch, out.title], ['0.8.7.1', 'manual', 'train/0.8.7.1', 'v0.8.7.1 cart: Root (#2210)']);
+    assert.match(calls.find((c) => c[0] === 'gh').at(-1), /The release queue tags the merge `v0\.8\.7\.1`\./);
+    const again = release(r, head);
+    assert.ok(again.lines.some((l) => /release commit \w{8} is on train\/0\.8\.7\.1, and no note was merged since/.test(l)), again.lines.join('\n'));
+    const q = rootQueue(r, {}, { branch: 'train/0.8.7.1', title: out.title });
+    await q.run(false);
+    const at = (f) => q.g('show', `v0.8.7.1:${f}`);
+    assert.deepEqual([at('VERSION'), at('.claude-plugin/plugin.json')], ['0.8.7.1\n', PLUGIN('0.8.7.1')]);
+    assert.match(at('CHANGELOG.md'), /directly below this line -->\n\n## 0\.8\.7\.1 — 2026-11-01\n[\s\S]*\n## 0\.8\.7 — /);
+    assert.deepEqual([q.g('rev-parse', 'v0.8.7.1^{commit}').trim(), q.pushes], [q.merged(), [['push', 'origin', 'refs/tags/v0.8.7.1']]]);
+    assert.deepEqual(q.calls.find((c) => c[0] === 'node').slice(2, 4), ['--version', '0.8.7.1']);
+    assert.ok(q.lines.some((l) => /into main as v0\.8\.7\.1; .*Next free version: 0\.8\.7\.2 \(a manual release\), 0\.8\.8 \(the next train\)\./.test(l)), q.lines.join('\n'));
+
+    const plan = (kind, version, mainVersion, o = {}) => rootPlan({ train: 2426, body: `**Kind:** ${kind}\n**Version:** ${version}\n`, mainVersion, ...o });
+    assert.equal(plan('standard', '0.8.8', '0.8.7.1').version, '0.8.8');
+    assert.deepEqual([plan('cart', '0.8.9', '0.8.8').version, plan('cart', '0.8.9', '0.8.8').kind], ['0.8.9', 'train'], 'a cart formed with three parts keeps them');
+    assert.throws(() => plan('standard', '0.8.8.1', '0.8.8'), /the fourth digit is never bumped/);
+    assert.throws(() => rootPlan({ train: 2426, body: '**Kind:** standard\n', mainVersion: '0.8.8', bump: 'hotfix' }), /--system-bump hotfix takes a fourth digit, and #2426's \*\*Kind:\*\* is standard/);
+    assert.throws(() => plan('cart', '0.8.8.2', '0.8.8'), /is 0\.8\.8\.1 \(--system-bump hotfix\): fix the Version line/);
+    assert.throws(() => plan('cart', '0.8.8.1', '0.8.7'), /says 0\.8\.8\.1, but the system's next release after main's 0\.8\.7 is 0\.8\.7\.1/);
+    assert.throws(() => release(r, '**Version:** 0.8.8', {}), /this is train\/0\.8\.7\.1, but v0\.8\.8 is a train release, released from train\/0\.8\.8/);
+  } finally {
+    fs.rmSync(r.dir, { recursive: true, force: true });
+  }
+});
+
+// protects: [2548-76935e] the queue keeping a hotfix's number main has passed
+test('the queue keeps a hotfix\'s number while it is the next after main, else takes the next', () => {
+  const onto = (car, main) => written(releaseVersion(car, main));
+  for (const [car, main, want] of [['0.8.7.1', '0.8.7', '0.8.7.1'], ['0.8.7.1', '0.8.7.1', '0.8.7.2'], ['0.8.7.3', '0.8.7.1', '0.8.7.2'], ['0.8.7.1', '0.8.8', '0.8.8.1'], ['0.8.9.1', '0.9.0', '0.9.0.1'], ['0.8.8', '0.8.7.1', '0.8.8'], ['0.8.8', '0.8.8.2', '0.8.9']]) assert.equal(onto(car, main), want, `${car} onto ${main}`);
+  assert.deepEqual([written('0.8.8.0'), display('0.8.7.1'), manifestOf('0.8.7.1'), manifestOf('0.8.8.0')], ['0.8.8', '0.8.7.1', '0.8.7.1', '0.8.8']);
+});
+
+// protects: [2548-2fd0cd] a product renumbered by the system's own fourth digit
+test('a product is numbered as before: on a train line, and with RT_VERSION_LINE=none three parts throughout', () => {
+  const by = (line) => ({
+    manual: written(next('0.7.4', { kind: 'manual', line }), line),
+    train: written(next('0.7.4', { kind: 'train', line }), line),
+    queue: [['0.7.5', '0.7.4'], ['0.7.5.1', '0.7.5'], ['0.7.5', '0.8.0']].map(([car, main]) => releaseVersion(car, main, line)),
+    shown: [written('0.7.4.1', line), display('0.7.4.1', line), manifestOf('0.7.4.1', line)],
+  });
+  assert.deepEqual(by(NO_LINE), { manual: '0.7.5', train: '0.7.5', queue: ['0.7.5.0', '0.7.6.0', '0.8.1.0'], shown: ['0.7.4', '0.7.4', '0.7.4'] });
+  assert.deepEqual(by([0, 5]), { manual: '0.7.4.1', train: '0.7.5.0', queue: ['0.7.5.0', '0.7.5.1', '0.8.0.1'], shown: ['0.7.4.1', '0.7.4.1', '0.7.4'] });
+  const copied = (body) => releasePlan({ train: 590, body, mainVersion: '0.7.4', line: NO_LINE });
+  assert.equal(copied('**Kind:** cart\n**Version:** 0.7.5\n').kind, 'train');
+  assert.throws(() => copied('**Kind:** cart\n**Version:** 0.7.4.1\n'), /the fourth digit is never bumped/);
 });
 
 // protects: every release from the floor on carries a verified artifact, the new one first, none made twice

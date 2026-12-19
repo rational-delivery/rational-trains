@@ -11,14 +11,14 @@ import { gcloudEnv } from '../lib/gcloud.mjs';
 import { contextKey, provenanceOf } from '../lib/provenance.mjs';
 import { SNAPSHOT_TABLE, snapshotRows } from '../lib/settings-digest.mjs';
 import { settingsProblems } from '../lib/result-file.mjs';
-import { SEMVER } from '../lib/version.mjs';
+import { isRelease } from '../lib/release.mjs';
 import { carColumn } from '../lib/car-issue.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 
 const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
 
 /** The version of the image that ran the review, from its verdict; null where it names none, never the collector's. @param {{ rt_version?: unknown } | null | undefined} payload @returns {string | null} */
-export const runVersion = (payload) => (typeof payload?.rt_version === 'string' && SEMVER.test(payload.rt_version) ? payload.rt_version : null);
+export const runVersion = (payload) => (isRelease(payload?.rt_version) ? payload.rt_version : null);
 
 /** The image's settings as its verdict logged them, under its own digest; none without both, or with an entry of another shape. @param {Record<string, any> | null | undefined} payload @param {string} recordedAt */
 export function runSnapshot(payload, recordedAt) {

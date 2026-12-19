@@ -16,6 +16,7 @@ import { parseArgs } from 'node:util';
 import { compareVersions, Refused, releaseRepo } from '../ci/copy-refresh.mjs';
 import { CONFIG_FILE, scanFolder, UNREASONED, unreasonedAllowlists } from '../ci/static/gitleaks.mjs';
 import { globRe } from '../lib/glob.mjs';
+import { isRelease, RELEASE_WORDS } from '../lib/release.mjs';
 import { isMainModule } from '../lib/settings.mjs';
 import { productRoot, PUBLIC_SOURCE, systemRoot } from '../lib/system-root.mjs';
 import { isBinary, parseTaboo, scanned } from '../lib/taboo.mjs';
@@ -29,8 +30,8 @@ const USAGE = [
 export const EXCLUDE_FILE = 'move/publish-exclude.json';
 export const PATTERNS_FILE = 'ci/test/fixtures/taboo/patterns.json';
 export const OVERLAY = 'public/';
-const TAG = /^(?:rt-)?v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
-const TAG_FORMS = 'v<x.y.z> or rt-v<x.y.z>';
+const TAG = new RegExp(`^(?:rt-)?v${RELEASE_WORDS}$`);
+const TAG_FORMS = 'v<x.y.z>[.<w>] or rt-v<x.y.z>[.<w>]';
 const GLOB = /[*?]/;
 const REGULAR = new Set(['100644', '100755']);
 const TEST = /(?:^|\/)test\/|\.test\.[cm]?js$/;
@@ -39,7 +40,6 @@ const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\(\s*)(['"])(\.\.?\/[^'"
 const GIT_VARS = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR', 'GIT_NAMESPACE'];
 /** Every commit the publish writes on the target's main carries it, its value the release; any other commit there is foreign. */
 export const TRAILER = 'Rational-Trains-Release';
-const RELEASE = /^\d+\.\d+\.\d+$/;
 const NOREPLY = /^(?:\d+\+)?([A-Za-z\d](?:[A-Za-z\d-]*[A-Za-z\d])?)@users\.noreply\.github\.com$/;
 const GITHUB = /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i;
 const REMOTE = /^[\w+.-]+:\/\/|^[^/]+:/;
@@ -342,7 +342,7 @@ function mainHistory(scratch) {
     .filter(Boolean)
     .map((record) => {
       const [commit, value = ''] = record.split('\n');
-      return { commit, release: RELEASE.test(value.trim()) ? value.trim() : null };
+      return { commit, release: isRelease(value.trim()) ? value.trim() : null };
     });
 }
 

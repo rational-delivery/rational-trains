@@ -92,7 +92,7 @@ test('nextSystem: the patch on every release, the minor or major only when asked
     assert.equal(nextSystem('1.4.2', [], 'minor'), '1.4.2');
     for (const bad of ['0.1', '0.1.3.0', '01.2.3', 'v0.1.3', '', null]) assert.throws(() => nextSystem(bad, ['fix']), /not a system version/, String(bad));
     assert.throws(() => nextSystem('0.1.3', ['minor']), /not minor/);
-    assert.throws(() => nextSystem('0.1.3', ['fix'], 'breaking'), /a system bump is patch, minor, major, not breaking/);
+    assert.throws(() => nextSystem('0.1.3', ['fix'], 'breaking'), /a system bump is patch, minor, major, hotfix, not breaking/);
   } finally {
     if (line !== undefined) process.env.RT_VERSION_LINE = line;
   }

@@ -19,7 +19,7 @@ const GH_TOKEN = ['gh', 'p_'].join('') + 'Q'.repeat(36);
 
 function box() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scan-1258-'));
-  for (const file of ['rational-trains/ci/lib.sh', 'rational-trains/cloud-reviewer/lib/scrub.mjs', 'rational-trains/lib/gcloud.mjs', 'rational-trains/lib/settings.mjs', 'rational-trains/lib/env-names.mjs', 'rational-trains/lib/system-root.mjs']) {
+  for (const file of ['rational-trains/ci/lib.sh', 'rational-trains/cloud-reviewer/lib/scrub.mjs', 'rational-trains/lib/gcloud.mjs', 'rational-trains/lib/release.mjs', 'rational-trains/lib/settings.mjs', 'rational-trains/lib/env-names.mjs', 'rational-trains/lib/system-root.mjs']) {
     fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
     fs.copyFileSync(checkoutFile(file), path.join(dir, file));
   }

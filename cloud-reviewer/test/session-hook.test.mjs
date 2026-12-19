@@ -396,7 +396,7 @@ test('#428 the tick of the release that ships the hook installs it with no wizar
   assert.deepEqual(JSON.parse(shell(a)), { systemMessage: `Rational Trains: the primary checkout ${a} moved to origin/main: 1 commit(s), 1.0.0 → 1.0.1` }, 'the copy runs on its own, as Claude Code runs the entry');
   assert.equal(shell(w.dir), '');
   fs.writeFileSync(path.join(copyDir(w.home), 'VERSION'), '0.0.1\n');
-  assert.match(hookStep(c, run, { dry: false }) ?? '', /^session hook: on, .*its copy \d+\.\d+\.\d+ in .*: 0 written$/, 'an older copy is replaced');
+  assert.match(hookStep(c, run, { dry: false }) ?? '', /^session hook: on, .*its copy \d+(?:\.\d+){2,3} in .*: 0 written$/, 'an older copy is replaced');
   fs.writeFileSync(path.join(copyDir(w.home), 'VERSION'), '99.0.0\n');
   assert.equal(hookStep(c, run, { dry: false }), null, "another deployment's newer copy is never replaced by an older one");
   const failed = hookStep(c, () => ({ status: 1, stdout: '', stderr: 'crontab: boom', error: null }), { dry: false });
@@ -424,7 +424,7 @@ test('#428 the check: ➖ where the repository says no, ❌ with the wizard\'s c
   git(a, 'fetch', '-q', 'origin');
   const ok = hookVerdict({ env: w.env, home: w.home, checkout: a, git: git2 });
   assert.equal(ok.ok, true);
-  assert.match(ok.note ?? '', /^installed \(\d+\.\d+\.\d+\); the primary is at [0-9a-f]{7,} on main, 1 commit\(s\) behind origin\/main as last fetched$/);
+  assert.match(ok.note ?? '', /^installed \(\d+(?:\.\d+){2,3}\); the primary is at [0-9a-f]{7,} on main, 1 commit\(s\) behind origin\/main as last fetched$/);
 });
 
 // protects: #2410 an update from the previous release stopped at its trial, the older hook's own gaps read as newly red by this release's trial
@@ -440,7 +440,7 @@ test("#2410 an older copy lacking a newer file and the prompt's entry is the ske
   const note = () => hookVerdict({ env: w.env, home: w.home, checkout: a, git: () => null }).note ?? '';
   const trial = (/** @type {string} */ n) => settingsStep(new Map(), new Map([['the session hook (the primary checkout follows main, #428)', n]]));
   const older = note();
-  assert.match(older, /^not installed as it should be \(its copy is 0\.0\.1, older than \d+\.\d+\.\d+\):/, "0.8.4's and 0.7.47's HOOK_SKEW, as released");
+  assert.match(older, /^not installed as it should be \(its copy is 0\.0\.1, older than \d+(?:\.\d+){2,3}\):/, "0.8.4's and 0.7.47's HOOK_SKEW, as released");
   assert.match(older, /--only machine-install, which also lays what the older copy lacks \(no train\/status\/mcp-sessions\.mjs in .*; no UserPromptSubmit entry in .*settings\.json\)$/);
   assert.deepEqual([trial(older).ok, trial(older).skew.length], [true, 1], trial(older).lines.join('\n'));
   write(file, '{}');
@@ -614,6 +614,18 @@ test('#935 the primary stays at an origin/main the record has not activated, nev
   fs.writeFileSync(path.join(primary, 'rational-trains.env'), 'RT_PRIMARY_FOLLOWS_MAIN=yes\n');
   assert.match(session(w, primary).out?.systemMessage ?? '', /moved to origin\/main: 1 commit\(s\)/);
   assert.equal(headOf(primary), w.head());
+});
+
+// protects: [2548-e3ff96] a hotfix on main, or the pin that brings it, read by the hook as no release
+test('the hook names a hotfix on origin/main, and follows a pin to one', () => {
+  const w = world();
+  w.commit({ ...SYSTEM_AT('0.8.7'), ...PINNED('v0.8.7') }, 'the release');
+  const primary = w.make('p');
+  record(w.state, { version: '0.8.7', sha: w.head() });
+  w.commit({ ...SYSTEM_AT('0.8.7.1'), ...PINNED('v0.8.7.1') }, 'the hotfix');
+  assert.match(session(w, primary).out?.systemMessage ?? '', /origin\/main brings Rational Trains 0\.8\.7\.1 at [0-9a-f]{8}, not activated on this machine yet/);
+  record(w.state, { version: '0.8.7.1', sha: w.head() });
+  assert.match(session(w, primary, { refresh: () => {} }).out?.systemMessage ?? '', /moved to origin\/main: 1 commit\(s\).*the plugin follows its pin v0\.8\.7\.1 in the background/);
 });
 
 // protects: a release whose activation failed run by every session, a same-version settings commit included

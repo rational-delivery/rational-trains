@@ -1,0 +1,1 @@
+[{ "name": "plugin", "command": "node ci/plugin-check.mjs --artifact ci/plugin-export.tar" }]

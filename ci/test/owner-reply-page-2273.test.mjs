@@ -77,9 +77,9 @@ const storage = () => {
 
 /**
  * One load of the page's message section against the server, in a fresh context: its store adopted from the browser's storage, as
- * the page's own start does. @param {ReturnType<typeof storage>} LS
+ * the page's own start does; `now` pins the day its receipts are read in. @param {ReturnType<typeof storage>} LS @param {number} [now]
  */
-function load(LS) {
+function load(LS, now) {
   const helpers = ['esc', 'hm'].map((name) => PAGE.match(new RegExp(`^const ${name} = .*`, 'm'))?.[0] ?? '');
   const section = PAGE.slice(PAGE.indexOf("// ---------- the owner's message (#1940)"), PAGE.indexOf('let sending = false;'));
   assert.ok(section.includes('function askSaid(') && helpers.every(Boolean), "the page's message section and its helpers are found");
@@ -88,7 +88,7 @@ function load(LS) {
   /** @type {(() => void)[]} */
   const drawn = [];
   const ctx = vm.createContext({
-    ...core, AbortSignal, Date,
+    ...core, receipts: (/** @type {any[]} */ list) => receipts(list, now), AbortSignal, Date,
     fetch: (/** @type {string} */ u, /** @type {RequestInit} */ init) => fetch(new URL(u, AT), init),
     document: { visibilityState: 'visible', addEventListener: () => {} },
     store, save: () => writeState(LS, 'k', store),
@@ -143,8 +143,8 @@ test('[2273-5ed1a2] the card draws the reply under its message, marked as the co
   const later = [{ ...list[0], reply_text: 'Green now: released.', replied_at: '2026-12-17T11:40:00.000Z' }];
   assert.deepEqual(toTell(later, first.told, now).tell.map((m) => m.reply?.text), ['Green now: released.'], 'a later answer to the same message is told again');
 
-  const { page } = load(storage());
-  Object.assign(page.SAID, { list, at: Date.now() });
+  const { page } = load(storage(), now);
+  Object.assign(page.SAID, { list, at: now });
   const html = page.saidHtml(7301);
   assert.match(html, /<div class="msg"[^>]*><span class="tag st-answered"[^>]*>answered [^<]*<\/span><span class="txt"[^>]*>Hold the release\.<\/span>[\s\S]*?<\/div><div class="reply"[^>]*><span class="tag st-conductor"[^>]*>conductor [^<]*<\/span><span class="txt"[^>]*>Held: waiting for the smoke\.<\/span><a href="https:\/\/github\.com\/octo-org\/octo-repo\/issues\/7301#issuecomment-730101"/);
   assert.equal(page.saidHtml(7302), '', "another train's card shows nothing of it");

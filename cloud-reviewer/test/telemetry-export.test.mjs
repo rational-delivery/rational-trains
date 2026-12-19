@@ -29,7 +29,7 @@ const MARKERS = ['MARKER-TITLE', 'MARKER-PLACE', 'MARKER-NOTE', 'MARKER-BRANCH',
 const SCRIPT = fileURLToPath(new URL('../../quality/telemetry.mjs', import.meta.url));
 
 /** One merged PR of a car, with rows in every table the exporter reads, its texts carrying markers. */
-async function seed({ pr, issue, merged, opened = merged + 5, unread = false, priced = true }) {
+async function seed({ pr, issue, merged, opened = merged + 5, unread = false, priced = true, version = ERRORS_SINCE }) {
   const branch = `feat/${issue}-MARKER-BRANCH`;
   const head = `h${pr}`;
   const base = { pr, car_issue: issue, branch, head, title: 'MARKER-TITLE', url: 'https://MARKER-URL/pull', source: 'sync', opened_at: at(opened) };
@@ -48,7 +48,7 @@ async function seed({ pr, issue, merged, opened = merged + 5, unread = false, pr
     { ...event, event_id: `r${pr}:tests_end`, stage: 'tests_end', ts: at(merged + 2.9) },
     { ...event, event_id: `${pr}:merged`, stage: 'merged', ts: at(merged) },
     { ...event, event_id: `${pr}:live`, stage: 'live', ts: at(merged - 0.1) },
-  ], { token, version: ERRORS_SINCE });
+  ], { token, version });
   if (priced) await append('car_costs', [{ pr, car_issue: issue, recorded_at: at(merged), source: 'project-fields', review_cost_usd: '0.5', test_cost_usd: '0.2', session_cost_usd: '3.25' }], { token });
   const gate = { recorded_at: at(opened + 1), source: 'gate', train_issue: 230, car_issue: issue, account: 'MARKER-ACCOUNT', reason: 'MARKER-REASON' };
   await append('gate_runs', [{ ...gate, run_id: `g${pr}w`, verdict: 'WAIT', waited_s: 0 }, { ...gate, run_id: `g${pr}g`, verdict: 'GO', waited_s: 600 }], { token });
@@ -109,6 +109,16 @@ test('a car with one event an older copy wrote goes as v 1, its errors stored as
   assert.deepEqual([older.v, Object.hasOwn(older, 'errors'), validateTelemetry(older), newer.v], [1, false, [], 2]);
   assert.deepEqual(normalizeTelemetry(older).errors, Object.fromEntries(Object.keys(zeros()).map((k) => [k, null])));
   assert.deepEqual({ ...older, v: 2, car_key: newer.car_key, errors: newer.errors }, newer);
+});
+
+// protects: [2548-e3ff96] an envelope the deployed receiver refuses for its fourth digit, or a hotfix's errors sent as unmeasured
+test('a car a hotfix recorded goes with no version, its errors measured', async () => {
+  await seed({ pr: 9414, issue: 9314, merged: 2, version: '0.8.7.1' });
+  await seed({ pr: 9415, issue: 9315, merged: 2, version: '0.8.8' });
+  const out = envelopes((await run(['--print'])).out);
+  const [hotfix, release] = [9314, 9315].map((issue) => out.find((e) => e.car_key === keyOf(issue)));
+  assert.deepEqual([hotfix.rt_version, release.rt_version, validateTelemetry(hotfix)], [null, '0.8.8', []]);
+  assert.deepEqual([hotfix.v, hotfix.errors], [release.v, release.errors]);
 });
 
 // protects: a value off its closed list sent as itself, or an envelope with a field fields.json does not name queued

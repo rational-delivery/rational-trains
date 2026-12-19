@@ -3,7 +3,7 @@ import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 type Train = Record<string, unknown> & { train: number, state: string }
-type World = { name: string, trains: Train[], waiting: Record<string, unknown>[], badge: string | null, ribbon: boolean, terminal: boolean, waits: string | null, release?: unknown, star?: unknown }
+type World = { name: string, trains: Train[], waiting: Record<string, unknown>[], badge: string | null, ribbon: boolean, terminal: boolean, waits: string | null, next?: string, release?: unknown, star?: unknown }
 
 const AT = '2026-11-27T12:00:00.000Z'
 const STAGES = [['go', '●'], ['cars', '●◐○'], ['checks', '○○○'], ['review', '○○○'], ['triage', '○'], ['release', '○○'], ['stats', '○'], ['retro', '○'], ['arrived', '○'], ['manual', '○']]
@@ -16,7 +16,7 @@ const MANUAL = { open: [{ rule: 'step', what: '16:7.1 "run the migration"', step
 
 const WORLDS: World[] = [
   { name: 'running', trains: [RUNNING], waiting: [], badge: 'RUNNING', ribbon: true, terminal: true, waits: null },
-  { name: 'waits', trains: [{ ...BASE, train: 22, state: 'draft', go: '--', short_name: 'Second Hand', heartbeat: null, progress: progress('go') }], waiting: [{ kind: 'go', train: 22, car: null, what: '2 of 2 go boxes unticked', since: AT }], badge: 'WAITS FOR YOU', ribbon: true, terminal: false, waits: '• 2 of 2 go boxes unticked' },
+  { name: 'waits', trains: [{ ...BASE, train: 22, state: 'draft', go: '--', short_name: 'Second Hand', heartbeat: null, progress: progress('go') }], waiting: [{ kind: 'go', train: 22, car: null, what: '2 of 2 go boxes unticked', since: AT }], badge: 'WAITS FOR YOU', ribbon: true, terminal: false, waits: '• 2 of 2 go boxes unticked', next: '👉 Next for [#22](https://github.com/acme/shop/issues/22): your go, tick its go boxes (0 of 2 ticked)' },
   { name: 'fail', trains: [{ ...RUNNING, gate: { verdict: 'STOP', car: 15, reason: 'a real P2', at: AT } }], waiting: [], badge: 'GATE FAIL', ribbon: true, terminal: true, waits: null },
   { name: 'arrived', trains: [{ ...BASE, train: 16, state: 'arrived', heartbeat: null, cars: CARS.map((c) => ({ ...c, state: 'merged' })), manual: MANUAL, progress: progress('manual') }], waiting: [{ kind: 'manual', train: 16, car: null, what: 'step: 16:7.1 "run the migration"', since: AT }], badge: 'ARRIVED', ribbon: true, terminal: false, waits: '• **16:7.1** run the migration' },
   { name: 'idle', trains: [], waiting: [], badge: 'IDLE', ribbon: false, terminal: false, waits: null },
@@ -93,7 +93,7 @@ for (const w of WORLDS) {
       const code = await ui.find({ type: 'Code' })
       expect(code?.props.source ?? null).toBe(w.terminal ? LINKS.attach : null)
       expect(texts.includes('Waits for you')).toBe(w.waits != null)
-      if (w.waits) expect((await ui.findAll({ type: 'Markdown' })).map((m) => m.props.text)).toEqual([w.waits])
+      if (w.waits) expect((await ui.findAll({ type: 'Markdown' })).map((m) => m.props.text)).toEqual([...(w.next ? [w.next] : []), w.waits])
       expect(texts.some((t) => t.startsWith('✓ all quiet · checked dispatcher'))).toBe(true)
       expect(texts).toContain("➖ not this deployment's: test_cost")
       expect(texts.some((t) => /^read \d\d:\d\d:\d\d · \d+ s ago$/.test(t))).toBe(true)

@@ -148,6 +148,8 @@ test('the CLI reads the labels through gcloud, writes nothing in --dry-run, and 
     const own = { 'rt-version': versionLabel(version), 'rt-inputs': inputsOf(SYSTEM) };
     assert.deepEqual(cli(own, '--dry-run').out, { code: 0, state: 'current', line: `current: the job runs v${version}, inputs ${own['rt-inputs']}: nothing deployed` });
     assert.match(cli({}, '--dry-run').out.line, new RegExp(`^would deploy v${version.replaceAll('.', '\\.')}, inputs [0-9a-f]{16}: the job runs an unlabelled image$`));
+    assert.match(cli({ ...own, 'rt-version': versionLabel('99.0.0.1') }, '--dry-run').out.line, /the job is v99\.0\.0\.1's, newer than this copy's/, "#2548 a hotfix's label");
+    assert.match(cli({ ...own, 'rt-version': 'v99-0-0-0' }, '--dry-run').out.line, /^would deploy/);
     assert.deepEqual((await fake.state()).log.filter((l) => !l.startsWith('GET ')), [], 'no write');
     assert.equal(cli({}, '--downgrade').status, 2);
   } finally {

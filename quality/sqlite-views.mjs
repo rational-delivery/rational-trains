@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { CAR_ISSUE_TABLES } from '../lib/car-issue.mjs';
 import { renderTemplate } from '../lib/config.mjs';
 import { OLD_PRODUCTION, PRODUCTION_MARK } from '../lib/product.mjs';
+import { compareReleases, isRelease } from '../lib/release.mjs';
 import { isMainModule, loadSettings } from '../lib/settings.mjs';
 import { openDatabase } from '../lib/sqlite.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
@@ -629,14 +630,10 @@ export function rebuildApart(db, name, put) {
 /** #1602: the materialised twins not current, a twin's after those it reads. @param {Database} db @returns {string[]} */
 export const staleTwins = (db) => db.prepare(`SELECT name FROM _mv AS m WHERE ${STALE} ORDER BY rowid`).all().map((r) => String(r.name));
 
-const SEMVER = /^\d+\.\d+\.\d+$/;
-
 /** A stamp newer than `version`; an unknown own version is older than every stamp (#930). @param {unknown} stamp @param {string | null} version */
 export const newerStamp = (stamp, version) => {
-  if (typeof stamp !== 'string' || !SEMVER.test(stamp)) return false;
-  if (!version) return true;
-  const [a, b] = [stamp, version].map((v) => v.split('.').map(Number));
-  return (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) > 0;
+  if (!isRelease(stamp)) return false;
+  return !version || compareReleases(stamp, version) > 0;
 };
 
 /**

@@ -12,12 +12,12 @@ import { conductorPush, deploymentIn } from '../push-handoff.mjs';
 import { pushDeclined } from '../watchdog.mjs';
 import { subscriptionAt } from '../setup/claude-accounts.mjs';
 import { accountSettings, ANNOUNCE_TOOLS, CLAUDE_SETTINGS, factoryRules, FACTORY, knowsFactory, missingRules } from '../setup/claude-settings.mjs';
-import { CLAUDE_ANNOUNCE } from '../../lib/conductor-worktree.mjs';
 import { sessionListing } from '../setup/plugin-settings.mjs';
 import { masked, readScheduleLine } from '../watch/schedule-line.mjs';
 import { defaultAccount } from '../usage.mjs';
 import { socketsOf } from '../arrival.mjs';
 import { deploymentOf } from '../../lib/files.mjs';
+import { CLAUDE_HOST } from './claude-host.mjs';
 
 const CLAUDE_INSTALL = 'curl -fsSL https://claude.ai/install.sh | bash';
 
@@ -48,7 +48,7 @@ export const INSTALL = Object.freeze({
  * @property {boolean} beforeSetup
  * @property {string} node
  * @property {string} user
- * @property {(cmd: string, args: string[], o?: { timeoutMs?: number }) => Ran} run
+ * @property {(cmd: string, args: string[], o?: { timeoutMs?: number, cwd?: string }) => Ran} run
  * @property {(file: string) => string | null} read
  * @property {(file: string) => boolean} exists
  * @property {(dir: string) => string[]} list
@@ -57,7 +57,7 @@ export const INSTALL = Object.freeze({
  * @property {() => boolean} login  `claude auth status`: the subscription, for ~/.claude
  * @property {() => { lines: string[], status: number }} checkSettings
  * @property {boolean} [fresh]  --fresh: a probe asks again whatever its cache holds (#2099)
- * @property {{ announce: (o: { home: string, env: Record<string, string | undefined>, root: string | null, system: string, accounts: { name: string, dir: string }[], read: (file: string) => string | null }) => { applicable: boolean, rows?: { ok: boolean, found: string, fix?: string }[] } }} [conductorHost]  another host's in place of Claude's (#2377)
+ * @property {{ announce: (o: { home: string, env: Record<string, string | undefined>, root: string | null, system: string, accounts: { name: string, dir: string }[], read: (file: string) => string | null }) => { applicable: boolean, rows?: { ok: boolean, found: string, fix?: string }[] }, pluginInterface?: (o: import('./claude-host.mjs').Asked) => import('./claude-host.mjs').Interface }} [conductorHost]  another host's in place of Claude's (#2377, #2549)
  * @typedef {'core' | 'code-host' | 'product'} Source
  * @typedef {{ id: string, label: string, required: boolean, platforms: string[], setup?: boolean, source?: Source, run: (io: Io) => Result | Result[] | null }} Check  run: null prints nothing, a list a row each
  */
@@ -204,9 +204,19 @@ function autoModeCheck(io) {
 
 /** #2377: the conductor host's announcement permissions, rendered as it reports them; a host they do not apply to has no row. @param {Io} io @returns {Result[] | null} */
 function announceCheck(io) {
-  const seen = (io.conductorHost ?? CLAUDE_ANNOUNCE).announce({ home: io.home, env: io.env, root: io.root, system: io.system, accounts: io.accounts(), read: io.read });
+  const seen = (io.conductorHost ?? CLAUDE_HOST).announce({ home: io.home, env: io.env, root: io.root, system: io.system, accounts: io.accounts(), read: io.read });
   if (!seen.applicable || !seen.rows?.length) return null;
   return seen.rows.map((r) => (r.ok ? ok(r.found) : warn(r.found, String(r.fix))));
+}
+
+/** #2549: whether the conductor host loads the plugin's interface, rendered as it reports it; a host with no such probe has no row, nor has the system's own repository, which never loads the plugin (#2557). @param {Io} io @returns {Result | null} */
+function interfaceCheck(io) {
+  if (io.root && path.resolve(io.root) === path.resolve(io.system)) return null;
+  const { env, home, platform, run, list, exists } = io;
+  const seen = (io.conductorHost ?? CLAUDE_HOST).pluginInterface?.({ root: io.checkout, env, home, platform, run, list, exists, where: (name) => where(io, name), tilde: (file) => tilde(file, home) });
+  if (!seen) return null;
+  if (seen.state === 'loads') return ok(seen.found);
+  return (seen.state === 'refused' ? fail : warn)(seen.found, String(seen.fix ?? ''));
 }
 
 /** #2159: each account's session in this checkout lists a skill once, by the plugin's listing rule; a row for each account that does not. @param {Io} io @returns {Result | Result[] | null} */
@@ -328,6 +338,7 @@ export const CORE = Object.freeze([
   { id: 'claude.allow', label: "the factory's allow rules", required: false, platforms: ['any'], run: allowCheck },
   { id: 'claude.auto-mode', label: "auto mode's lines for the factory", required: false, platforms: ['any'], run: autoModeCheck },
   { id: 'conductor.announce', label: "the conductor's announcements allowed", required: false, platforms: ['any'], run: announceCheck },
+  { id: 'plugin.interface', label: "the plugin's interface loads", required: true, setup: true, platforms: ['any'], run: interfaceCheck },
   { id: 'skills.listed-once', label: "each skill listed once in this checkout's sessions", required: false, platforms: ['any'], run: listingCheck },
   { id: 'settings', label: 'the settings', required: true, setup: true, platforms: ['any'], run: settingsCheck },
   { id: 'push', label: 'the push channel', required: false, platforms: ['any'], run: pushCheck },

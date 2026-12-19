@@ -30,7 +30,7 @@ after(() => {
 export const COMMIT = 'abcdef1234567';
 export const SOURCE = 'example-owner/example-repo';
 
-const STUB_LIB = ['lib/product.mjs', 'lib/settings.mjs', 'lib/env-names.mjs', 'lib/system-root.mjs', 'settings.defaults.conf', 'ci/v8-lcov.mjs'];
+const STUB_LIB = ['lib/product.mjs', 'lib/release.mjs', 'lib/settings.mjs', 'lib/env-names.mjs', 'lib/system-root.mjs', 'settings.defaults.conf', 'ci/v8-lcov.mjs'];
 
 /**
  * A product's checkout with a copy of this system; `stub`: one passing test per lane; `tests` false: no test/ folder.

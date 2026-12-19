@@ -16,6 +16,7 @@ import { deploymentOf, STATE_HOME } from '../lib/files.mjs';
 import { FIRST, folderTransport, httpsTransport, PROCESSED, REJECTED } from '../lib/inbox.mjs';
 import { platformOf } from '../lib/platform.mjs';
 import { isProductLive } from '../lib/product.mjs';
+import { compareReleases, isRelease as isSystemRelease } from '../lib/release.mjs';
 import { isMainModule, loadSettings, machinePath, readIfThere } from '../lib/settings.mjs';
 import { running } from '../lib/supervise.mjs';
 import { bqMs } from '../lib/time.mjs';
@@ -31,12 +32,13 @@ const readData = (/** @type {string} */ name) => JSON.parse(fs.readFileSync(path
 export const FIELDS = readData('fields.json');
 const OTHER = 'other';
 const DAY_MS = 86_400_000;
-const SEMVER = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
+/** What the deployed receiver takes (fields.json): a four-part release goes as null, never refused there. */
+const SENT = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
+const sentVersion = (/** @type {unknown} */ v) => (SENT.test(String(v)) ? v : null);
 const SAMPLE_SALT = 'sample';
 /** #956's release, the first copy whose queue writes queue_stopped and whose gate passes stop_check. */
 export const ERRORS_SINCE = '0.7.26';
-const order = (/** @type {string} */ v) => v.split('.').reduce((s, part) => s * 1e4 + Number(part), 0);
-const recordsErrors = (/** @type {unknown} */ v) => SEMVER.test(String(v)) && order(String(v)) >= order(ERRORS_SINCE);
+const recordsErrors = (/** @type {unknown} */ v) => isSystemRelease(v) && compareReleases(v, ERRORS_SINCE) >= 0;
 
 const view = (/** @type {string} */ name, /** @type {string} */ columns, where = '') => `SELECT ${columns} FROM \`{{project}}.{{dataset}}.${name}\` WHERE ${ofRepo()}${where}`;
 const SINCE = ' AND pr >= CAST(@from AS INT64)';
@@ -278,7 +280,7 @@ function envelopeOf(car, { salt, setup }) {
   const envelope = {
     v: FIELDS.v,
     kind: FIELDS.kind,
-    rt_version: SEMVER.test(String(version)) ? version : null,
+    rt_version: sentVersion(version),
     day: new Date(last).toISOString().slice(0, 10),
     car_key: carKey(salt, car.repo, car.key),
     setup,
@@ -513,7 +515,7 @@ async function receiverHealth({ settings, fetchImpl }) {
     const res = await fetchImpl(`${url}health`, { redirect: 'error', signal: AbortSignal.timeout(15_000) });
     const json = res.status === 200 ? await res.json().catch(() => null) : null;
     if (json?.ok !== true) return null;
-    return { version: typeof json.version === 'string' && SEMVER.test(json.version) ? json.version : null, supported: Array.isArray(json.supported) ? json.supported.filter(Number.isInteger) : [1] };
+    return { version: isSystemRelease(json.version) ? json.version : null, supported: Array.isArray(json.supported) ? json.supported.filter(Number.isInteger) : [1] };
   } catch {
     return null;
   }
@@ -527,7 +529,7 @@ export async function register({ settings, home, fetchImpl, wire }) {
   const url = settings.get('telemetryUrl');
   if (!url) return { outcome: 'refused', line: `not registered: ${NO_RECEIVER}` };
   const v = wire ?? wireOf(await receiverHealth({ settings, fetchImpl }));
-  const body = JSON.stringify({ v, rt_version: rtVersion(), os: closed(platformOf(), 'os') });
+  const body = JSON.stringify({ v, rt_version: sentVersion(rtVersion()), os: closed(platformOf(), 'os') });
   const answer = await httpsTransport({ url: `${url}register`, fetchImpl }).write('register', body);
   const token = answer.status === 201 ? answer.json?.token : null;
   const file = tokenFile({ home, deployment: settings.get('deployment') });

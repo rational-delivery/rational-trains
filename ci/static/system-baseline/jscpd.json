@@ -3,7 +3,7 @@
   "mode": "enforce",
   "note": "The factory's own first baseline (#878), from its car's cloud run, approved by the owner's go on #889 (D3): jscpd over the repository's root by .jscpd.json, which rt-jscpd read before (it is off here, so no clone is counted twice). The duplicated lines are held, as rt-jscpd held them; the tokens and the clones are counted. docs/designs/static-analysis/jscpd.md has the rules.",
   "rules": {
-    "duplicated-lines": 175
+    "duplicated-lines": 147
   },
   "reportOnly": {
     "clones": "the ratchet holds the duplicated lines; two copies that grow into one longer copy are fewer clones and no less copied code",

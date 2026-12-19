@@ -42,7 +42,7 @@ const DEV = skip ? null : devSupabase();
 
 function wrapperSandbox() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-wrapper-'));
-  for (const file of ['rational-trains/ci/cloud-e2e.sh', 'rational-trains/ci/lib.sh', 'rational-trains/cloud-reviewer/lib/scrub.mjs', 'tools/qa/sweep-lib.mjs', 'tools/qa/e2e-lib.mjs', 'rational-trains/lib/config.mjs', 'rational-trains/lib/product.mjs', 'rational-trains/lib/settings.mjs', 'rational-trains/lib/env-names.mjs', 'rational-trains/lib/system-root.mjs', 'rational-trains.product.conf']) {
+  for (const file of ['rational-trains/ci/cloud-e2e.sh', 'rational-trains/ci/lib.sh', 'rational-trains/cloud-reviewer/lib/scrub.mjs', 'tools/qa/sweep-lib.mjs', 'tools/qa/e2e-lib.mjs', 'rational-trains/lib/config.mjs', 'rational-trains/lib/product.mjs', 'rational-trains/lib/release.mjs', 'rational-trains/lib/settings.mjs', 'rational-trains/lib/env-names.mjs', 'rational-trains/lib/system-root.mjs', 'rational-trains.product.conf']) {
     fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
     fs.copyFileSync(checkoutFile(file), path.join(dir, file));
   }

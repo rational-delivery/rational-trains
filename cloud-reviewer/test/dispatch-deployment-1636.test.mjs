@@ -377,7 +377,7 @@ test("a second deployment under cron, beside the first deployment's: install, ti
 
     const ticked = spawnSync('/bin/sh', ['-c', line.split(' ').slice(5).join(' ')], { env, encoding: 'utf8', timeout: 60_000 });
     assert.equal(ticked.status, 0, logOf(path.join(home, `.claude/logs/dispatcher-${D}.cron.log`)).join('\n'));
-    assert.match(logOf(path.join(home, `.claude/logs/dispatcher-${D}.log`)).at(-1), /\| #708 \| 🟢 \| green: .* \| STARTED #708 on 🟢: tmux train-708, the lock taken, #708 running on release \d+\.\d+\.\d+;/);
+    assert.match(logOf(path.join(home, `.claude/logs/dispatcher-${D}.log`)).at(-1), /\| #708 \| 🟢 \| green: .* \| STARTED #708 on 🟢: tmux train-708, the lock taken, #708 running on release \d+(?:\.\d+){2,3};/);
     assert.ok(fs.existsSync(path.join(own, 'dispatch-tick.lock')), "the shell's tick lock in its own folder");
     assert.ok(fs.existsSync(path.join(own, 'dispatch-lock.json')));
     for (const theirs of ['.claude/logs/dispatcher.log', '.rational-trains/dispatch-lock.json', '.rational-trains/dispatch-tick.lock']) assert.equal(fs.existsSync(path.join(home, theirs)), false, theirs);

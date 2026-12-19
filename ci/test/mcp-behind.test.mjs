@@ -146,7 +146,7 @@ test('[2212-74fda9] the update registers the prompt hook on a machine that had o
   const dir = copyDir(home);
   fs.mkdirSync(claude, { recursive: true });
   fs.writeFileSync(path.join(claude, 'settings.json'), JSON.stringify({ hooks: { SessionStart: [{ matcher: 'startup|resume', hooks: [{ type: 'command', command: entryCommand(dir), timeout: 90 }] }] } }));
-  for (const f of ['lib/session-hook.mjs', 'lib/settings.mjs', 'lib/env-names.mjs', 'lib/system-root.mjs', 'VERSION', 'settings.defaults.conf']) fs.cpSync(path.join(ROOT, f), path.join(dir, f));
+  for (const f of ['lib/session-hook.mjs', 'lib/release.mjs', 'lib/settings.mjs', 'lib/env-names.mjs', 'lib/system-root.mjs', 'VERSION', 'settings.defaults.conf']) fs.cpSync(path.join(ROOT, f), path.join(dir, f));
   const repo = tmp('repo');
   spawnSync('git', ['init', '-q', repo]);
   fs.writeFileSync(path.join(repo, 'rational-trains.env'), 'RT_PRIMARY_FOLLOWS_MAIN=yes\n');

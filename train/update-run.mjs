@@ -12,7 +12,7 @@ import { refreshPlan, scopesOutside } from '../lib/plugin-refresh.mjs';
 import { ENV_FILE, isNewer, ownVersion, primaryCheckout } from '../lib/settings.mjs';
 import { followsMain } from '../lib/session-hook.mjs';
 import { inRange, outsideLine, reinstallLine, supportedRange } from '../lib/version.mjs';
-import { keepMigrated, pinPlugin, readLedger } from '../lib/update-migrations.mjs';
+import { keepMigrated, pinPlugin, rangeArgs, readLedger } from '../lib/update-migrations.mjs';
 import { compareVersions } from '../ci/copy-refresh.mjs';
 import { checkHealth, readActivation } from './activate.mjs';
 import { quote, runner } from './command-result.mjs';
@@ -155,10 +155,10 @@ export function logDiscard(u, at) {
 /** @param {string | null} local */
 const localEnv = (local) => (local ? { [LOCAL_SETTINGS]: local } : {});
 
-/** The new copy's release step, its last line read as JSON. @param {Here} u @param {string[]} args @returns {{ out: any, why: string | null }} */
-export function releaseStep(u, args) {
+/** The release step of the system in the trial's `folder`, the new copy unless named, its last line read as JSON. @param {Here} u @param {string[]} args @param {string} [folder] @returns {{ out: any, why: string | null }} */
+export function releaseStep(u, args, folder = SYSTEM_DIR) {
   const { t } = u;
-  const r = u.run(process.execPath, [path.join(t.worktree, SYSTEM_DIR, RELEASE_STEP), ...args], { cwd: t.worktree, env: { HOME: u.home, RT_PRODUCT_ROOT: t.worktree, GH_REPO: /** @type {string} */ (u.repo), ...localEnv(u.local) } });
+  const r = u.run(process.execPath, [path.join(t.worktree, folder, RELEASE_STEP), ...args], { cwd: t.worktree, env: { HOME: u.home, RT_PRODUCT_ROOT: t.worktree, GH_REPO: /** @type {string} */ (u.repo), ...localEnv(u.local) } });
   if (r.status !== 0) return { out: null, why: firstOf(r.stderr || r.stdout || `exit ${r.status}`) };
   const out = lastJson(r.stdout.trim().split('\n'));
   return out === undefined ? { out: null, why: `no JSON line: ${firstOf(r.stdout)}` } : { out, why: null };
@@ -781,7 +781,7 @@ function installFrom(u, source, range) {
   const tool = path.join(source, MIGRATE);
   if (!fs.existsSync(tool)) return installMachine({ source, home: u.home, deployment: u.deployment, env: u.env, run: u.run });
   // #950: it holds the plugin's refresh, which no outer kill may stop between its removal and its restore; each of its steps bounds itself.
-  const p = u.run(process.execPath, [tool, '--machine', '--from', range.from, '--to', range.to], { env: { ...u.env, ...u.claudeHome, RT_DEPLOYMENT: u.deployment ?? '' }, ...REFRESH_UNKILLED });
+  const p = u.run(process.execPath, [tool, '--machine', ...rangeArgs(range, range.to)], { env: { ...u.env, ...u.claudeHome, RT_DEPLOYMENT: u.deployment ?? '' }, ...REFRESH_UNKILLED });
   const lines = p.stdout.trim().split('\n');
   const out = lastJson(lines);
   if (out === undefined) return { ok: false, lines, did: [], left: [], why: `${tool} printed no JSON line (exit ${p.status}): ${firstOf(p.stderr || p.stdout)}` };

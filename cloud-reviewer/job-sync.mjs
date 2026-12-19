@@ -46,7 +46,7 @@ export const leaseName = (region) => `jobs/${region}/${JOB}.lease.json`;
 /** A label value has no dots: v0.7.26 is v0-7-26. @param {string} version */
 export const versionLabel = (version) => `v${version.replaceAll('.', '-')}`;
 /** @param {unknown} label */
-const fromLabel = (label) => (typeof label === 'string' && /^v\d+(-\d+){2}$/.test(label) ? label.slice(1).replaceAll('-', '.') : null);
+const fromLabel = (label) => (typeof label === 'string' && !label.includes('.') ? (TAG.exec(label.replaceAll('-', '.'))?.[1] ?? null) : null);
 
 /** deploy.sh's own list of the image's inputs (#943), relative to the system's folder. @param {string} rt */
 function imagePaths(rt) {

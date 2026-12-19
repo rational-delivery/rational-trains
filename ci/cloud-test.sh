@@ -103,6 +103,12 @@ if [ "$rt" = . ] && [ -f ci/test/factory-era-update-1969.test.mjs ]; then
     git archive --format=tar.gz -o "$tmp/extra/ci/factory-era.tgz" "$era" -- . ':(exclude)docs'; } ||
     echo "== WARNING: no v0.7 release could be packed: the factory-era update's test (factory-era-update-1969) skips in the cloud"
 fi
+# The plugin as git archive ships it, for the same reason: the plugin lane (ci/factory-lanes.json) checks this file and fails
+# without it, so a run that cannot have it does not go up (#2547).
+if [ "$rt" = . ]; then
+  node ci/plugin-check.mjs --export "$tmp/extra/ci/plugin-export.tar" ||
+    { echo "!! the plugin could not be exported: the run does not go up without it" >&2; exit 1; }
+fi
 
 # The changed files, for the same reason: the ratchet names a failed rule's places in them first, and decides nothing by them.
 node $rt/ci/static/ratchet.mjs --changed --flag-context "$tmp/extra/$rt/ci/flag-context.json" --out "$tmp/extra/$rt/ci/static-context.json" ||

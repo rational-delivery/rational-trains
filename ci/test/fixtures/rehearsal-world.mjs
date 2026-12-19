@@ -173,6 +173,7 @@ if (a[0] === 'plugin' && (a[1] === 'install' || a[1] === 'update')) {
   process.exit(0);
 }
 if (a[0] === 'plugin' && a[1] === 'list') { console.log(JSON.stringify(Object.entries(read(installed, { plugins: {} }).plugins).flatMap(([id, es]) => es.map((e) => ({ id, enabled: true, ...e }))))); process.exit(0); }
+if (a[0] === 'plugin' && a[1] === 'validate') { const r = w.validate?.[read(path.join(a.at(-1), '.claude-plugin', 'plugin.json'), {}).version] ?? { status: 0, text: '✔ Validation passed' }; console.log(r.text.replaceAll('<root>', a.at(-1))); process.exit(r.status); }
 if (a[0] === '-p') {
   const s = read(settings, {}); const o = s.skillOverrides ?? {};
   const entry = read(installed, { plugins: {} }).plugins[key]?.find((e) => e.projectPath === fs.realpathSync('.'));

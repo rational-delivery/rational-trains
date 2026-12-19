@@ -222,6 +222,7 @@ proof car or a train.
 ### The token
 
 `--register` posts `{ v, rt_version, os }` to `<RT_TELEMETRY_URL>register`
+(`rt_version` null on a four-part release, which the receiver does not take)
 and writes the token it answers to
 `~/.config/rt-train/telemetry-<deployment>.token`, mode 600 from its first
 byte, renamed over the old one. It is never printed: the output names the

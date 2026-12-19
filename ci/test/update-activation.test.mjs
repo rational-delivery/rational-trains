@@ -12,7 +12,7 @@ import { probe, tryHold } from '../../lib/lock.mjs';
 import { COPIED, copyDir } from '../../lib/session-hook-install.mjs';
 import { PENDING_NAMES } from '../../lib/settings.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
-import { ledgerFile, readLedger, writeLedger } from '../../lib/update-migrations.mjs';
+import { inversesOf, ledgerFile, readLedger, updateId, writeLedger } from '../../lib/update-migrations.mjs';
 import { activate, activationFile, readActivation } from '../../train/activate.mjs';
 import { hubPlaces, main as machineMain } from '../../train/machine.mjs';
 import { SCHEDULE, TAG } from '../../train/dispatch-cron.mjs';
@@ -96,9 +96,9 @@ function deployed(l, { at = l.c1, installed = l.c0, name = null, home = null, en
 /**
  * The deployment check stood in by each checkout's own loader, `red` one more ❌ on the candidate.
  * @param {ReturnType<typeof deployed>} m
- * @param {{ caller?: 'tick' | 'update' | 'install' | 'check', inTick?: boolean, red?: string, smoke?: object | null, during?: () => void, intercept?: (cmd: string, args: string[], o: any) => any, keepNames?: boolean }} [o]
+ * @param {{ caller?: 'tick' | 'update' | 'install' | 'check', inTick?: boolean, red?: string, smoke?: object | null, during?: () => void, intercept?: (cmd: string, args: string[], o: any) => any, keepNames?: boolean, tag?: string }} [o]
  */
-function go(m, { caller = 'check', inTick = false, red, smoke = SMOKE_OK, during, intercept, keepNames } = {}) {
+function go(m, { caller = 'check', inTick = false, red, smoke = SMOKE_OK, during, intercept, keepNames, tag } = {}) {
   const seen = [];
   /** @type {[string, string | null][]} */
   const checked = [];
@@ -121,7 +121,7 @@ function go(m, { caller = 'check', inTick = false, red, smoke = SMOKE_OK, during
     }
     return intercept?.(cmd, args, options) ?? runCommand(cmd, args, options);
   };
-  const r = activate({ caller, inTick, run, env: m.env, home: m.home, deployment: m.name, now: NOW, keepNames });
+  const r = activate({ caller, inTick, run, env: m.env, home: m.home, deployment: m.name, now: NOW, keepNames, ...(tag ? { tag } : {}) });
   return { ...r, text: r.lines.join('\n'), seen, checked, locks };
 }
 
@@ -164,6 +164,50 @@ test('#933 a good candidate: staged, checked against its migrated view, switched
   assert.ok(r.text.includes(`the migrations ${V0} → ${V1}: none applied; 1 already applied`), 'the staged settings are not applied twice');
   assert.equal(readLedger(ledgerFile(m.home, null)).migrated, V1);
   assert.equal(read(path.join(m.home, '.local', 'lib', 'rt-train', 'watchdog.sh')), read(path.join(m.wt, m.sys, 'train', 'watchdog.sh')));
+});
+
+// protects: [2548-e3ff96] a hotfix on main read as no system, so no tick ever activates it or leaves it
+test('a hotfix is activated from its release, and the next release from the hotfix', () => {
+  const repo = path.join(dir, 'hotfix');
+  git(dir, 'clone', '-q', FACTORY.repo, repo);
+  const commits = ['0.9.1.1', '0.9.2'].map((v) => {
+    fs.writeFileSync(path.join(repo, 'VERSION'), `${v}\n`);
+    commit(repo, v);
+    return { version: v, sha: git(repo, 'rev-parse', 'HEAD') };
+  });
+  let from = { version: V1, sha: FACTORY.c1 };
+  for (const to of commits) {
+    const m = deployed({ ...FACTORY, repo }, { at: to.sha, installed: from.sha, envText: MIGRATED, migrated: from.version });
+    const r = go(m);
+    assert.deepEqual([r.code, r.state, r.version, m.head(), readLedger(ledgerFile(m.home, null)).migrated], [0, 'activated', to.version, to.sha, to.version], r.text);
+    from = to;
+  }
+});
+
+// protects: [2548-e3ff96] a machine that cannot leave a hotfix: the older release's own tool refuses its number, and its ledger reader the whole ledger
+test('a hotfix is rolled back to the release it mends, whose own code reads three parts', () => {
+  const repo = path.join(dir, 'hotfix-back');
+  git(dir, 'clone', '-q', FACTORY.repo, repo);
+  git(repo, 'checkout', '-q', '-b', 'older', FACTORY.c0);
+  const words = path.join(repo, 'lib/release.mjs');
+  const now = fs.readFileSync(words, 'utf8');
+  const release = (/** @type {string} */ version, /** @type {string} */ text) => {
+    fs.writeFileSync(words, text);
+    fs.writeFileSync(path.join(repo, 'VERSION'), `${version}\n`);
+    commit(repo, version);
+    git(repo, 'tag', `v${version}`);
+    return git(repo, 'rev-parse', 'HEAD');
+  };
+  const three = now.replace('(?:\\\\.[1-9]\\\\d*)?`', '`');
+  assert.notEqual(three, now);
+  const older = release('0.8.7', three);
+  const hotfix = release('0.8.7.1', now);
+  const m = deployed({ ...FACTORY, repo }, { at: hotfix, installed: hotfix, migrated: '0.8.7.1' });
+  const [record] = inversesOf({ update: updateId({ from: '0.8.6', to: '0.8.7.1' }), entry: '0.8.7', file: m.envFile, edits: [{ names: ['RT_X'], line: 1, before: ['RT_X=1'], after: ['RT_X=2'], above: null, below: null, kept: 0 }] });
+  writeLedger(ledgerFile(m.home, null), (l) => l.history.push(record));
+  const r = go(m, { tag: 'v0.8.7' });
+  const ledger = readLedger(ledgerFile(m.home, null));
+  assert.deepEqual([r.code, r.state, r.version, m.head(), ledger.migrated, ledger.history.length], [0, 'activated', '0.8.7', older, '0.8.7', 1], r.text);
 });
 
 // protects: #1041 the activation dropping the names its updater's older loader still reads after it returns

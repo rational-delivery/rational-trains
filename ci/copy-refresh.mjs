@@ -13,6 +13,7 @@ import { parseArgs } from 'node:util';
 
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { systemRepo } from '../lib/product.mjs';
+import { compareReleases, isRelease, RELEASE_HEAD, RELEASE_TAG } from '../lib/release.mjs';
 import { runtimeVerdict } from '../lib/runtime.mjs';
 import { loadSettings, REPO_ROOT } from '../lib/settings.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
@@ -20,7 +21,7 @@ import { ghRun } from '../quality/gh.mjs';
 import { check, COPY_FILE, ignoredFiles, integrityLines, LICENCE, parseRecord, SYSTEM_DIR } from './copy-integrity.mjs';
 
 const USAGE = 'node rational-trains/ci/copy-refresh.mjs --to v<version> [--root DIR] [--source <owner/repo>] [--from <url|path>]';
-export const TAG = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/;
+export const TAG = RELEASE_TAG;
 export const SOURCE = /^[\w.-]+\/[\w.-]+$/;
 /** Older than every release: a recorded copy with no VERSION is on it, never a first copy (rt#178). */
 export const FLOOR = '0.0.0';
@@ -34,11 +35,7 @@ export const REPOSITORY_OWN = Object.freeze(['.github', '.claude', 'docs', 'LICE
 
 export class Refused extends Error {}
 
-/** @param {string} a @param {string} b @returns {number} */
-export function compareVersions(a, b) {
-  const [x, y] = [a, b].map((v) => v.split('.').map(Number));
-  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
-}
+export const compareVersions = compareReleases;
 
 /**
  * CHANGELOG.md's entries above `from` up to `to`, oldest first, each entry's bullets split by its `Breaking:` group.
@@ -50,7 +47,7 @@ export function changesBetween(text, from, to) {
   const entries = [];
   let inBreaking = false;
   for (const line of text.split('\n')) {
-    const head = /^## (\d+\.\d+\.\d+)\b/.exec(line);
+    const head = RELEASE_HEAD.exec(line);
     const entry = entries.at(-1);
     if (head) {
       entries.push({ version: head[1], breaking: [], rest: [] });
@@ -231,7 +228,7 @@ export function copiedFiles(tree) {
 /** @param {string} file @returns {string | null} */
 export const versionAt = (file) => {
   const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : '';
-  return /^\d+\.\d+\.\d+$/.test(text) ? text : null;
+  return isRelease(text) ? text : null;
 };
 
 /**

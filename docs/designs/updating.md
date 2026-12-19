@@ -1173,7 +1173,10 @@ It is the update's own path, downward, and ends with the same summary, its head 
    back to it in `.claude/settings.json`. The plugin ahead of the copy it lays is the rollback's own skew, never a
    newly red item. Its release step writes the product's note, `Rational Trains <from> → <to> (<source>): the system's
    copy, rolled back to the release before <from>, whose changes leave with it`, from the previous copy's
-   `update-release.mjs` (0.7.25's, the oldest a rollback reaches, still says `updated`).
+   `update-release.mjs` (0.7.25's, the oldest a rollback reaches, still says `updated`). A release before 0.8.7.1 reads
+   no fourth digit (#2556), so there the installed copy's own tool writes that note: it stands in the trial, in
+   `.rational-trains-installed/`, for that step alone and is never committed; the templates it reads are still the
+   previous copy's.
    **Below 0.7.35 and 0.8.4, the bridges of the levels** (#1415, #2158, this newer updater's, since the older copy
    knows none): before the trial's settings migration and its checks, each key a release it rolls back let the
    product file set (an entry's `moved` or `opened`: `RT_SYSTEM_NAME` below 0.7.35, the team's keys below 0.8.4,

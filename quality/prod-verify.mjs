@@ -35,6 +35,7 @@ import { tokenHolder, withToken } from '../lib/gcloud.mjs';
 import { carriedIssues, planRow } from '../lib/issue-refs.mjs';
 import { liveDetail, NO_PRODUCTION, previewProject, production, productFact } from '../lib/product.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isRelease } from '../lib/release.mjs';
 
 export const bundleOf = (html) => String(html ?? '').match(/assets\/index-[^"']*\.js/)?.[0] ?? null;
 // Assigned and quoted on both sides: the bundle also holds the release history, so a bare occurrence would read an older version as live.
@@ -473,7 +474,7 @@ export async function verifyCopyUpdate({ version, sha, pr = null, timeoutMs }, {
 if (isMain(import.meta.url)) {
   const { values: a } = parseArgs({ options: { version: { type: 'string' }, pr: { type: 'string' }, sha: { type: 'string' }, timeout: { type: 'string', default: '1800' }, 'train-cars': { type: 'boolean', default: false }, post: { type: 'boolean', default: false }, 'copy-update': { type: 'string' } } });
   if (a['copy-update'] !== undefined) {
-    if (!/^\d+\.\d+\.\d+$/.test(a['copy-update']) || !/^[0-9a-f]{40}$/.test(a.sha ?? '') || !/^[1-9]\d*$/.test(a.timeout) || (a.pr != null && !/^[1-9]\d*$/.test(a.pr)) || a.version) {
+    if (!isRelease(a['copy-update']) || !/^[0-9a-f]{40}$/.test(a.sha ?? '') || !/^[1-9]\d*$/.test(a.timeout) || (a.pr != null && !/^[1-9]\d*$/.test(a.pr)) || a.version) {
       process.stderr.write('usage: prod-verify.mjs --copy-update <the copy version> --sha <the merge commit, 40 hex> [--pr N] [--timeout S]\n');
       process.exit(2);
     }

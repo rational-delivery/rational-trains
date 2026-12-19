@@ -30,7 +30,7 @@ async function start($: Engine, on: On, band: Band | null, links: Link[] = [READ
   })
   on('process.run', (_, e) => {
     runs.push([...e.argv])
-    const said = e.argv.includes('--band') ? band : e.argv.includes('--deployment') ? (links.length > 1 ? links.shift() : links[0]) : []
+    const said = e.argv.includes('--start') ? { started: true, code: null, why: null } : e.argv.includes('--band') ? band : e.argv.includes('--deployment') ? (links.length > 1 ? links.shift() : links[0]) : []
     return { value: { exitCode: 0, stdout: `${JSON.stringify(said)}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   await $.session.start({ cwd: '/work/shop', surface: 'desktop', isInteractive: true })

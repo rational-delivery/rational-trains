@@ -135,7 +135,7 @@ test('#2402 an unread hop says the tool\'s last line, else its exit', async () =
 
 // protects: the hop started at the copy's release while the activation runs an older one, or at a release it never ran
 test('#2402 the hop starts at the activation\'s release only while it is an x.y.z older than the copy\'s', async () => {
-  for (const [version, from] of [['0.0.1', ['--from', 'v0.0.1']], ['99.0.0', []], ['next', []], [7, []], [null, []]]) {
+  for (const [version, from] of [['0.0.1', ['--from', 'v0.0.1']], ['0.0.1.1', ['--from', 'v0.0.1.1']], ['0.0.1.0', []], ['99.0.0', []], ['next', []], [7, []], [null, []]]) {
     const h = harness();
     if (version !== null) write(path.join(h.folder, 'activation.json'), JSON.stringify({ version }));
     await h.u.view(false);

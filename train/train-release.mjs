@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// node rational-trains/train/train-release.mjs --train 640 [--phase 5 | --manual] [--system [--system-bump minor|major]] [--dry-run]
+// node rational-trains/train/train-release.mjs --train 640 [--phase 5 | --manual] [--system [--system-bump minor|major|hotfix]] [--dry-run]
 // The train's one release from a worktree of its branch: one version, one CHANGELOG entry from the fragments, the
 // client's What's new, baselines lowered to the release commit's run; then release-queue.mjs takes the PR.
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -19,7 +19,7 @@ import { changelogSection, issueOfBranch, issueOfTitle, withChangelog, withWhats
 import { releaseReviewCommand } from './queue-release-review.mjs';
 import { MANIFEST, TEMPLATE_DIR, TEXTS, TEMPLATES, withTemplates } from './setup/templates.mjs';
 import { noVersionFile, releaseFiles, shortName, withManifestVersion } from './release-files.mjs';
-import { bumpSystem, compare, display, full, isTrainLine, manifest, next, nextSystem, NO_LINE, parse, SYSTEM_BUMPS, trainLine, versionToken } from './versions.mjs';
+import { bumpSystem, compare, display, full, hasNoLine, isTrainLine, manifest, next, nextSystem, parse, SYSTEM_BUMPS, trainLine, versionToken } from './versions.mjs';
 import { changeKind } from './queue-notes.mjs';
 import { releaseBaselines } from './queue-crap.mjs';
 import { tagName } from './release-tag.mjs';
@@ -41,8 +41,8 @@ const SYSTEM = systemPaths(RT);
 const RECORD_KEY = 'RT_RELEASE_RECORD';
 const OWN_CONF = `== ${PRODUCT_FILE}: left as it is: the system's own repository, whose deployment sets an update's settings itself (#2075)`;
 
-/** The whole number is read, so a typo is never cut down to a valid version; on the per-car line a fourth digit is refused. */
-export function versionLine(body, trainNumbers) {
+/** The whole number is read, so a typo is never cut down to a valid version; on the per-car line a fourth digit is refused, unless `fourth`. */
+export function versionLine(body, trainNumbers, { fourth = false } = {}) {
   for (const raw of String(body ?? '').split('\n')) {
     const line = raw.replace(/[*_`]/g, '').trim().match(/^Version\s*:\s*(.*)$/i)?.[1];
     // The template's placeholder is no version yet.
@@ -50,7 +50,7 @@ export function versionLine(body, trainNumbers) {
     const token = versionToken(line);
     const v = token && parse(token);
     if (!v) throw new Error(`the train issue's Version line says "${line.slice(0, 40)}", which is not a version`);
-    if (v[3] !== 0 && !isTrainLine(v, trainNumbers)) throw new Error(`the train issue's Version line says ${token}: on the per-car line the fourth digit is never bumped, a reader sees the same ${display(v, trainNumbers)}`);
+    if (v[3] !== 0 && !fourth && !isTrainLine(v, trainNumbers)) throw new Error(`the train issue's Version line says ${token}: on the per-car line the fourth digit is never bumped, a reader sees the same ${display(v, trainNumbers)}`);
     return full(v);
   }
   return null;
@@ -66,7 +66,7 @@ export const releaseBranch = (version, kind) => `train/${kind === 'manual' ? ful
 const nounOf = (body) => (kindOf(body) === 'cart' ? 'cart' : 'train');
 
 /** A cart takes the fourth digit; any other kind the next train number; under RT_VERSION_LINE=none a cart too: #583 */
-const kindRelease = (body, line = trainLine()) => (kindOf(body) === 'cart' && line !== NO_LINE ? 'manual' : 'train');
+const kindRelease = (body, line = trainLine()) => (kindOf(body) === 'cart' && !hasNoLine(line) ? 'manual' : 'train');
 
 /** Null when they agree. */
 function kindRefusal({ train, body, kind, said, mainVersion, phase, line }) {
@@ -85,7 +85,7 @@ function kindRefusal({ train, body, kind, said, mainVersion, phase, line }) {
 /** Must be the next release of its own kind after main's; a kind the issue's **Kind:** line contradicts is refused. */
 export function releasePlan({ train, body, mainVersion, manual = false, phase = null, line: given = /** @type {import('./versions.mjs').Line | null} */ (null) }) {
   const line = given ?? trainLine();
-  if (manual && line === NO_LINE) throw new Error('--manual asks for a fourth digit, and RT_VERSION_LINE=none has none: a cart takes the next third part, as a train does; drop --manual');
+  if (manual && hasNoLine(line)) throw new Error('--manual asks for a fourth digit, and RT_VERSION_LINE=none has none: a cart takes the next third part, as a train does; drop --manual');
   const said = versionLine(body, line);
   const kind = said ? releaseKind(said) : manual ? 'manual' : 'train';
   if (manual && kind !== 'manual') throw new Error(`--manual, but the train issue's Version line says ${said}, a train release: a manual release takes the fourth digit (versions.mjs next --manual)`);
@@ -101,13 +101,21 @@ export function releasePlan({ train, body, mainVersion, manual = false, phase = 
   return { version, kind, note };
 }
 
+/** The bump the root's release takes: a hotfix's where a cart's Version line names the fourth digit (#2548). */
+function rootBump({ train, body, mainVersion, bump, said }) {
+  const kind = kindOf(body);
+  if (bump === 'hotfix' && kind !== 'cart') throw new Error(`--system-bump hotfix takes a fourth digit, and #${train}'s **Kind:** is ${kind}: a train takes the next patch, ${bumpSystem(mainVersion)}; drop it, or fix the Kind line if this is a cart`);
+  return bump === 'patch' && said && parse(said)[3] ? 'hotfix' : bump;
+}
+
 /** Where the system is the repository's root the one version is the system's, a cart's too; the Version line must name it: rt#2208 */
 export function rootPlan({ train, body, mainVersion, manual = false, phase = null, bump = 'patch' }) {
-  if (manual || phase != null) throw new Error(`${manual ? '--manual' : '--phase'} numbers a product beside the system: where the system is the repository's root every release takes the next patch, and the minor or major moves with --system-bump`);
-  const version = bumpSystem(mainVersion, bump);
-  const said = versionLine(body);
-  if (said && compare(said, version) !== 0) throw new Error(`the train issue says ${display(said)}, but the system's next release after main's ${mainVersion} is ${version}${bump === 'patch' ? '' : ` (--system-bump ${bump})`}: fix the Version line`);
-  return { version, kind: 'train', note: said ? null : `${noVersionNote(train)}; released as ${version}, the system's next after main's ${mainVersion}` };
+  if (manual || phase != null) throw new Error(`${manual ? '--manual' : '--phase'} numbers a product beside the system: where the system is the repository's root a train takes the next patch, a cart's Version line may name the next fourth digit, and the minor or major moves with --system-bump`);
+  const said = versionLine(body, undefined, { fourth: kindOf(body) === 'cart' });
+  const takes = rootBump({ train, body, mainVersion, bump, said });
+  const version = bumpSystem(mainVersion, takes);
+  if (said && compare(said, version) !== 0) throw new Error(`the train issue says ${display(said)}, but the system's next release after main's ${mainVersion} is ${version}${takes === 'patch' ? '' : ` (--system-bump ${takes})`}: fix the Version line`);
+  return { version, kind: takes === 'hotfix' ? 'manual' : 'train', ...(takes !== bump && { bump: takes }), note: said ? null : `${noVersionNote(train)}; released as ${version}, the system's next after main's ${mainVersion}` };
 }
 
 export const whatsNewOf = (body) => whatsNewRead(body).text;
@@ -576,7 +584,7 @@ export function trainRelease({ train, phase = null, manual = false, dryRun = fal
   if (!release.version) throw new Error(noVersionFile("a train's release"));
   const issue = readTrainImpl(train);
   const mainVersion = sh('git', ['show', `origin/main:${release.version}`]).trim();
-  const { version, kind, note } = (oneSide ? rootPlan : releasePlan)({ train, body: issue.body, mainVersion, manual, phase, bump: systemBump, line });
+  const { version, kind, note, bump } = { bump: systemBump, ...(oneSide ? rootPlan : releasePlan)({ train, body: issue.body, mainVersion, manual, phase, bump: systemBump, line }) };
   if (note) log(`!! ${note}`);
   const shown = oneSide ? version : display(version, line);
   const noun = nounOf(issue.body);
@@ -630,7 +638,7 @@ export function trainRelease({ train, phase = null, manual = false, dryRun = fal
   // Made and read back before anything is written: a manifest whose "version" cannot be set stops the release here.
   const manifestText = !dryRun && release.manifest && !oneSide ? withManifestVersion(readFile(release.manifest), manifest(version), release.manifest) : null;
   const date = today();
-  const system = systemRelease({ files: systemFiles, date, readFile, bump: systemBump, sys: side });
+  const system = systemRelease({ files: systemFiles, date, readFile, bump, sys: side });
   if (oneSide && system.version !== version) throw new Error(`${side.version} reads ${system.from} on ${branch} and ${mainVersion} on main: the one version is the next after main's, so put main's ${side.version} back on the branch first`);
   if (oneSide) log(OWN_CONF);
   // Never raised; throws when no run of this exact commit exists.

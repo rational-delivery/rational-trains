@@ -91,7 +91,7 @@ test('#838 a copy that names no release is no pin', () => {
   const root = tmp();
   fs.writeFileSync(path.join(root, 'VERSION'), 'main\n');
   assert.throws(() => copyRelease(root), new RegExp(`${path.join(root, 'VERSION')} names no release \\(x\\.y\\.z\\), so the plugin has no version to be pinned to`));
-  assert.match(copyRelease(), /^\d+\.\d+\.\d+$/);
+  assert.match(copyRelease(), /^\d+\.\d+\.\d+(?:\.[1-9]\d*)?$/);
 });
 
 // protects: a settings file that does not parse is never written over, and the stop names it
