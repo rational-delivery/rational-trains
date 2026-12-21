@@ -12,8 +12,7 @@ import { lastRoundOf } from '../train/settings.mjs';
 import { reviewsDir } from './lib/pr-checkout.mjs';
 import { cachedRounds, roundsOrRefuse } from './lib/round-loader.mjs';
 import { ghText } from '../quality/gh.mjs';
-import { boardOn } from '../quality/board.mjs';
-import { boardFields, fieldOf, itemState } from '../quality/project-fields.mjs';
+import { boardOn, setStatusOf } from '../quality/board.mjs';
 import { eventRow } from '../quality/reviews.mjs';
 import { record } from '../quality/record.mjs';
 import { isMain } from './lib/main.mjs';
@@ -126,11 +125,7 @@ export function createIssue(train, lines, { gh = ghText } = {}) {
   if (!number) throw new Error(`could not read the new issue's number from "${url}"`);
   if (!boardOn()) return number;
   try {
-    const { projectId, fields } = boardFields({ gh });
-    const status = fieldOf(fields, 'Status');
-    const todo = status?.options?.find((o) => o.name === 'Todo')?.id;
-    const { id: itemId } = itemState(number, { gh });
-    if (status && todo) gh(['api', 'graphql', '-f', `query=mutation { updateProjectV2ItemFieldValue(input: { projectId: ${JSON.stringify(projectId)}, itemId: ${JSON.stringify(itemId)}, fieldId: ${JSON.stringify(status.id)}, value: { singleSelectOptionId: ${JSON.stringify(todo)} } }) { clientMutationId } }`]);
+    setStatusOf(number, 'Todo', { gh });
   } catch (error) {
     process.stderr.write(`== #${number} is filed but not on the board (${String(error?.message ?? error).split('\n')[0]}): add it by hand, Status Todo\n`);
   }

@@ -1,5 +1,6 @@
-import { ghText as ghRetry } from './gh.mjs';
+import { ghText } from './gh.mjs';
 import { config } from '../lib/config.mjs';
+import { addItem, fieldList, itemValuesOf, projectView, writeValues } from '../lib/code-host/github/board.mjs';
 import { loadSettings, NONE } from '../lib/settings.mjs';
 
 export const BOARD = Object.freeze({
@@ -11,7 +12,7 @@ export const BOARD = Object.freeze({
   },
 });
 
-export const ghText = (args) => ghRetry(args);
+export { ghText };
 
 /** RT_BOARD_NUMBER unset or none is no board, never the first deployment's (#209). */
 export function boardOn({ settings = loadSettings() } = {}) {
@@ -54,8 +55,8 @@ export const fieldOf = (fields, key) => (fields ?? []).find((f) => f.id === FIEL
 
 export function boardFields({ gh = ghText, on = boardOn() } = {}) {
   if (!on) throw new BoardOff();
-  const projectId = gh(['project', 'view', String(BOARD.number), '--owner', BOARD.owner, '--format', 'json', '--jq', '.id']);
-  const fields = JSON.parse(gh(['project', 'field-list', String(BOARD.number), '--owner', BOARD.owner, '--format', 'json', '--limit', '100'])).fields ?? [];
+  const projectId = projectView({ key: 'id' }, { gh });
+  const fields = fieldList({}, { gh });
   const fieldIds = Object.fromEntries(fields.map((f) => [f.name, f.id]));
   for (const key of Object.keys(FIELD_IDS)) {
     const f = fieldOf(fields, key);
@@ -63,9 +64,6 @@ export function boardFields({ gh = ghText, on = boardOn() } = {}) {
   }
   return { projectId, fields, fieldIds };
 }
-
-// Read so a write sends only what changed: field writes count against ~500/hour.
-const VALUES = 'fieldValues(first: 50) { nodes { ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { id name } } } ... on ProjectV2ItemFieldNumberValue { number field { ... on ProjectV2FieldCommon { id name } } } ... on ProjectV2ItemFieldDateValue { date field { ... on ProjectV2FieldCommon { id name } } } ... on ProjectV2ItemFieldSingleSelectValue { optionId field { ... on ProjectV2FieldCommon { id name } } } } }';
 
 export function valuesOf(node) {
   const out = {};
@@ -83,16 +81,22 @@ export function same(type, current, next) {
   return type === 'number' ? Number(current) === Number(next) : String(current) === String(next);
 }
 
-// Adds the issue to the board when it is not on it yet.
+// Read so a write sends only what changed: field writes count against ~500/hour. Adds the issue to the board when it is not on it yet.
 export function itemState(issue, { gh = ghText, on = boardOn() } = {}) {
   if (!on) throw new BoardOff();
-  const q = `query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) { issue(number: $n) { url projectItems(first: 20) { nodes { id project { number } ${VALUES} } } } } }`;
-  const answer = JSON.parse(gh(['api', 'graphql', '-f', `query=${q}`, '-F', `owner=${config().repoOwner}`, '-F', `name=${config().repoName}`, '-F', `n=${Number(issue)}`]));
-  const node = answer?.data?.repository?.issue;
-  if (!node) throw new Error(`no issue #${issue}`);
+  const node = itemValuesOf(issue, { gh });
   const found = node.projectItems?.nodes?.find((n) => n?.project?.number === BOARD.number);
   if (found) return { id: found.id, values: valuesOf(found) };
-  return { id: gh(['project', 'item-add', String(BOARD.number), '--owner', BOARD.owner, '--url', node.url, '--format', 'json', '--jq', '.id']), values: {} };
+  return { id: addItem(node.url, { gh }), values: {} };
+}
+
+/** Puts an issue on the board with a Status the board already has as an option. */
+export function setStatusOf(issue, status, { gh = ghText } = {}) {
+  const { projectId, fields } = boardFields({ gh });
+  const field = fieldOf(fields, 'Status');
+  const option = field?.options?.find((o) => o.name === status)?.id;
+  const { id: itemId } = itemState(issue, { gh });
+  if (option) writeValues({ projectId, itemId, writes: [{ fieldId: field.id, type: 'select', value: option }] }, { gh });
 }
 
 export const itemOf = (issue, opts) => itemState(issue, opts).id;

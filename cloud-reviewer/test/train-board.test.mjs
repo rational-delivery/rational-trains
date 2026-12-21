@@ -354,10 +354,14 @@ test('#417 a car unlinked from the train is cleared from its group', async () =>
       const n = Number(args.find((a) => String(a).startsWith('n=')).slice(2));
       return JSON.stringify({ data: { repository: { issue: { url: `u/${n}`, projectItems: { nodes: [{ id: `item-${n}`, project: { number: 2 } }] } } } } });
     }
-    if (q.includes('items(first: 100') && q.includes('fieldValueByName(name: "Train (renamed)")')) {
-      const page = args.includes('after=c1') ? board.slice(3) : board.slice(0, 3);
-      const nodes = page.map(([n, optionId]) => ({ id: `item-${n}`, content: { number: n }, fieldValueByName: { optionId } }));
-      return JSON.stringify({ data: { node: { items: { pageInfo: { hasNextPage: page.length === 3, endCursor: 'c1' }, nodes } } } });
+    if (args[1] === 'users/example-owner') return 'User';
+    if (args.includes('users/example-owner/projectsV2/2/items')) {
+      assert.ok(args.includes('q=train-(renamed):"x"'));
+      return board.filter(([, optionId]) => optionId === 'o565').map(([n]) => JSON.stringify({ id: `item-${n}`, number: n, repo: 'example-owner/example-repo' })).join('\n');
+    }
+    if (q.includes('fieldValueByName(name: "Train (renamed)")')) {
+      const n = Number(args.find((a) => String(a).startsWith('id=item-')).slice(8));
+      return JSON.stringify({ data: { node: { content: { repository: { nameWithOwner: 'example-owner/example-repo' } }, fieldValueByName: { optionId: new Map(board).get(n) } } } });
     }
     if (q.includes('clearProjectV2ItemFieldValue')) {
       assert.match(q, /fieldId: "PVTSSF_lAHODiDm884BjIEozhku5XA"[\s\S]*fieldId: "C"/);
@@ -371,7 +375,7 @@ test('#417 a car unlinked from the train is cleared from its group', async () =>
   assert.equal(r.ok, true, r.error);
   assert.deepEqual(cleared, [88, 72]);
   const failing = (args) => {
-    if (args.includes('id=P')) throw new Error('HTTP 502');
+    if (args.includes('users/example-owner/projectsV2/2/items')) throw new Error('HTTP 502');
     return gh(args);
   };
   assert.equal((await trainBoard(565, { ...opts, gh: failing })).ok, true, 'a failed cleanup never fails the post');

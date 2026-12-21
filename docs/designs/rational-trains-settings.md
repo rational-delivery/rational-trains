@@ -67,7 +67,7 @@ The update moves no value into the product file: an operator moves one by a pull
 release that let the product file set a key takes its line out and keeps its
 value in `rational-trains.env` where no local file sets one.
 
-## Every key (207)
+## Every key (208)
 
 Marks after a key: *secret*, shown as (set) by --show, never on this page and never committed; *calibration*, measured from the project's own
 runs, not chosen; *environment only*, read by a CLI from the environment alone (a file holds it for `--check`
@@ -115,7 +115,8 @@ and for a shell that exports it); *lookup*, found by a lookup when no level sets
 | `NTFY_TOPIC` *secret* | env, local | none: a secret is never committed | the push's ntfy topic (#984) | `./train/notify.sh` | machine |
 | `NTFY_SERVER` | env, local, system | `https://ntfy.sh` (system) | the push's ntfy server | `./train/notify.sh` | machine |
 | `NTFY_TOKEN` *secret* | env, local | none: a secret is never committed | the push's ntfy access token, where the server wants one | `./train/notify.sh` | machine |
-| `GH_LIMIT_WAIT_MIN` | env, local, project, system | `35` (system) | how long a gh call GitHub rate-limits may wait in all, in minutes, after its REST fallback (30 s, doubling; #1735) | `./quality/gh.mjs` | team |
+| `GH_LIMIT_WAIT_MIN` | env, local, project, system | `35` (system) | how long a gh call GitHub rate-limits may wait in all, in minutes, after its REST fallback (#1735): until a spent budget resets, or as long as GitHub asks, else 30 s, doubling (#2288) | `./quality/gh.mjs` | team |
+| `RT_CODE_HOST_TRANSPORT` | env, local, project, system | `graphql-then-rest` (system) | how the code host is reached (#2289): graphql-then-rest, GraphQL first, then REST where GraphQL is limited, timed out or failed (a write only where GitHub refused it, so it never lands twice); rest, REST first, GraphQL only for a command with no REST twin, which is said; graphql, no fallback. Each adapter names its default: GitHub graphql-then-rest | `./quality/gh/run.mjs` | team |
 | `RT_WAIT_CEILING_MIN` | env, local, project, system | `20` (system) | the longest a wait of train/wait-for.mjs runs, in minutes, whatever its --timeout asks (#1587): every wait ends | `./train/wait-for.mjs` | team |
 | `RT_STEP_CEILING_MIN` | env, local, project, system | `45` (system) | the longest a lane's command run by train/lane-run.mjs runs, in minutes, whatever its --timeout asks (#1588): then its whole group is stopped and the car's block pushed; the release's record (RT_RELEASE_RECORD) is held to it too | `./train/lane-run.mjs`, `./train/train-release.mjs` | team |
 | `RT_APP_DIR` | env, project | none | the app's folder | `./lib/product.mjs` | team |
@@ -289,7 +290,7 @@ Invisible to a reader of the repository, so each is named here with the command 
 
 ### `rational-trains.env`, in the primary checkout (gitignored; a worktree with none of its own reads it)
 
-- **Holds:** this developer's keys: the deployment's names, the services' keys, any override of a default (134 keys may be set here)
+- **Holds:** this developer's keys: the deployment's names, the services' keys, any override of a default (135 keys may be set here)
 - **Read:** `node ./lib/settings.mjs --show` (each key's value and level, a secret as set or not set); `node ./lib/config.mjs --check` (which keys are present)
 - **Set:** edit it, from `rational-trains.env.example`; then `node ./lib/settings.mjs --show`, which refuses a misspelt name with its line
 - **From the repository:** `rational-trains.env.example`

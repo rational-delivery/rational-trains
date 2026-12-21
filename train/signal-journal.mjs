@@ -12,6 +12,8 @@ import { firstLine } from './command-result.mjs';
 import { byVersion, previousTrain } from './holds.mjs';
 import { label } from './signal-post.mjs';
 import { compare, parse } from './versions.mjs';
+import { answerOf, restPages } from '../quality/gh/pages.mjs';
+import { boardPage } from '../lib/code-host/github/board.mjs';
 
 /** One read of `trains_latest`, its twin on SQLite: no view of views (#2311). */
 export const DISCOVERY_SQL = () => `SELECT train_issue, state, state_at, kind, short_name, version FROM \`{{project}}.{{dataset}}.trains_latest\` WHERE ${ofRepo()}`;
@@ -60,22 +62,6 @@ function callOf(args) {
   return `gh ${args.filter((a) => !String(a).startsWith('query=')).join(' ').slice(0, 160)}${root ? ` (${root})` : ''}`;
 }
 
-/** An answer that is no JSON names its call and its size. @param {string} text @param {string} what */
-function answerOf(text, what) {
-  try {
-    return JSON.parse(text || 'null');
-  } catch {
-    throw new Error(`GitHub answered ${what} with ${Math.round(String(text).length / 1024)} KB that is not JSON`);
-  }
-}
-
-/** #2216: every page of a REST read, as gh's `--slurp` gives them; a page that fails throws, never drops a train. */
-export function restPages(gh, url) {
-  const pages = answerOf(gh(['api', '--paginate', '--slurp', url]), url.split('?')[0]);
-  if (!Array.isArray(pages)) throw new Error(`GitHub answered ${url.split('?')[0]} with no pages`);
-  return pages;
-}
-
 /** #2216: a REST issue in the shape `trainOf` reads, with its board item when one was read; its sub-issues are read apart. */
 function restIssue(r, item = null) {
   const repo = r.repository?.full_name ?? String(r.repository_url ?? '').match(/\/repos\/([^/]+\/[^/]+)$/)?.[1];
@@ -85,12 +71,32 @@ function restIssue(r, item = null) {
 /** GitHub's search answers 1,000 results at most. */
 const SEARCH_PAGES = 10;
 
-/** #2311: one page of a title search, numbers and titles only: no body crosses the wire. */
-function searchPage(gh, q, first, after = null) {
+/** #2311: one page of a title search, numbers and titles only: no body crosses the wire. `whole`: its REST twin reads every page. */
+function searchPage(gh, q, { first, after = null, whole = false }) {
   const query = `query { search(query: ${JSON.stringify(q)}, type: ISSUE, first: ${first}${after ? `, after: ${JSON.stringify(after)}` : ''}) { issueCount pageInfo { hasNextPage endCursor } nodes { ... on Issue { number title state repository { nameWithOwner } } } } }`;
-  const s = answerOf(gh(['api', 'graphql', '-f', `query=${query}`]), `the search ${q}`)?.data?.search;
+  const twin = after ? null : searchTwin(q, first, whole);
+  const s = answerOf(gh(['api', 'graphql', '-f', `query=${query}`], undefined, { twinOf: () => twin }), `the search ${q}`)?.data?.search;
   if (!Array.isArray(s?.nodes)) throw new Error(`the search ${q} was not answered: a train may be past it`);
   return { count: Number(s.issueCount), next: s.pageInfo?.hasNextPage ? s.pageInfo.endCursor : null, nodes: s.nodes.filter((n) => n?.number).map((n) => ({ number: Number(n.number), title: n.title ?? '', state: String(n.state ?? '').toUpperCase(), ...(n.repository?.nameWithOwner ? { repository: { nameWithOwner: n.repository.nameWithOwner } } : {}) })) };
+}
+
+/**
+ * #2293: the search over REST (`search/issues`) in GraphQL's answer, every page where `whole`, else its first `first`;
+ * a page GitHub marks incomplete is unreadable, never a shorter list.
+ * @param {string} q @param {number} first @param {boolean} whole @returns {import('../quality/gh/twin-parts.mjs').Compound}
+ */
+function searchTwin(q, first, whole) {
+  const sorted = / sort:updated-desc\b/.test(q);
+  const url = `search/issues?q=${encodeURIComponent(q.replace(/ sort:updated-desc\b/, ''))}${sorted ? '&sort=updated&order=desc' : ''}&per_page=${whole ? 100 : first}`;
+  return {
+    compound: (call) => {
+      const pages = whole ? restPages(call, url) : [answerOf(call(['api', url]), `the search ${q}`)];
+      if (!pages.length || pages.some((p) => p?.incomplete_results !== false || !Array.isArray(p.items))) throw new Error(`the search ${q} was answered incomplete: a train may be past it`);
+      const items = pages.flatMap((p) => p.items).filter((i) => !i.pull_request).slice(0, whole ? undefined : first);
+      const nodes = items.map((i) => ({ number: i.number, title: i.title, state: String(i.state).toUpperCase(), repository: { nameWithOwner: String(i.repository_url ?? '').replace(/^.*\/repos\//, '') } }));
+      return JSON.stringify({ data: { search: { issueCount: pages[0].total_count, pageInfo: { hasNextPage: false, endCursor: null }, nodes } } });
+    },
+  };
 }
 
 /** A count the pages did not reach (the 1,000-result cap among them) is unreadable. */
@@ -98,7 +104,7 @@ function searchAll(gh, q) {
   const nodes = [];
   let page = { count: NaN, next: null, nodes: [] };
   for (let i = 0, after = null; i < SEARCH_PAGES; i++, after = page.next) {
-    page = searchPage(gh, q, 100, after);
+    page = searchPage(gh, q, { first: 100, after, whole: true });
     nodes.push(...page.nodes);
     if (!page.next) break;
   }
@@ -113,7 +119,7 @@ function searchAll(gh, q) {
  */
 function titleSearches(gh, title, size) {
   const open = searchAll(gh, `repo:${config().repo} is:issue is:open in:title "${title}"`);
-  const closed = searchPage(gh, `repo:${config().repo} is:issue is:closed in:title "${title}" sort:updated-desc`, size).nodes;
+  const closed = searchPage(gh, `repo:${config().repo} is:issue is:closed in:title "${title}" sort:updated-desc`, { first: size }).nodes;
   return { open, closed, full: closed.length >= size };
 }
 
@@ -145,18 +151,8 @@ export const restBlockers = (gh) =>
     .filter((i) => i?.number && !i.pull_request)
     .map((i) => ({ number: i.number }));
 
-export const VALUES = 'fieldValues(first: 50) { nodes { ... on ProjectV2ItemFieldSingleSelectValue { name updatedAt field { ... on ProjectV2FieldCommon { id name } } } ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { id name } } } } }';
-
 /** GitHub caps a page at 100 items; past these pages the board is read only in part. */
 const BOARD_PAGES = 50;
-
-/** One page of the board's items, no body. */
-function boardPage(gh, board, after) {
-  const q = `query { node(id: ${JSON.stringify(board)}) { ... on ProjectV2 { items(first: 100${after ? `, after: ${JSON.stringify(after)}` : ''}) { pageInfo { hasNextPage endCursor } nodes { id content { ... on Issue { number state repository { nameWithOwner } } } ${VALUES} } } } } }`;
-  const items = answerOf(gh(['api', 'graphql', '-f', `query=${q}`]), "the board's items")?.data?.node?.items;
-  if (!Array.isArray(items?.nodes)) throw new Error("the board's items were not answered");
-  return items;
-}
 
 /** An item's row, or null: one with no Train state is no train, and another repository's issue never stands for this one's of its number. */
 function boardRow(i, board, valuesOf) {
@@ -199,19 +195,6 @@ export function bodiesOf(gh, want, { rows, titled }, place) {
   read(want([...rows.values(), ...titled.values()]));
   read(want([...rows.values(), ...[...titled.values()].map((r) => (issues.get(r.number) ? { ...r, ...place(issues.get(r.number).body) } : r))]));
   return issues;
-}
-
-/** #2311: the board items of the trains read, by number and without a body, 50 to a query. */
-export function boardItems(gh, numbers) {
-  const out = new Map();
-  for (let i = 0; i < numbers.length; i += 50) {
-    const part = numbers.slice(i, i + 50);
-    const q = `query { repository(owner: "${config().repoOwner}", name: "${config().repoName}") { ${part.map((n) => `i${n}: issue(number: ${n}) { projectItems(first: 10) { nodes { id project { id number } ${VALUES} } } }`).join(' ')} } }`;
-    const repo = answerOf(gh(['api', 'graphql', '-f', `query=${q}`]), 'the board items by number')?.data?.repository;
-    if (!repo) throw new Error(`the board items of ${part.map((n) => `#${n}`).join(', ')} were not answered`);
-    for (const n of part) out.set(n, repo[`i${n}`]?.projectItems ?? { nodes: [] });
-  }
-  return out;
 }
 
 /** #2311: one train's issue by number over REST, its body with it; a pull request of that number is none. `lost`: one discovery no longer finds (a saved on-the-way train), read if it can be. */

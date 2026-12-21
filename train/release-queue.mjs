@@ -738,20 +738,7 @@ async function releaseSteps({ pr, target = 'main', train = null, dryRun = false,
     // The target read again right before the merge: a push meanwhile never lands this car on an untested base.
     sh('git', ['fetch', 'origin', target]);
     if (sh('git', ['rev-parse', `origin/${target}`]).trim() !== testedTarget) throw new Error(`origin/${target} moved during the release: run the queue again`);
-    try {
-      valueOf(host.merge(pr, head));
-    } catch (error) {
-      // The merge may have happened and only its answer been lost: read the PR before saying nothing was merged.
-      let state = null;
-      try {
-        state = valueOf(host.field(pr, 'state'));
-      } catch {
-        throw Object.assign(new Error(`the merge answered with an error and the PR's state is unreadable (${String(error?.message ?? error).split('\n')[0]})`), { merged: 'issued', version });
-      }
-      // A merge stopped at its time limit may still land on GitHub's side: never "nothing was merged".
-      if (state !== 'MERGED' && error?.timedOut) throw Object.assign(new Error(`${error.message}; PR #${pr} reads ${state || 'no state'} after it`), { merged: 'issued', version });
-      if (state !== 'MERGED') throw error;
-    }
+    mergeOrRead({ host, pr, head, version });
   });
   // The merge was issued: from here on a failure never says "nothing was merged".
   await step('confirm the merge', async () => {
@@ -883,6 +870,26 @@ export function limitOf(cmd, args, { inherit = false } = {}) {
 
 /** SIGKILL, never SIGTERM: a child that ignores SIGTERM would hold the machine-wide lock; it cannot ignore SIGKILL. */
 export const KILL_SIGNAL = 'SIGKILL';
+
+/**
+ * The merge, its failure read back: a merge stopped at its time limit, or one whose answer was lost over either transport
+ * (#2292: `indeterminate`), may still land, so it is never "nothing was merged".
+ * @param {{ host: import('../lib/code-host/port.mjs').CodeHost, pr: number, head: string, version: unknown }} o
+ */
+export function mergeOrRead({ host, pr, head, version }) {
+  try {
+    valueOf(host.merge(pr, head));
+  } catch (error) {
+    let state = null;
+    try {
+      state = valueOf(host.field(pr, 'state'));
+    } catch {
+      throw Object.assign(new Error(`the merge answered with an error and the PR's state is unreadable (${String(error?.message ?? error).split('\n')[0]})`), { merged: 'issued', version });
+    }
+    if (state !== 'MERGED' && (error?.timedOut || error?.indeterminate)) throw Object.assign(new Error(`${error.message}; PR #${pr} reads ${state || 'no state'} after it`), { merged: 'issued', version });
+    if (state !== 'MERGED') throw error;
+  }
+}
 
 const timedOut = (error) => error?.code === 'ETIMEDOUT';
 const what = (cmd, args) => [cmd, ...args.slice(0, 2)].join(' ');

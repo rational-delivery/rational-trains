@@ -10,6 +10,7 @@ import { boardFields, ensureTrainOptionNamed, fieldOf, itemState, labelOf, readM
 import { boardOn } from './board.mjs';
 import { moveStatus } from './statuses.mjs';
 import { config } from '../lib/config.mjs';
+import { addField, itemsWhere, optionOf, valuesMutation, writeValues } from '../lib/code-host/github/board.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 
 const PACE_MS = 1500;
@@ -35,43 +36,37 @@ export function gapLines(train, { unlinked = [], unplanned = [] } = {}) {
   ];
 }
 
-export function boardMutation({ projectId, itemId, trainFieldId, trainOptionId = null, carFieldId, carNumber = null, statusFieldId = null, statusOptionId = null }) {
-  const ids = (field) => `projectId: ${JSON.stringify(projectId)}, itemId: ${JSON.stringify(itemId)}, fieldId: ${JSON.stringify(field)}`;
-  const parts = [
-    ...(trainOptionId ? [`t: updateProjectV2ItemFieldValue(input: { ${ids(trainFieldId)}, value: { singleSelectOptionId: ${JSON.stringify(trainOptionId)} } }) { clientMutationId }`] : []),
-    ...(carNumber != null ? [`c: updateProjectV2ItemFieldValue(input: { ${ids(carFieldId)}, value: { number: ${Number(carNumber)} } }) { clientMutationId }`] : []),
-    ...(statusFieldId && statusOptionId ? [`s: updateProjectV2ItemFieldValue(input: { ${ids(statusFieldId)}, value: { singleSelectOptionId: ${JSON.stringify(statusOptionId)} } }) { clientMutationId }`] : []),
+/** @returns {import('../lib/code-host/github/board.mjs').Write[]} */
+function boardWrites({ trainFieldId, trainOptionId = null, carFieldId, carNumber = null, statusFieldId = null, statusOptionId = null }) {
+  return [
+    ...(trainOptionId ? [{ key: 't', fieldId: trainFieldId, type: /** @type {const} */ ('select'), value: trainOptionId }] : []),
+    ...(carNumber != null ? [{ key: 'c', fieldId: carFieldId, type: /** @type {const} */ ('number'), value: carNumber }] : []),
+    ...(statusFieldId && statusOptionId ? [{ key: 's', fieldId: statusFieldId, type: /** @type {const} */ ('select'), value: statusOptionId }] : []),
   ];
-  return parts.length ? `mutation {\n  ${parts.join('\n  ')}\n}` : null;
 }
 
-function clearMutation({ projectId, itemId, trainFieldId, carFieldId }) {
-  const clear = (key, field) => `${key}: clearProjectV2ItemFieldValue(input: { projectId: ${JSON.stringify(projectId)}, itemId: ${JSON.stringify(itemId)}, fieldId: ${JSON.stringify(field)} }) { clientMutationId }`;
-  return `mutation {\n  ${clear('t', trainFieldId)}\n  ${clear('c', carFieldId)}\n}`;
-}
+export const boardMutation = (o) => valuesMutation({ projectId: o.projectId, itemId: o.itemId, writes: boardWrites(o) });
 
-function itemsOnOption({ projectId, trainFieldName, optionId, gh }) {
-  const q = `query($id: ID!, $after: String) { node(id: $id) { ... on ProjectV2 { items(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id content { ... on Issue { number } } fieldValueByName(name: ${JSON.stringify(trainFieldName)}) { ... on ProjectV2ItemFieldSingleSelectValue { optionId } } } } } } }`;
-  const found = [];
-  let after = null;
-  do {
-    const answer = JSON.parse(gh(['api', 'graphql', '-f', `query=${q}`, '-F', `id=${projectId}`, ...(after ? ['-f', `after=${after}`] : [])]));
-    const items = answer?.data?.node?.items;
-    for (const node of items?.nodes ?? []) {
-      const v = node?.fieldValueByName;
-      if (v?.optionId === optionId && node.content?.number != null) found.push({ id: node.id, number: Number(node.content.number) });
-    }
-    after = items?.pageInfo?.hasNextPage ? items.pageInfo.endCursor : null;
-  } while (after);
-  return found;
+const ownRepo = () => `${config().repoOwner}/${config().repoName}`.toLowerCase();
+
+// `*` matches any run of characters, none included; a superset is safe, since each candidate is read again before a clear.
+export const optionFilter = (fieldName, optionName) => `${fieldName.trim().toLowerCase().replace(/\s+/g, '-')}:"${optionName.replace(/["\\\u{FE0F}]/gu, '*')}"`;
+
+function stillOnOption({ itemId, trainFieldName, optionId, gh }) {
+  const item = optionOf(itemId, trainFieldName, { gh });
+  return item?.content?.repository?.nameWithOwner?.toLowerCase() === ownRepo() && item.fieldValueByName?.optionId === optionId;
 }
 
 // #417: best-effort, after every write; the next --post clears what a failure leaves.
-function clearUnlinked({ train, keep, projectId, trainFieldId, trainFieldName, carFieldId, optionId, gh, pace, sleep }) {
+function clearUnlinked({ train, keep, projectId, trainField, carFieldId, option, gh, pace, sleep }) {
   try {
-    for (const { id: itemId, number } of itemsOnOption({ projectId, trainFieldName, optionId, gh })) {
-      if (keep.has(number)) continue;
-      gh(['api', 'graphql', '-f', `query=${clearMutation({ projectId, itemId, trainFieldId, carFieldId })}`]);
+    const name = trainField.options?.find((o) => o.id === option.id)?.name ?? option.name;
+    const items = itemsWhere(optionFilter(trainField.name, name), { gh }).filter((item) => item.repo.toLowerCase() === ownRepo());
+    // GitHub answers a filter it does not know with an empty list, never an error.
+    if (!items.some(({ number }) => keep.has(number))) process.stderr.write(`== train board: #${train}: the board's filter did not return the train's own items, so an unlinked one may be missed; the next --post tries again\n`);
+    for (const { id: itemId, number } of items) {
+      if (keep.has(number) || !stillOnOption({ itemId, trainFieldName: trainField.name, optionId: option.id, gh })) continue;
+      writeValues({ projectId, itemId, writes: [{ key: 't', fieldId: trainField.id, type: 'select', value: null }, { key: 'c', fieldId: carFieldId, type: 'number', value: null }] }, { gh });
       process.stderr.write(`== train board: #${train}: #${number} unlinked, Train and Car # cleared\n`);
       sleep(pace);
     }
@@ -88,7 +83,7 @@ async function startMoves(train, start, { gh, moveImpl }) {
 // Never throws. `trainLast`: the train issue's Train is the tick's "posted" mark, so it is written last.
 export async function trainBoard(train, { post = false, start = null, gh = ghText, json = ghJson, startImpl = trainStart, versionsImpl = trainVersions, tokenImpl = gcloudToken, manualImpl = readManual, pace = PACE_MS, sleep = sleepSync, moveImpl = moveStatus, now = new Date(), trainLast = false } = {}) {
   try {
-    const issue = readTrain(Number(train), { gh: (args) => JSON.stringify(json(args)) });
+    const issue = readTrain(Number(train), { gh: (args, input, opts) => JSON.stringify(json(args, input, opts)) });
     const numbers = carNumbers(issue.planned, issue.cars);
     const gaps = linkGaps(issue.planned, issue.cars);
     if (!post) {
@@ -103,7 +98,7 @@ export async function trainBoard(train, { post = false, start = null, gh = ghTex
     }
     let { projectId, fields } = boardFields({ gh });
     if (!fieldOf(fields, 'Car #')) {
-      gh(['project', 'field-create', String(config().boardNumber), '--owner', config().repoOwner, '--name', 'Car #', '--data-type', 'NUMBER']);
+      addField('Car #', 'NUMBER', { gh });
       ({ projectId, fields } = boardFields({ gh }));
     }
     let token;
@@ -134,21 +129,18 @@ export async function trainBoard(train, { post = false, start = null, gh = ghTex
     const items = trainLast ? [...numbers, [Number(train), 0]] : [[Number(train), 0], ...numbers];
     for (const [n, carNumber] of items) {
       const { id: itemId, values } = itemState(n, { gh });
-      const mutation = boardMutation({
-        projectId,
-        itemId,
+      const writes = boardWrites({
         trainFieldId: field('Train').id,
         trainOptionId: values.Train === trainOptionId ? null : trainOptionId,
         carFieldId: field('Car #').id,
         carNumber: Number(values['Car #']) === carNumber && values['Car #'] != null ? null : carNumber,
       });
-      if (!mutation) continue;
-      gh(['api', 'graphql', '-f', `query=${mutation}`]);
+      if (!writeValues({ projectId, itemId, writes }, { gh })) continue;
       sleep(pace);
     }
     if (start != null) await startMoves(train, start, { gh, moveImpl });
     const keep = new Set([Number(train), ...issue.cars.map(Number)]);
-    clearUnlinked({ train, keep, projectId, trainFieldId: field('Train').id, trainFieldName: field('Train').name, carFieldId: field('Car #').id, optionId: trainOptionId, gh, pace, sleep });
+    clearUnlinked({ train, keep, projectId, trainField: field('Train'), carFieldId: field('Car #').id, option, gh, pace, sleep });
     return { ok: true, numbers, gaps, warning };
   } catch (error) {
     const reason = String(error?.message ?? error).split('\n')[0].slice(0, 200);

@@ -271,7 +271,7 @@ test('#1990: with the board, the same refused journal write exits 1 and names th
   const gh = (args, input) => {
     const q = String(args.find((a) => a.startsWith('query=')) ?? '').slice(6);
     log.push(q.slice(0, 40));
-    if (q.includes('issue(number: 9800) { number title state body repository { nameWithOwner } projectItems(first: 10)')) return JSON.stringify({ data: { repository: { issue } } });
+    if (q.includes('issue(number: 9800) { number title state body repository { nameWithOwner } id subIssues(first: 100)') || q.includes('issue(number: 9800) { projectItems(first: 10)')) return JSON.stringify({ data: { repository: { issue } } });
     if (args[0] === 'issue' && args[1] === 'edit') return ((issue.body = String(input)), '');
     if (q.includes('addProjectV2ItemById')) return JSON.stringify({ data: { addProjectV2ItemById: { item: { id: 'item-9800' } } } });
     if (q.includes('updateProjectV2ItemFieldValue')) return '{}';

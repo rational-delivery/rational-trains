@@ -18,7 +18,8 @@ export function ghWithin(budgetMs, { now = Date.now, gh = ghText } = {}) {
 
 /**
  * Invariant: a call the queue never repeats (retrySafe false: a merge, a comment, an edit) gets `waits: []`, so ghRun
- * makes it once; a merge slept on and remade would land past the one tested-target check.
+ * never waits on it: only one GitHub refused is made over REST, at once (#2289); a merge slept on and remade would land
+ * past the one tested-target check.
  * @param {typeof import('node:child_process').execFileSync} exec @param {(ms: number) => void} sleep
  */
 export const queueExec = (exec, sleep) => (cmd, args, opts) => {

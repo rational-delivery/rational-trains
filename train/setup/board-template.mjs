@@ -6,12 +6,11 @@ import { parseArgs } from 'node:util';
 
 import { isMainModule } from '../../lib/settings.mjs';
 import { ghText } from '../../quality/gh.mjs';
-import { writeTrainOptions } from '../../quality/train-options.mjs';
+import { boardSettings, copyBoard, ownersBoard, writeOptions } from '../../lib/code-host/github/board.mjs';
 import { boardFieldsVerdict } from '../deployment.mjs';
-import { BoardError, boardsOf, ghResult, graphql, mustBoard, PLACEHOLDER, TEMPLATE_TITLE, textOf, TRAIN_STATE_SAID } from './board.mjs';
+import { BoardError, boardsOf, ghResult, madeOf, mustBoard, PLACEHOLDER, resultOf, TEMPLATE_TITLE, textOf, TRAIN_STATE_SAID } from './board.mjs';
 
 const README = "Rational Trains' board, copied by the setup wizard into each new installation's GitHub Projects: its fields and the Train Guard view, grouped by Train and sorted by Car #. It holds no items.";
-const str = JSON.stringify;
 const USAGE = 'usage: node rational-trains/train/setup/board-template.mjs --owner <login> --from <board number> [--dry-run]';
 
 /**
@@ -31,13 +30,13 @@ function sanitize(gh, board) {
   const train = board.fields.find((f) => f.name === 'Train');
   const states = board.fields.find((f) => f.name === 'Train state');
   const options = states?.options ?? [];
-  if (train && !placeholderOnly(train.options)) writeTrainOptions(train.id, [PLACEHOLDER], { gh: textOf(gh) });
-  if (states && options.some((o) => o.description !== stateSaid(o))) writeTrainOptions(states.id, options.map((o) => ({ ...o, description: stateSaid(o) })), { gh: textOf(gh) });
+  if (train && !placeholderOnly(train.options)) writeOptions(train.id, [PLACEHOLDER], { gh: textOf(gh) });
+  if (states && options.some((o) => o.description !== stateSaid(o))) writeOptions(states.id, options.map((o) => ({ ...o, description: stateSaid(o) })), { gh: textOf(gh) });
 }
 
 /** Public last, once every other check has passed (#1148). @param {Gh} gh @param {string} id */
 function publish(gh, id) {
-  const r = graphql(gh, `mutation { updateProjectV2(input: { projectId: ${str(id)}, public: true, shortDescription: ${str('Train Guard, for the setup wizard to copy')}, readme: ${str(README)} }) { projectV2 { id } } }`);
+  const r = resultOf(boardSettings(gh, id, { public: true, shortDescription: 'Train Guard, for the setup wizard to copy', readme: README }));
   if (r.refused != null || !r.data) throw new BoardError(`GitHub refused the template's settings (${r.refused ?? 'no answer'})`);
 }
 
@@ -57,10 +56,10 @@ function templateOn(gh, owner) {
 
 /** @param {Gh} gh @param {string} owner @param {number} from @returns {string} */
 function copied(gh, owner, from) {
-  const source = graphql(gh, `query { repositoryOwner(login: ${str(owner)}) { id ... on ProjectV2Owner { projectV2(number: ${Number(from)}) { id } } } }`).data?.repositoryOwner;
+  const source = resultOf(ownersBoard(gh, owner, from)).data?.repositoryOwner;
   if (!source?.projectV2?.id) throw new BoardError(`${owner}'s board ${from} is not found`);
-  const copy = graphql(gh, `mutation { copyProjectV2(input: { projectId: ${str(source.projectV2.id)}, ownerId: ${str(source.id)}, title: ${str(TEMPLATE_TITLE)}, includeDraftIssues: false }) { projectV2 { id } } }`);
-  const id = copy.data?.copyProjectV2?.projectV2?.id;
+  const copy = resultOf(copyBoard(gh, { projectId: source.projectV2.id, ownerId: source.id, title: TEMPLATE_TITLE }));
+  const id = madeOf(copy)?.id;
   if (!id) throw new BoardError(`the copy was ${copy.lost ? 'not answered: run this again, which finds a copy made' : `refused (${copy.refused})`}`);
   return id;
 }
@@ -88,7 +87,7 @@ export function makeTemplate({ gh, owner, from, dryRun, say }) {
 }
 
 /** @param {string[]} argv @param {{ gh?: Gh, say?: (line: string) => void }} [o] @returns {number} */
-export function main(argv, { gh = ghResult((args) => ghText(args, undefined, { timeout: 120_000 })), say = console.log } = {}) {
+export function main(argv, { gh = ghResult((args, input, opts) => ghText(args, input, { ...opts, timeout: 120_000 })), say = console.log } = {}) {
   const { values } = parseArgs({ args: argv, options: { owner: { type: 'string' }, from: { type: 'string' }, 'dry-run': { type: 'boolean' } } });
   if (!values.owner || !/^[1-9]\d*$/.test(values.from ?? '')) return (say(USAGE), 64);
   try {

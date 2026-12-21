@@ -13,8 +13,10 @@ import { parseArgs } from 'node:util';
 import { attachLine, SOCKET, sessionOf, watchSaid } from './arrival.mjs';
 import { boardOf, dependsOn, EXIT, headOf, kindRefusal, LIGHTS, notifyCmd, primeStatuses, readAll, readIssues, readTrain as readTrainIssue } from './signal.mjs';
 import { ghText } from '../quality/gh.mjs';
+import { readBatch } from '../lib/code-host/github/batch.mjs';
 import { boardId } from './board-id.mjs';
 import { planOrder } from '../quality/train-board.mjs';
+import { NAMED_ITEMS } from '../lib/code-host/github/board.mjs';
 // `config` is this file's own name for the tick's settings.
 import { conductorClaude, config as deployment, repoOf } from '../lib/config.mjs';
 import { carLines, configuredRoles, EFFORTS, overriddenSaid, refusalText, ROLE_ENV, ROLES, settingsOf, systemDefault, trainLines } from './settings.mjs';
@@ -137,11 +139,7 @@ export function config(env = process.env) {
 }
 
 /** dispatch.sh reads the pause and the tick lock by these names. */
-export const filesOf = (c) => ({
-  lock: path.join(c.stateDir, 'dispatch-lock.json'),
-  paused: path.join(c.stateDir, PAUSED),
-  state: path.join(c.stateDir, 'dispatch-state.json'),
-});
+export const filesOf = (c) => ({ lock: path.join(c.stateDir, 'dispatch-lock.json'), paused: path.join(c.stateDir, PAUSED), state: path.join(c.stateDir, 'dispatch-state.json') });
 
 const sleepMs = (ms) => ms > 0 && Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
@@ -541,7 +539,7 @@ export function planOf(body, train = null) {
   return { train: train == null ? null : Number(train), baseline: baselineOf(body), version: headOf(body).version, touches: plannedTouches(body), order: planOrder(body), depends, cells: touchCells(body), noTouchesCell: rowsWithoutTouches(body) };
 }
 
-const carFields = (on) => `number title state body updatedAt milestone { title } labels(first: 30) { nodes { name } }${on ? ' projectItems(first: 10) { nodes { id project { id number } fieldValues(first: 30) { nodes { ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { id name } } } } } } }' : ''}`;
+const carFields = (on) => `number title state body updatedAt milestone { title } labels(first: 30) { nodes { name } }${on ? ` ${NAMED_ITEMS}` : ''}`;
 
 const lanesOf = (body) => Number(visibleLines(body).map(([, line]) => line.replace(/\*\*|__/g, '').match(/^\s*[-*+]\s+\[[ xX]\]\s+Lanes\s*:\s*(\d+)\b/i)?.[1]).find(Boolean)) || null;
 
@@ -554,7 +552,7 @@ export function makeUpOf(n, { gh = ghText, repo, read }) {
   const subIssues = (issue.subIssues?.nodes ?? []).map((s) => ({ number: Number(s.number), open: s.state === 'OPEN' }));
   const numbers = [...new Set([...plan.order, ...subIssues.map((s) => s.number)])];
   const parts = numbers.map((c) => `c${c}: issueOrPullRequest(number: ${c}) { ... on Issue { ${carFields(boardNode != null)} } }`);
-  const d = JSON.parse(gh(['api', 'graphql', '-f', `query=query { repository(owner: "${deployment().repoOwner}", name: "${deployment().repoName}") { t: issue(number: ${Number(n)}) { milestone { title } } ${parts.join(' ')} } }`]))?.data?.repository;
+  const d = readBatch(`t: issue(number: ${Number(n)}) { milestone { title } } ${parts.join(' ')}`, { gh })?.data?.repository;
   if (!d?.t) throw new Error(`#${n}'s milestone and cars could not be read`);
   if (boardNode == null) primeStatuses(numbers, { read });
   const cars = {};

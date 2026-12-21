@@ -10,6 +10,7 @@ import { dispatcherSystems } from '../../lib/skill-pointers.mjs';
 import { productRoot, SYSTEM_FOLDER } from '../../lib/system-root.mjs';
 import { bqIso } from '../../lib/time.mjs';
 import { ofRepo, staleMs, syncedAt } from '../../quality/journal.mjs';
+import { limitRecords, limitWords, standing } from '../../quality/gh/limit.mjs';
 import { journalFile } from '../../quality/sqlite-schema.mjs';
 import { onMac, readSchedule, taggedLines } from '../dispatch-cron.mjs';
 import { activationStop } from '../ops/core/components.mjs';
@@ -565,6 +566,17 @@ function dispatcherSchedule({ schedule }) {
   return broken(S, gone.map((/** @type {{ file: string }} */ s) => ({ id: `${S}:${s.file}`, severity: 'red', what: `the dispatcher's schedule runs ${s.file}, which is not there: every tick fails. Run ${cure(s.file)} --install, in manual mode`, since: null, link: null, source: schedule.from })));
 }
 
+/** #2288: each limit standing on a host's resource; run.mjs clears one once that resource answers, a spent budget ends at its reset. @param {{ limits?: Read, now: Date }} o @returns {Signal} */
+function githubLimit({ limits, now }) {
+  const S = 'github_limit';
+  if (!limits) return unread(S, "GitHub's limits were not read");
+  if (limits.why) return unread(S, limits.why);
+  /** @type {import('../../quality/gh/limit.mjs').LimitRecord[]} */
+  const stand = (limits.value ?? []).filter((/** @type {import('../../quality/gh/limit.mjs').LimitRecord} */ r) => standing(r, now.getTime()));
+  if (!stand.length) return quiet(S, 'no GitHub limit stands');
+  return broken(S, stand.map((l) => ({ id: `${S}:${l.host}:${l.resource}:${l.since}`, severity: 'amber', what: `${l.host} limits ${l.resource}: ${limitWords({ ...l, left: null })}, met by ${l.tool}`, since: l.since, link: null, source: limits.from })));
+}
+
 /** @param {Finding} f */
 const timeOf = (f) => (f.since && Number.isFinite(Date.parse(f.since)) ? Date.parse(f.since) : Infinity);
 
@@ -572,10 +584,10 @@ const timeOf = (f) => (f.since && Number.isFinite(Date.parse(f.since)) ? Date.pa
 
 /**
  * Pure: a source not read is `ok: null` with its reason, never a pass.
- * @param {{ now: Date, clock: Row | null, health: Read, versions: Read, lastTick: Row | null, activation?: Row | null, beats: Read, log: Read, paused: Read, journal: Read, pull: Read, lastGood: string | null, busyTicks?: number | null, lanes?: number | null, ready?: number | null, upgrade?: Row | null, schedule?: Read, closures?: Read, memory?: Read, remote?: Read, train?: number | null } & JournalReads} o
+ * @param {{ now: Date, clock: Row | null, health: Read, versions: Read, lastTick: Row | null, activation?: Row | null, beats: Read, log: Read, paused: Read, journal: Read, pull: Read, lastGood: string | null, busyTicks?: number | null, lanes?: number | null, ready?: number | null, upgrade?: Row | null, schedule?: Read, limits?: Read, closures?: Read, memory?: Read, remote?: Read, train?: number | null } & JournalReads} o
  */
 export function healthOf(o) {
-  const signals = [deploymentHealth(o), versionBehind(o), conductor(o), activationLock(o), pause(o), journalSignal(o), journalPull(o), reviewerFailures(o), testCost(o), nightlyCoverage(o), usageWindows(o), journalRows(o), probeDown(o), rideChecks(o), dispatcherSchedule(o), upgradeWindow(o)];
+  const signals = [deploymentHealth(o), versionBehind(o), conductor(o), activationLock(o), pause(o), journalSignal(o), journalPull(o), reviewerFailures(o), testCost(o), nightlyCoverage(o), usageWindows(o), journalRows(o), probeDown(o), rideChecks(o), dispatcherSchedule(o), upgradeWindow(o), githubLimit(o)];
   const { open, closed } = closedOut(signals.flatMap((s) => s.findings), o);
   const findings = open.sort((a, b) => RANK[a.severity] - RANK[b.severity] || timeOf(a) - timeOf(b));
   return { findings, checked: signals.map((s) => withClosed({ ...s.checked, revision: REVISIONS[s.checked.signal] ?? 1 }, closed.get(s.checked.signal))) };
@@ -718,6 +730,7 @@ export function machineReads({ stateDir, beatDir, log, home = process.env.HOME |
     busyTicks: most,
     pull: pullRead({ stateDir, home, local: orNull(() => googleCloudOff(/** @type {any} */ (settings()))) === true, limit: orNull(() => staleMs(settings())) ?? staleMs({ get: () => null }) }),
     schedule: scheduleRead(home, () => /** @type {string | null} */ (settings().get('deployment') ?? null)),
+    limits: readOr(ownDir, limitRecords),
     closures: readOr(() => path.join(ownDir(), CLOSED_FILE), jsonOf),
     memory: readOr(() => path.join(ownDir(), MEMORY_FILE), jsonOf),
   };

@@ -11,7 +11,8 @@ import { carSummary, mySummary, rememberCostRows } from './car-summary.mjs';
 import { historyLine, updateHistory } from './history.mjs';
 import { diffFiles, humanHours, isReleaseHead, movedLines } from './human.mjs';
 import { boardOn } from './board.mjs';
-import { boardFields, completeFiles, itemState, mutationFor, roundsOf } from './project-fields.mjs';
+import { boardFields, completeFiles, itemState, roundsOf, writesFor } from './project-fields.mjs';
+import { writeValues } from '../lib/code-host/github/board.mjs';
 import { LATE_COLUMNS, record } from './record.mjs';
 import { local } from './ride.mjs';
 import { myStatus, updateTrainStatus } from './train-status.mjs';
@@ -156,10 +157,8 @@ export async function backfill({ prs = [], post = false, gh = ghText, queryImpl 
     if (!fieldId) throw new Error(`the board has no field "${FIELD}"`);
     for (const [issue, hours] of totals) {
       const { id: itemId, values: current } = itemState(issue, { gh });
-      const mutation = mutationFor({ projectId, itemId, fieldIds: { [FIELD]: fieldId }, values: { [FIELD]: hours }, current });
       const was = current[FIELD] ?? null;
-      if (/ProjectV2ItemFieldValue/.test(mutation)) {
-        gh(['api', 'graphql', '-f', `query=${mutation}`]);
+      if (writeValues({ projectId, itemId, writes: writesFor({ fieldIds: { [FIELD]: fieldId }, values: { [FIELD]: hours }, current }) }, { gh })) {
         board.push({ issue, was, hours });
         log(`board #${issue}: ${FIELD} ${was ?? '–'} → ${hours}`);
       }

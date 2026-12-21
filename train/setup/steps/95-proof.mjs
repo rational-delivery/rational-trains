@@ -15,6 +15,7 @@ import { PUBLIC_SOURCE, SYSTEM_FOLDER, systemPrefix, systemRoot } from '../../..
 import { bqMs } from '../../../lib/time.mjs';
 import { rtVersion } from '../../../lib/version.mjs';
 import { ghText } from '../../../quality/gh.mjs';
+import { projectView } from '../../../lib/code-host/github/board.mjs';
 import { ofRepo } from '../../../quality/journal.mjs';
 import { querySync } from '../../../quality/journal-sync.mjs';
 import { checksOff, offFacts } from '../../../lib/seams/checks.mjs';
@@ -263,7 +264,7 @@ function issueGo(io, train) {
 /** GitHub's page of the board, which knows whether its owner is a user or an organization. @param {import('../wizard.mjs').Io} io @param {string} owner @param {string} n */
 function boardPage(io, owner, n) {
   try {
-    const url = io.gh(['project', 'view', n, '--owner', owner, '--format', 'json', '--jq', '.url']).trim();
+    const url = projectView({ owner, number: n, key: 'url' }, { gh: io.gh }).trim();
     if (/^https:\/\/\S+$/.test(url)) return url;
   } catch {
     // unread: the command below opens it all the same

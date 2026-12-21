@@ -291,7 +291,7 @@ function world({ blockers = BLOCKERS } = {}) {
     if (rest != null) return rest;
     if (args[0] === 'api' && args[1] === 'graphql') {
       const q = args.find((x) => x.startsWith('query='));
-      const one = q.match(/issue\(number: (\d+)\) \{ number title state body/);
+      const one = q.match(/issue\(number: (\d+)\) \{ (?:number title state body|projectItems\(first: 10\))/);
       if (one) return JSON.stringify({ data: { repository: { issue: node(issues.get(Number(one[1]))) } } });
       if (q.startsWith('query=query($owner')) return JSON.stringify({ data: { repository: { issue: { url: url(Number(args.at(-1).slice(2))), projectItems: { nodes: [] } } } } });
       if (q.startsWith('query=mutation')) return write(['board', q.match(/singleSelectOptionId: "([^"]+)"/)?.[1]]), '{}';

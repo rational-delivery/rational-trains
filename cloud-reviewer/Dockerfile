@@ -29,6 +29,7 @@ COPY cloud-reviewer/review.mjs cloud-reviewer/entrypoint.sh cloud-reviewer/gemin
 COPY cloud-reviewer/codex-train.mjs /opt/rational-trains/cloud-reviewer/
 # The one gh wrapper, which lib/pr-checkout.mjs calls gh through (R1742-cc0780). The job runs no gh call.
 COPY quality/gh.mjs /opt/rational-trains/quality/
+COPY quality/gh/ /opt/rational-trains/quality/gh/
 # The system's own (#1444): the reviewers' prompt words and their loader, the
 # product's facts reader, and the settings loader with the system's defaults.
 # The image reads no product's file from disk: the facts come from the clone,

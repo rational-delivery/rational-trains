@@ -92,7 +92,8 @@ test('#1258: the release lock cannot hang: a limit on every call, a retry for th
   const logged = [];
   const flaky = execOf([new Error('HTTP 502'), timeoutError(), 'MERGED\n']);
   const sh = liveSh({ exec: flaky.exec, sleep: (ms) => slept.push(ms), log: (l) => logged.push(l) });
-  assert.equal(sh('gh', ['pr', 'view', '9', '--json', 'state']), 'MERGED', 'gh through the wrapper, which trims');
+  // A command with no REST twin: one with a twin turns to it on a timeout before the queue's retry (#2289).
+  assert.equal(sh('gh', ['pr', 'view', '9', '--json', 'reviewDecision']), 'MERGED', 'gh through the wrapper, which trims');
   assert.equal(flaky.calls.length, 3);
   assert.deepEqual(slept, RETRY_WAITS_MS);
   assert.ok(flaky.calls.every((c) => c.timeout === CALL_LIMIT_MS.gh), 'each try with its limit');

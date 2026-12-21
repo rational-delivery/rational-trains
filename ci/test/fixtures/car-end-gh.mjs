@@ -63,7 +63,8 @@ if (noun === 'api' && rest === 'user') answer('smoke\n');
 if (noun === 'api' && rest === 'graphql') {
   const q = vars.query ?? '';
   if (/pullRequest\(number: \$pr\)/.test(q)) answer({ data: { repository: { pullRequest: prNode(github.prs[vars.pr]) } } });
-  if (/issue\(number: \$(issue|n)\)/.test(q)) answer({ data: { repository: { issue: issueNode(issue(Number(vars.issue ?? vars.n))) } } });
+  const inline = /issue\(number: (\d+)\)/.exec(q)?.[1];
+  if (inline || /issue\(number: \$(issue|n)\)/.test(q)) answer({ data: { repository: { issue: issueNode(issue(Number(inline ?? vars.issue ?? vars.n))) } } });
 }
 const of = /^repos\/[^/]+\/[^/]+\/(?:issues\/(\d+)\/comments|issues\/comments\/(\d+)|(?:commits\/\w+\/)?(check-runs|statuses)|pulls\/\d+\/(files|commits)|commits\/(\w{40})\?)/.exec(rest);
 if (of?.[1]) answer(github.comments.filter((c) => c.issue === Number(of[1])).map((c) => `${JSON.stringify({ id: c.id, body: c.body, login: 'smoke' })}\n`).join(''));

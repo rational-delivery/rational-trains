@@ -28,16 +28,16 @@ export function unposted(trains) {
 export const POST_BUDGET_MS = 3 * 60_000;
 
 // No wait on a rate limit: a board GitHub is limiting is left for the next tick.
-const ghBoard = (args, input) => ghText(args, input, { waits: [], run: (cmd, argv, opts) => execFileSync(cmd, argv, { ...opts, timeout: 30_000 }) });
+const ghBoard = (args, input, opts = {}) => ghText(args, input, { ...opts, waits: [], run: (cmd, argv, o) => execFileSync(cmd, argv, { ...o, timeout: 30_000 }) });
 
 /** Never throws, never outlasts `budgetMs`; the train's own item is written last, so a part-posted train is named again. */
 export async function postUnposted(trains, { board = trainBoard, gh = ghBoard, budgetMs = POST_BUDGET_MS, clock = Date.now, timer = setTimeout, clear = clearTimeout } = {}) {
   const said = [];
   const until = clock() + budgetMs;
   const spent = `this tick's ${Math.round(budgetMs / 1000)} s for the board ran out`;
-  const bounded = (args, input) => {
+  const bounded = (args, input, opts) => {
     if (clock() >= until) throw new Error(spent);
-    return gh(args, input);
+    return gh(args, input, opts);
   };
   for (const t of trains) {
     const lead = `${label(t)}: it had no Train on the board, so Train Guard did not show it`;
@@ -50,7 +50,7 @@ export async function postUnposted(trains, { board = trainBoard, gh = ghBoard, b
         alarm = timer(() => resolve({ ok: false, error: spent }), left);
       });
       try {
-        r = await Promise.race([Promise.resolve().then(() => board(t.number, { post: true, trainLast: true, gh: bounded, json: (args, input) => JSON.parse(bounded(args, input)) })), late]);
+        r = await Promise.race([Promise.resolve().then(() => board(t.number, { post: true, trainLast: true, gh: bounded, json: (args, input, opts) => JSON.parse(bounded(args, input, opts)) })), late]);
       } catch (error) {
         r = { ok: false, error: reason(error) };
       } finally {

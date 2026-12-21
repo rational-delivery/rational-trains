@@ -10,7 +10,7 @@ import { querySync } from './journal-sync.mjs';
 import { record } from './record.mjs';
 import { eventRow } from './reviews.mjs';
 import { BOARD, boardFields, boardOn, fieldOf, itemState } from './board.mjs';
-import { config } from '../lib/config.mjs';
+import { statusItemOf, writeValues } from '../lib/code-host/github/board.mjs';
 import { STATUS_ORDER as ORDER, STATUS_STAGES as STAGE_OF } from './board-fields.mjs';
 
 export { ORDER, STAGE_OF };
@@ -50,8 +50,7 @@ export function readStatus(issue, { gh = ghText, on = boardOn(), read = querySyn
     if (!known.has(n)) primeStatuses([n], { read });
     return { itemId: null, ...known.get(n) };
   }
-  const q = `query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) { issue(number: $n) { projectItems(first: 20) { nodes { id project { number } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name optionId updatedAt } } } } } } }`;
-  const node = JSON.parse(gh(['api', 'graphql', '-f', `query=${q}`, '-F', `owner=${BOARD.owner}`, '-F', `name=${config().repoName}`, '-F', `n=${Number(issue)}`]))?.data?.repository?.issue;
+  const node = statusItemOf(issue, { gh });
   const item = node?.projectItems?.nodes?.find((n) => n?.project?.number === BOARD.number);
   return { itemId: item?.id ?? null, status: item?.fieldValueByName?.name ?? null, updatedAt: item?.fieldValueByName?.updatedAt ?? null };
 }
@@ -100,7 +99,7 @@ export async function moveStatus(issue, status, { gh = ghText, recordImpl = reco
       const option = field?.options?.find((o) => o.name === status);
       if (!option) throw new Error(`the board has no Status option "${status}"`);
       const itemId = seen.itemId ?? itemState(issue, { gh }).id;
-      gh(['api', 'graphql', '-f', `query=mutation { updateProjectV2ItemFieldValue(input: { projectId: ${JSON.stringify(projectId)}, itemId: ${JSON.stringify(itemId)}, fieldId: ${JSON.stringify(field.id)}, value: { singleSelectOptionId: ${JSON.stringify(option.id)} } }) { clientMutationId } }`]);
+      writeValues({ projectId, itemId, writes: [{ fieldId: field.id, type: 'select', value: option.id }] }, { gh });
       events.push(moveEvent({ issue, status, now, source, key, car, reopen, seen: seen.status }));
       moved = true;
     }

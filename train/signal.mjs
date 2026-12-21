@@ -27,7 +27,10 @@ import { config } from '../lib/config.mjs';
 import { ownIssueRefs, thisRepo } from '../lib/issue-refs.mjs';
 import { boardId, ofThisRepo, onBoard } from './board-id.mjs';
 import { addToBoard, ensureSignalField, FIELDS, LIGHTS, readFields, setOption } from './signal-board.mjs';
-import { bodiesOf, boardFailed, boardItems, disagreement, discovery, journalLines, journalState, moveLine, restBlockers, restPages, signalWant, staleNote, timedGh, VALUES } from './signal-journal.mjs';
+import { bodiesOf, boardFailed, disagreement, discovery, journalLines, journalState, moveLine, restBlockers, signalWant, staleNote, timedGh } from './signal-journal.mjs';
+import { boardItems, itemsOf, TIMED_ITEMS } from '../lib/code-host/github/board.mjs';
+import { restSubIssues, subIssuesOf } from '../lib/code-host/github/issues.mjs';
+import { readBatch } from '../lib/code-host/github/batch.mjs';
 import { stateDir } from '../lib/files.mjs';
 import { upgradeReader } from './status/health-view.mjs';
 import { afterMove } from './status/snapshot-now.mjs';
@@ -196,7 +199,7 @@ export function goEdit(train, { gh = ghText, known = null, grant = null, since =
   return { unread: `the go's approving edit is older than #${train}'s last ${GO_PAGES * GO_PAGE} revisions` };
 }
 
-/** One page of the train body's edits, newest first; throws when it cannot be read. */
+/** One page of the train body's edits, newest first; throws when it cannot be read. #2294: GraphQL alone, as `bodiesAt`: REST keeps no revision, so an unread history holds the go and Authority, a recorded grant's too. */
 function editsPage(train, { gh, first, after }) {
   const edits = `userContentEdits(first: ${first}${after ? `, after: "${after}"` : ''}) { pageInfo { hasNextPage endCursor } nodes { id editedAt updatedAt editor { login } diff } }`;
   const q = `query { repository(owner: "${config().repoOwner}", name: "${config().repoName}") { issue(number: ${Number(train)}) { createdAt author { login } body ${edits} } } }`;
@@ -257,11 +260,11 @@ function ownEdit(n, named, { known, at, digest, issue }) {
   return { mine, why: moved ? `the go's edit ${n.id} now reads ${lastWrite(n)}` : null };
 }
 
-/** #1592: each car's body as it stood at `at`, from its edits; null where that revision cannot be read. */
+/** #1592: each car's body as it stood at `at`, from its edits; null where that revision cannot be read. GraphQL alone (#2294): its revisions have no REST form. */
 export function bodiesAt(cars, at, { gh = ghText } = {}) {
   if (!cars.length) return new Map();
   const parts = cars.map((n) => `i${Number(n)}: issue(number: ${Number(n)}) { createdAt lastEditedAt body userContentEdits(first: 30) { nodes { editedAt diff } } }`);
-  const repo = JSON.parse(gh(['api', 'graphql', '-f', `query=query { repository(owner: "${config().repoOwner}", name: "${config().repoName}") { ${parts.join(' ')} } }`]))?.data?.repository;
+  const repo = readBatch(parts.join(' '), { gh })?.data?.repository;
   if (!repo) throw new Error("the cars' bodies could not be read");
   return new Map(cars.map((n) => [n, bodyAt(repo[`i${Number(n)}`], Date.parse(at))]));
 }
@@ -605,8 +608,7 @@ export function hiddenNote(t, { on = boardOn() } = {}) {
 }
 
 // The node `id` puts an issue on the board; its repository and project ids are what the board readers check.
-// With no board no query names the board's types: GitHub refuses the whole query to a token without read:project.
-const issueFields = (on) => `number title state body repository { nameWithOwner } ${on ? `projectItems(first: 10) { nodes { id project { id number } ${VALUES} } } ` : ''}subIssues(first: 100) { nodes { number state } } id`;
+const OWN = ['number', 'title', 'state', 'body', 'repository { nameWithOwner }', 'id'];
 
 /** The fallback that finds a vehicle the key misses, never the key. */
 export const TITLE_WORD = 'Autopilot';
@@ -642,7 +644,8 @@ function vehicleOf(issue, { board, read, journal, d, items }) {
 /** #2216: the sub-issues of a vehicle not closed, the ones the signal counts; a closed one's are never read. */
 function withCars(t, gh) {
   if (t.state === 'closed') return t;
-  return { ...t, cars: restPages(gh, `repos/${config().repo}/issues/${t.number}/sub_issues?per_page=100`).flat().map((s) => ({ number: Number(s.number), open: String(s.state).toUpperCase() === 'OPEN' })) };
+  const subs = /** @type {any[]} */ (restSubIssues(gh, t.number, ['number', 'state']));
+  return { ...t, cars: subs.map((s) => ({ number: Number(s.number), open: s.state === 'OPEN' })) };
 }
 
 /** #2311: a train whose body and journal row disagree holds the start: the candidate, and the trains its conditions read. */
@@ -658,10 +661,7 @@ function readComments(train, { gh = ghText } = {}) {
 }
 
 export function readTails(train, { gh = ghText } = {}) {
-  const q = `query { repository(owner: "${config().repoOwner}", name: "${config().repoName}") { issue(number: ${Number(train)}) { subIssues(first: 100) { nodes { number state body updatedAt } } } } }`;
-  const nodes = JSON.parse(gh(['api', 'graphql', '-f', `query=${q}`]))?.data?.repository?.issue?.subIssues?.nodes;
-  if (!nodes) throw new Error(`no issue #${train}`);
-  return nodes.map((n) => ({ number: n.number, open: n.state === 'OPEN', body: n.body ?? '', updatedAt: n.updatedAt ?? null }));
+  return subIssuesOf(train, ['number', 'state', 'body', 'updatedAt'], { gh }).nodes.map((n) => ({ number: n.number, open: n.state === 'OPEN', body: n.body ?? '', updatedAt: n.updatedAt ?? null }));
 }
 
 /** The rows say what the signal read: ingest.mjs parses nothing itself. */
@@ -670,9 +670,9 @@ export function readInputs({ gh = ghText, board = boardId({ gh }), pick = (train
 }
 
 export function readIssues(numbers, { gh = ghText, board = boardId({ gh }), read = querySync } = {}) {
-  const items = board == null ? '' : ` projectItems(first: 10) { nodes { project { id number } ${VALUES} } }`;
+  const items = board == null ? '' : ` ${TIMED_ITEMS}`;
   const parts = numbers.map((n) => `i${Number(n)}: issueOrPullRequest(number: ${Number(n)}) { ... on Issue { number state${items} } ... on PullRequest { number state } }`);
-  const repo = JSON.parse(gh(['api', 'graphql', '-f', `query=query { repository(owner: "${config().repoOwner}", name: "${config().repoName}") { ${parts.join(' ')} } }`]))?.data?.repository ?? {};
+  const repo = readBatch(parts.join(' '), { gh })?.data?.repository ?? {};
   if (board == null) primeStatuses(numbers, { read });
   const out = {};
   for (const n of numbers) {
@@ -682,11 +682,13 @@ export function readIssues(numbers, { gh = ghText, board = boardId({ gh }), read
   return out;
 }
 
+/**
+ * #2293: the issue and its cars by the reader, the transport's to route; its board item apart, by GraphQL alone (ITEMS).
+ * @param {number} train @param {{ gh?: typeof ghText, on?: boolean }} [o] @returns {any}
+ */
 export function readTrain(train, { gh = ghText, on = boardOn() } = {}) {
-  const q = `query { repository(owner: "${config().repoOwner}", name: "${config().repoName}") { issue(number: ${Number(train)}) { ${issueFields(on)} } } }`;
-  const issue = JSON.parse(gh(['api', 'graphql', '-f', `query=${q}`]))?.data?.repository?.issue;
-  if (!issue) throw new Error(`no issue #${train}`);
-  return issue;
+  const { issue, nodes } = subIssuesOf(train, ['number', 'state'], { own: OWN, gh });
+  return { ...issue, ...(on ? { projectItems: itemsOf(train, { gh }) } : {}), subIssues: { nodes } };
 }
 
 // The gate answers now: no wait on a rate limit.

@@ -506,8 +506,9 @@ export const MAKE_UP = path.join(path.dirname(fileURLToPath(import.meta.url)), '
 
 export const ghVia =
   (cmd, run, waits = TICK_WAITS) =>
-  (args, input) =>
+  (args, input, opts = {}) =>
     ghRun(args, {
+      ...opts,
       input,
       waits,
       run: (_gh, argv, o) => {

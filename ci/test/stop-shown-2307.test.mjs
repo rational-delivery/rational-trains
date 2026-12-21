@@ -117,24 +117,51 @@ test('[2307-e82a7d] a GitHub limit stands in all three views while gh.mjs sleeps
     const gh = limitedGh(2, () => during.push(seen(snapshotOf(standingStops(dir)), shop)));
     const env = { ...process.env, RT_TRAIN: '#3' };
     const refreshed = /** @type {number[]} */ ([]);
-    const onLimit = (/** @type {NodeJS.ProcessEnv} */ e) => limitStop(e, { dir, now: gh.now, tool: 'train-board.mjs', refresh: () => refreshed.push(during.length) });
+    const onLimit = (/** @type {NodeJS.ProcessEnv} */ e, /** @type {any} */ o) => limitStop(e, { ...o, dir, now: gh.now, tool: 'train-board.mjs', refresh: () => refreshed.push(during.length) });
     assert.equal(ghRun(['project', 'item-list', '4'], { ...gh, env, waits: [30_000, 60_000], onLimit }), 'answer');
     assert.equal(during.length, 2, 'two sleeps');
     assert.deepEqual(refreshed, [0], 'the snapshot is asked for once, before the first sleep, never by the sleeping tool');
     for (const v of during) {
       assert.match(v.line, /👉 your call$/);
       assert.equal(v.badge, 'WAITS FOR YOU');
-      assert.match(v.tip, /^Waits for you: GitHub's rate limit holds train-board\.mjs · nothing to run: train-board\.mjs tries again by itself/);
-      assert.ok(v.pane.includes("GitHub's rate limit holds train-board.mjs"), v.pane);
+      assert.match(v.tip, /^Waits for you: GitHub's secondary limit holds train-board\.mjs · nothing to run: train-board\.mjs tries again by itself/);
+      assert.ok(v.pane.includes("GitHub's secondary limit holds train-board.mjs"), v.pane);
     }
     const arrived = [{ ...TRAINS[0], state: 'arrived' }];
     const closing = limitedGh(1, () => during.push(seen(snapshotOf(standingStops(dir), [], arrived), shop)));
     ghRun(['project', 'item-list', '4'], { ...closing, env, waits: [30_000], onLimit });
     assert.match(during[2].line, /#3 .*👉 your call$/, 'an arrived train the line would read idle');
     assert.equal(during[2].badge, 'ARRIVED');
-    assert.match(during[2].tip, /^Waits for you: GitHub's rate limit holds train-board\.mjs/);
+    assert.match(during[2].tip, /^Waits for you: GitHub's secondary limit holds train-board\.mjs/);
   } finally {
     for (const d of [dir, shop]) fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+// protects: [2288-36267f] a stop that never said which limit or until when, or one wait shown twice
+test('[2288-36267f] a waiting call stands as one stop that names the limit and its reset, gone on the answer and on the failure', () => {
+  const dir = tmp('kind');
+  try {
+    const reset = Date.parse('2026-12-09T10:44:00.000Z') / 1000;
+    const graphql = { limit: 5000, remaining: 3348, reset };
+    const shown = /** @type {any[]} */ ([]);
+    const onLimit = (/** @type {NodeJS.ProcessEnv} */ e, /** @type {any} */ o) => limitStop(e, { ...o, dir, now: gh.now, tool: 'signal.mjs' });
+    const during = () => {
+      shown.push(snapshotOf(standingStops(dir)).status.waiting.map((w) => [w.kind, w.what, w.since]));
+      graphql.remaining = 0;
+    };
+    let gh = limitedGh(3, during);
+    const run = (/** @type {string} */ _, /** @type {string[]} */ argv) => (argv[1] === 'rate_limit' ? JSON.stringify({ resources: { graphql } }) : gh.run());
+    assert.equal(ghRun(['project', 'item-list', '4'], { ...gh, run, probe: true, waits: [30_000, 30_000, 30_000], onLimit }), 'answer');
+    const spent = [['limit', 'the hourly GraphQL budget holds signal.mjs until 10:44 UTC', AT]];
+    assert.deepEqual(shown, [[['limit', "GitHub's secondary limit holds signal.mjs", AT]], spent, spent], 'one stop, its words the limit now, its since the wait began');
+    assert.deepEqual(standingStops(dir), [], 'gone on the answer');
+
+    gh = limitedGh(9, during);
+    assert.throws(() => ghRun(['project', 'item-list', '4'], { ...gh, run, probe: true, waits: [30_000], onLimit }), /Command failed/);
+    assert.deepEqual([shown.length, standingStops(dir)], [4, []], 'and on the failure');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

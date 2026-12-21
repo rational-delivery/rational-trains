@@ -40,6 +40,7 @@ import { MARK as REVIEWS_READ, REVIEW, reviewValues } from './status/closeout-re
 import { diffFromInputs, diffValues } from './status/diff-inputs.mjs';
 import { STATE_LINE } from './status/state-line.mjs';
 import { diffOf, prFields } from './watch/train-railgun.mjs';
+import { readBatch } from '../lib/code-host/github/batch.mjs';
 
 /** @import { Input } from '../types/journal.generated.d.ts' */
 /** @typedef {{ train: number, input: string, value: string }} Value */
@@ -385,12 +386,11 @@ function carDiffs(trains, { kept, prsImpl, diffsImpl }) {
 
 /** @param {number[]} prs @param {typeof ghText} gh @returns {Map<number, Diff>} */
 function readDiffs(prs, gh) {
-  const { repoOwner, repoName } = config();
   /** @type {Map<number, Diff>} */
   const out = new Map();
   for (let i = 0; i < prs.length; i += DIFF_PRS_PER_READ) {
     const chunk = prs.slice(i, i + DIFF_PRS_PER_READ);
-    const data = attempt(() => answerOf(gh, ['api', 'graphql', '-f', `query=query { repository(owner: "${repoOwner}", name: "${repoName}") { ${prFields(chunk)} } }`]));
+    const data = attempt(() => answerOf(() => readBatch(prFields(chunk), { gh })));
     for (const n of chunk) {
       const d = diffOf(data?.repository?.[`pr${n}`]);
       if (d) out.set(n, d);
@@ -399,10 +399,10 @@ function readDiffs(prs, gh) {
   return out;
 }
 
-/** A field GitHub refuses (a PR not there) fails the exit code, not the other fields. @param {typeof ghText} gh @param {string[]} args */
-function answerOf(gh, args) {
+/** A field GitHub refuses (a PR not there) fails the exit code, not the other fields. @param {() => any} read */
+function answerOf(read) {
   try {
-    return JSON.parse(gh(args)).data;
+    return read().data;
   } catch (error) {
     const data = attempt(() => JSON.parse(String(/** @type {any} */ (error)?.stdout ?? '')).data);
     if (!data) throw error;

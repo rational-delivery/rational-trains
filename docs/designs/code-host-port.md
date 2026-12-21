@@ -40,6 +40,30 @@ set on a write (a title or a merge): its answer does not settle whether it
 landed, so the queue reads the pull request's state before it says nothing
 was merged, as it does today.
 
+## The transport (#2289)
+
+Every adapter reaches its host over REST, and where the host has GraphQL too,
+`RT_CODE_HOST_TRANSPORT` orders the two
+([settings](rational-trains-settings.md)): `graphql-then-rest`, GraphQL first
+and REST where GraphQL refused a call or, for a read, did not answer (a
+timeout, a server error); `rest`, REST first; `graphql`, no fallback. An
+adapter names its default: GitHub's, the system's default in
+`settings.defaults.conf`, is `graphql-then-rest`, and GitLab will say the same;
+Forgejo, which has no GraphQL, `rest`. `port.mjs` names the values
+(`Transport`), and `lib/settings.mjs` holds them (`TRANSPORTS`).
+
+A write turns to REST only after a refusal that proves it did not land. One
+whose answer was lost may have landed: its refusal is `indeterminate`, and
+the caller reads the state before it writes again. The fake host honours it:
+`World.transport`, and `World.graphql` as `refused` (a rate limit, before
+anything is done) or `lost` (done, its answer gone); `sent` lists each
+request's operation and transport. A refused operation is answered over REST
+under `graphql-then-rest`; a lost read is too, and a lost write is done once
+and refused `indeterminate` with `timedOut`; under `rest` GraphQL is never
+asked, under `graphql` nothing turns. On GitHub the order lives in
+`quality/gh/run.mjs`, every `gh` call's one wrapper
+([quality metrics](quality-metrics.md#githubs-rate-limits)).
+
 ## The GitHub implementation
 
 `lib/code-host/github/pr.mjs`, `githubHost({ sh, gh })`: each operation is

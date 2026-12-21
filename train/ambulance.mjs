@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { parseArgs } from 'node:util';
 
 import { ghText, sleepSync } from '../quality/gh.mjs';
-import { boardFields, boardOn, fieldOf, itemState } from '../quality/project-fields.mjs';
+import { boardOn, setStatusOf } from '../quality/board.mjs';
 import { byVersion, isRetrospective, label, readAll, readTrain, trainOf } from './signal.mjs';
 import { config } from '../lib/config.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
@@ -642,13 +642,7 @@ export function tickLines(text, ticks) {
 const issueNumber = (url) => Number(String(url).match(/\/issues\/(\d+)/)?.[1]);
 
 /** A new issue is added to the board by hand, its Status set. */
-function onBoard(number, { gh }) {
-  const { projectId, fields } = boardFields({ gh });
-  const status = fieldOf(fields, 'Status');
-  const todo = status?.options?.find((o) => o.name === 'Todo')?.id;
-  const { id: itemId } = itemState(number, { gh });
-  if (status && todo) gh(['api', 'graphql', '-f', `query=mutation { updateProjectV2ItemFieldValue(input: { projectId: ${JSON.stringify(projectId)}, itemId: ${JSON.stringify(itemId)}, fieldId: ${JSON.stringify(status.id)}, value: { singleSelectOptionId: ${JSON.stringify(todo)} } }) { clientMutationId } }`]);
-}
+const onBoard = (number, { gh }) => setStatusOf(number, 'Todo', { gh });
 
 function linkCar(train, number, { gh }) {
   const id = gh(['api', `repos/${config().repo}/issues/${Number(number)}`, '--jq', '.id']).trim();

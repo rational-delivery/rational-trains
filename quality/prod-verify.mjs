@@ -18,13 +18,14 @@ import { full } from '../train/versions.mjs';
 
 import { record } from './record.mjs';
 import { eventRow, firstLive, pagesProject, syncRows } from './reviews.mjs';
-import { fetchCar, namedIssue, syncPr } from './sync.mjs';
+import { fetchCar, namedIssue, restPrNode, syncPr } from './sync.mjs';
 import { subIssues, updateTrainStatus } from './train-status.mjs';
 import { carSummary, readCar } from './car-summary.mjs';
 import { historyLine, updateHistory } from './history.mjs';
 import { fillManualCars, projectFields, readTrain } from './project-fields.mjs';
 import { gcloudToken, ofRepo, query } from './journal.mjs';
 import { ghJson, ghText, sleepSync } from './gh.mjs';
+import { need, readPages } from './gh/twin-parts.mjs';
 import { sessionUsage } from './sessions.mjs';
 import { moveStatus, statusEvent } from './statuses.mjs';
 import { checkLedgers, describe } from './migration-ledger.mjs';
@@ -134,6 +135,13 @@ async function stampReleased(pr, at, tokens) {
 
 export const releasedTrain = (car) => (/^train\//.test(String(car?.branch ?? '')) && Number(car?.car_issue) > 0 ? Number(car.car_issue) : null);
 
+/** #2296: a release read over REST, whose train no closing reference names, is held, never stamped as no train's. @param {{ closingCandidates?: number[] }} node @param {any} car @param {number} pr */
+function trainReleased(node, car, pr) {
+  const train = releasedTrain(car);
+  if (!train && node.closingCandidates && /^train\//.test(String(car.branch ?? ''))) throw new Error(`PR #${pr} was read over REST, which has no closing references: the train it releases is unread`);
+  return train;
+}
+
 export { firstLive };
 
 const allCheckRuns = (sha, { gh = ghJson } = {}) => gh(['api', `repos/${config().repo}/commits/${sha}/check-runs?per_page=100&filter=all`])?.check_runs ?? [];
@@ -193,21 +201,39 @@ const TRAIN_PRS = `query($owner: String!, $name: String!, $base: String!, $after
   }
 }`;
 
+/**
+ * #2296: TRAIN_PRS over REST, every page as one: merged ones only, their closing references unread, so a car comes from its
+ * branch or title alone. Any page's twin answers the whole list; trainPrs keeps each PR once, with the car an earlier page confirmed.
+ * @param {string} branch
+ */
+const trainPrsTwin = (branch) => () => ({
+  compound: (/** @type {(args: string[]) => string} */ call) => {
+    const merged = readPages(call, `repos/${config().repo}/pulls?base=${encodeURIComponent(branch)}&state=all&per_page=100`, (page) => (Array.isArray(page) ? page.filter((r) => need(r.merged_at, 'merged_at')) : null));
+    return merged && JSON.stringify({ data: { repository: { pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: merged.map(restPrNode) } } } });
+  },
+});
+
+/** @param {any} node one of TRAIN_PRS's */
+function prRow(node) {
+  const named = (node.closingIssuesReferences?.nodes ?? []).length ? null : namedIssue(node);
+  const { car } = syncRows({ ...node, namedIssue: named ? { number: named } : null });
+  return { pr: car.pr, issue: car.car_issue, branch: node.headRefName ?? null, opened: node.createdAt ?? null };
+}
+
 function trainPrs(branch, { gh = ghJson } = {}) {
-  const out = [];
+  const out = new Map();
   let after = null;
   do {
     const args = ['api', 'graphql', '-f', `query=${TRAIN_PRS}`, '-F', `owner=${config().repoOwner}`, '-F', `name=${config().repoName}`, '-f', `base=${branch}`, ...(after ? ['-f', `after=${after}`] : [])];
-    const page = gh(args)?.data?.repository?.pullRequests;
+    const page = gh(args, undefined, { twinOf: trainPrsTwin(branch) })?.data?.repository?.pullRequests;
     if (!page) throw new Error(`the PRs merged into ${branch} could not be read`);
     for (const node of page.nodes ?? []) {
-      const named = (node.closingIssuesReferences?.nodes ?? []).length ? null : namedIssue(node);
-      const { car } = syncRows({ ...node, namedIssue: named ? { number: named } : null });
-      out.push({ pr: car.pr, issue: car.car_issue, branch: node.headRefName ?? null, opened: node.createdAt ?? null });
+      const row = prRow(node);
+      out.set(row.pr, { ...row, issue: out.get(row.pr)?.issue ?? row.issue });
     }
     after = page.pageInfo?.hasNextPage ? page.pageInfo.endCursor : null;
   } while (after);
-  return out;
+  return [...out.values()];
 }
 
 // `newest` per car issue is the PR its board item is filled from.
@@ -244,7 +270,7 @@ export async function stampTrainCars(pr, { post = false, gh = ghJson, fetchImpl 
     const { node } = fetchImpl(pr, { gh });
     /** @type {{ car: import('./journal.mjs').Row }} */
     const { car } = syncRows(node);
-    const train = releasedTrain(car);
+    const train = trainReleased(node, car, pr);
     if (!train) return { ok: true, train: null, cars: [], rows: [] };
     if (!car.merged_at || !car.merge_commit) throw new Error(`PR #${pr} is not merged`);
     let live = firstLive(allCheckRuns(car.merge_commit, { gh }), car.merge_commit);
@@ -328,7 +354,7 @@ const firstLine = (/** @type {any} */ error) => String(error?.message ?? error).
  *   cars: the released ones; skip: the train's sub-issues, which the cars' own close covers; the plan is read where Train Guard reads it
  * @returns {number[]} the issues closed
  */
-export function closeCarried({ train, pr, cars, skip, post, gh = ghJson, readTrainImpl = (/** @type {number} */ t) => readTrain(t, { gh: (/** @type {string[]} */ args) => JSON.stringify(gh(args)) }), closeImpl = ghText, log }) {
+export function closeCarried({ train, pr, cars, skip, post, gh = ghJson, readTrainImpl = (/** @type {number} */ t) => readTrain(t, { gh: (/** @type {string[]} */ args, /** @type {string | undefined} */ input, /** @type {object | undefined} */ opts) => JSON.stringify(gh(args, input, opts)) }), closeImpl = ghText, log }) {
   let body;
   try {
     body = String(readTrainImpl(train)?.body ?? '');

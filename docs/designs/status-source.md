@@ -247,7 +247,9 @@ rewrote each other's snapshot whole, and the Factory Center flipped its name, us
   **A stop recorded by its producer** (#2307), read at every write from the state folder's `stops/`, one file a
   stop, and never carried: a `limit`, GitHub's rate limit holding a tool that sleeps through it (`quality/gh.mjs`
   records it before its first sleep, with the tool, its `RT_TRAIN` where the caller gives it, and its process, and
-  removes it on the call's answer or failure; a stop whose process died is removed at the read), on its train, else
+  removes it on the call's answer or failure; a stop whose process died is removed at the read; its words name the
+  limit, "GitHub's secondary limit holds signal.mjs" or "the hourly GraphQL budget holds signal.mjs until 16:44 UTC",
+  #2288), on its train, else
   the running one, else the next ready one; and a `blocked` or `refused` that a lane or the conductor records before
   any PR or hand-back (`train/lane-block.mjs --train <T> [--car <C>] --block "<why>"` or `--refused "<words>"`,
   ended by `--clear`, each rewriting the snapshot at once), its `car` null for the conductor's own, on a running
@@ -512,6 +514,11 @@ null and its reason when the source could not be read: a signal not read is neve
   release, the target and the gap it needs; no train running or ready is a pass, versions not read are null, never a
   clearance, and a failed activation stays the `version` finding's. The Factory Center's upgrade screen (#2209) is
   not linked yet: the finding's `link` is null until a screen has an address to name.
+- `github_limit` (#2288): each GitHub limit standing on a host's resource (GraphQL, REST, search), amber, with its kind,
+  its `since` and the tool that met it, from the state folder's `gh-limit/`, which `quality/gh.mjs` writes at a refusal,
+  a call answered over REST included. A GraphQL limit leaves once a GraphQL call begun after it is answered, or a spent
+  hourly budget's reset passes; a REST answer or a read of `rate_limit` never clears it, so a secondary limit nobody
+  asked again about still stands. It is the limit itself: a tool waiting on one is the `limit` stop's.
 - `conductor`: each `heartbeat-N.json` by the watchdog's own rule (`silence()`, `train/watchdog.mjs`: 30 minutes with
   cars in progress), whether or not its push went; amber where the host slept through most of it. `train` narrows this
   one signal to that train's conductor. Beside it, amber, each conductor whose remote access the snapshot's

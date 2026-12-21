@@ -97,7 +97,7 @@ REPO_PATH=$REGION-docker.pkg.dev/$PROJECT/$REPOSITORY/gemini-reviewer
 TAG=$(git rev-parse --short HEAD)
 
 # The tag names a commit, so the image must be that commit's code.
-image_paths=("$rt/cloud-reviewer" "$rt/lib" "$rt/prompts" "$rt/settings.defaults.conf" "$rt/VERSION" "$rt/skills/train-review/SKILL.md" "$rt/quality/gh.mjs")
+image_paths=("$rt/cloud-reviewer" "$rt/lib" "$rt/prompts" "$rt/settings.defaults.conf" "$rt/VERSION" "$rt/skills/train-review/SKILL.md" "$rt/quality/gh.mjs" "$rt/quality/gh")
 if [ -n "$(git status --porcelain -- "${image_paths[@]}")" ]; then
   echo "${image_paths[*]}: uncommitted changes there: commit them first, the image is tagged $TAG" >&2
   exit 1

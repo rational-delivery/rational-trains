@@ -129,7 +129,8 @@ export function repoAct(c, act, name, about = '') {
   return r.ok ? null : `gh repo ${act} ${full}: ${r.out}`;
 }
 
-const NOT_FOUND = /Could not resolve to a Repository/;
+/** Over GraphQL, then over REST (#2289). */
+const NOT_FOUND = /Could not resolve to a Repository|Not Found \(HTTP 404\)/;
 
 /**
  * #1095: deleted, or already gone, as the owner deletes what was left to them; else why not, in gh's words and the scope deleting

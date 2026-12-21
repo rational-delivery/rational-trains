@@ -2,6 +2,7 @@
 import { ghText } from '../quality/gh.mjs';
 import { config } from '../lib/config.mjs';
 import { boardOn } from '../quality/board.mjs';
+import { projectView } from '../lib/code-host/github/board.mjs';
 
 const BOARD_ID = /^PVT_[A-Za-z0-9_-]+$/;
 
@@ -29,7 +30,7 @@ export const seedBoardId = (cfg, id) => {
 
 /**
  * A failed read is not kept; no board is null (#70).
- * @param {{ gh?: (args: string[], input?: string) => string, cfg?: { deployment: string | null, repoOwner: string, boardNumber: number }, on?: boolean }} [o]
+ * @param {{ gh?: (args: string[], input?: string, opts?: object) => string, cfg?: { deployment: string | null, repoOwner: string, boardNumber: number }, on?: boolean }} [o]
  * @returns {string | null}
  */
 export function boardId({ gh = ghText, cfg = config(), on = boardOn() } = {}) {
@@ -37,7 +38,7 @@ export function boardId({ gh = ghText, cfg = config(), on = boardOn() } = {}) {
   const key = keyOf(cfg);
   let id = resolvedBoards.get(key);
   if (id == null) {
-    id = boardIdFor({ owner: cfg.repoOwner, number: cfg.boardNumber, read: (owner, number) => gh(['project', 'view', String(number), '--owner', owner, '--format', 'json', '--jq', '.id']) });
+    id = boardIdFor({ owner: cfg.repoOwner, number: cfg.boardNumber, read: (owner, number) => projectView({ owner, number, key: 'id' }, { gh }) });
     resolvedBoards.set(key, id);
   }
   return id;

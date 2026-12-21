@@ -233,7 +233,7 @@ test('the registry: every key once, the two modules\' keys and RT_REVIEW_FACTS; 
   for (const [key, spec] of Object.entries(KEYS)) assert.equal(REGISTRY.find((e) => e.key === key)?.variable, spec.variable, key);
   for (const [key, spec] of Object.entries(PRODUCT_KEYS)) assert.equal(REGISTRY.find((e) => e.key === key)?.variable, spec.variable, key);
   for (const variable of TRAIN_1441) assert.ok(variables.includes(variable), variable);
-  assert.equal(REGISTRY.length, Object.keys(KEYS).length + Object.keys(PRODUCT_KEYS).length + 1 + 18 + TRAIN_1441.length + 13 + 14 + 6 + 1 + 2 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 1 + 6 + 2 + 1 + 1 + 3 + 1 + 1 + 1 + 1 + 1 + 3 + 1 + 3 + 1 + 1 + 2 + 1 + 2 + 1 + 3 + 1 + 1 + 1 + 4 + 1 + 1 + 1 + 1 + 1 + 1 + 2 + 1 + 1 + 2 + 1 + 2 + 1 + 4 + 1 + 1 + 1 + 2 + 1 + 2 + 1 + 1 + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 5 + 4 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 2 + 4 + 1 + 1 + 2 + 1);
+  assert.equal(REGISTRY.length, Object.keys(KEYS).length + Object.keys(PRODUCT_KEYS).length + 1 + 18 + TRAIN_1441.length + 13 + 14 + 6 + 1 + 2 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 1 + 6 + 2 + 1 + 1 + 3 + 1 + 1 + 1 + 1 + 1 + 3 + 1 + 3 + 1 + 1 + 2 + 1 + 2 + 1 + 3 + 1 + 1 + 1 + 4 + 1 + 1 + 1 + 1 + 1 + 1 + 2 + 1 + 1 + 2 + 1 + 2 + 1 + 4 + 1 + 1 + 1 + 2 + 1 + 2 + 1 + 1 + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 5 + 4 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 2 + 4 + 1 + 1 + 2 + 1 + 1);
   assert.deepEqual(REGISTRY.find((e) => e.variable === 'RT_REVIEW_FACTS')?.levels, ['project']);
 
   const s = loadSettings({ env: {}, root: null, localDir: null, repoRoot: PRODUCT, probes: NONE });

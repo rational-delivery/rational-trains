@@ -5,13 +5,13 @@ import path from 'node:path';
 
 import { TRAIN_STATES } from '../../quality/journal.mjs';
 import { ORDER as STATUS_ORDER } from '../../quality/statuses.mjs';
-import { writeTrainOptions } from '../../quality/train-options.mjs';
+import { boardRead, boardSettings, boardsNamed, copyBoard, createField, linkBoard, makeBoard, writeOptions } from '../../lib/code-host/github/board.mjs';
 import { boardFieldsVerdict, FIELD_TYPES } from '../deployment.mjs';
 
 export { ghLogin } from '../../lib/code-host/github/doctor.mjs';
 
 /**
- * @typedef {(args: string[]) => { status: number | null, stdout: string, stderr: string }} Gh
+ * @typedef {(args: string[], input?: string, opts?: object) => { status: number | null, stdout: string, stderr: string }} Gh
  * @typedef {{ id?: string, name: string, color?: string, description?: string }} Option
  * @typedef {{ id: string, name: string, dataType: string, options?: Option[] }} Field
  * @typedef {{ id: string, number: number, url: string, title: string, public: boolean, items: number, repositories: string[], fields: Field[] }} Board
@@ -31,8 +31,6 @@ export const TRAIN_STATE_SAID = Object.freeze({
 });
 /** @type {Record<string, readonly string[]>} */
 const OPTIONS = Object.freeze({ Status: STATUS_ORDER, 'Train state': TRAIN_STATES });
-const PROJECT = 'id number url title public items(first: 1) { totalCount } repositories(first: 100) { nodes { id } } fields(first: 100) { nodes { ... on ProjectV2FieldCommon { id name dataType } ... on ProjectV2SingleSelectField { options { id name color description } } } }';
-const BRIEF = 'id number title';
 const str = JSON.stringify;
 
 export class BoardError extends Error {}
@@ -44,8 +42,10 @@ export const boardTitle = (name) => `Train Guard: ${name}`;
  * lost: no answer GitHub wrote (a timeout, a dropped connection), so a write may or may not have happened.
  * @param {Gh} gh @param {string} query @returns {{ data: any, refused: string | null, lost: boolean }}
  */
-export function graphql(gh, query) {
-  const r = gh(['api', 'graphql', '-f', `query=${query}`]);
+export const graphql = (gh, query) => resultOf(gh(['api', 'graphql', '-f', `query=${query}`]));
+
+/** @param {ReturnType<Gh>} r @returns {{ data: any, refused: string | null, lost: boolean }} */
+export function resultOf(r) {
   const body = bodyOf(r.stdout);
   const refused = body?.errors?.[0]?.message ?? (r.status === 0 ? null : (body?.message ?? `gh exit ${r.status}`));
   return { data: body?.data ?? null, refused, lost: body == null };
@@ -61,10 +61,10 @@ function bodyOf(text) {
   }
 }
 
-/** quality/gh.mjs's throwing ghText as a Gh: its answer and exit, never an exception. @param {(args: string[]) => string} text @returns {Gh} */
-export const ghResult = (text) => (args) => {
+/** quality/gh.mjs's throwing ghText as a Gh: its answer and exit, never an exception. @param {(args: string[], input?: string, opts?: object) => string} text @returns {Gh} */
+export const ghResult = (text) => (args, input, opts) => {
   try {
-    return { status: 0, stdout: text(args), stderr: '' };
+    return { status: 0, stdout: text(args, input, opts), stderr: '' };
   } catch (error) {
     const e = /** @type {any} */ (error);
     return { status: Number.isInteger(e?.status) ? e.status : null, stdout: String(e?.stdout ?? ''), stderr: String(e?.stderr ?? '') };
@@ -77,9 +77,9 @@ function must(a, what) {
   throw new BoardError(`GitHub ${a.lost ? 'gave no answer' : `refused it (${a.refused})`} for ${what}`);
 }
 
-/** @param {Gh} gh @returns {(args: string[]) => string} */
-export const textOf = (gh) => (args) => {
-  const r = gh(args);
+/** @param {Gh} gh @returns {(args: string[], input?: string, opts?: object) => string} */
+export const textOf = (gh) => (args, input, opts) => {
+  const r = gh(args, input, opts);
   if (r.status !== 0) throw new BoardError(`GitHub refused an option list (${r.stderr.trim().split('\n')[0] || `gh exit ${r.status}`})`);
   return r.stdout;
 };
@@ -89,7 +89,7 @@ const boardShape = (p) => ({ id: p.id, number: p.number, url: p.url, title: p.ti
 
 /** null: GitHub says there is no such board, deleted since. @param {Gh} gh @param {string} id @returns {Board | null} */
 export function boardOf(gh, id) {
-  const a = graphql(gh, `query { node(id: ${str(id)}) { ... on ProjectV2 { ${PROJECT} } } }`);
+  const a = resultOf(boardRead(gh, id));
   if (a.data?.node?.id) return boardShape(a.data.node);
   if (a.data && a.data.node === null && /^Could not resolve to a node/.test(a.refused ?? 'Could not resolve to a node')) return null;
   return must(a, 'the board');
@@ -104,7 +104,7 @@ export function mustBoard(gh, id, why) {
 
 /** @param {Gh} gh @param {string} owner @param {string} search @returns {{ id: string, number: number, title: string }[]} */
 export function boardsOf(gh, owner, search) {
-  const d = must(graphql(gh, `query { repositoryOwner(login: ${str(owner)}) { ... on ProjectV2Owner { projectsV2(first: 100, query: ${str(search)}) { nodes { ${BRIEF} } } } } }`), `${owner}'s boards`);
+  const d = must(resultOf(boardsNamed(gh, owner, search)), `${owner}'s boards`);
   return (d.repositoryOwner?.projectsV2?.nodes ?? []).filter((/** @type {any} */ p) => p?.id && String(p.title).includes(search));
 }
 
@@ -138,15 +138,14 @@ function provision(gh, board) {
     const wanted = OPTIONS[name] ?? [];
     if (!field) addField(gh, board.id, name, type, wanted);
     else if (field.dataType !== type) throw new BoardError(`its field ${name} is ${field.dataType}, not ${type}: \`RT_BOARD_TEMPLATE\` names another board than the trains' template`);
-    else if (wanted.some((o) => !field.options?.some((x) => x.name === o))) writeTrainOptions(field.id, withOptions(field.options ?? [], wanted), { gh: textOf(gh) });
+    else if (wanted.some((o) => !field.options?.some((x) => x.name === o))) writeOptions(field.id, withOptions(field.options ?? [], wanted), { gh: textOf(gh) });
   }
 }
 
 /** @param {Gh} gh @param {string} id @param {string} name @param {string} type @param {readonly string[]} wanted */
 function addField(gh, id, name, type, wanted) {
-  const list = type === 'SINGLE_SELECT' ? (wanted.length ? withOptions([], wanted) : [PLACEHOLDER]) : [];
-  const options = list.length ? `, singleSelectOptions: [${list.map((o) => `{ name: ${str(o.name)}, color: GRAY, description: ${str(o.description ?? '')} }`).join(', ')}]` : '';
-  must(graphql(gh, `mutation { createProjectV2Field(input: { projectId: ${str(id)}, dataType: ${type}, name: ${str(name)}${options} }) { projectV2Field { ... on ProjectV2FieldCommon { id } } } }`), `the field ${name}`);
+  const options = type === 'SINGLE_SELECT' ? (wanted.length ? withOptions([], wanted) : [PLACEHOLDER]).map((o) => ({ ...o, color: 'GRAY' })) : [];
+  must(resultOf(createField(gh, { projectId: id, name, type, options })), `the field ${name}`);
 }
 
 /**
@@ -159,10 +158,10 @@ function madeBoard(gh, dir, attempt, o) {
   const earlier = attempt.via ? markedBoard(gh, o.owner, attempt.mark) : null;
   if (earlier) return { attempt: keep(dir, { ...attempt, board: { id: earlier.id, number: earlier.number } }), refused: [] };
   const refused = [];
-  for (const t of writesOf(o, `${o.title} (${attempt.mark})`)) {
+  for (const t of writesOf(gh, o, `${o.title} (${attempt.mark})`)) {
     attempt = keep(dir, { ...attempt, via: t.via });
-    const a = graphql(gh, t.query);
-    const p = a.data?.[t.key]?.projectV2 ?? markedBoard(gh, o.owner, attempt.mark);
+    const a = resultOf(t.send());
+    const p = madeOf(a) ?? markedBoard(gh, o.owner, attempt.mark);
     if (p?.id) return { attempt: keep(dir, { ...attempt, board: { id: p.id, number: p.number } }), refused };
     if (a.lost) throw new BoardError("GitHub's answer was lost, and no board carries this attempt's mark yet: the next run looks for it again before it makes one");
     refused.push(`${t.via}: ${a.refused}`);
@@ -177,10 +176,13 @@ function markedBoard(gh, owner, mark) {
   return hits[0] ?? null;
 }
 
-/** The copy where there is a template, then a board made from nothing. @param {{ ownerId: string, repoId: string, template: string | null }} o @param {string} title */
-function writesOf(o, title) {
-  const copy = { via: 'copy', key: 'copyProjectV2', query: `mutation { copyProjectV2(input: { projectId: ${str(o.template)}, ownerId: ${str(o.ownerId)}, title: ${str(title)}, includeDraftIssues: false }) { projectV2 { ${BRIEF} } } }` };
-  const create = { via: 'create', key: 'createProjectV2', query: `mutation { createProjectV2(input: { ownerId: ${str(o.ownerId)}, title: ${str(title)}, repositoryId: ${str(o.repoId)} }) { projectV2 { ${BRIEF} } } }` };
+/** The board a copy or a creation answered: its answer's one mutation's. @param {ReturnType<typeof resultOf>} a @returns {any} */
+export const madeOf = (a) => Object.values(a.data ?? {})[0]?.projectV2 ?? null;
+
+/** The copy where there is a template, then a board made from nothing. @param {Gh} gh @param {{ ownerId: string, repoId: string, template: string | null }} o @param {string} title */
+function writesOf(gh, o, title) {
+  const copy = { via: 'copy', send: () => copyBoard(gh, { projectId: String(o.template), ownerId: o.ownerId, title }) };
+  const create = { via: 'create', send: () => makeBoard(gh, { ownerId: o.ownerId, title, repoId: o.repoId }) };
   return o.template ? [copy, create] : [create];
 }
 
@@ -213,8 +215,8 @@ function nodesOf(gh, owner, name) {
 
 /** Named, linked, every field, read back whole. @param {Gh} gh @param {Board} board @param {string} title @param {{ repo: string, repoId: string }} o */
 function finished(gh, board, title, { repo, repoId }) {
-  if (board.title !== title) must(graphql(gh, `mutation { updateProjectV2(input: { projectId: ${str(board.id)}, title: ${str(title)} }) { projectV2 { id } } }`), "the board's name");
-  if (!board.repositories.includes(repoId)) must(graphql(gh, `mutation { linkProjectV2ToRepository(input: { projectId: ${str(board.id)}, repositoryId: ${str(repoId)} }) { repository { id } } }`), `the board's link to ${repo}`);
+  if (board.title !== title) must(resultOf(boardSettings(gh, board.id, { title })), "the board's name");
+  if (!board.repositories.includes(repoId)) must(resultOf(linkBoard(gh, board.id, repoId)), `the board's link to ${repo}`);
   provision(gh, board);
   const made = mustBoard(gh, board.id, 'the board is not found once made: the next run looks for it again');
   const verdict = boardFieldsVerdict(made.fields);

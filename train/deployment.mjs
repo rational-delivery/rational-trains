@@ -30,6 +30,7 @@ import { installWatchdog, unitAgent, watchdogPlaces, watchdogTimer } from './mac
 import { CODEX_MIN_VERSION, CODEX_UPGRADE, codexTooOld, codexVersionOf } from '../cloud-reviewer/codex-train.mjs';
 import { sandboxRow, sandboxVerdict } from '../cloud-reviewer/lib/codex-sandbox.mjs';
 import { boardIdFor } from './board-id.mjs';
+import { fieldTypes, projectView } from '../lib/code-host/github/board.mjs';
 import { FIELDS as SIGNAL_FIELDS } from './signal.mjs';
 import { fieldOf } from '../quality/board.mjs';
 import { ghText } from '../quality/gh.mjs';
@@ -102,7 +103,7 @@ export const SYSTEM_ISSUES = FACTORY_REPO;
  * @property {string | null} root
  * @property {string} home
  * @property {string} codeRoot
- * @property {(args: string[]) => string} gh
+ * @property {(args: string[], input?: string, opts?: object) => string} gh
  * @property {(file: string, args: string[]) => string | null} run
  * @property {(sql: string, project: string, params?: Record<string, string> | null) => Promise<Record<string, any>[]>} query
  * @property {(name: string, project: string) => string} secret
@@ -186,7 +187,7 @@ export function defaultIo({ env = process.env, root = checkoutRoot() } = {}) {
     root,
     home: os.homedir(),
     codeRoot: REPO_ROOT,
-    gh: (args) => ghText(args),
+    gh: (args, input, opts) => ghText(args, input, opts),
     run: (file, args) => {
       try {
         return execFileSync(file, args, { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'ignore'], ...(file === 'gcloud' ? { env: gcloudEnv({ env, settings: settings() }) } : {}) });
@@ -365,7 +366,7 @@ function itemsOf(c, io) {
       needs: ['repo', 'board'],
       notMine: offBoard,
       check: () => {
-        c.boardId = io.gh(['project', 'view', String(c.board), '--owner', String(c.owner), '--format', 'json', '--jq', '.id']).trim() || null;
+        c.boardId = projectView({ owner: String(c.owner), number: String(c.board), key: 'id' }, { gh: io.gh }).trim() || null;
         return c.boardId ? ok() : bad('not found');
       },
     },
@@ -374,8 +375,7 @@ function itemsOf(c, io) {
       label: "the board's fields (Status, Train state, Train, Car #, the times and figures)",
       needs: ['repo', 'board'],
       notMine: offBoard,
-      // GraphQL: `gh project field-list` gives no field's data type, which the writers go by.
-      check: () => boardFieldsVerdict(fieldsOf(io.gh(['api', 'graphql', '-f', `query=${FIELDS_QUERY}`, '-f', `owner=${c.owner}`, '-F', `number=${c.board}`]))),
+      check: () => boardFieldsVerdict(fieldTypes({ owner: String(c.owner), number: String(c.board) }, { gh: io.gh })),
     },
     {
       group: 'GitHub',
@@ -857,15 +857,7 @@ const DATA_TYPE = Object.freeze({ text: 'TEXT', number: 'NUMBER', date: 'DATE', 
 
 export const FIELD_TYPES = Object.freeze(Object.fromEntries(BOARD_FIELDS.map((f) => [f.name, DATA_TYPE[f.type]])));
 
-export const FIELDS_QUERY =
-  'query($owner: String!, $number: Int!) { repositoryOwner(login: $owner) { ... on ProjectV2Owner { projectV2(number: $number) { fields(first: 100) { nodes { ... on ProjectV2FieldCommon { id name dataType } ... on ProjectV2SingleSelectField { options { name } } } } } } } }';
-
-/** A board that is not there throws, read as the item's ❌. @param {string} text */
-export function fieldsOf(text) {
-  const project = JSON.parse(text)?.data?.repositoryOwner?.projectV2;
-  if (!project) throw new Error('the board was not found');
-  return /** @type {{ id: string, name: string, dataType: string, options?: { name: string }[] }[]} */ ((project.fields?.nodes ?? []).filter((f) => f?.id));
-}
+export { FIELDS_QUERY, fieldsOf } from '../lib/code-host/github/board.mjs';
 
 /** @param {string} listed @param {{ name: string }[]} [labels] @returns {string[]} */
 export const missingLabels = (listed, labels = labelsFor()) => {

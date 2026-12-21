@@ -6,7 +6,10 @@ import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 
 import { gcloudToken, ofRepo, query } from './journal.mjs';
-import { allPages, subIssuePage } from './gh.mjs';
+import { parentOf, subIssuesOf } from '../lib/code-host/github/issues.mjs';
+import { ghText as ghRouted } from './gh.mjs';
+import { readBatch } from '../lib/code-host/github/batch.mjs';
+import { fieldList, valuesMutation, writeValues } from '../lib/code-host/github/board.mjs';
 import { readCar, rememberCostRows } from './car-summary.mjs';
 import { diffFiles, humanHours, isReleaseHead } from './human.mjs';
 import { checkLedgers, functionsDir, migrationsDir, PROJECTS, readToken } from './migration-ledger.mjs';
@@ -27,34 +30,30 @@ import { ownIssueRefs, planRow, thisRepo } from '../lib/issue-refs.mjs';
 import { product, REPO_ROOT } from '../lib/product.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { bqIso, bqMs } from '../lib/time.mjs';
-import { BOARD, boardFields, boardOn, fieldOf, ghText, itemState, same } from './board.mjs';
+import { boardFields, boardOn, fieldOf, ghText, itemState, same } from './board.mjs';
 import { cutName, ensureTrainOptionNamed, isTrain, KIND_MARKS, recordedFacts, renameTrainOptions, trainLabel, versionRange, withMark } from './train-options.mjs';
 export { BOARD, boardFields, boardOn, FIELD_IDS, fieldOf, itemOf, itemState, same, valuesOf } from './board.mjs';
 export { carFields, combineCars, flakyRuns, manualCarValues, share, testsPassedPct } from './board-values.mjs';
 // A train, car issue or PR number is its repository's: without it another deployment's PR would be read as this one's.
 const MINE = ofRepo();
-export { ensureTrainOption, ensureTrainOptionNamed, hasMark, KIND_MARKS, MANUAL_MARK, numberOf, optionName, orphanOption, placeOption, readTrainOptions, renameTrainOptions, sameName, TRAIN_MARK, trainDescription, trainLabel, trainOptions, withFlagsOf, withMark, withVersionOf, writeTrainOptions } from './train-options.mjs';
+export { ensureTrainOption, ensureTrainOptionNamed, hasMark, KIND_MARKS, MANUAL_MARK, numberOf, optionName, orphanOption, placeOption, readTrainOptions, renameTrainOptions, sameName, TRAIN_MARK, trainDescription, trainLabel, withFlagsOf, withMark, withVersionOf } from './train-options.mjs';
 const { Train, ...METRICS } = fieldTypes((f) => f.writer === 'metrics');
 // Train last: mutationFor names each write by its place.
 export const FIELDS = { ...METRICS, Train };
 
 const num = (v) => (v == null || v === '' ? null : Number(v));
 
-export function mutationFor({ projectId, itemId, fieldIds, values, current = null }) {
-  const parts = Object.entries(FIELDS).map(([name, type], i) => {
+/** The values that differ from `current`, each a write the board module sends; an unknown clears its field. @returns {import('../lib/code-host/github/board.mjs').Write[]} */
+export function writesFor({ fieldIds, values, current = null }) {
+  return Object.entries(FIELDS).flatMap(([name, type], i) => {
     const fieldId = fieldIds[name];
-    const v = values[name];
-    if (current && same(type, current[name], v)) return null;
     // Skipped, so a renamed field never blocks the others; projectFields warns (missingFields).
-    if (!fieldId) return null;
-    const ids = `projectId: ${JSON.stringify(projectId)}, itemId: ${JSON.stringify(itemId)}, fieldId: ${JSON.stringify(fieldId)}`;
-    if (v == null) return `f${i}: clearProjectV2ItemFieldValue(input: { ${ids} }) { clientMutationId }`;
-    const value =
-      type === 'number' ? `{ number: ${Number(v)} }` : type === 'date' ? `{ date: ${JSON.stringify(String(v))} }` : type === 'select' ? `{ singleSelectOptionId: ${JSON.stringify(String(v))} }` : `{ text: ${JSON.stringify(String(v))} }`;
-    return `f${i}: updateProjectV2ItemFieldValue(input: { ${ids}, value: ${value} }) { clientMutationId }`;
+    if ((current && same(type, current[name], values[name])) || !fieldId) return [];
+    return [{ key: `f${i}`, fieldId, type, value: values[name] ?? null }];
   });
-  return `mutation {\n  ${parts.filter(Boolean).join('\n  ')}\n}`;
 }
+
+export const mutationFor = ({ projectId, itemId, fieldIds, values, current = null }) => valuesMutation({ projectId, itemId, writes: writesFor({ fieldIds, values, current }) }) ?? '';
 
 export const missingFields = ({ fieldIds, values }) => Object.keys(FIELDS).filter((name) => !fieldIds[name] && values[name] != null);
 
@@ -370,14 +369,10 @@ export function planRoster(body, repo = thisRepo()) {
 }
 
 // The one place a train issue's body is read for Train Guard.
-export function readTrain(train, { gh = ghText } = {}) {
-  const repo = `repository(owner: "${config().repoOwner}", name: "${config().repoName}")`;
-  const r = JSON.parse(gh(['api', 'graphql', '-f', `query=query { ${repo} { issue(number: ${Number(train)}) { title body createdAt ${subIssuePage('number title state')} } } }`]));
-  const issue = r?.data?.repository?.issue;
-  if (!issue) throw new Error(`no issue #${train}`);
-  if (!Array.isArray(issue.subIssues?.nodes)) throw new Error(`#${train}'s sub-issues could not be read`);
+/** #2293: `gh` passes its options on, so the reader's REST form is the transport's to take. */
+export function readTrain(train, { gh = ghRouted } = {}) {
   // Every page: the first 100 alone hid a manual car past them.
-  const nodes = allPages(issue.subIssues, (after) => JSON.parse(gh(['api', 'graphql', '-f', `query=query { ${repo} { issue(number: ${Number(train)}) { ${subIssuePage('number title state', after)} } } }`]))?.data?.repository?.issue?.subIssues);
+  const { issue, nodes } = subIssuesOf(train, ['number', 'title', 'state'], { own: ['title', 'body', 'createdAt'], gh });
   return {
     title: issue.title,
     body: issue.body,
@@ -466,13 +461,13 @@ const repoPath = () => `repos/${config().repo}`;
 const REST_CHANGE = { added: 'ADDED', removed: 'DELETED', renamed: 'RENAMED', modified: 'MODIFIED', copied: 'COPIED', changed: 'CHANGED' };
 
 // Throws rather than return a list it is not sure of.
-export function prFiles(prs, { gh = ghText } = {}) {
+export function prFiles(prs, { gh = ghRouted } = {}) {
   const out = [];
   const numbers = [...new Set(prs.map(Number))].filter(Number.isFinite);
   for (let i = 0; i < numbers.length; i += 25) {
     const chunk = numbers.slice(i, i + 25);
     const parts = chunk.map((n) => `p${n}: pullRequest(number: ${n}) { merged mergedAt baseRefName files(first: 100) { totalCount nodes { path changeType } } }`);
-    const r = JSON.parse(gh(['api', 'graphql', '-f', `query=query { repository(owner: "${config().repoOwner}", name: "${config().repoName}") { ${parts.join(' ')} } }`]));
+    const r = readBatch(parts.join(' '), { gh });
     const repo = r?.data?.repository;
     if (r?.errors?.length || !repo) throw new Error(`the train's PRs could not be read (${r?.errors?.[0]?.message ?? 'no answer'})`);
     for (const n of chunk) {
@@ -596,7 +591,7 @@ async function storedPrs(train, given, { queryImpl, token, from }) {
 
 // `journal` and `stored` (the car PRs cars_latest holds) come read for many trains at once (#1332); null is a failed read.
 /** @param {number} train @param {{ issue?: ReturnType<typeof readTrain> | null, gh?: typeof ghText, queryImpl?: typeof query, token?: string, ledgerImpl?: typeof checkLedgers, functionsImpl?: typeof deployedFunctions, journal?: import('../train/render.mjs').Journal | null, journalImpl?: typeof readJournal, stored?: number[] | null } & import('./journal.mjs').From} [opts] */
-export async function readManual(train, { issue = null, gh = ghText, queryImpl = query, token, ledgerImpl = checkLedgers, functionsImpl = deployedFunctions, journal, journalImpl = readJournal, stored, from } = {}) {
+export async function readManual(train, { issue = null, gh = ghRouted, queryImpl = query, token, ledgerImpl = checkLedgers, functionsImpl = deployedFunctions, journal, journalImpl = readJournal, stored, from } = {}) {
   let read = issue;
   try {
     read ??= readTrain(train, { gh });
@@ -675,16 +670,11 @@ export async function markTrain(train, { gh = ghText, token, manualImpl = readMa
   return { manual, renamed: renamed.size > 0 };
 }
 
-export function parentOf(issue, { gh = ghText } = {}) {
-  const r = JSON.parse(gh(['api', 'graphql', '-f', `query=query { repository(owner: "${config().repoOwner}", name: "${config().repoName}") { issue(number: ${Number(issue)}) { parent { number } } } }`]));
-  const node = r?.data?.repository?.issue;
-  if (!node) throw new Error(`#${issue} could not be read`);
-  return node.parent?.number ?? null;
-}
+export { parentOf };
 
 // Never throws. With post, its train's mark follows at once: closing the car was seen only by the next relabel.
 /** @param {number} issue @param {{ post?: boolean, gh?: typeof ghText, queryImpl?: typeof query, sessionsImpl?: typeof sessionUsage, recordImpl?: typeof record, token?: string, train?: number, markImpl?: typeof markTrain }} [opts] */
-export async function manualCarFields(issue, { post = false, gh = ghText, queryImpl = query, sessionsImpl = sessionUsage, recordImpl = record, token, train, markImpl = markTrain } = {}) {
+export async function manualCarFields(issue, { post = false, gh = ghRouted, queryImpl = query, sessionsImpl = sessionUsage, recordImpl = record, token, train, markImpl = markTrain } = {}) {
   try {
     const n = Number(issue);
     const auth = token ?? (queryImpl === query ? gcloudToken() : undefined);
@@ -697,8 +687,7 @@ export async function manualCarFields(issue, { post = false, gh = ghText, queryI
     if (!boardOn()) return { ok: true, values, issue: n, board: 'off' };
     const { projectId, fieldIds } = boardFields({ gh });
     const { id: itemId, values: current } = itemState(n, { gh });
-    const mutation = mutationFor({ projectId, itemId, fieldIds, values: { ...values, Train: current.Train ?? null }, current });
-    if (/ProjectV2ItemFieldValue/.test(mutation)) gh(['api', 'graphql', '-f', `query=${mutation}`]);
+    writeValues({ projectId, itemId, writes: writesFor({ fieldIds, values: { ...values, Train: current.Train ?? null }, current }) }, { gh });
     let mark = null;
     try {
       const of = train ?? parentOf(n, { gh });
@@ -767,7 +756,7 @@ async function pricedTests(tests, { post, priceImpl, token }) {
 
 // Never throws.
 /** @param {number} pr @param {{ post?: boolean, gh?: typeof ghText, readCarImpl?: typeof readCar, startImpl?: typeof trainStart, versionsImpl?: typeof trainVersions, queryImpl?: typeof query, sessionsImpl?: typeof sessionUsage, turnsImpl?: typeof readTurns, authorImpl?: typeof readAuthorRuns, recordImpl?: typeof record, manualImpl?: typeof readManual, diffImpl?: typeof diffFiles, priceImpl?: PriceRuns, token?: string }} [opts] */
-export async function projectFields(pr, { post = false, gh = ghText, readCarImpl = readCar, startImpl = trainStart, versionsImpl = trainVersions, queryImpl = query, sessionsImpl = sessionUsage, turnsImpl, authorImpl, recordImpl = record, manualImpl = readManual, diffImpl = diffFiles, priceImpl, token } = {}) {
+export async function projectFields(pr, { post = false, gh = ghRouted, readCarImpl = readCar, startImpl = trainStart, versionsImpl = trainVersions, queryImpl = query, sessionsImpl = sessionUsage, turnsImpl, authorImpl, recordImpl = record, manualImpl = readManual, diffImpl = diffFiles, priceImpl, token } = {}) {
   try {
     const auth = token ?? (readCarImpl === readCar ? gcloudToken() : undefined);
     const from = 'write';
@@ -840,15 +829,14 @@ export async function projectFields(pr, { post = false, gh = ghText, readCarImpl
       const option = ensureTrainOptionNamed({ projectId, fields, train, ...labelOf({ train, issue, started, versions, manual, facts }), manual, gh });
       values.Train = option.id;
       warning = versionWarning({ train, issue, versions, facts, name: option.name });
-      fieldIds.Train ??= fieldOf(JSON.parse(gh(['project', 'field-list', String(BOARD.number), '--owner', BOARD.owner, '--format', 'json', '--limit', '100'])).fields, 'Train')?.id;
+      fieldIds.Train ??= fieldOf(fieldList({}, { gh }), 'Train')?.id;
     } else values.Train = null;
     const { id: itemId, values: current } = itemState(issue, { gh });
     // The release's stamp lives on the board only: an unknown here keeps it.
     if (values.Version == null && current?.Version != null) values.Version = current.Version;
     const missing = missingFields({ fieldIds, values });
     if (missing.length) process.stderr.write(`== board fields: PR #${pr}: the board has no field ${missing.map((m) => `"${m}"`).join(', ')} (renamed on the board?); the others were written\n`);
-    const mutation = mutationFor({ projectId, itemId, fieldIds, values, current });
-    if (/ProjectV2ItemFieldValue/.test(mutation)) gh(['api', 'graphql', '-f', `query=${mutation}`]);
+    writeValues({ projectId, itemId, writes: writesFor({ fieldIds, values, current }) }, { gh });
     return { ok: true, values, issue, missing, warning };
   } catch (error) {
     const reason = String(error?.message ?? error).split('\n')[0].slice(0, 200);

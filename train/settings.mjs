@@ -20,6 +20,8 @@ import { planRow, thisRepo } from '../lib/issue-refs.mjs';
 import { CAR_DEFAULT, CAR_KEYS, carReviewers, GATING_REVIEWER } from '../lib/reviewers.mjs';
 import { ACCOUNT_NAME, ConfigError, EFFORTS, isEffort, isModelName, loadSettings, overridesOf, PRODUCT_FILE } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
+import { STATUS_ITEMS } from '../lib/code-host/github/board.mjs';
+import { subIssuesOf } from '../lib/code-host/github/issues.mjs';
 
 // Any other effort the CLI ignores with a warning and runs at its default, which nobody reads in a detached pane.
 export { EFFORTS, isEffort, isModelName };
@@ -591,22 +593,21 @@ export function table({ train, post = false, io, defaults, quiet = false }) {
   return { lines, wrote, ...after(second.body) };
 }
 
-const SUBS = (train, on = true) =>
-  `query { repository(owner: "${config().repoOwner}", name: "${config().repoName}") { issue(number: ${Number(train)}) { body subIssues(first: 100) { nodes { number body${on ? ' projectItems(first: 20) { nodes { project { number } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } }' : ''} } } } } }`;
+/**
+ * #2293: the train's body and each car's, with its Status (the board's, else the journal's `statuses`), by the reader.
+ * @param {number} train @param {{ gh?: typeof ghText, on?: boolean, statuses?: ((issues: number[]) => Map<number, { status: string | null }>) | null }} [o]
+ */
+export function trainAndCars(train, { gh = ghText, on = boardOn(), statuses = null } = {}) {
+  if (!on && !statuses) throw new Error("no board: the cars' Status is the journal's, and no reader of it was given (liveIoOf gives one)");
+  const { issue, nodes } = subIssuesOf(train, ['number', 'body', ...(on ? [STATUS_ITEMS] : [])], { own: ['body'], gh });
+  const journal = on ? null : statuses?.(nodes.map((n) => n.number));
+  const statusOf = (n) => (journal ? journal.get(n.number)?.status ?? null : (n.projectItems?.nodes ?? []).find((i) => i?.project?.number === config().boardNumber)?.fieldValueByName?.name ?? null);
+  return { body: issue.body ?? '', cars: nodes.map((n) => ({ number: n.number, body: n.body ?? '', status: statusOf(n) })) };
+}
 
 const liveIo = {
   body: (n) => ghText(['issue', 'view', String(Number(n)), '--repo', config().repo, '--json', 'body', '--jq', '.body']),
-  /** @param {number} train @param {{ gh?: typeof ghText, on?: boolean, statuses?: ((issues: number[]) => Map<number, { status: string | null }>) | null }} [o] */
-  trainAndCars(train, { gh = ghText, on = boardOn(), statuses = null } = {}) {
-    if (!on && !statuses) throw new Error("no board: the cars' Status is the journal's, and no reader of it was given (liveIoOf gives one)");
-    const issue = JSON.parse(gh(['api', 'graphql', '-f', `query=${SUBS(train, on)}`]))?.data?.repository?.issue;
-    if (!issue) throw new Error(`no issue #${train}`);
-    const nodes = issue.subIssues?.nodes ?? [];
-    const journal = on ? null : statuses(nodes.map((n) => n.number));
-    const statusOf = (n) => (journal ? journal.get(n.number)?.status ?? null : (n.projectItems?.nodes ?? []).find((i) => i?.project?.number === config().boardNumber)?.fieldValueByName?.name ?? null);
-    const cars = nodes.map((n) => ({ number: n.number, body: n.body ?? '', status: statusOf(n) }));
-    return { body: issue.body ?? '', cars };
-  },
+  trainAndCars,
   edit: (n, body) => ghText(['issue', 'edit', String(Number(n)), '--repo', config().repo, '--body-file', '-'], body),
 };
 
@@ -614,7 +615,7 @@ const liveIo = {
 async function liveIoOf(on = boardOn()) {
   if (on) return liveIo;
   const { journalStatuses } = await import('../quality/journal-statuses.mjs');
-  return { ...liveIo, trainAndCars: (/** @type {number} */ train) => liveIo.trainAndCars(train, { on, statuses: (issues) => journalStatuses(issues) }) };
+  return { ...liveIo, trainAndCars: (/** @type {number} */ train) => trainAndCars(train, { on, statuses: (issues) => journalStatuses(issues) }) };
 }
 
 /** A body it lacks is an issue that could not be read; an edit is written back into the file. */

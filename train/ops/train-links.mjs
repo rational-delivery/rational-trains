@@ -9,6 +9,7 @@ import { loadConfig } from '../../lib/config.mjs';
 import { checkoutRoot, loadSettings, primaryCheckout } from '../../lib/settings.mjs';
 import { BoardOff, boardOn } from '../../quality/board.mjs';
 import { ghRun } from '../../quality/gh.mjs';
+import { projectView } from '../../lib/code-host/github/board.mjs';
 import { attachLine } from '../arrival.mjs';
 
 /** @typedef {{ url: string | null, why: string | null }} Way */
@@ -27,19 +28,19 @@ const wayOf = (build) => {
   }
 };
 
-/** A pane waits on no rate limit: one try, then its reason. @param {string[]} args */
-const ghOnce = (args) => ghRun(args, { timeout: 15_000, waits: [], env: { ...process.env, GH_PROMPT_DISABLED: '1' } });
+/** A pane waits on no rate limit: one try, then its reason. @param {string[]} args @param {string} [input] @param {object} [opts] */
+const ghOnce = (args, input, opts) => ghRun(args, { ...opts, input, timeout: 15_000, waits: [], env: { ...process.env, GH_PROMPT_DISABLED: '1' } });
 
 /**
  * Train Guard's address as GitHub gives it (an org's board and a person's differ), never built from the number alone.
- * @param {{ boardNumber: number, repoOwner: string }} cfg @param {(args: string[]) => string} gh
+ * @param {{ boardNumber: number, repoOwner: string }} cfg @param {(args: string[], input?: string, opts?: object) => string} gh
  */
 function guardUrl(cfg, gh) {
   const number = cfg.boardNumber;
   const owner = cfg.repoOwner;
   let url;
   try {
-    url = gh(['project', 'view', String(number), '--owner', owner, '--format', 'json', '--jq', '.url']);
+    url = projectView({ owner, number, key: 'url' }, { gh });
   } catch (error) {
     throw new Error(`Train Guard's board ${number} of ${owner} could not be read from GitHub: ${said(error)}`);
   }
@@ -49,7 +50,7 @@ function guardUrl(cfg, gh) {
 
 /**
  * #209: RT_BOARD_NUMBER unset or none is no board, said as such, never another deployment's.
- * @param {{ cfg: { repoUrl: string, boardNumber: number, repoOwner: string }, board: boolean, deployment: string | null, checkout: string | null, train: number | null, gh?: (args: string[]) => string }} o
+ * @param {{ cfg: { repoUrl: string, boardNumber: number, repoOwner: string }, board: boolean, deployment: string | null, checkout: string | null, train: number | null, gh?: (args: string[], input?: string, opts?: object) => string }} o
  */
 export function linksOf({ cfg, board, deployment, checkout, train, gh = ghOnce }) {
   const none = { url: null, why: 'no train is named' };

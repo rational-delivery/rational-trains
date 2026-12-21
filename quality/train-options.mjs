@@ -1,4 +1,5 @@
 import { boardFields, fieldOf, ghText } from './board.mjs';
+import { fieldOptions, newField, writeOptions } from '../lib/code-host/github/board.mjs';
 import { parse, versionToken } from '../train/version-words.mjs';
 
 export const TRAIN_MARK = '🚅';
@@ -126,28 +127,13 @@ export function placeOption(options, option) {
   return [...options, added].sort(compareOptions);
 }
 
-// Throws rather than return a list it is not sure of: the next write replaces the whole list, so an empty read would delete every option.
-export function trainOptions(fieldId, { gh = ghText } = {}) {
-  const r = JSON.parse(gh(['api', 'graphql', '-f', `query=query { node(id: ${JSON.stringify(fieldId)}) { ... on ProjectV2SingleSelectField { options { id name description color } } } }`]));
-  const options = r?.data?.node?.options;
-  if (r?.errors?.length || !Array.isArray(options)) throw new Error(`the Train field's options could not be read (${r?.errors?.[0]?.message ?? 'no options in the answer'})`);
-  return options;
-}
-
-const optionInput = (o) => `{ ${o.id ? `id: ${JSON.stringify(o.id)}, ` : ''}name: ${JSON.stringify(o.name)}, color: ${/^[A-Z]+$/.test(String(o.color ?? '')) ? o.color : 'GRAY'}, description: ${JSON.stringify(o.description ?? '')} }`;
-
 // Throws when an option the field list shows is missing from the read: the write would delete it with its cars' values.
 export function readTrainOptions(field, { gh = ghText } = {}) {
-  const options = trainOptions(field.id, { gh });
+  const options = fieldOptions(field.id, { gh });
   const lost = (field.options ?? []).filter((o) => !options.some((x) => x.id === o.id));
   if (lost.length) throw new Error(`the Train options read by id miss ${lost.length} the field list shows: nothing written`);
   const described = options.map((o) => (Number.isFinite(numberOf(o)) && !/\btrain #\d+\b/.test(o.description ?? '') ? { ...o, description: trainDescription(numberOf(o)) } : o));
   return { described, filled: described.some((o, i) => o.description !== options[i].description) };
-}
-
-// The payload's field is a union: select through the fragment, or GitHub refuses the whole mutation.
-export function writeTrainOptions(fieldId, list, { gh = ghText } = {}) {
-  return JSON.parse(gh(['api', 'graphql', '-f', `query=mutation { updateProjectV2Field(input: { fieldId: ${JSON.stringify(fieldId)}, singleSelectOptions: [${list.map(optionInput).join(', ')}] }) { projectV2Field { ... on ProjectV2SingleSelectField { options { id name description } } } } }`]));
 }
 
 // Every option is re-sent with its id (without it, it is recreated and its cars' values lost) and its description.
@@ -174,12 +160,11 @@ export function ensureTrainOptionNamed({ projectId, fields, train, label, relabe
   const field = fieldOf(fields, 'Train');
   const added = { name: label, description: trainDescription(train) };
   if (!field) {
-    const made = JSON.parse(gh(['api', 'graphql', '-f', `query=mutation { createProjectV2Field(input: { projectId: ${JSON.stringify(projectId)}, dataType: SINGLE_SELECT, name: "Train", singleSelectOptions: [${optionInput(added)}] }) { projectV2Field { ... on ProjectV2SingleSelectField { options { id name description } } } } }`]));
-    const option = made.data.createProjectV2Field.projectV2Field.options.find((o) => isTrain(o, train));
+    const option = newField({ projectId, name: 'Train', type: 'SINGLE_SELECT', options: [added] }, { gh }).options.find((o) => isTrain(o, train));
     return { id: option.id, name: option.name };
   }
   let { described, filled } = readTrainOptions(field, { gh });
-  const write = (list) => writeTrainOptions(field.id, list, { gh });
+  const write = (list) => writeOptions(field.id, list, { gh });
   let found = described.find((o) => isTrain(o, train));
   if (!found) {
     const orphan = orphanOption(described, train, label);
@@ -199,8 +184,7 @@ export function ensureTrainOptionNamed({ projectId, fields, train, label, relabe
     write(name === found.name ? described : placeOption(rest, { ...found, name }));
     return { id: found.id, name };
   }
-  const updated = write(placeOption(described, added));
-  const option = updated.data.updateProjectV2Field.projectV2Field.options.find((o) => isTrain(o, train));
+  const option = write(placeOption(described, added)).find((o) => isTrain(o, train));
   return { id: option.id, name: option.name };
 }
 
@@ -214,6 +198,6 @@ export function renameTrainOptions(rename, { gh = ghText } = {}) {
     const name = rename(o);
     if (name != null && !sameName(name, o.name)) renamed.set(o.id, name);
   }
-  if (renamed.size) writeTrainOptions(field.id, described.map((o) => ({ ...o, name: renamed.get(o.id) ?? o.name })), { gh });
+  if (renamed.size) writeOptions(field.id, described.map((o) => ({ ...o, name: renamed.get(o.id) ?? o.name })), { gh });
   return renamed;
 }

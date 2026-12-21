@@ -713,7 +713,8 @@ test('#1961: a rate-limited merge is made once and stops the queue; a read still
     const live = liveSh({
       exec: (cmd, args) => {
         made.push(args.slice(0, 2).join(' '));
-        if (args[1] === 'merge' || args[1] === 'comment') throw limited();
+        if (args[1] === 'merge' || args[1] === 'comment' || /\/pulls\/9\b/.test(args[1])) throw limited();
+        if (args[0] === 'api' && args.includes('POST')) return 'https://github.com/o/r/pull/9#issuecomment-1\n';
         return args[1] === 'view' && args.includes('state') ? 'OPEN\n' : base(cmd, args);
       },
       // A wait ends the call here: the wrapper's own schedule would otherwise retry the merge for 35 minutes.
@@ -730,28 +731,28 @@ test('#1961: a rate-limited merge is made once and stops the queue; a read still
     assert.equal(made.filter((m) => m === 'pr merge').length, 1, 'the merge was made exactly once');
     assert.equal(made.at(-1), 'pr view', "then the PR's state was read");
     assert.deepEqual(slept, [], 'no wait before or after the merge');
-    // Any other call the queue does not repeat: once, and no REST fallback (it would post the comment).
+    // Any other call the queue does not repeat: once, and over REST only because GitHub refused it, so nothing landed (#2289).
     made.length = 0;
-    assert.throws(() => live('gh', ['pr', 'comment', '9', '--body', 'x']), (e) => e.final === true && /rate limit/.test(e.stderr));
-    assert.deepEqual(made, ['pr comment'], 'once, no REST twin');
+    assert.equal(live('gh', ['pr', 'comment', '9', '--body', 'x']), 'https://github.com/o/r/pull/9#issuecomment-1');
+    assert.deepEqual(made, ['pr comment', 'api --method'], 'once over gh, once over REST');
     assert.deepEqual(slept, []);
   } finally {
     fs.rmSync(r.dir, { recursive: true, force: true });
   }
-  // A read is safe to repeat: the wrapper still waits its schedule and tries again.
+  // A read is safe to repeat: with its twin refused too (#2292), the wrapper still waits its schedule and tries again.
   let tries = 0;
   const slept = [];
   const read = liveSh({
     exec: () => {
       tries += 1;
-      if (tries === 1) throw limited();
+      if (tries <= 2) throw limited();
       return '[]';
     },
     sleep: (ms) => slept.push(ms),
     log: () => assert.fail('the wrapper answered; the queue tries nothing again'),
   });
   assert.equal(read('gh', ['pr', 'list', '--json', 'number']), '[]');
-  assert.equal(tries, 2);
+  assert.equal(tries, 3);
   assert.deepEqual(slept, [30_000]);
 });
 

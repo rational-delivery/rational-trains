@@ -7,7 +7,8 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { gcloudToken, ofRepo, query, writeStore } from './journal.mjs';
-import { allPages, ghJson, ghText, subIssuePage } from './gh.mjs';
+import { ghJson, ghText } from './gh.mjs';
+import { subIssuesOf } from '../lib/code-host/github/issues.mjs';
 import { historyOn, insertBefore, readScorecard, scorecardBlock, scorecardRows } from './history.mjs';
 import { stampFile } from './refresh.mjs';
 import { failingReviewers, renderStatus, staleStatus, STATUS_MARK } from './ride.mjs';
@@ -37,19 +38,10 @@ const branchList = (xs) => [...new Set(xs.filter((b) => /^[A-Za-z0-9/_.-]+$/.tes
 
 export function subIssues(train, { gh = ghJson } = {}) {
   const repo = gh(['repo', 'view', '--json', 'owner,name,url']);
-  /** @type {string | null} */
-  let body = null;
-  const page = (after) => {
-    const q = `query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) { issue(number: $n) { ${after ? '' : 'body '}${subIssuePage('number title state', after)} } } }`;
-    const issue = gh(['api', 'graphql', '-f', `query=${q}`, '-F', `owner=${repo.owner.login}`, '-F', `name=${repo.name}`, '-F', `n=${Number(train)}`])?.data?.repository?.issue;
-    if (!after) body = issue?.body;
-    return issue?.subIssues;
-  };
-  const first = page(null);
-  if (!first?.nodes) throw new Error(`no issue #${train}, or it has no sub-issues`);
+  const { issue, nodes } = subIssuesOf(train, ['number', 'title', 'state'], { own: ['body'], gh, repo: { owner: repo.owner.login, name: repo.name } });
   // The plan table's cars; a sub-issue with no row is a manual tail (#1829). null: the body was not read.
-  const planned = typeof body === 'string' ? body.split('\n').flatMap((line) => [planRow(line)?.car ?? [], carriedIssues(line)].flat()) : null;
-  return { repoUrl: repo.url, issues: allPages(first, page), planned };
+  const planned = typeof issue.body === 'string' ? issue.body.split('\n').flatMap((line) => [planRow(line)?.car ?? [], carriedIssues(line)].flat()) : null;
+  return { repoUrl: repo.url, issues: nodes, planned };
 }
 
 /** @param {{ number: number }[]} issues @param {{ token?: string, queryImpl?: typeof query, from?: 'read' | 'write' }} [opts] */
