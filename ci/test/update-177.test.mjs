@@ -17,6 +17,7 @@ import { SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
 import { watchdogPlaces } from '../../train/machine.mjs';
 import { catalog, CLAUDE_SETTINGS } from '../../train/setup/plugin-settings.mjs';
 import { runCommand, trialFolder } from '../../train/update-trial.mjs';
+import { FINISH } from '../../train/update-run.mjs';
 import { BRIDGE, MACHINE_AGAIN, NO_REPO, PRODUCTS_OWN, receiverDeploy, receiverInputs, update } from '../../train/update.mjs';
 import { copySystem } from './fixtures/product.mjs';
 
@@ -65,6 +66,7 @@ git(NEXT_SYSTEM, 'tag', '-a', 'v0.4.0', '-m', '0.4.0');
 const ORIGIN = path.join(dir, 'origin.git');
 const seed = path.join(dir, 'seed');
 fs.cpSync(BLANK, seed, { recursive: true });
+fs.appendFileSync(path.join(seed, 'rational-trains.product.conf'), 'RT_AUTOPILOT_DECIDED=full 2026-12-01\nRT_TEST_ONE=none\n');
 git(seed, 'init', '-q', '-b', 'main');
 const first = spawnSync(process.execPath, [path.join(systemRoot(), 'ci/copy-refresh.mjs'), '--root', seed, '--to', 'v0.1.0', '--source', SOURCE, '--from', SYSTEM], { encoding: 'utf8' });
 assert.equal(first.status, 0, first.stderr);
@@ -171,7 +173,7 @@ test('#182 --check prints the changes, breaking first, and leaves the tree, the 
   const r = await go(p, g, { check: true });
   assert.equal(r.code, 0, r.text);
   const at = (s) => r.text.indexOf(s);
-  assert.ok(at('Needs your action first') < at(`0.2.0 ${BREAKING}`) && at(`0.2.0 ${BREAKING}`) < at('The rest, oldest first (2 releases)'), r.text);
+  assert.ok(at('What changed: breaking, oldest first') < at(`0.2.0 ${BREAKING}`) && at(`0.2.0 ${BREAKING}`) < at('The rest, oldest first (2 releases)'), r.text);
   assert.match(r.text, /the trial: passed, then discarded \(--check\): nothing was changed/);
   assert.deepEqual(stateOf(p), before);
   assert.equal(fs.existsSync(trialDir(p)), false);
@@ -189,7 +191,7 @@ test('#182 a full run with --yes ends on the latest release: the PR merged, the 
   assert.ok(r.text.includes(`${PENDING_NAMES} removed`), r.text);
   assert.equal(git(p.origin, 'show', `main:${SYSTEM_FOLDER}/VERSION`), '0.3.0');
   assert.equal(git(p.origin, 'log', '-1', '--format=%s', 'main^2'), 'Rational Trains 0.1.0 → 0.3.0');
-  assert.match(g.body, /### Needs your action first[\s\S]*A setting renamed[\s\S]*### The trial/);
+  assert.match(g.body, /### Needs your action first\n\nNone\.\n\n### What changed: breaking, oldest first[\s\S]*A setting renamed[\s\S]*### The trial/);
   assert.ok(g.body.includes(PRODUCTS_OWN));
   assert.ok(r.out.includes('  the release: none, the product has no version file') && g.calls.includes('pr merge'), r.text);
   assert.equal(git(p.wt, 'rev-parse', 'HEAD'), git(p.origin, 'rev-parse', 'main'));
@@ -279,9 +281,10 @@ test('#182 no terminal and no --yes leaves the PR open with the --machine line; 
 
 const leftOf = (r) => r.text.split('What is left for you:\n')[1].split('\n');
 const PULL = (p) => `  pull main into your checkout, whose copy is not 0.3.0 yet (its check reads the old copy until then): git -C ${p.repo} checkout main && git -C ${p.repo} pull --ff-only origin main`;
+const FINISHED = (p) => `  ${FINISH}, whose copy is not 0.3.0 yet (its check reads the old copy until then): press Finish update on the upgrade screen, or run: cd ${p.repo} && node ${SYSTEM_FOLDER}/train/catch-up.mjs --to 0.3.0`;
 
 // protects: #665 a --machine run from the trial folder deleting its branches from the folder it has just removed
-test('#665 --machine from the trial folder removes it and its branch here and on origin, then says cd and pull main', async () => {
+test('#665 --machine from the trial folder removes it and its branch here and on origin, then says cd and the catch-up that pulls main', async () => {
   const p = product();
   const g = github(p);
   await go(p, g, { ask: undefined });
@@ -292,7 +295,7 @@ test('#665 --machine from the trial folder removes it and its branch here and on
   assert.equal(git(p.repo, 'branch', '--list', 'rational-trains/*'), '');
   assert.equal(git(p.origin, 'branch', '--list'), '* main');
   assert.doesNotMatch(r.text, /not removed|stays/);
-  assert.deepEqual(leftOf(r).slice(0, 2), [`  this run's folder was the trial, now removed: cd ${p.repo}`, PULL(p)]);
+  assert.deepEqual(leftOf(r).slice(0, 2), [`  this run's folder was the trial, now removed: cd ${p.repo}`, FINISHED(p)]);
 });
 
 // protects: #665 a merged trial left behind by a machine step that stops early
@@ -310,8 +313,8 @@ test('#665 a machine step that waits on a running train still removes the merged
   assert.deepEqual(leftOf(r).slice(0, 2), [PULL(p), `  once nothing runs: cd ${p.repo} && ${MACHINE_AGAIN}`]);
 });
 
-// protects: #1032 a --yes update whose every step ran, or the session hook takes, still listing it as a person's step
-test('#1032 a --yes update on both channels whose steps all ran leaves nothing; without the hook the pull and the refresh stay', async () => {
+// protects: [2541-9d1ce1] #1032 a --yes update whose every step ran, or the session hook or the catch-up takes, still listing it as a person's step
+test('#1032 a --yes update on both channels whose steps all ran leaves nothing; without the hook the catch-up and the refresh stay', async () => {
   for (const plugin of [false, true]) {
     const p = product({ follows: true, plugin });
     const r = await go(p, github(p), { yes: true });
@@ -327,7 +330,7 @@ test('#1032 a --yes update on both channels whose steps all ran leaves nothing; 
   const p = product({ plugin: true });
   const r = await go(p, github(p), { yes: true });
   assert.equal(r.code, 0, r.text);
-  assert.deepEqual(leftOf(r), [PULL(p)], r.text);
+  assert.deepEqual(leftOf(r), [FINISHED(p)], r.text);
   assert.deepEqual(r.text.split('What your teammates do:\n')[1]?.split('\nWhat is left for you:')[0].split('\n'), [`  each teammate, once they pull main: node ${SYSTEM_FOLDER}/lib/plugin-refresh.mjs --refresh, then a restart of their session (RT_PRIMARY_FOLLOWS_MAIN is not yes here, so no session hook follows the pin v0.3.0)`], '#2073: their machines, apart from this one');
 });
 

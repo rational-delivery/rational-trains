@@ -9,8 +9,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { parseEdn } from '../static/edn.mjs';
-import { AFTER_TESTS, FROM_PATH, RULE, crapEntries, fileOf, measuredSources, mergeLcov, moduleOf, run, sourceOf } from '../static/crapper.mjs';
-import { context, NO_COVERAGE, runStage } from '../static/run.mjs';
+import { AFTER_TESTS, CLASSES, FROM_PATH, RULE, crapEntries, fileOf, measuredSources, mergeLcov, moduleOf, run, sourceOf } from '../static/crapper.mjs';
+import { formatBaseline, verdict } from '../static/ratchet.mjs';
+import { context, NO_COVERAGE, notApplicable, runStage } from '../static/run.mjs';
 import { v8Lcov } from '../v8-lcov.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 
@@ -40,7 +41,7 @@ const installed = String(process.env.PATH ?? '').split(path.delimiter).some((d) 
 const left = (dir) => ['.metrics', 'target'].filter((d) => fs.existsSync(path.join(dir, d)));
 
 /** A stand-in crapper on the PATH: it writes the canned EDN and logs its arguments and the LCOV it found. */
-function standIn() {
+function standIn(edn = path.join(FIXTURE, 'crap.edn')) {
   const bin = scratch('rt-743-bin-');
   const log = path.join(bin, 'log.json');
   const script = [
@@ -50,7 +51,7 @@ function standIn() {
     "const lcov = fs.readFileSync(path.join(root, 'target/coverage/lcov.info'), 'utf8');",
     `fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify({ args, lcov, cwd: process.cwd() }));`,
     "fs.mkdirSync(path.join(root, '.metrics'), { recursive: true });",
-    `fs.copyFileSync(${JSON.stringify(path.join(FIXTURE, 'crap.edn'))}, path.join(root, '.metrics/crap.edn'));`,
+    `fs.copyFileSync(${JSON.stringify(edn)}, path.join(root, '.metrics/crap.edn'));`,
   ].join('\n');
   fs.writeFileSync(path.join(bin, 'crapper'), `${script}\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'package.json'), '{"type":"commonjs"}\n');
@@ -212,6 +213,16 @@ test('#743 the adapter: crap-over-30 findings and the four metrics, the tree lef
   await assert.rejects(run({ ...ctx, root: scratch('rt-743-bare-') }, { systemDir: '.', appDir: '.' }), /no source file in the measured scope/);
 });
 
+// protects: a class's policy that never reaches crapper, its figure named as the metric no baseline holds; a clean run read as no reading (#2603)
+test('#2603 its classes name the rule it is held by, which a run with no function above the bar gives at 0', async () => {
+  assert.deepEqual(CLASSES.map((c) => [c.class, c.metric]), [['coverage', RULE], ['complexity', RULE]]);
+  const edn = path.join(scratch('rt-2603-edn-'), 'crap.edn');
+  fs.writeFileSync(edn, '{:entries []}');
+  const { bin } = standIn(edn);
+  const result = await withPath(bin, () => run(context({ tool: 'crapper', root: repo(), tmp: scratch('rt-2603-tmp-'), lcov: LANES }), { systemDir: '.', appDir: '.' }));
+  assert.deepEqual([result.findings, result.metrics.crap_over_30], [[{ rule: RULE, count: 0 }], 0]);
+});
+
 // protects: crapper read as any tool of the stage: not applicable with no coverage, did not run when it is missing
 test('#743 through the stage: no LCOV is not applicable, a missing crapper did not run, the stand-in ok', async () => {
   const dir = repo();
@@ -228,6 +239,43 @@ test('#743 through the stage: no LCOV is not applicable, a missing crapper did n
   const [ran] = await withPath(bin, () => stage(LANES));
   assert.deepEqual([ran.status, ran.total, ran.rules[RULE].count, ran.rules[RULE].places, ran.metrics.functions], ['ok', 2, 2, ['lib/calc.mjs'], 5]);
   assert.deepEqual(left(dir), []);
+});
+
+// protects: an enforced CRAP gate gone quiet where the JavaScript has no package.json
+test('[2649-3be50d] a repository with measured sources, an LCOV and no manifest keeps its readings, its findings and its enforced check', async () => {
+  const dir = repo();
+  assert.ok(!fs.existsSync(path.join(dir, 'package.json')));
+  const baselineDir = scratch('rt-2649-baseline-');
+  fs.writeFileSync(path.join(baselineDir, 'crapper.json'), formatBaseline({ tool: 'crapper', mode: 'enforce', rules: { [RULE]: 1 }, reportOnly: {} }));
+  const reportDir = scratch('rt-2649-report-');
+  const [ran] = await withPath(standIn().bin, () => runStage({ root: dir, baselineDir, reportDir, appDir: '.', changed: null, afterTests: true, lcov: LANES, log: () => {} }));
+  assert.deepEqual([ran.status, ran.rules[RULE].count, ran.metrics.functions], ['ok', 2, 5]);
+  const judged = verdict({ reportDir, baselineDir, gates: null });
+  assert.deepEqual([judged.verdict, judged.tools[0].increases.map((r) => [r.rule, r.count])], ['FAILED', [[RULE, 2]]]);
+});
+
+// protects: a tool that waits for ever on a repository of another language, or a branch that switches its gate off by deleting what it reads
+test('[2649-3be50d] crapper and mutator apply by a manifest or a measured source, and what the branch removed is never "not applicable"', async () => {
+  const tree = (...files) => {
+    const root = scratch('rt-2649-tree-');
+    for (const f of files) {
+      fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+      fs.writeFileSync(path.join(root, f), '{}');
+    }
+    return root;
+  };
+  for (const tool of ['crapper', 'mutator']) {
+    const asked = (root, more = {}) => notApplicable(tool, { root, appDir: 'app', systemDir: 'rational-trains', ...more });
+    const python = tree('app/auth.py', 'pyproject.toml', 'tools/build.js', 'app/src/a.test.js');
+    const none = 'the repository has no package.json or app/package.json, and no JavaScript or TypeScript source to measure in app';
+    assert.equal(await asked(python), none, tool);
+    assert.equal(await asked(python, { removed: ['app/auth.py', 'tools/gone.js', 'app/src/gone.test.js'] }), none, 'none of these was measured');
+    for (const has of ['package.json', 'app/package.json', 'app/src/ui/B.tsx']) {
+      assert.equal(await asked(tree(has)), null, has);
+      await assert.rejects(asked(python, { removed: [has, 'README.md'] }), { message: `this branch removed ${has}, which ${tool} cannot run without` });
+    }
+    assert.equal(await asked(tree('lib/a.mjs'), { appDir: '.', systemDir: '.' }), null, "the system's own scope");
+  }
 });
 
 // protects: the real tool's reading of the merged LCOV: a function each lane covered half of scores as covered whole

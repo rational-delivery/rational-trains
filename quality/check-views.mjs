@@ -618,7 +618,7 @@ if (isMain(import.meta.url)) {
       try {
         const got = (await query(doraSql(sql, view), { token, from: 'write' })).map((r) => doraRow(r, view));
         const ok = JSON.stringify(got) === JSON.stringify(DORA_WANT[view]);
-        say(ok, `${view} on fixtures: ${ok ? "a train release, a cart, a hotfix after a release, a planned direct release after a train, a revert, a car of two PRs, a late review, a release with no production and one live only on another project: every figure as its rule gives it, NULL where nothing was recorded" : `got ${JSON.stringify(got)}, want ${JSON.stringify(DORA_WANT[view])}`}`);
+        say(ok, `${view} on fixtures: ${ok ? "a train release, a cart, a hotfix after a release, a planned direct release after a train, a revert, a car of two PRs, a late review, a release with no production, one with none dated by its publication, and one live only on another project: every figure as its rule gives it, NULL where nothing was recorded" : `got ${JSON.stringify(got)}, want ${JSON.stringify(DORA_WANT[view])}`}`);
       } catch (error) {
         say(false, `${view} on fixtures: ${error.message}`);
       }

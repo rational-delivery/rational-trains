@@ -6,10 +6,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { changesBetween } from '../copy-refresh.mjs';
+import { changesBetween, compareVersions } from '../copy-refresh.mjs';
 import { formatRecord } from '../copy-integrity.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
-import { cloudOf, cumulativeChanges, HOP_HANDLERS, HOP_NOTES, hopLines, hopOf, NEW_CAP, shortOf, whereItStands } from '../../train/update-changes.mjs';
+import { fragmentOrder, systemEntry } from '../../train/train-release.mjs';
+import { cloudOf, cumulativeChanges, HOP_HANDLERS, HOP_NOTES, hopLines, hopOf, NEW_CAP, notesOn, shortOf, whereItStands } from '../../train/update-changes.mjs';
 
 const TOOL = path.join(systemRoot(), 'train/update-changes.mjs');
 const SYSTEM = 'example-owner/example-system';
@@ -94,21 +95,18 @@ test('[2208-9f82b3] --hop --json over a hop of 3 releases returns one merged lis
   const hop = JSON.parse(r.stdout);
   assert.deepEqual([hop.from, hop.to, hop.source, hop.current], ['0.1.0', '0.4.0', SYSTEM, false]);
   assert.deepEqual(Object.keys(hop).filter((k) => ['you', 'system', 'new'].includes(k)), ['you', 'system', 'new']);
-  assert.deepEqual(hop.you[0], { id: 'update', text: 'Update the copy to v0.4.0: one pull request, released through your queue', command: 'node rational-trains/train/update.mjs --to v0.4.0', button: true, argv: ['node', 'rational-trains/train/update.mjs', '--to', 'v0.4.0'] });
-  assert.ok(
-    hop.you.slice(1).every((s) => s.command === null && !s.button && s.id.startsWith('changelog:')),
-    'unclassified breaking lines stay visible, with no button',
-  );
-  assert.deepEqual(hop.you.length, 6, 'every breaking line of 0.3.0 and 0.4.0 in one list, once');
+  assert.deepEqual(hop.you[0], { id: 'update', text: 'Update the copy to v0.4.0: run this first; it opens one pull request, which your queue releases', command: 'node rational-trains/train/update.mjs --to v0.4.0', button: true, argv: ['node', 'rational-trains/train/update.mjs', '--to', 'v0.4.0'] });
+  assert.equal(hop.you.length, 1, 'a breaking line no note classifies is never a step');
   assert.match(hop.system[0].text, /activates v0\.4\.0/);
   assert.deepEqual(
-    hop.new.map((n) => n.text),
-    ['A hidden fix in a release never published (#9)', 'A faster queue (#10)', 'A new report (#16)'],
+    hop.new.map((n) => `${n.breaking ? 'breaking: ' : ''}${n.text}`),
+    ['breaking: A new table (#11)', 'breaking: An old flag (#12)', 'breaking: Read the new rule (#13)', 'breaking: The tables step runs itself now (#14)', 'breaking: The old flag is gone again (#15)', 'A hidden fix in a release never published (#9)', 'A faster queue (#10)', 'A new report (#16)'],
     'one list, no section per release',
   );
   assert.equal(r.stdout.match(/"new": \[/g)?.length, 1);
   const text = run(['--root', product('0.1.0'), '--hop']);
   assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, /^ {2}- Breaking: Read the new rule \(#13\)$/m);
   assert.deepEqual(text.stdout.split('\n').filter((l) => !l.startsWith(' ')), ['0.1.0 → 0.4.0 (example-owner/example-system)', 'What you need to do', 'What the system does itself', "What's new", '']);
   assert.equal(run(['--json']).status, 2, '--json reads only with --hop');
 });
@@ -120,7 +118,7 @@ test('[2208-4d5ba5] a change added and then removed inside the hop is left out, 
   assert.doesNotMatch(all, /old-flag|Pass --old|The old flag is gone again/, 'added in 0.3.0, removed in 0.4.0: neither shows');
   assert.ok(!hop.you.some((s) => s.id === 'tables'), 'no longer a step for you');
   assert.deepEqual(hop.system.find((s) => s.id === 'tables'), { id: 'tables', text: 'The activation adds the new table' });
-  assert.ok(hop.you.some((s) => /Read the new rule/.test(s.text)), 'an unclassified breaking line stays visible');
+  assert.ok(hop.new.some((n) => n.breaking && /Read the new rule/.test(n.text)), 'an unclassified breaking line stays visible, as news');
   const before = hopOf(whereItStands({ root: product('0.3.0'), gh, back: false }), { system: 'rational-trains/', cloud: true }, { notes: NOTES });
   assert.ok(
     before.new.some((n) => n.id === 'old-flag-gone'),
@@ -163,17 +161,43 @@ test('[2208-f7f379] a hop of many releases keeps new to about 15 lines plus "and
   assert.equal(hopLines(hop).filter((l) => l.startsWith('  - ')).length, NEW_CAP + 1, 'the activation, then the capped news');
 });
 
-// protects: #2208 a reviewed note that no longer meets its changelog line, or names a step no handler runs
-test('every hop note meets one line of its release in CHANGELOG.md, and the hop from 0.7.47 needs nothing unclassified', () => {
-  const text = fs.readFileSync(path.join(systemRoot(), 'CHANGELOG.md'), 'utf8');
+/** CHANGELOG.md with the entry its fragments would make at the version the newest notes name; null where no release is to come. @param {string} text */
+function withPendingEntry(text) {
+  const newest = String(changesBetween(text, '0.0.0', '9.9.9').at(-1)?.version);
+  const next = String(HOP_NOTES.map((n) => n.version).toSorted(compareVersions).at(-1));
+  const folder = path.join(systemRoot(), 'changelog.d');
+  const notes = fragmentOrder(fs.readdirSync(folder), []).map((f) => fs.readFileSync(path.join(folder, f), 'utf8'));
+  return notes.length && compareVersions(next, newest) > 0 ? text.replace(/^## /m, () => `${systemEntry(next, '2026-12-23', notes)}\n## `) : null;
+}
+
+// protects: [2655-f7d988] [2541-fac496] #2208 a breaking line since 0.8.0 with no reviewed note, a note that no longer meets its line, or one naming a step no handler runs
+test('every hop note meets one line of its release in CHANGELOG.md, every breaking line since 0.8.0 has its notes, and the hop from 0.7.47 needs nothing unclassified', () => {
+  const released = fs.readFileSync(path.join(systemRoot(), 'CHANGELOG.md'), 'utf8');
+  for (const text of [released, withPendingEntry(released)]) if (text) hopNotesHold(text);
+});
+
+/** @param {string} text */
+function hopNotesHold(text) {
   const entries = changesBetween(text, '0.0.0', '9.9.9');
-  for (const n of HOP_NOTES) {
+  const newest = String(entries.at(-1)?.version);
+  // A note of the release still to come meets its line at that release: its check, then this test over the entry it wrote.
+  for (const n of HOP_NOTES.filter((x) => compareVersions(x.version, newest) <= 0)) {
     const lines = entries.filter((e) => e.version === n.version).flatMap((e) => [...e.breaking, ...e.rest]);
     assert.equal(lines.filter((l) => l.includes(n.match)).length, 1, `${n.version} ${n.match}`);
     assert.ok(!n.handler || n.handler in HOP_HANDLERS, n.handler);
   }
-  const changes = cumulativeChanges(text, '0.7.47', '0.8.4');
-  const stand = { copy: { state: 'copy', version: '0.7.47', source: SYSTEM, commit: 'c' }, source: SYSTEM, from: '0.7.47', to: '0.8.4', latest: '0.8.4', current: false, down: false, changes, releases: ['0.7.47', '0.8.1', '0.8.4'] };
+  for (const line of cumulativeChanges(text, '0.7.47', newest).breaking) {
+    const on = notesOn(line);
+    assert.ok(on.length, `${line.version} ${line.line}`);
+    assert.equal(new Set(on.map((n) => n.id)).size, on.length, `one note per action: ${line.line}`);
+  }
+  for (const [version, match] of [['0.8.6', "The run's record names where it ran"], ['0.8.7', 'The journal changes']]) {
+    assert.deepEqual(HOP_NOTES.filter((n) => n.version === version && n.match === match).map((n) => n.handler), ['journal-tables', 'journal-views'], `${version}: both steps of one line`);
+  }
+  // A released end: the next entry may add an action of its own.
+  const to = '0.8.8';
+  const changes = cumulativeChanges(text, '0.7.47', to);
+  const stand = { copy: { state: 'copy', version: '0.7.47', source: SYSTEM, commit: 'c' }, source: SYSTEM, from: '0.7.47', to, latest: to, current: false, down: false, changes, releases: ['0.7.47', '0.8.1', to] };
   const hop = hopOf(/** @type {any} */ (stand), { system: 'rational-trains/', cloud: true });
   assert.deepEqual(
     hop.you.map((s) => s.id),
@@ -181,11 +205,14 @@ test('every hop note meets one line of its release in CHANGELOG.md, and the hop 
     "0.8.0's breaking lines and later all reviewed, the journal's steps once each",
   );
   assert.ok(hop.you.every((s) => s.button));
-  assert.ok(hop.new.length <= NEW_CAP && hop.more > 0);
+  const news = new Set(changes.breaking.flatMap((c) => notesOn(c)).filter((n) => n.kind === 'new').map((n) => n.id));
+  assert.ok(news.size > NEW_CAP && news.has('autopilot-full-2373') && news.has('image-host-2168'));
+  assert.deepEqual(new Set(hop.new.map((n) => n.id)), news, 'a breaking line is never cut into the rest, whatever the cap: its words may hold a step');
+  assert.ok(hop.more > 0);
   const local = hopOf(/** @type {any} */ (stand), { system: 'rational-trains/', cloud: false });
   assert.deepEqual(local.you.map((s) => s.id), ['update'], 'a SQLite journal makes its tables and views itself');
   assert.equal(shortOf('- plain words: and more'), 'plain words:');
-});
+}
 
 // protects: #2208 C1 an update command that drops the --source the hop was read from
 test('the update step carries the --source the hop was read from, and only that one', () => {

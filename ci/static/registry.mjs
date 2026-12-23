@@ -9,7 +9,9 @@ import path from 'node:path';
 
 import { isMain } from '../../cloud-reviewer/lib/main.mjs';
 import { readJson } from '../../lib/files.mjs';
-import { answered, argvOf, declarationProblems, STATES } from '../../lib/seams/validate.mjs';
+import { globRe } from '../../lib/glob.mjs';
+import { anyMutant, SAMPLES, SCORE, scoreOf, servesMutation, SUITE_FAILED } from '../../lib/seams/mutation.mjs';
+import { answered, argvOf, declarationProblems, STATES, tableProblems } from '../../lib/seams/validate.mjs';
 import { GATE_NAMES, isProductTool, loadSettings, NONE } from '../../lib/settings.mjs';
 import { productRoot, systemPrefix } from '../../lib/system-root.mjs';
 
@@ -21,6 +23,8 @@ const DECLARATION = /^([a-z][a-z0-9-]*)\.json$/;
 /** A doctor check's file: its id is an envelope name; any other .json there is refused, never passed over. */
 const DOCTOR_FILE = /^([a-z0-9][a-z0-9._-]*)\.json$/;
 const OWN = /^\.\.?\//;
+/** What a tool is asked to read, in its invocation and in its reading (#2603). */
+export const SCOPE = Object.freeze({ mode: 'full' });
 /** Why a tool did not run, as its result records it apart from its reason (#2220): RT_STATIC_MISSING reads these two. */
 export const NOT_RUN = Object.freeze({ timedOut: 'timed out', noResult: 'no result' });
 /** A result file's cause, kept only on a tool that did not run. @param {Record<string, unknown>} data */
@@ -37,7 +41,7 @@ const why = (/** @type {any} */ error) => String(error?.stderr || error?.message
 const gitIn = (/** @type {string} */ root) => /** @type {Git} */ ((args) => execFileSync('git', args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000, maxBuffer: 64 * 1024 * 1024 }));
 
 /** RT_STATIC_ADAPTERS's folder; null for none or unset. @param {{ get: (key: string) => string | null | undefined }} [settings] */
-function folderOf(settings = loadSettings()) {
+export function folderOf(settings = loadSettings()) {
   const value = settings.get('staticAdapters');
   return value && value !== NONE ? value.replace(/\/+$/, '') : null;
 }
@@ -107,6 +111,40 @@ function digestOf(files, read) {
   const hash = createHash('sha256');
   for (const file of files) hash.update(`${file}\0`).update(read(file)).update('\0');
   return `sha256:${hash.digest('hex')}`;
+}
+
+/** The classes each product's declaration serves as `rev` has it, which is the one a cloud run runs. @param {{ git: (args: string[]) => string | Buffer, rev: string, folder?: string | null }} o @returns {Record<string, any[]>} */
+export function servedAt({ git, rev, folder = folderOf() }) {
+  if (!folder) return {};
+  const { list, read } = atRevision(/** @type {Git} */ (git), rev);
+  return Object.fromEntries(
+    list(folder).flatMap((file) => {
+      const tool = DECLARATION.exec(path.posix.relative(folder, file))?.[1];
+      try {
+        const classes = tool && JSON.parse(read(file).toString('utf8')).spec?.classes;
+        return Array.isArray(classes) ? [[tool, classes]] : [];
+      } catch {
+        // Not JSON: the registry refuses it, and it runs nothing.
+        return [];
+      }
+    })
+  );
+}
+
+/**
+ * One digest of what configures a tool (#2603): the FROM_ROOT files the tree has, and of a product's declaration it and the
+ * files its argv names, as the run reads them; null where the tool has none. @param {{ FROM_ROOT?: (string | string[])[] }} adapter @param {string} root @param {ProductAdapter} [own]
+ */
+export function configDigest(adapter, root, own) {
+  const isFile = (/** @type {string} */ f) => fs.statSync(path.join(root, f), { throwIfNoEntry: false })?.isFile();
+  /** @type {Map<string, Buffer>} */
+  const files = new Map((adapter.FROM_ROOT ?? []).flatMap((any) => [any].flat().find(isFile) ?? []).map((f) => [f, inTree(root).read(f)]));
+  if (own?.at) {
+    const { list, read } = inTree(own.at.slice(0, -own.file.length));
+    const named = ownPaths(path.posix.dirname(own.file), own.declaration?.invoke.argv).filter((rel) => list(rel).join('\0') === rel);
+    for (const file of [own.file, ...named]) files.set(file, read(file));
+  }
+  return files.size ? digestOf([...files.keys()].sort(), (file) => /** @type {Buffer} */ (files.get(file))) : null;
 }
 
 /**
@@ -224,7 +262,45 @@ export function scratchCopy(at, root, dir) {
 /** A declaration's spec as the module contract's exports, which the stage reads alike. @param {Record<string, any>} declaration */
 export function asExports({ enforcement, spec }) {
   const on = spec.applicable ?? {};
-  return { LIMIT_MS: spec.limitMs, REPORT_ONLY: enforcement === 'report' ? 'its declaration says enforcement: report' : undefined, NOT_LOCAL: spec.module?.notLocal, SYSTEM_ONLY: on.systemOnly, FROM_ROOT: on.files, FROM_APP: on.packages, FROM_PATH: on.onPath, FROM_DIRS: on.dirs && (() => on.dirs) };
+  return { LIMIT_MS: spec.limitMs, REPORT_ONLY: enforcement === 'report' ? 'its declaration says enforcement: report' : undefined, NOT_LOCAL: spec.module?.notLocal, SYSTEM_ONLY: on.systemOnly, FROM_ROOT: on.files, FROM_APP: on.packages, FROM_PATH: on.onPath, FROM_DIRS: on.dirs && (() => on.dirs), CLASSES: spec.classes };
+}
+
+/** Those of `files` a declaration says it mutates (`spec.sources`). @param {ProductAdapter} own @param {readonly string[]} files */
+export const sourcesOf = ({ declaration }, files) => ((globs) => files.filter((f) => globs.some((g) => g.test(f))))((declaration?.spec.sources ?? []).map(globRe));
+
+/** Whether a declaration serves mutation over files it names; a factory adapter's own (spec.module) may name none, and picks them. @param {ProductAdapter | undefined} own */
+export const boundsMutation = (own) => servesMutation(own?.declaration?.spec.classes) && Boolean(own?.declaration?.spec.sources);
+
+/**
+ * What a run asks a product's tool to read: all of it, but of a mutation tool in a car's run its changed sources alone
+ * (#2604), or why it is not asked. `whole`: a release run or a survey. @param {ProductAdapter | undefined} own @param {{ whole: boolean, changed: { files?: string[] } | null }} run
+ * @returns {{ scope: import('./reading.mjs').Scope, run?: Record<string, any> }}
+ */
+export function scopeAsked(own, { whole, changed }) {
+  if (whole || !own || !boundsMutation(own)) return { scope: SCOPE };
+  const paths = sourcesOf(own, changed?.files ?? []);
+  const scope = { mode: 'affected', paths };
+  if (!changed?.files) return { scope, run: { ok: false, reason: 'the changed files are not known, and a car mutates those alone' } };
+  return paths.length ? { scope } : { scope, run: { ok: false, notApplicable: true, notDue: true, reason: 'no source file it mutates changed' } };
+}
+
+/**
+ * A mutation tool's run held to the profile (#2604): `unavailable` where its metrics lack a part of it or its sample is not
+ * what `asked` asked for, `failed` where the unchanged suite did not pass, not due where a car's files hold no mutant; else
+ * with the score a whole sample gives, and never another. `kind`: the sample an affected scope is.
+ * @param {Record<string, any>} run @param {import('./reading.mjs').Scope | null} asked null: a factory adapter, which picks its own @param {string} [kind]
+ */
+export function mutationRun(run, asked, kind = 'changed') {
+  if (!run.ok) return run;
+  const { score, [SCORE]: _own, ...metrics } = run.metrics;
+  const lacks = tableProblems(metrics, 'static.schema.json', 'mutation').map((p) => p.slice('$.'.length));
+  if (!lacks.length && asked && (asked.mode === 'full') !== (metrics.sample === 'whole')) lacks.push(`sample: ${metrics.sample}, and it was asked for ${SAMPLES[asked.mode === 'full' ? 'whole' : kind]}`);
+  if (lacks.length) return { ok: false, state: 'unavailable', seconds: run.seconds, reason: `its result does not hold the mutation profile: ${lacks.join(', ')}` };
+  if (asked?.mode === 'affected') metrics.sample = kind;
+  if (metrics.baseline === 'failed') return { ...run, metrics, state: 'failed', reason: [SUITE_FAILED, run.reason].filter(Boolean).join('; ') };
+  if (asked?.mode === 'affected' && metrics.complete && !anyMutant(metrics)) return { ok: false, notApplicable: true, notDue: true, reason: 'the source files it was asked for hold no mutant' };
+  const own = scoreOf(metrics).score;
+  return { ...run, metrics: own === null ? metrics : { ...metrics, ...(score === undefined ? {} : { score: own }), [SCORE]: own } };
 }
 
 /** Why a tool has no adapter, in either place. @param {string} tool @param {{ folder: string | null } | null} [adapters] */
@@ -249,12 +325,14 @@ function drifted(findings, drift, notes) {
   return [...out, ...(drift > 0 ? notes.map((note) => ({ rule, severity, count: 0, drift: true, note })) : [])];
 }
 
-/** @param {Record<string, any>} rules a static payload's @returns {Record<string, any>[]} its counts as findings, one a place and the rest in one, its drift and notes kept */
+/** @param {Record<string, any>} rules a static payload's @returns {Record<string, any>[]} its counts as findings, one a place with its description and the rest in one, its drift and notes kept */
 const findingsOf = (rules) =>
   Object.entries(rules).flatMap(([rule, r]) => {
+    const said = [...(r.descriptions ?? [])];
     const placed = (r.places ?? []).slice(0, r.count).map((/** @type {string} */ p) => {
       const m = /^(.+?):(\d+)(?::\d+)?$/.exec(p);
-      return { rule, severity: r.severity, file: m ? m[1] : p, ...(m ? { line: Number(m[2]) } : {}) };
+      const at = said.findIndex((d) => d.place === p);
+      return { rule, severity: r.severity, file: m ? m[1] : p, ...(m ? { line: Number(m[2]) } : {}), ...(at === -1 ? {} : { description: said.splice(at, 1)[0].text }) };
     });
     const findings = [...placed, ...(r.count > placed.length || !placed.length ? [{ rule, severity: r.severity, count: r.count - placed.length }] : [])];
     return drifted(findings, Number.isInteger(r.drift) ? r.drift : 0, Array.isArray(r.notes) ? r.notes : []);
@@ -262,15 +340,15 @@ const findingsOf = (rules) =>
 
 /**
  * A declaration's invocation, written in `tmp`, and the command that answers it. @param {string} file
- * @param {{ seam: string, tmp: string, source: Source | null, report: string }} o
+ * @param {{ seam: string, tmp: string, source: Source | null, report: string, scope?: import('./reading.mjs').Scope | null }} o
  */
-function asked(file, { seam, tmp, source, report }) {
+function asked(file, { seam, tmp, source, report, scope }) {
   if (!source) throw new Error('there is no commit to run it on');
   const declaration = JSON.parse(fs.readFileSync(file, 'utf8'));
   const [question, answer] = ['invocation.json', 'result.json'].map((name) => path.join(tmp, name));
   fs.rmSync(report, { recursive: true, force: true });
   fs.mkdirSync(report, { recursive: true });
-  const invocation = { contract: 1, kind: 'invocation', seam, adapter: declaration.adapter, source, scope: { mode: 'full' }, component: null, target: null, environment: null, channel: null, dry: false, report };
+  const invocation = { contract: 1, kind: 'invocation', seam, adapter: declaration.adapter, source, scope: scope ?? SCOPE, component: null, target: null, environment: null, channel: null, dry: false, report };
   fs.writeFileSync(question, JSON.stringify(invocation));
   return { declaration, argv: argvOf(file, declaration), invocation, env: { RT_SEAM_INVOCATION: question, RT_SEAM_RESULT: answer }, answer };
 }
@@ -329,12 +407,12 @@ export function invokeDoctor(file, { run, tmp, source }) {
  * A declaration's command run on the tree, by the command profile, its result read as an adapter's run() returns it; it
  * throws where the result breaks the contract or ran nothing. `file` is the declaration's trusted copy, whose folder its
  * ./ and ../ arguments name; `report` the folder its raw artifact is kept in. @param {string} file
- * @param {{ exec: (cmd: string, args: string[], options: { env: Record<string, string> }) => Promise<{ code: number | null, signal: string | null, stderr: string }>, tmp: string, source: Source | null, report?: string }} ctx
+ * @param {{ exec: (cmd: string, args: string[], options: { env: Record<string, string> }) => Promise<{ code: number | null, signal: string | null, stderr: string }>, tmp: string, source: Source | null, report?: string, scope?: import('./reading.mjs').Scope | null }} ctx
  */
-export async function invoke(file, { exec, tmp, source, report = path.join(tmp, 'report') }) {
-  const { declaration, argv: [cmd, ...args], invocation, env, answer } = asked(file, { seam: 'static', tmp, source, report });
+export async function invoke(file, { exec, tmp, source, report = path.join(tmp, 'report'), scope }) {
+  const { declaration, argv: [cmd, ...args], invocation, env, answer } = asked(file, { seam: 'static', tmp, source, report, scope });
   const result = answerOf(invocation, answer, await exec(cmd, args, { env }));
-  if (result.state === 'not-applicable') return { notApplicable: result.reason };
+  if (result.state === 'not-applicable') return { notApplicable: result.reason, ...(scope?.mode === 'affected' ? { notDue: true } : {}) };
   if (!STATES[result.state].executed) throw new Error(`it says ${result.state}: ${result.reason ?? 'no reason given'}`);
   // #463: a SARIF run's failed is its invocation's, never the ratchet's judgement, so it stays a state of its own.
   const failed = result.state === 'failed' && declaration.spec.format === 'sarif' ? { state: 'failed', reason: result.reason ?? 'its invocation did not succeed' } : {};

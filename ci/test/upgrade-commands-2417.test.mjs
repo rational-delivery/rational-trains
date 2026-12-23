@@ -259,7 +259,7 @@ function deployment(w, home) {
   return primary;
 }
 
-test('[2417-84a2bc] Bring this machine updates the plugin in every installed scope by the shown plan, and names each session behind with its step, stopping none', async () => {
+test('[2417-84a2bc] Finish update updates the plugin in every installed scope by the shown plan, and names each session behind with its step, stopping none', async () => {
   const w = claudeWorld({});
   const primary = path.join(w.base, 'primary');
   const two = claudeWorld({ main: { installs: [{ scope: 'project', project: primary, version: '0.8.4' }, { scope: 'user', version: '0.8.4' }] } });
@@ -295,7 +295,7 @@ test('[2417-84a2bc] Bring this machine updates the plugin in every installed sco
   assert.equal(shown, copyText(['node', REFRESH, ...asked[0]]), 'the screen shows the very refresh the catch-up runs');
   const onlyPlugin = partsBehind(components([{ name: 'copy', label: 'the copy on main', version: '0.8.5', applies: true }, { name: 'plugin', label: 'the plugin', version: '0.8.4', applies: true }]).list);
   const offered = (await server(primary, HOP, '0.8.5').view(false)).catch_up;
-  assert.deepEqual(upgradeOf({ hop: { ...HOP, from: '9.0.0', current: true, you: [] }, parts: onlyPlugin, catchUp: offered })?.you.map((s) => s.id), [CATCH_UP, 'part:plugin:0.8.4'], 'the plugin alone behind: Bring this machine is offered, since it moves the plugin');
+  assert.deepEqual(upgradeOf({ hop: { ...HOP, from: '9.0.0', current: true, you: [] }, parts: onlyPlugin, catchUp: offered })?.you.map((s) => s.id), [CATCH_UP, 'part:plugin:0.8.4'], 'the plugin alone behind: Finish update is offered, since it moves the plugin');
   const dry = await catchUp({ env, cwd: primary, dryRun: true, refresh: () => undefined, hub: async () => null, plugin: (argv) => (asked.push(argv), { ok: true, line: 'checked' }) });
   assert.deepEqual([dry.code, asked[1]], [0, ['--check', '--root', primary]], 'a dry run only checks');
 });

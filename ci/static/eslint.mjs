@@ -13,6 +13,12 @@ import { systemPrefix } from '../../lib/system-root.mjs';
 
 const APP = product().appDir;
 export const FROM_APP = ['eslint', 'eslint-plugin-sonarjs'];
+/** @public the analysis classes it serves (#2589): run.mjs and declare.mjs read it through import(), which knip cannot follow */
+export const CLASSES = Object.freeze([
+  { class: 'lint', metric: '*', unit: 'findings', direction: 'lower' },
+  { class: 'complexity', metric: 'complexity', unit: 'findings', direction: 'lower' },
+  { class: 'complexity', metric: 'sonarjs/cognitive-complexity', unit: 'findings', direction: 'lower' },
+]);
 export function pluginsOf(pkg) {
   return Object.keys(pkg?.devDependencies ?? {})
     .filter((name) => /^(eslint-plugin-|@[^/]+\/eslint-plugin)/.test(name))

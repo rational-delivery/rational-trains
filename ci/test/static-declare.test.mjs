@@ -11,8 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { CONTEXT_FILE } from '../static/context.mjs';
 import { declarationOf, wrapped } from '../static/declare.mjs';
 import { SYSTEM_BASELINE_DIR, listTools } from '../static/ratchet.mjs';
-import { runStage } from '../static/run.mjs';
-import { declarationProblems, grantedEnv, resultProblems } from '../../lib/seams/validate.mjs';
+import { classTools, runStage } from '../static/run.mjs';
+import { asExports } from '../static/registry.mjs';
+import { ANALYSIS_CLASSES, declarationProblems, grantedEnv, resultProblems } from '../../lib/seams/validate.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const STATIC = path.join(here, '..', 'static');
@@ -72,6 +73,26 @@ test('every shipped adapter, read as a declaration, passes the seam validator', 
     const r = validated(declaration);
     assert.equal(r.status, 0, `${tool}: ${r.stderr}`);
   }
+});
+
+// protects: [2589-2e7ffc] a shipped analyser that serves no class, so what it measures is known by its name alone
+test("[2589-2e7ffc] every shipped adapter serves classes of the catalogue, its declaration carries them, and the registry reads them back", async () => {
+  const ids = ANALYSIS_CLASSES.map((c) => c.id);
+  const serves = {};
+  for (const tool of listTools([SYSTEM_BASELINE_DIR])) {
+    const { CLASSES } = await import(`../static/${tool}.mjs`);
+    assert.ok(Array.isArray(CLASSES) && CLASSES.length && CLASSES.every((c) => ids.includes(c.class)), tool);
+    const declaration = await declarationOf(tool);
+    assert.deepEqual([declaration.spec.classes, asExports(declaration).CLASSES], [CLASSES, CLASSES], tool);
+    serves[tool] = [...new Set(CLASSES.map((c) => c.class))];
+  }
+  assert.deepEqual(serves, {
+    crapper: ['coverage', 'complexity'], depcruise: ['boundaries'], deps: ['dependency-hygiene'], eslint: ['lint', 'complexity'], gitleaks: ['secrets'], jscpd: ['duplication'],
+    knip: ['dead-code', 'dependency-hygiene'], mutator: ['mutation'], osv: ['vulnerabilities'], 'rt-jscpd': ['duplication'], 'rt-max-lines': ['lint'], 'rt-tsc': ['types'], semgrep: ['patterns', 'secrets'],
+  });
+  assert.deepEqual([...new Set(Object.values(serves).flat())].sort(), [...ids].sort(), 'the shipped tools serve every class');
+  const said = await classTools({ checks: [] });
+  assert.deepEqual(said.map((t) => t.tool).sort(), Object.keys(serves).sort(), 'the stage collects them from the adapters, with no list');
 });
 
 test("the declaration carries the adapter's own exports", async () => {

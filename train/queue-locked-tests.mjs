@@ -7,6 +7,7 @@ import { couldBeSame } from '../cloud-reviewer/lib/ladder.mjs';
 import { authorsOf, executionOf } from '../lib/execution-identity.mjs';
 import { gcloudToken, ofRepo, query } from '../quality/journal.mjs';
 import { qualityOff } from '../quality/record.mjs';
+import { settingsNamed } from './one-test-run.mjs';
 import { isTestPath } from './queue-done-ids.mjs';
 import { armOf } from './settings.mjs';
 
@@ -196,7 +197,7 @@ export async function lockedReport({ car, head, sh, env = process.env, authors =
     const code = (/** @type {string} */ s) => inlineCode(scrubPosted(s));
     const files = lock.files.map((f) => f.path);
     const verdict = problems.length ? `not held at \`${short(head)}\`: ${problems.map(code).join('; ')}` : `held at \`${short(head)}\``;
-    const line = lock.state === 'none' ? `**Locked test:** none: ${code(lock.reason ?? 'no reason recorded')}.` : `**Locked test:** ${files.length} file${files.length === 1 ? '' : 's'} by ${lock.harness === OWNER ? "the owner's ruling, " : ''}${code(String(lock.author))}${lock.model ? ` (${code(lock.model)})` : ''}, revision ${lock.revision}, ${verdict}: ${files.map(code).join(', ')}.`;
+    const line = lock.state === 'none' ? `**Locked test:** none: ${code(settingsNamed(lock.reason ?? 'no reason recorded'))}.` : `**Locked test:** ${files.length} file${files.length === 1 ? '' : 's'} by ${lock.harness === OWNER ? "the owner's ruling, " : ''}${code(String(lock.author))}${lock.model ? ` (${code(lock.model)})` : ''}, revision ${lock.revision}, ${verdict}: ${files.map(code).join(', ')}.`;
     const own = ownReviewer(lock);
     return { line, mark: (file, key) => (own === key && files.includes(file) ? " (own model's test)" : '') };
   } catch (error) {

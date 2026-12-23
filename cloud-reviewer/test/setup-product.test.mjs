@@ -117,7 +117,7 @@ test('#199 a second run changes nothing; --dry-run writes nothing', async () => 
   }
 });
 
-// protects: a product's scripts and version become its proposals, and a value the person wrote is never replaced
+// protects: [2599-4a4d11] a product's scripts and version become its proposals, and a value the person wrote is never replaced
 test('#199 scripts and VERSION 2.3.1 propose RT_TEST_COMMAND=test and RT_VERSION_LINE=2.3; a written value stays', async () => {
   const pkg = JSON.stringify({ name: 'shop', version: '2.3.1', scripts: { test: 'vitest run', 'test:e2e': 'playwright test', lint: 'eslint .' } });
   const root = product({
@@ -128,7 +128,7 @@ test('#199 scripts and VERSION 2.3.1 propose RT_TEST_COMMAND=test and RT_VERSION
   try {
     const f = facts(root);
     const asked = Object.fromEntries(questions(f).map((q) => [q.id, q.default]));
-    assert.deepEqual(asked, { RT_PRODUCT_LABEL: OLD_PRODUCT_LABEL, RT_VERSION_LINE: '2.3', RT_PRODUCTION_URL: 'none', RT_POSTHOG_PROJECT_ID: 'none', RT_COPY_UPDATE_RELEASE: 'none', RT_TEST_COMMAND: 'test', RT_GATES: 'tests lint crapper depcruise deps eslint gitleaks jscpd knip mutator osv semgrep' });
+    assert.deepEqual(asked, { RT_PRODUCT_LABEL: OLD_PRODUCT_LABEL, RT_VERSION_LINE: '2.3', RT_PRODUCTION_URL: 'none', RT_POSTHOG_PROJECT_ID: 'none', RT_COPY_UPDATE_RELEASE: 'none', RT_TEST_COMMAND: 'test', RT_GATES: 'tests lint crapper depcruise deps eslint gitleaks jscpd knip mutator osv semgrep', RT_AUTOPILOT: 'full' });
     const { wanted } = proposals(f, { ...asked, RT_NOTES_CHANGELOG: 'CHANGELOG.md' });
     const value = Object.fromEntries(wanted.map((w) => [w.variable, w.value]));
     assert.deepEqual([value.RT_TEST_COMMAND, value.RT_TEST_REPORT, value.RT_VERSION_MANIFEST, value.RT_APP_DIR, value.RT_INSTALL_FILTERS], ['test', 'vitest-json', 'package.json', '.', 'none']);

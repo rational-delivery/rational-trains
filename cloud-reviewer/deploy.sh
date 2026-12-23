@@ -76,7 +76,7 @@ node --input-type=module -e '
   const { GEMINI_RATES } = await import(pathToFileURL(`${dir}/lib/gemini-rates.mjs`).href);
   const settings = JSON.parse(fs.readFileSync(`${dir}/gemini-settings.json`, "utf8"));
   const why = [];
-  if (!Object.hasOwn(GEMINI_RATES.models, model)) why.push("no price in lib/gemini-rates.mjs");
+  if (!Object.hasOwn(GEMINI_RATES.models, model)) why.push("no price in quality/rates/catalog.json");
   if (model !== "gemini-3.1-pro-preview" && settings.modelConfigs?.aliases?.[model]?.modelConfig?.generateContentConfig?.thinkingConfig?.thinkingLevel !== "HIGH") why.push("no HIGH thinking alias in gemini-settings.json");
   if (why.length) {
     console.error(`REVIEW_MODEL=${model}: ${why.join(" and ")}; nothing was built or deployed`);
@@ -97,7 +97,7 @@ REPO_PATH=$REGION-docker.pkg.dev/$PROJECT/$REPOSITORY/gemini-reviewer
 TAG=$(git rev-parse --short HEAD)
 
 # The tag names a commit, so the image must be that commit's code.
-image_paths=("$rt/cloud-reviewer" "$rt/lib" "$rt/prompts" "$rt/settings.defaults.conf" "$rt/VERSION" "$rt/skills/train-review/SKILL.md" "$rt/quality/gh.mjs" "$rt/quality/gh")
+image_paths=("$rt/cloud-reviewer" "$rt/lib" "$rt/prompts" "$rt/settings.defaults.conf" "$rt/VERSION" "$rt/skills/train-review/SKILL.md" "$rt/quality/gh.mjs" "$rt/quality/gh" "$rt/quality/rates")
 if [ -n "$(git status --porcelain -- "${image_paths[@]}")" ]; then
   echo "${image_paths[*]}: uncommitted changes there: commit them first, the image is tagged $TAG" >&2
   exit 1

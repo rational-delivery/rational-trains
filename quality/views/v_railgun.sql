@@ -141,9 +141,24 @@ ready AS (
     ON e.repo = c.repo AND e.stage = 'status_ready' AND e.detail = CONCAT('#', CAST(c.car_issue AS STRING)) AND e.ts > g.go_at
   GROUP BY g.repo, g.car_key
 ),
+-- By car and train (none, for a car outside one), never by PR: a car's first turn runs before it has one (#2600). One value across them, or none, as its PRs'.
+turns AS (
+  SELECT
+    repo,
+    train_issue,
+    car_issue,
+    IF(COUNT(DISTINCT model) = 1, MAX(model), NULL) AS turn_model,
+    IF(COUNT(DISTINCT effort) = 1, MAX(effort), NULL) AS turn_effort
+  FROM `{{project}}.{{dataset}}.turn_usage_latest`
+  WHERE executor <> 'command'
+  GROUP BY repo, train_issue, car_issue
+),
 car AS (
   SELECT
-    c.* EXCEPT (code_add, code_del, tests_add, tests_del, docs_add, docs_del, format_add, format_del),
+    c.* EXCEPT (code_add, code_del, tests_add, tests_del, docs_add, docs_del, format_add, format_del, developer_model, developer_effort),
+    COALESCE(c.developer_model, t.turn_model) AS developer_model,
+    COALESCE(c.developer_effort, t.turn_effort) AS developer_effort,
+    CASE WHEN c.developer_effort IS NOT NULL THEN 'transcript' WHEN t.turn_effort IS NOT NULL THEN 'driver' END AS effort_from,
     g.go_at,
     r.ready_at,
     IF(c.prs_merged > 0 AND c.prs_with_lines = c.prs_merged, c.code_add, NULL) AS code_add,
@@ -162,6 +177,7 @@ car AS (
   FROM cars AS c
   LEFT JOIN go AS g USING (repo, car_key)
   LEFT JOIN ready AS r USING (repo, car_key)
+  LEFT JOIN turns AS t ON t.repo = c.repo AND IFNULL(t.train_issue, 0) = IFNULL(c.train_issue, 0) AND t.car_issue = c.car_issue
 )
 SELECT
   car_issue,
@@ -171,6 +187,7 @@ SELECT
   release_pr,
   developer_model,
   developer_effort,
+  effort_from,
   -- H1 has a GO; H2 only PR timestamps, so its one figure is rg_pr_window. H3 is v_railgun_weeks.
   IF(go_at IS NOT NULL, 'H1', 'H2') AS horizon,
   IFNULL(developer_effort, 'no effort data') AS effort,

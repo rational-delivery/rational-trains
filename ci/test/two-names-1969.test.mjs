@@ -51,6 +51,7 @@ const SIDES = {
   'move/publish.mjs': 'public',
   'lib/update-migrations.mjs': 'both',
   'train/queue-artifacts.mjs': 'both',
+  'quality/published.mjs': 'both',
   'lib/plugin-refresh.mjs': 'both',
   'ci/system-smoke.mjs': 'both',
 };
@@ -183,6 +184,7 @@ const PRODUCT_URL = 'https://github.com/example-owner/example-product.git';
 const ORIGIN = path.join(dir, 'origin.git');
 const seed = path.join(dir, 'seed');
 fs.cpSync(fileURLToPath(new URL('fixtures/blank-product', import.meta.url)), seed, { recursive: true });
+fs.appendFileSync(path.join(seed, PRODUCT_FILE), 'RT_AUTOPILOT_DECIDED=full 2026-12-01\nRT_TEST_ONE=none\n');
 git(seed, 'init', '-q', '-b', 'main');
 const first = spawnSync(process.execPath, [path.join(ROOT, 'ci/copy-refresh.mjs'), '--root', seed, '--to', `v${OLD}`, '--source', FACTORY_REPO, '--from', SYSTEM], { encoding: 'utf8' });
 assert.equal(first.status, 0, first.stderr);

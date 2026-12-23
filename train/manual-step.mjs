@@ -11,6 +11,7 @@ import { config } from '../lib/config.mjs';
 import { ghText } from '../quality/gh.mjs';
 import { gcloudToken, manualStepRow } from '../quality/journal.mjs';
 import { record } from '../quality/record.mjs';
+import { AUTOPILOT_SAID } from './autopilot.mjs';
 import { changedMeanwhile, ingestSteps, openSteps, placeOf, readCloseOuts, readJournal, writeCloseOut } from './render.mjs';
 import { closeIfDone } from './close-out-close.mjs';
 import { autopilotNow, ownersNow } from './plan-digest.mjs';
@@ -46,15 +47,6 @@ export const JOURNAL_UPDATE_REFUSED = "not added: a journal update is the activa
 function refuseJournalUpdate(action, title, blocks) {
   if (action === 'add' && kindOf(title, { blocks }) === 'journal_update') throw new Error(JOURNAL_UPDATE_REFUSED);
 }
-
-/** #2193: the mode a tripwire step was opened or passed under, said where the owner reads the steps. */
-const AUTOPILOT_SAID = Object.freeze({
-  soft: "RT_AUTOPILOT=soft (#2193): a tripwire step waits for the owner's --done unless the go carried the car's **Tripwire:** expected line",
-  full: 'RT_AUTOPILOT=full (#2193): a tripwire step opens only for a security change; any other trip is journalled done with its reason',
-});
-
-/** @param {'soft' | 'full'} [mode] */
-const autopilotLine = (mode = autopilotNow()) => `== ${AUTOPILOT_SAID[mode]}`;
 
 /** @typedef {{ key: string, owner: string, words: string, at: string }} ChatClear */
 
@@ -159,7 +151,7 @@ export async function manualStep({ train, action, step = null, title = null, why
       }
     } else lines.push(`== #${train} has no close-out yet: the steps live in the journal until it is filed`);
     if (action === 'list' || action === 'sync') {
-      lines.push(autopilotLine(autopilot));
+      lines.push(`== ${AUTOPILOT_SAID[autopilot ?? autopilotNow()]}`);
       lines.push(steps.length ? stepTable(steps) : `== #${train}: no manual step recorded`);
       for (const o of openSteps(steps)) lines.push(`open: ${o}`);
       for (const s of steps.filter(outsideKinds)) lines.push(`!! ${kindNote(s)}`);

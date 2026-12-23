@@ -77,7 +77,7 @@ function release(r, head, extra = {}) {
   const cwd = process.cwd();
   process.chdir(r.work);
   try {
-    const out = trainRelease({ train: 2210, sh, lowerImpl: NO_BASELINES, readTrainImpl: () => ({ title: 'Autopilot train: Root', body, cars: [613, 614] }), today: () => '2026-11-01', log: (l) => lines.push(l), release: ROOT_RELEASE, prefix: '', ...extra });
+    const out = trainRelease({ train: 2210, sh, lowerImpl: NO_BASELINES, readTrainImpl: () => ({ title: 'Autopilot train: Root', body, cars: [613, 614] }), today: () => '2026-11-01', log: (l) => lines.push(l), release: ROOT_RELEASE, prefix: '', hopNotes: ['0.7.5', '0.8.7.1'].map((version) => ({ version, match: 'A renamed setting', id: 'x', kind: 'new' })), ...extra });
     return { out, calls, lines };
   } finally {
     process.chdir(cwd);
@@ -90,6 +90,7 @@ const NOTES = {
 };
 
 test("the new repository's own product file: the root's release files, and every product-file check of the deployment passes", async () => {
+  const conf = `${OWN_PRODUCT_CONF}RT_AUTOPILOT_DECIDED=full 2026-12-01\nRT_TEST_ONE=none\n`;
   assert.equal(trainLine((k) => OWN.get(k)), SYSTEM_LINE);
   assert.deepEqual({ ...ROOT_RELEASE }, { version: 'VERSION', manifest: '.claude-plugin/plugin.json', changelog: 'CHANGELOG.md', client: null, generate: null, generated: null, list: ['VERSION', '.claude-plugin/plugin.json', 'CHANGELOG.md'] });
   for (const deployment of [null, 'rt']) {
@@ -97,19 +98,20 @@ test("the new repository's own product file: the root's release files, and every
     try {
       const checkout = path.join(dir, 'checkout');
       fs.mkdirSync(path.join(checkout, '.git'), { recursive: true });
-      fs.writeFileSync(path.join(checkout, 'rational-trains.product.conf'), OWN_PRODUCT_CONF);
+      fs.writeFileSync(path.join(checkout, 'rational-trains.product.conf'), conf);
       if (deployment) fs.writeFileSync(path.join(checkout, 'rational-trains.env'), `RT_DEPLOYMENT=${deployment}\n`);
       const refuse = () => {
         throw new Error('not asked here');
       };
-      const io = { env: { HOME: dir }, root: checkout, home: dir, codeRoot: checkout, probes: { metadata: () => null, gcloud: () => null, gitRemote: () => null }, logins: { gh: () => null, gcloud: () => null }, gh: refuse, run: (/** @type {string} */ file, /** @type {string[]} */ args) => (file !== 'git' ? null : args[2] === 'show' ? OWN_PRODUCT_CONF : args[2] === 'rev-parse' ? 'c0ffee\n' : ''), query: async () => refuse(), secret: refuse, httpStatus: async () => 0 };
+      const io = { env: { HOME: dir }, root: checkout, home: dir, codeRoot: checkout, probes: { metadata: () => null, gcloud: () => null, gitRemote: () => null }, logins: { gh: () => null, gcloud: () => null }, gh: refuse, run: (/** @type {string} */ file, /** @type {string[]} */ args) => (file !== 'git' ? null : args[2] === 'show' ? conf : args[2] === 'rev-parse' ? 'c0ffee\n' : ''), query: async () => refuse(), secret: refuse, httpStatus: async () => 0 };
       const { lines } = await checkDeployment(io);
       const at = lines.indexOf("The product's file");
       assert.ok(at > 0, lines.join('\n'));
       const rest = lines.slice(at + 1);
       const group = rest.slice(0, rest.findIndex((l) => !l.startsWith('  ')));
-      assert.equal(group.length, 7, group.join('\n'));
-      for (const line of group) assert.ok(line.startsWith(`  ${MARK.ok} `), `${deployment ?? 'first'}: ${line}`);
+      assert.equal(group.length, 11, group.join('\n'));
+      // The made-up checkout holds no analyser and no script, so its classes are unmapped (#2589) and its checks off (#2602).
+      for (const line of group) assert.ok(line.startsWith(`  ${/the analysis classes|the checks off/.test(line) ? MARK.warn : MARK.ok} `), `${deployment ?? 'first'}: ${line}`);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

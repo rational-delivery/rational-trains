@@ -8,6 +8,9 @@ import { looksBinary } from './diff.mjs';
 import { scrub } from './scrub.mjs';
 import { git, reviewsDir } from './pr-checkout.mjs';
 import { loader, reviewerSetting } from './reviewer-settings.mjs';
+import { isPeak, priceOf, readLocal } from '../../quality/rates/index.mjs';
+
+export { isPeak };
 
 export const BILLING = 'platform key';
 
@@ -98,62 +101,21 @@ export const cleanWith = (...secrets) => {
   return (text) => scrub(known.reduce((s, secret) => s.split(secret).join('[redacted]'), String(text ?? '')));
 };
 
-export function readRates(file = ratesFile()) {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return null;
-  }
-}
-
-const minuteOf = (hhmm) => {
-  const m = String(hhmm).match(/^(\d{1,2}):(\d{2})$/);
-  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
-};
-
-// A holiday weekday is priced at peak: over-counts, never under. A window belongs to the day it starts on: an end of
-// "00:00" runs to midnight, an end before its start crosses it, an end equal to its start is the whole day.
-export function isPeak(at, peak) {
-  if (!Array.isArray(peak?.days) || !Array.isArray(peak?.utc)) return null;
-  const d = new Date(at);
-  if (Number.isNaN(d.getTime())) return null;
-  const today = peak.days.includes(d.getUTCDay());
-  const yesterday = peak.days.includes((d.getUTCDay() + 6) % 7);
-  const minute = d.getUTCHours() * 60 + d.getUTCMinutes();
-  return peak.utc.some(([from, to]) => {
-    const a = minuteOf(from);
-    const b = minuteOf(to);
-    if (a == null || b == null) return false;
-    if (a === b) return today;
-    const end = b === 0 ? 24 * 60 : b;
-    if (a < end) return today && minute >= a && minute < end;
-    return (today && minute >= a) || (yesterday && minute < end);
-  });
-}
+/** The operator's own prices, which win over the catalog's for the models they name. @param {string} [file] */
+export const readRates = (file = ratesFile()) => readLocal(file);
 
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
 
-// No rate, no usage or no way to tell peak: null, never $0. Reasoning is billed inside the output.
+/**
+ * No rate, no usage or no way to tell peak: null, never $0. Reasoning is billed inside the output.
+ * @param {{ cached: number, cacheMiss: number, cacheWrite?: number, output: number } | null | undefined} usage a write is one of its misses
+ * @param {string} model @param {object | null} rates the operator's file @param {string | number | Date} at
+ */
 export function costOf(usage, model, rates, at) {
-  const r = rates?.models?.[model];
-  if (!r || !usage || ![usage.cached, usage.cacheMiss, usage.output].every(num)) return null;
-  let window = 'flat';
-  let suffix = '';
-  if (!(num(r.input) && num(r.output))) {
-    const peak = isPeak(at, rates.peak);
-    if (peak == null) return null;
-    window = peak ? 'peak' : 'off-peak';
-    suffix = peak ? '_peak' : '_off_peak';
-  }
-  const hit = r[`input_cache_hit${suffix}`];
-  const miss = r[`input${suffix}`];
-  const out = r[`output${suffix}`];
-  if (![hit, miss, out].every(num)) return null;
-  const write = r[`input_cache_write${suffix}`];
-  // A cache write has its own price only where the rates file names one; else it is a miss.
-  const written = num(write) && num(usage.cacheWrite) ? Math.min(usage.cacheWrite, usage.cacheMiss) : 0;
-  const usd = (usage.cached * hit + (usage.cacheMiss - written) * miss + (written ? written * write : 0) + usage.output * out) / 1e6;
-  return { usd: Math.round(usd * 1000) / 1000, window };
+  if (!usage || ![usage.cached, usage.cacheMiss, usage.output].every(num)) return null;
+  const written = num(usage.cacheWrite) ? Math.min(usage.cacheWrite, usage.cacheMiss) : 0;
+  const priced = priceOf({ input: usage.cacheMiss - written, cache_read: usage.cached, cache_write: { '5m': written }, output: usage.output }, model, at, { local: rates });
+  return 'window' in priced ? { usd: Math.round(priced.usd * 1000) / 1000, window: priced.window } : null;
 }
 
 export { estimateTokens } from './tokens.mjs';

@@ -141,7 +141,7 @@ test('#708 starts on green: the lock, its state, the tmux session, one comment a
     const args = conductorCommand(w.c, 708, '🟢', w.c.roles, NO_REPO.head());
     assert.match(args.at(-1), / The plan \(#1070\): the dispatcher checked it against origin\/main at c0ffee0{34}, and its start comment on #708 says what went stale; cut the train branch from exactly that commit, and resolve what the comment lists before the first car\.$/);
     assert.doesNotMatch(conductorCommand(w.c, 708, '🟢').at(-1), /#1070/, 'no commit, no sentence');
-    assert.deepEqual(args.slice(0, -1), ['-L', 'rt-trains', 'new-session', '-d', '-s', 'train-708', '-x', '200', '-y', '50', '-c', '/repo/primary', 'bash', '-lc', 'exec "$0" "$@"', 'env', '-u', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_SUBAGENT_MODEL=claude-opus-5-5', 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false', `GH_REPO=${REPO}`, '/home/x/.local/bin/claude', '--model', 'claude-sonnet-5-5', '--effort', 'high', '--remote-control', '🚅 #708', '-n', '🚅 #708 conductor', '--permission-mode', 'auto']);
+    assert.deepEqual(args.slice(0, -1), ['-L', 'rt-trains', 'new-session', '-d', '-s', 'train-708', '-x', '200', '-y', '50', '-c', '/repo/primary', 'bash', '-lc', 'exec "$0" "$@"', 'env', '-u', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_SUBAGENT_MODEL=claude-opus-5-6', 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false', `GH_REPO=${REPO}`, '/home/x/.local/bin/claude', '--model', 'claude-sonnet-5-6', '--effort', 'high', '--remote-control', '🚅 #708', '-n', '🚅 #708 conductor', '--permission-mode', 'auto']);
     assert.match(args.at(-1), /^стартуй #708\. Started by the dispatcher on 🟢 .*: first send the owner a push notification "#708 started on green", then read #708\. The roles \(#832\): /);
     const named = conductorCommand(w.c, 708, '🟢', w.c.roles, NO_REPO.head(), null, null, w.lock().recovery.session);
     assert.ok(w.calls.includes(`TMUX ${named.join(' ')}`), 'tmux got exactly that, its Claude session named (#2257)');
@@ -496,7 +496,7 @@ test('the dry run writes nothing and says what a tick would do', () => {
     assert.equal(w.lock().train, 707, 'the lock left as it was');
     assert.deepEqual(w.log(), []);
     assert.ok(!w.calls.includes('CRONTAB -l'), 'a dry run kicks no tick');
-    assert.match(line, /\| lock #707 would be released \(#707 is arrived\); #708 would wait for the activation, which a tick this one kicks runs before it starts #708 as follows \(#1781\); would start #708: the lock, --set-state 708 running, then TMUX -L rt-trains new-session -d -s train-708 -x 200 -y 50 -c \/repo\/primary bash -lc 'exec "\$0" "\$@"' env -u ANTHROPIC_API_KEY CLAUDE_CODE_SUBAGENT_MODEL=claude-opus-5-5 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false GH_REPO=example-owner\/example-repo \/home\/x\/\.local\/bin\/claude --model claude-sonnet-5-5 --effort high --remote-control '🚅 #708' -n '🚅 #708 conductor' --permission-mode auto 'стартуй #708\. /);
+    assert.match(line, /\| lock #707 would be released \(#707 is arrived\); #708 would wait for the activation, which a tick this one kicks runs before it starts #708 as follows \(#1781\); would start #708: the lock, --set-state 708 running, then TMUX -L rt-trains new-session -d -s train-708 -x 200 -y 50 -c \/repo\/primary bash -lc 'exec "\$0" "\$@"' env -u ANTHROPIC_API_KEY CLAUDE_CODE_SUBAGENT_MODEL=claude-opus-5-6 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false GH_REPO=example-owner\/example-repo \/home\/x\/\.local\/bin\/claude --model claude-sonnet-5-6 --effort high --remote-control '🚅 #708' -n '🚅 #708 conductor' --permission-mode auto 'стартуй #708\. /);
     assert.doesNotMatch(line, /'\\''/, 'the prompt carries no apostrophe to mangle');
   } finally {
     w.done();
@@ -784,7 +784,7 @@ test('in cron’s environment, end to end: install, tick, refusals, pause, unins
     assert.match(w.log().at(-1), /\| #708 \| 🟢 \| green: .* \| STARTED #708 on 🟢: tmux train-708, the lock taken, #708 running on release \d+(?:\.\d+){2,3}; Claude access: subscription; plan vs main [0-9a-f]{8}: no touches, no Baseline line, no Version line; worktrees: 0 removable, 2 kept: 1 the dispatcher's worktree, 1 the primary checkout \(off: a dry run at 24 h; worktrees \d+(?:\.\d)? [kMG]B, \d+(?:\.\d)? [kMG]B free\); activation: [0-9a-f]{8} activated, from [0-9a-f]{8}$/);
     const started = w.calls().find((c) => c.name === 'tmux' && c.args[2] === 'new-session');
     assert.deepEqual(started.args.slice(0, 12), ['-L', 'rt-trains', 'new-session', '-d', '-s', 'train-708', '-x', '200', '-y', '50', '-c', w.primary]);
-    assert.deepEqual(started.args.slice(15, 32), ['env', '-u', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_SUBAGENT_MODEL=claude-opus-5-5', 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false', `GH_REPO=${REPO}`, path.join(w.bin, 'claude'), '--model', 'claude-sonnet-5-5', '--effort', 'xhigh', '--remote-control', '🚅 #708', '-n', '🚅 #708 conductor', '--permission-mode', 'auto']);
+    assert.deepEqual(started.args.slice(15, 32), ['env', '-u', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_SUBAGENT_MODEL=claude-opus-5-6', 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false', `GH_REPO=${REPO}`, path.join(w.bin, 'claude'), '--model', 'claude-sonnet-5-6', '--effort', 'xhigh', '--remote-control', '🚅 #708', '-n', '🚅 #708 conductor', '--permission-mode', 'auto']);
     assert.match(started.args.at(-1), /^стартуй #708\. .*"#708 started on green"/);
     assert.ok(w.calls().some((c) => c.name === 'signal' && c.args.join(' ') === '--set-state 708 running'));
     assert.match(w.calls().find((c) => c.name === 'gh' && c.args[1] === 'comment').input, /Started by the dispatcher/);
@@ -1079,7 +1079,7 @@ test('#799 a stalled conductor is nudged once after the window is back, and only
 });
 
 test('#832 the roles: written once, each changed only by a value the CLI takes', () => {
-  assert.deepEqual({ ...ROLES }, { conductorModel: 'claude-sonnet-5-5', conductorEffort: 'high', subagentModel: 'claude-opus-5-5', developerEffort: 'high' });
+  assert.deepEqual({ ...ROLES }, { conductorModel: 'claude-sonnet-5-6', conductorEffort: 'high', subagentModel: 'claude-opus-5-6', developerEffort: 'high' });
   assert.deepEqual({ ...ROLE_ENV }, { conductorModel: 'DISPATCH_CONDUCTOR_MODEL', conductorEffort: 'DISPATCH_CONDUCTOR_EFFORT', subagentModel: 'DISPATCH_SUBAGENT_MODEL', developerEffort: 'DISPATCH_DEVELOPER_EFFORT' });
   const SYSTEM = { conductorModel: 'system', conductorEffort: 'system', subagentModel: 'system', developerEffort: 'system' };
   const roles = (env) => configuredRoles({ env, localDir: null });
@@ -1125,9 +1125,9 @@ test('#832 the conductor starts by role, and dispatch.env changes it', () => {
     assert.match(w.tick(), /\| STARTED #708 on 🟢: tmux train-708, the lock taken, #708 running; Claude access: subscription; plan vs main c0ffee00: no touches, no Baseline line, no Version line$/);
     const args = conductorCommand(w.c, 708, '🟢');
     const at = args.indexOf('bash');
-    assert.deepEqual(args.slice(at, at + 14), ['bash', '-lc', 'exec "$0" "$@"', 'env', '-u', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_SUBAGENT_MODEL=claude-opus-5-5', 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false', `GH_REPO=${REPO}`, '/home/x/.local/bin/claude', '--model', 'claude-sonnet-5-5', '--effort', 'high']);
-    assert.match(args.at(-1), /The roles \(#832\): you are the conductor, on claude-sonnet-5-5 at high effort, and you write the code of no car\. The developer of each car is a subagent \(the Agent tool, isolation: "worktree"\), which runs on claude-opus-5-5; pass effort: "high" on every such call, because the effort of a subagent is not forced; the \*\*Developer effort:\*\* line on the car issue, which the gate prints at the start of each car, wins over this default \(#989\)\. The rules \(#1443\): /);
-    assert.match(w.comments[0][1], /\n\nBy role: the conductor on `claude-sonnet-5-5` at `high` effort, its subagents on `claude-opus-5-5`, developers asked for `high` \(#832\)\. From: the conductor's model system, its effort system, the subagents' model system, the developers' effort system\.\n\n/);
+    assert.deepEqual(args.slice(at, at + 14), ['bash', '-lc', 'exec "$0" "$@"', 'env', '-u', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_SUBAGENT_MODEL=claude-opus-5-6', 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false', `GH_REPO=${REPO}`, '/home/x/.local/bin/claude', '--model', 'claude-sonnet-5-6', '--effort', 'high']);
+    assert.match(args.at(-1), /The roles \(#832\): you are the conductor, on claude-sonnet-5-6 at high effort, and you write the code of no car\. The developer of each car is a subagent \(the Agent tool, isolation: "worktree"\), which runs on claude-opus-5-6; pass effort: "high" on every such call, because the effort of a subagent is not forced; the \*\*Developer effort:\*\* line on the car issue, which the gate prints at the start of each car, wins over this default \(#989\)\. The rules \(#1443\): /);
+    assert.match(w.comments[0][1], /\n\nBy role: the conductor on `claude-sonnet-5-6` at `high` effort, its subagents on `claude-opus-5-6`, developers asked for `high` \(#832\)\. From: the conductor's model system, its effort system, the subagents' model system, the developers' effort system\.\n\n/);
   } finally {
     w.done();
   }
@@ -1139,7 +1139,7 @@ test('#832 the conductor starts by role, and dispatch.env changes it', () => {
     assert.match(local.tick({ dry: true }), /; the roles from the conductor's model system, its effort local, the subagents' model system, the developers' effort local; /);
     local.tick();
     const started = local.calls.find((c) => c.includes(' new-session '));
-    assert.ok(started.includes(' --model claude-sonnet-5-5 --effort medium '), started);
+    assert.ok(started.includes(' --model claude-sonnet-5-6 --effort medium '), started);
     assert.match(started, /pass effort: "high" on every such call/);
     assert.match(local.comments[0][1], /developers asked for `high` \(#832\)\. From: the conductor's model system, its effort local, the subagents' model system, the developers' effort local\./);
   } finally {
@@ -1191,8 +1191,8 @@ test('#832 the conductor starts by role, and dispatch.env changes it', () => {
     const r = spawnSync(tail[0], tail.slice(1), { env: { HOME: tmp, PATH: '/usr/bin:/bin' }, encoding: 'utf8', timeout: 30_000 });
     assert.equal(r.status, 0, r.stderr);
     const got = fs.readFileSync(out, 'utf8').split('\n');
-    assert.equal(got[0], 'claude-opus-5-5', 'the dispatcher sets it after the profile');
-    assert.deepEqual(got.slice(1, 7), ['--model', 'claude-sonnet-5-5', '--effort', 'high', '--remote-control', '🚅 #708']);
+    assert.equal(got[0], 'claude-opus-5-6', 'the dispatcher sets it after the profile');
+    assert.deepEqual(got.slice(1, 7), ['--model', 'claude-sonnet-5-6', '--effort', 'high', '--remote-control', '🚅 #708']);
     assert.match(got.slice(1).join('\n'), /effort: "high" on every such call/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -1217,7 +1217,7 @@ test("#989 a train's own models start its conductor, and a refused one starts no
   try {
     quoted.tick();
     const started = quoted.calls.find((c) => c.includes(' new-session '));
-    assert.ok(started.includes(` env -u ANTHROPIC_API_KEY CLAUDE_CODE_SUBAGENT_MODEL=claude-opus-5-5 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false GH_REPO=${REPO} /home/x/.local/bin/claude --model claude-sonnet-5-5 --effort high `), started);
+    assert.ok(started.includes(` env -u ANTHROPIC_API_KEY CLAUDE_CODE_SUBAGENT_MODEL=claude-opus-5-6 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false GH_REPO=${REPO} /home/x/.local/bin/claude --model claude-sonnet-5-6 --effort high `), started);
     assert.doesNotMatch(quoted.comments[0][1], /line\)/);
   } finally {
     quoted.done();

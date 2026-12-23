@@ -41,7 +41,7 @@ import { recordStop, stopComment, stopHint } from './queue-stop.mjs';
 import { teed } from './command-result.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { checkGo, goHold, refreshCommand } from './plan-digest.mjs';
-import { checkRedChecks, checkReleaseReview, isTrainBranch, releaseHoldOf } from './queue-release-review.mjs';
+import { checkRedChecks, checkReleaseReview, coAuthorOf, isTrainBranch, releaseHoldOf } from './queue-release-review.mjs';
 import { holdingOf, orderOverlaps } from './queue-order.mjs';
 import { lanesOf, queueLanes } from './lease.mjs';
 
@@ -705,7 +705,7 @@ async function releaseSteps({ pr, target = 'main', train = null, dryRun = false,
     if (stray.length) throw new Error(`files other than the release files changed: ${stray.join(', ')}`);
     if (dirty) {
       sh('git', ['add', '--', ...release.list]);
-      sh('git', ['commit', '-m', `chore: release${version ? ` v${written(version)}` : ''} through the queue (#614)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`]);
+      sh('git', ['commit', '-m', `chore: release${version ? ` v${written(version)}` : ''} through the queue (#614)\n\n${coAuthorOf(train ? sh('gh', ['issue', 'view', String(train), '--json', 'body', '--jq', '.body']) : null)}`]);
     }
   });
   const head = (run.made = sh('git', ['rev-parse', 'HEAD']).trim());

@@ -73,11 +73,11 @@ test('--dry-run reviews each PR on the operator\'s login, at the settings\' mode
     const r = w.run(['--from', w.from, '--to', w.to, '--dry-run', '--out', out], { RT_CLOSEOUT_REVIEWERS: 'codex,deepseek,claude', ANTHROPIC_API_KEY: 'not-a-key-177', ANTHROPIC_BASE_URL: 'https://example.invalid' });
     assert.equal(r.status, 0, r.stderr);
     const [r1, r2] = [901, 902].map((pr) => JSON.parse(fs.readFileSync(path.join(out, `pr-${pr}`, 'result.json'), 'utf8')));
-    for (const x of [r1, r2]) assert.deepEqual([x.reviewer, x.model, x.effort, x.harness], ['claude', 'claude-opus-5-5', 'xhigh', 'agentic']);
+    for (const x of [r1, r2]) assert.deepEqual([x.reviewer, x.model, x.effort, x.harness], ['claude', 'claude-opus-5-6', 'xhigh', 'agentic']);
     assert.match(r1.gate, /FAIL \(1 critical finding\)/);
     assert.match(r2.gate, /^PASS/);
     assert.equal(r1.costUsd, 0.9, "the CLI's figure, at API prices, as Sonnet's");
-    assert.match(fs.readFileSync(path.join(out, 'report.md'), 'utf8'), /^### Claude train review \(claude-opus-5-5, xhigh\): 2 PRs/);
+    assert.match(fs.readFileSync(path.join(out, 'report.md'), 'utf8'), /^### Claude train review \(claude-opus-5-6, xhigh\): 2 PRs/);
     assert.ok(!fs.existsSync(path.join(out, 'checkout')), 'the end-state worktree is removed');
     const done = JSON.parse(r.stdout.trim().split('\n').pop());
     assert.deepEqual([done.kind, done.dryRun, done.kept, done.record], ['claude-train-review', true, 1, null]);
@@ -85,7 +85,7 @@ test('--dry-run reviews each PR on the operator\'s login, at the settings\' mode
     assert.equal(reviews.length, 2, 'one brief per PR');
     for (const c of reviews) {
       assert.deepEqual(c.env.filter((k) => k.startsWith('ANTHROPIC_')), [], 'no ANTHROPIC_* variable reaches the child');
-      assert.equal(c.args[c.args.indexOf('--model') + 1], 'claude-opus-5-5');
+      assert.equal(c.args[c.args.indexOf('--model') + 1], 'claude-opus-5-6');
       assert.equal(c.args[c.args.indexOf('--effort') + 1], 'xhigh');
     }
   } finally {

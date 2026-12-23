@@ -12,11 +12,9 @@ import { parseArgs } from 'node:util';
 import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { managerOf, profileRefused } from '../ci/runner-tag.mjs';
 import { installsAt } from '../lib/seams/product-adapter.mjs';
-import { loginsOut } from '../lib/claude-login.mjs';
 import { conductorClaude, defaultLogins, nameVerdict } from '../lib/config.mjs';
-import { agentFile, agentState, labelOf, readAgent } from '../lib/launchd.mjs';
-import { isWsl, jobEnv, PlatformError, platformOf, standIn } from '../lib/platform.mjs';
-import { API_KEY, carReviewerList, claudeAccess, claudeAccountList, closeoutReviewerList, cloudJobOf, ConfigError, checkoutRoot, ENV_FILE, googleCloudOff, isMainModule, loadSettings, MACHINE_DIR, MACHINE_NAMES, machinePath, NONE, OLD_MACHINE_NAMES, parseRemote, primaryCheckout, PRODUCT_FILE, REPO_ROOT } from '../lib/settings.mjs';
+import { agentFile, labelOf, readAgent } from '../lib/launchd.mjs';
+import { API_KEY, carReviewerList, claudeAccess, claudeAccountList, closeoutReviewerList, cloudJobOf, ConfigError, checkoutRoot, ENV_FILE, googleCloudOff, isMainModule, loadSettings, MACHINE_NAMES, machinePath, NONE, OLD_MACHINE_NAMES, parseRemote, primaryCheckout, PRODUCT_FILE, REPO_ROOT } from '../lib/settings.mjs';
 import { loadFacts, loadProduct, noNightly, PRODUCT_KEYS, productLabel } from '../lib/product.mjs';
 import { SIDE_LABELS } from '../lib/boundary.mjs';
 import { gcloudEnv, gcloudToken, RUNTIME_PERMISSIONS, SERVICE_ACCOUNT, signInFix } from '../lib/gcloud.mjs';
@@ -29,6 +27,7 @@ import { scheduleVerdict } from './journal-pull-schedule.mjs';
 import { installWatchdog, unitAgent, watchdogPlaces, watchdogTimer } from './machine.mjs';
 import { CODEX_MIN_VERSION, CODEX_UPGRADE, codexTooOld, codexVersionOf } from '../cloud-reviewer/codex-train.mjs';
 import { sandboxRow, sandboxVerdict } from '../cloud-reviewer/lib/codex-sandbox.mjs';
+import { autopilotSaid, autopilotState } from './autopilot.mjs';
 import { boardIdFor } from './board-id.mjs';
 import { fieldTypes, projectView } from '../lib/code-host/github/board.mjs';
 import { FIELDS as SIGNAL_FIELDS } from './signal.mjs';
@@ -46,14 +45,22 @@ import { defaultAccount } from './usage.mjs';
 import { dispatcherPushVerdict, pushChannelVerdict, pushOff } from './push-verdict.mjs';
 import { ticksSettings } from './ticks-settings.mjs';
 import { analysersVerdict, chosenExecutor, elsewhere, engineOf, IMAGE_ADAPTERS, readImagePins } from '../lib/image-tools.mjs';
+import { classesVerdict } from '../ci/static/class-files.mjs';
+import { checksHere, eachSaid, heldSaid, LIFT } from '../lib/seams/check-decisions.mjs';
+import { githubApprovals } from '../lib/code-host/github/owners.mjs';
 import { onPath } from '../ci/static/on-path.mjs';
 import { CLAUDE_SETTINGS, pluginVerdict, VERSIONS_ITEM } from './setup/plugin-settings.mjs';
 import { changeWords, wizardChangesOff } from './wizard-changes.mjs';
 import { listPlugins, readVersions, versionsVerdict } from '../lib/plugin-version.mjs';
 import { sourceReleaseItems } from './source-release.mjs';
 import { tablesAhead } from './tables-ahead.mjs';
+import { agentVerdict, commandsVerdict, folderVerdict, JOB_COMMANDS, keyVerdict, loginVerdict, platformRead, platformVerdict, readText, runOf, sleepVerdict } from './machine-verdicts.mjs';
+import { ARM_UNSET, armState } from './one-test-run.mjs';
+import { ratesVerdict } from './rates-verdict.mjs';
+import { bad, notMine, ok, warn } from './verdict.mjs';
 
 export { changeWords, notesFileOf, wizardChangesOff } from './wizard-changes.mjs';
+export { folderVerdict, JOB_COMMANDS, sleepVerdict };
 
 const RT = systemPrefix();
 
@@ -120,17 +127,13 @@ export const SYSTEM_ISSUES = FACTORY_REPO;
  * @property {import('../lib/plugin-version.mjs').List} [listPlugins]
  * @property {string} [ticksHome]  the HOME cron runs the ticks on, when not `home`
  * @property {() => import('../cloud-reviewer/lib/codex-sandbox.mjs').Verdict} [codexSandbox]  the probe, through its cache (#2099)
+ * @property {import('../quality/rates/index.mjs').Catalog} [catalog]  a test's, in place of the shipped rates (#2594)
  */
 
-/** @typedef {{ ok: boolean | null, note?: string, warn?: boolean }} Verdict */
+/** @typedef {import('./verdict.mjs').Verdict} Verdict */
 /** @typedef {'repo' | 'board' | 'cloud'} Need */
 
 const NEEDS = Object.freeze({ repo: 'RT_REPO_OWNER and RT_REPO_NAME', board: 'RT_BOARD_NUMBER', cloud: 'RT_GCP_PROJECT and RT_DATASET' });
-/** @param {string} [note] */
-const ok = (note) => ({ ok: true, note });
-const bad = (/** @type {string} */ note) => ({ ok: false, note });
-const notMine = (/** @type {string} */ note) => ({ ok: null, note });
-const warn = (/** @type {string} */ note) => ({ ok: true, note, warn: true });
 
 /** update-trial.mjs's branch, whose changes ride the update's pull request: #642 @param {Io} io @param {string} root */
 const onUpdateTrial = (io, root) => io.run('git', ['-C', root, 'symbolic-ref', '-q', '--short', 'HEAD'])?.startsWith(`${SYSTEM_DIR}/v`) === true;
@@ -155,6 +158,12 @@ export function labelVerdict(settings, label) {
   const from = settings.sourceOf('productLabel')?.text ?? "the core's fallback";
   return warn(`not in ${PRODUCT_FILE}: ${label} is read from ${from}, and 0.8.0 removes the fallback (${SYSTEM_ISSUES}#545); add the line RT_PRODUCT_LABEL=${label}`);
 }
+
+/** #2598 @param {import('./one-test-run.mjs').ArmState} arm */
+const armVerdict = ({ cause, said }) => (cause === 'unset' ? warn(ARM_UNSET) : ok(cause ? `off by ${said}` : said));
+
+/** #2602 @param {import('../lib/seams/check-decisions.mjs').Judged[]} off */
+const checksVerdict = (off) => (!off.length ? ok('none') : heldSaid(off) ? warn(`${eachSaid(off)}. A train with no decision on one does not start, but the proof train and one whose first car is a break-in car: ${LIFT}`) : ok(eachSaid(off)));
 
 /** Never the command line, which carries the names it was given. @param {unknown} error */
 const firstLine = (error) => {
@@ -252,6 +261,8 @@ function itemsOf(c, io) {
   const gemini = offCloud ??(carReviewerList(settings.get('carReviewers'))?.some((key) => GEMINI_KEYS.includes(key)) ? null : 'RT_CAR_REVIEWERS names no Gemini');
   const codexOff = [carReviewerList(settings.get('carReviewers')), closeoutReviewerList(settings.get('closeoutReviewers'))].some((list) => list?.includes('codex')) ? null : 'neither RT_CAR_REVIEWERS nor RT_CLOSEOUT_REVIEWERS names Codex';
   const mac = c.platform.platform === 'darwin';
+  /** Whether a command is on this machine, asked only where the runs are here. */
+  const hasHere = () => (chosenExecutor(settings).choice === 'local' ? (io.has ?? ((/** @type {string} */ bin) => onPath(bin, io.env))) : null);
   const checkout = primaryCheckout(io.root) ?? String(io.root);
   const places = (on = io) => placesOf({ env: on.env, home: on.home, checkout: () => checkout, deployment });
   const ticks = ticksIo(io);
@@ -340,6 +351,11 @@ function itemsOf(c, io) {
     },
     { group: "The product's file", label: "the product's side label (RT_PRODUCT_LABEL)", check: () => labelVerdict(settings, c.productLabel) },
     { group: "The product's file", label: 'the name the trains go by (RT_SYSTEM_NAME)', check: () => nameVerdict(settings) },
+    { group: "The product's file", label: 'the analysis classes (RT_ANALYSIS_CLASSES)', check: () => classesVerdict({ root: io.root ?? REPO_ROOT, settings, has: hasHere() }) },
+    { group: "The product's file", label: 'the checks off (RT_CHECK_DECISIONS)', check: async () => checksVerdict(await checksHere({ root: io.root ?? REPO_ROOT, settings, has: hasHere(), host: () => githubApprovals({ gh: io.gh, repo: c.repo }) })) },
+    // Its command bare, as every item's: steps/90-check.mjs's plainWords marks it as code.
+    { group: "The product's file", label: 'how far a train runs on its own (RT_AUTOPILOT)', check: () => ((s) => (s.valid ? ok : warn)(autopilotSaid(s).replaceAll('`', '')))(autopilotState(settings)) },
+    { group: "The product's file", label: "the locked tests' A/B (RT_TEST_ONE)", check: () => armVerdict(armState(settings)) },
     {
       group: "The product's file",
       label: `the wizard's changes on origin/main, which the dispatcher's worktree reads (${SYSTEM_ISSUES}#592)`,
@@ -535,6 +551,7 @@ function itemsOf(c, io) {
     { group: 'This machine', label: "the dispatcher's push channel (WATCHDOG_NOTIFY_CMD)", check: () => pushOff(timed()) ?? dispatcherPushVerdict(timed().atLevel('notifyCommand', 'local'), { home: ticks.home, deployment }) },
     { group: 'This machine', label: "the Codex CLI's version (codex --version)", notMine: codexOff, check: () => codexVersionVerdict(io.run('codex', ['--version'])) },
     { group: 'This machine', label: "Codex's sandbox (codex exec -s read-only reads a file)", notMine: codexOff, check: () => sandboxRow((io.codexSandbox ?? sandboxVerdict)()) },
+    { group: 'This machine', label: "each role's model and its rate", check: () => ratesVerdict({ settings, home: ticks.home, deployment, catalog: io.catalog }) },
     { group: 'This machine', label: "this machine's analysers", notMine: elsewhere(settings), check: () => localAnalysers(io, c.platform.platform, chosenExecutor(settings).choice) },
     { group: 'This machine', label: `the session hook (the primary checkout follows main, ${SYSTEM_ISSUES}#428)`, check: () => hookVerdict({ env: io.env, home: io.home, checkout, git: (args) => io.run('git', args) }) },
     { group: 'This machine', label: `the conductors' folder, trusted in every Claude account (${SYSTEM_ISSUES}#432)`, check: () => conductorsVerdict({ home: ticks.home, deployment, accounts: accountsIn(timed(), ticks), stateDir: places(ticks).stateDir, git: (args) => io.run('git', args), install: `node ${RT}train/setup/wizard.mjs --only machine-install` }) },
@@ -654,15 +671,6 @@ async function journalOpens(file, io) {
   return (reads.untested || night.warn ? warn : ok)(`${reads.said}; ${night.note}`);
 }
 
-/** @param {string} file */
-const readText = (file) => {
-  try {
-    return fs.readFileSync(file, 'utf8');
-  } catch {
-    return null;
-  }
-};
-
 export { watchdogTimer };
 export { NO_PUSH, NOTIFY_ENV } from './push-verdict.mjs';
 
@@ -702,60 +710,6 @@ function codexVersionVerdict(said) {
   return codexTooOld(version) ? bad(`codex-cli ${version}, older than ${CODEX_MIN_VERSION}, which reaching the model through a ChatGPT login needs: ${CODEX_UPGRADE}`) : ok(`codex-cli ${version}`);
 }
 
-export const JOB_COMMANDS = Object.freeze(['tmux', 'git', 'gh', 'node', 'claude', 'curl']);
-const HIDDEN_FOLDERS = Object.freeze(['Documents', 'Desktop', 'Downloads', path.join('Library', 'Mobile Documents')]);
-
-/** @param {Record<string, string | undefined>} env @returns {{ platform: 'linux' | 'darwin' | null, why?: string }} */
-function platformRead(env) {
-  try {
-    return { platform: platformOf(standIn(env)) };
-  } catch (error) {
-    if (!(error instanceof PlatformError)) throw error;
-    return { platform: null, why: error.message };
-  }
-}
-
-/** io.run's answer as a spawn's: null is a non-zero exit. @param {Io} io */
-const runOf = (io) => (/** @type {string} */ command, /** @type {string[]} */ args) => ((out) => (out == null ? { status: 1 } : { status: 0, stdout: out }))(io.run(command, args));
-
-/** @param {string | null} text */
-const firstWord = (text) => text?.trim().split(/\s+/)[0] || '?';
-
-/** @param {{ platform: string | null, why?: string }} read @param {Io} io @returns {Verdict} */
-function platformVerdict(read, io) {
-  if (!read.platform) return bad(String(read.why));
-  const name = read.platform === 'darwin' ? `macOS ${firstWord(io.run('sw_vers', ['-productVersion']))} (${firstWord(io.run('uname', ['-m']))})` : isWsl() ? 'Linux (WSL)' : 'Linux';
-  return io.env.RT_PLATFORM_STANDIN ? bad(`${name}, stood in by RT_PLATFORM_STANDIN, which is for tests: unset it`) : ok(name);
-}
-
-const HOMEBREW_BINS = Object.freeze(['/opt/homebrew/bin', '/usr/local/bin']);
-
-/**
- * On the PATH a scheduled job gets, never the shell's: Homebrew on zsh's PATH alone passes there and fails at night.
- * The dispatcher starts DISPATCH_CLAUDE, else ~/.local/bin/claude by its full path, so a claude found elsewhere stays ❌ (#335).
- * @param {Io} io @param {'linux' | 'darwin'} platform @param {string | null | undefined} claude @param {string | null} [deployment]
- * @returns {Verdict}
- */
-function commandsVerdict(io, platform, claude, deployment = null) {
-  const PATH = jobEnv({ home: io.home, platform }).PATH;
-  const where = (/** @type {string} */ name, /** @type {string} */ dirs) => (io.run('sh', ['-c', 'PATH=$1; command -v "$2"', 'sh', dirs, name]) ?? '').trim();
-  const of = (/** @type {string} */ name) => (name === 'claude' ? claude || path.join(io.home, '.local', 'bin', 'claude') : name);
-  const missing = JOB_COMMANDS.filter((name) => !where(of(name), PATH));
-  if (!missing.length) return ok(undefined);
-  const anywhere = [...new Set([PATH, io.env.PATH ?? '', ...HOMEBREW_BINS].join(':').split(':').filter(Boolean))].join(':');
-  const found = !claude && missing.includes('claude') ? where('claude', anywhere) : '';
-  const absent = found ? missing.filter((m) => m !== 'claude') : missing;
-  const formulae = absent.filter((m) => m !== 'claude');
-  const brew = platform !== 'darwin' ? [] : [...(formulae.length ? [`brew install ${formulae.join(' ')}`] : []), ...(absent.includes('claude') ? ['brew install --cask claude-code'] : [])];
-  const file = `~/.config/${MACHINE_DIR}/${deployment == null ? 'dispatch.env' : 'dispatch-<deployment>.env'}`;
-  return bad(
-    [
-      ...(absent.length ? [`${absent.join(', ')} not on their PATH (${PATH})${brew.length ? `: ${brew.join(', then ')}` : ''}`] : []),
-      ...(found ? [`claude is at ${found}, but the dispatcher starts ~/.local/bin/claude: add DISPATCH_CLAUDE=${found} to ${file}`] : []),
-    ].join('; '),
-  );
-}
-
 /** #1098: what the ticks read, read on the HOME cron runs them on. @param {Io} io @returns {Io} */
 const ticksIo = (io) => (io.ticksHome && path.resolve(io.ticksHome) !== path.resolve(io.home) ? { ...io, home: path.resolve(io.ticksHome), env: { ...io.env, HOME: path.resolve(io.ticksHome) } } : io);
 
@@ -764,18 +718,6 @@ function accountsIn(settings, io) {
   const home = io.env.HOME || io.home;
   const list = claudeAccountList(settings.get('claudeAccounts'));
   return list ? list.map((a) => ({ name: a.name, dir: path.resolve(a.dir === '~' || a.dir.startsWith('~/') ? path.join(home, a.dir.slice(1)) : a.dir) })) : [defaultAccount(io.env)];
-}
-
-/** @param {Io} io @param {boolean} mac @param {{ name: string, dir: string }[]} accounts @param {string | null | undefined} [claude] @returns {Verdict} */
-function loginVerdict(io, mac, accounts, claude) {
-  const { out, kicked } = loginsOut(accounts, { run: runOf(io), env: io.env, home: io.home, platform: mac ? 'darwin' : 'linux', claude });
-  if (out.length) return bad(`${out.join(', ')}: ${mac ? 'no Keychain item and ' : ''}no .credentials.json in its folder, so the gate cannot read the windows: sign in with claude, then /login`);
-  return kicked.length ? bad(`${kicked.join(', ')}: \`claude auth status\` reads "not logged in" in a kicked tick's environment (HOME, USER, LOGNAME, SHELL and the jobs' PATH alone), so a conductor that tick starts is logged out: sign in with claude there, then /login`) : ok(accounts.length > 1 ? `all ${accounts.length} accounts` : undefined);
-}
-
-/** @param {import('../lib/settings.mjs').Settings} settings @returns {Verdict} */
-function keyVerdict(settings) {
-  return settings.atLevel('anthropicApiKey', 'local') ? ok('RT_CLAUDE_ACCESS=api-key: no login, Claude runs on ANTHROPIC_API_KEY and the gate reads no usage window') : bad(`RT_CLAUDE_ACCESS=api-key, and no settings file holds ANTHROPIC_API_KEY: put it in ${ENV_FILE}, where the conductor's key helper reads it`);
 }
 
 /**
@@ -795,37 +737,6 @@ export function installVerdict(root, install, exists = there, { inputs = null, a
     if (!(error instanceof ConfigError)) throw error;
     return bad(asked ? `${error.message}; node ${RT}train/setup/wizard.mjs --only product asks it` : error.message);
   }
-}
-
-/** @param {string} checkout @param {string} home @returns {Verdict} */
-export function folderVerdict(checkout, home) {
-  const under = HIDDEN_FOLDERS.find((f) => {
-    const rel = path.relative(path.join(home, f), checkout);
-    return !(rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel));
-  });
-  return under ? bad(`under ~/${under}: move it (e.g. ~/code): a LaunchAgent cannot read it without Full Disk Access`) : ok(undefined);
-}
-
-/** `pmset -g custom`'s AC Power section: `pmset -g` shows only the power source in use. @param {string | null} text @returns {Verdict} */
-export function sleepVerdict(text) {
-  const ac = /^AC Power:[^\n]*\n((?:[ \t][^\n]*(?:\n|$))*)/m.exec(text ?? '')?.[1] ?? '';
-  const minutes = /^\s*sleep\s+(\d+)/m.exec(ac)?.[1];
-  if (minutes == null) return notMine('pmset -g custom gave no sleep setting on AC, so whether it sleeps through the night is not known');
-  if (Number(minutes) === 0) return ok('never on AC');
-  return notMine('nights run only while it is awake (System Settings → Battery → Options → Prevent automatic sleeping on power adapter when the display is off)');
-}
-
-/**
- * Login Items' switch first: a switched-off agent reads as not loaded too.
- * @param {Io} io @param {string} label @param {string} fix @param {string} [script] the one its program must run
- * @returns {Verdict}
- */
-function agentVerdict(io, label, fix, script) {
-  const state = agentState({ label, run: runOf(io) });
-  if (state.disabled) return bad('switched off in System Settings → General → Login Items ("Allow in the Background"): switch it on');
-  if (!state.loaded) return bad(`not loaded: ${fix}`);
-  if (script && !readAgent(readText(agentFile(io.home, label)) ?? '')?.program.includes(script)) return bad(`its program is not this deployment's ${RT}train/dispatch.sh: ${fix}`);
-  return ok(undefined);
 }
 
 /**

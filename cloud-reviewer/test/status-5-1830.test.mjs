@@ -74,7 +74,7 @@ test("[1830-89770b] a car's developer model and effort fall back to an older PR'
   const older = pr(7, { developer_model: 'claude-opus-5-5', developer_effort: 'high', developer_effort_turns: 3, set_developer_model: 'claude-opus-5-5', set_developer_effort: 'high' });
   const newest = pr(8, { developer_effort: 'xhigh' });
   const got = await carFacts({ askAll: async () => ({ journal: {}, rows: [[older, newest], [], []] }), train: 9900 });
-  assert.deepEqual(got.cars[0].developer, { model: 'claude-opus-5-5', effort: 'xhigh', turns: 3, set_model: 'claude-opus-5-5', set_effort: 'high' });
+  assert.deepEqual(got.cars[0].developer, { model: 'claude-opus-5-5', effort: 'xhigh', effort_from: 'transcript', executor: 'claude', turns: [], effort_turns: 3, set_model: 'claude-opus-5-5', set_effort: 'high' });
 });
 
 const OFF = { from: 'fixture', why: 'not read' };
@@ -118,13 +118,13 @@ test('[1830-ed012c] on the journal, only a cloud run the price repair would pric
   }
 });
 
-// protects: the usage signal quiet while the gate, holding 5 more points per running lane, holds every car
-test('[1830-634acd] the usage signal tests the 5-hour reserve plus 5 points per running lane, as the gate does', () => {
+// protects: the usage signal quiet while the gate, holding more points for each running lane, holds every car
+test('[1830-634acd] the usage signal tests the 5-hour reserve with the running lanes on it, as the gate does', () => {
   const usage = { from: 'usage_reads_latest', value: [{ account: 'main', usage_from: 'endpoint', reading_at: at('09:50'), recorded_at: at('09:50'), five_hour_left_pct: 15, five_hour_resets_at: at('12:00'), weekly_left_pct: 60, weekly_resets_at: '2026-12-03T00:00:00.000Z' }] };
   const reserves = { fiveHour: 10, weekly: 10 };
-  const lanes = snapshotReads({ status: { machine: { reserves: { five_hour: 20, weekly: 10, lanes: 2 } } } }, 'snapshot.json', null).lanes;
-  assert.equal(lanes, 2);
-  const held = signal({ usage, reserves, lanes }, 'usage');
+  const { gateReserve, lanes } = snapshotReads({ status: { machine: { reserves: { five_hour: 20, weekly: 10, lanes: 2 } } } }, 'snapshot.json', null);
+  assert.deepEqual([gateReserve, lanes], [20, 2]);
+  const held = signal({ usage, reserves, gateReserve, lanes }, 'usage');
   assert.deepEqual(held.findings.map((f) => [f.severity, f.what]), [['amber', `main's 5-hour window has 15.0% left, under its 20% reserve, until it resets at ${at('12:00')}: the gate holds every car`]]);
   assert.deepEqual([signal({ usage, reserves, lanes: 0 }, 'usage').findings, signal({ usage, reserves }, 'usage').checked?.ok], [[], true]);
 });

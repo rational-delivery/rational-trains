@@ -19,6 +19,9 @@ export const sameName = (a, b) => String(a ?? '').replace(/\u{FE0F}/gu, '') === 
 
 const SHORT_NAME_MAX = 20;
 
+// GitHub refuses a single select's list past this.
+const OPTIONS_MAX = 100;
+
 export const cutName = (s) => (s.length > SHORT_NAME_MAX ? `${s.slice(0, SHORT_NAME_MAX - 1).trimEnd()}…` : s);
 
 // A journal row's label parts (#1112: the writer and the status MCP's board tool): its version as the release reads it.
@@ -138,7 +141,7 @@ export function readTrainOptions(field, { gh = ghText } = {}) {
 
 // Every option is re-sent with its id (without it, it is recreated and its cars' values lost) and its description.
 export function ensureTrainOption(args) {
-  return ensureTrainOptionNamed(args).id;
+  return ensureTrainOptionNamed(args)?.id ?? null;
 }
 
 const labelKey = (name) => {
@@ -156,6 +159,7 @@ export function orphanOption(options, train, label) {
   return orphans[0] ?? null;
 }
 
+/** Null, with nothing written, where the field is full and has no option of this train's (#2574). */
 export function ensureTrainOptionNamed({ projectId, fields, train, label, relabel = true, manual = null, gh = ghText }) {
   const field = fieldOf(fields, 'Train');
   const added = { name: label, description: trainDescription(train) };
@@ -183,6 +187,10 @@ export function ensureTrainOptionNamed({ projectId, fields, train, label, relabe
     const rest = described.filter((o) => o.id !== found.id);
     write(name === found.name ? described : placeOption(rest, { ...found, name }));
     return { id: found.id, name };
+  }
+  if (described.length >= OPTIONS_MAX) {
+    process.stderr.write(`== train option: the Train field is full (${OPTIONS_MAX} options): #${Number(train)}'s label is not written; free options on the board, the oldest released trains' first\n`);
+    return null;
   }
   const option = write(placeOption(described, added)).find((o) => isTrain(o, train));
   return { id: option.id, name: option.name };

@@ -14,6 +14,8 @@ import { ConfigError, isMainModule, loadSettings, NONE, REPO_ROOT } from '../lib
 /** @typedef {{ cases: Case[], broken: string[] }} Read */
 /** @typedef {{ verdict: 'failed' | 'passed' | 'broken', failed: string[], why: string[] }} Verdict */
 
+/** @typedef {{ cause: 'unset' | 'disabled' | null, said: string }} ArmState  cause: why the locked arm is off, null where it is on */
+
 const TIMEOUT_MS = 10 * 60_000;
 const TAIL_LINES = 40;
 const firstLine = (/** @type {unknown} */ text) => String(text ?? '').trim().split('\n')[0].slice(0, 300);
@@ -106,6 +108,31 @@ export function verdictOf({ read, exit, signal = null }) {
   if (!why.length && failed.length && exit === 0) why.push('the runner exited 0 with a failed case: its report and its exit disagree');
   if (!why.length && !failed.length && exit !== 0) why.push(`the runner exited ${exit} with no case failing: something outside the cases failed`);
   return { verdict: why.length ? 'broken' : failed.length ? 'failed' : 'passed', failed, why };
+}
+
+/** How the line that leaves an unset RT_TEST_ONE to its owner opens. */
+export const LOCKED_ARM = "the locked tests' A/B: ";
+export const ARM_UNSET = "every bug-fix car of the locked arm gets no locked test: set RT_TEST_ONE to the product's one-test command, or to none to say the arm is off on purpose";
+
+/** #2598: whether the locked arm can run a test, and where RT_TEST_ONE says so. @param {Pick<import('../lib/settings.mjs').Settings, 'resolve'>} settings @returns {ArmState} */
+export function armState(settings) {
+  const found = settings.resolve('testOne');
+  if (!found) return { cause: 'unset', said: 'RT_TEST_ONE is unset' };
+  const at = found.file ? `${found.file}:${found.line}` : 'the environment';
+  return found.value === NONE ? { cause: 'disabled', said: `RT_TEST_ONE=none in ${at}` } : { cause: null, said: `RT_TEST_ONE is set in ${at}` };
+}
+
+/** #2659: a text for a comment, each settings file in it by its name: the folders before it are this machine's, and name its account. @param {string} text */
+export const settingsNamed = (text) => text.replace(/(?<![^\s'"(])\/(?:[^\n]*?\/)?(?=(?:rational-trains\.(?:product\.conf|env)|settings\.defaults\.conf|dispatch(?:-[a-z0-9-]+)?\.env|notify\.env)\b)/g, '');
+
+/** armState, or why a settings file the loader refuses left it unread. @param {() => import('../lib/settings.mjs').Settings} [load] @returns {ArmState | { unread: string }} */
+export function armRead(load = loadSettings) {
+  try {
+    return armState(load());
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    return { unread: error.message.split('\n')[0] };
+  }
 }
 
 /**

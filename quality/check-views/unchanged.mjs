@@ -33,6 +33,7 @@ export const PENDING_COLUMNS = Object.freeze([
   { by: '#1995', columns: [CAR_ISSUE], tables: CAR_ISSUE_TABLES, views: [] },
   { by: '#2168', columns: RUNNER_COLUMNS, tables: ['test_runs'], views: [] },
   { by: '#2271', columns: ['reply_text', 'replied_at', 'reply_url'], tables: ['owner_messages'], views: [] },
+  { by: '#2598', columns: LATE_COLUMNS.locked_tests, tables: ['locked_tests'], views: ['arm_off', 'none_reason'] },
 ]);
 
 // #1996: the files' car-scoped views take car_issue and train_issue from car_identity where a row names none.

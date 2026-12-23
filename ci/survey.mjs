@@ -14,11 +14,14 @@ import { COVERAGE_SCOPE, coverageTotals, METRICS, readCoverage } from './coverag
 import { managerOf } from './runner-tag.mjs';
 import { BASELINE_DIR, fetchRun, formatBaseline, ROOT, SURVEY_BASELINES, verdict, withoutPlaces } from './static/ratchet.mjs';
 import { onPath } from './static/on-path.mjs';
+import { readingOf } from './static/reading.mjs';
 import { productAdapters } from './static/registry.mjs';
-import { concurrencyOf, notApplicable, resultOf, runStage, stopOnSignal, waitsForTests } from './static/run.mjs';
+import { concurrencyOf, notApplicable, recordClasses, resultOf, runStage, stopOnSignal, waitsForTests } from './static/run.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { readJson } from '../lib/files.mjs';
 import { CMD, NONE, product, productFact } from '../lib/product.mjs';
+import { CLASS_STATE } from '../lib/seams/classes.mjs';
+import { ANALYSIS_CLASSES } from '../lib/seams/validate.mjs';
 import { loadSettings } from '../lib/settings.mjs';
 import { systemPrefix, systemRoot } from '../lib/system-root.mjs';
 import { gcloudToken } from '../quality/journal.mjs';
@@ -64,7 +67,7 @@ export async function surveyStatic({ reportDir, root = ROOT, staticDir = STATIC_
   const missing = all.map((c) => ({ tool: c.tool, absent: local ? c.fromPath.filter((bin) => !has(bin)) : [] })).filter((c) => c.absent.length);
   const runnable = all.map((c) => c.tool).filter((tool) => !missing.some((m) => m.tool === tool));
   const concurrency = local ? concurrencyOf() : Infinity;
-  const ran = runnable.length ? await runStage({ root, staticDir, baselineDir, reportDir, appDir, only: runnable, local, afterTests, running, concurrency, changed: null, log, has, gates: null, adapters, limitMs, scale }) : [];
+  const ran = runnable.length ? await runStage({ root, staticDir, baselineDir, reportDir, appDir, only: runnable, local, afterTests, running, concurrency, changed: null, log, has, gates: null, adapters, limitMs, scale, whole: true, record: {} }) : [];
   const absent = await Promise.all(
     missing.map(async (m) => {
       const files = await notApplicable(m.tool, { root, staticDir, appDir, adapters }).catch(() => null);
@@ -143,8 +146,8 @@ export async function surveyCoverage({ dir, limitMs, root = ROOT, appDir = produ
 }
 
 /**
- * The draft baseline of every collector that ran; an existing baseline file is kept, as a draft over it would be a raise.
- * @param {{ tool: string, status: string, rules: Record<string, { count: number }> }[]} results
+ * The draft baseline of every collector that ran, with the reading its counts came from (#2603); an existing baseline file is kept, as a draft over it would be a raise.
+ * @param {({ tool: string, status: string, rules: Record<string, { count: number }> } & import('./static/reading.mjs').Taken)[]} results
  * @param {{ root?: string, dir: string, date: string, commit: string }} options  `dir` relative to the root
  * @returns {{ tool: string, file: string, text?: string, rules?: [string, number][], kept?: boolean }[]}
  */
@@ -156,18 +159,41 @@ export function drafts(results, { root = ROOT, dir, date, commit }) {
       if (fs.existsSync(path.join(root, file))) return { tool: r.tool, file, kept: true };
       const rules = /** @type {[string, number][]} */ (Object.entries(r.rules).map(([rule, v]) => [rule, v.count]));
       const note = `a draft of rt-survey's, ${date} at ${commit}: that day's counts, held in report for the first train (#1757)`;
-      return { tool: r.tool, file, text: formatBaseline({ tool: r.tool, mode: 'report', note, rules: Object.fromEntries(rules), reportOnly: {} }), rules };
+      return { tool: r.tool, file, text: formatBaseline({ tool: r.tool, mode: 'report', note, reading: readingOf({ commit, date }, r), rules: Object.fromEntries(rules), reportOnly: {} }), rules };
     });
 }
 
 const cell = (/** @type {unknown} */ text) => String(text ?? '').replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|');
 const plural = (/** @type {number} */ n, /** @type {string} */ word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+/** What a class expects, for whoever maps it: a count of findings, or a figure and which way is better. @param {string} id */
+const expected = (id) => ((c) => `${c?.measures}: ${c?.result.kind === 'figure' ? `a figure, ${c.result.direction} is better` : 'a count of findings'}`)(ANALYSIS_CLASSES.find((c) => c.id === id));
+
 /**
- * Where the repository stands, as Markdown: each figure, what was not measurable, the drafts, and what to enforce first.
- * @param {{ date: string, commit: string, where: string, results: any[], coverage: { totals?: any, reason?: string }, drafts: ReturnType<typeof drafts>, branch: string, dir: string, none: boolean }} s
+ * The classes first (#2589): each with what measured it or why nothing did, then the unmapped to map first. The suite's own
+ * coverage, which the survey takes, measures `coverage` where no tool did.
+ * @param {import('./static/classes.mjs').ClassState[] | null | undefined} classes @param {string | null} shares
  */
-export function reportText({ date, commit, where, results, coverage, drafts: list, branch, dir, none }) {
+function classSection(classes, shares) {
+  if (!classes) return ['## By class', '', 'Not read: the static stage left no record of its tools.', ''];
+  const rows = classes.map((c) => (c.class === 'coverage' && shares && ![CLASS_STATE.measured, CLASS_STATE.inapplicable].includes(c.state) ? { ...c, state: CLASS_STATE.measured, reason: `the suite: ${shares}` } : c));
+  const unmapped = rows.filter((c) => c.state === CLASS_STATE.unmapped);
+  return [
+    '## By class',
+    '',
+    '| class | state | measured by, or why not |',
+    '|---|---|---|',
+    ...rows.map((c) => `| ${c.class} | ${c.state} | ${cell(c.reason)} |`),
+    '',
+    ...(unmapped.length ? ['### What to map first', '', ...unmapped.map((c) => `- \`${c.class}\`, ${expected(c.class)}`), '', 'A tool of yours serves a class by its declaration (`spec.classes`, in the folder `RT_STATIC_ADAPTERS` names); a class that does not apply here says why in the record `RT_ANALYSIS_CLASSES` names.', ''] : []),
+  ];
+}
+
+/**
+ * Where the repository stands, as Markdown: the classes, each figure, what was not measurable, the drafts, and what to enforce first.
+ * @param {{ date: string, commit: string, where: string, classes?: import('./static/classes.mjs').ClassState[] | null, results: any[], coverage: { totals?: any, reason?: string }, drafts: ReturnType<typeof drafts>, branch: string, dir: string, none: boolean }} s
+ */
+export function reportText({ date, commit, where, classes, results, coverage, drafts: list, branch, dir, none }) {
   const ok = results.filter((r) => r.status === 'ok');
   const figure = (r) => (r.status === 'ok' ? `${plural(r.total, 'finding')} in ${plural(Object.keys(r.rules).length, 'rule')}${r.version ? `, version ${r.version}` : ''}${r.reason ? `; ${r.reason}` : ''}` : r.reason);
   const shares = coverage.totals ? METRICS.map((m) => `${m} ${coverage.totals[m].pct ?? '–'}%`).join(', ') : null;
@@ -179,6 +205,7 @@ export function reportText({ date, commit, where, results, coverage, drafts: lis
     '',
     `Where this repository stands at \`${commit}\`, measured ${where}. Nothing here gates anything: every collector ran in report mode, whatever its baseline says.`,
     '',
+    ...classSection(classes, shares),
     '## The figures',
     '',
     '| collector | status | what it found |',
@@ -250,7 +277,7 @@ async function inTheCloud(branch) {
   const results = fs.readdirSync(path.join(work, 'static')).map((f) => readJson(path.join(work, 'static', f))).filter((r) => r?.tool);
   const status = cache.vitest?.status ?? null;
   const reason = status === TIMED_OUT ? `timed out after ${coverageLimitMs() / 60_000} min` : `the cloud run left none (the suite's exit ${status ?? 'unknown'})`;
-  return { work, results, coverage: cache.coverage ? { totals: cache.coverage, exit: status } : { reason, exit: status }, where: `in the cloud, run ${cache.run}${cache.report ? ` (${cache.report})` : ''}` };
+  return { work, results, classes: cache.staticAnalysis?.classes ?? null, coverage: cache.coverage ? { totals: cache.coverage, exit: status } : { reason, exit: status }, where: `in the cloud, run ${cache.run}${cache.report ? ` (${cache.report})` : ''}` };
 }
 
 /**
@@ -261,15 +288,18 @@ export async function surveyHere({ reportDir, limitMs = coverageLimitMs(), has =
   const first = await surveyStatic({ reportDir, local: true, has, running });
   const coverage = await surveyCoverage({ dir: reportDir, limitMs, running });
   const after = await surveyStatic({ reportDir, local: true, afterTests: true, has, running });
-  return { results: [...first, ...after].sort((a, b) => (a.tool < b.tool ? -1 : 1)), coverage };
+  await recordClasses(reportDir, { has });
+  return { classes: judged(reportDir).classes ?? null, results: [...first, ...after].sort((a, b) => (a.tool < b.tool ? -1 : 1)), coverage };
 }
+
+/** The survey's verdict, by the report-mode baselines its stage ran by. @param {string} work */
+const judged = (work) => verdict({ reportDir: work, baselineDir: [path.join(work, SURVEY_BASELINES)], noBaselines: false, gates: null, missing: 'warn', survey: true });
 
 /** A local survey's rows: label survey, survey and coverage_build true, so no pass rate counts it; none with no coverage, which freshness would read as a nightly coverage build (#1087). Never throws. */
 export async function journal({ work, coverage, branch, commit }) {
   if (!coverage.totals) return "not written (no coverage was measured: a survey's row is a coverage build, and freshness would count this one as the nightly's)";
   const run = `${new Date().toISOString().replace(/\.\d+Z$/, 'Z').replace(/:/g, '-')}_${branch.replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 100)}_${commit}_${crypto.randomBytes(3).toString('hex')}`;
-  const v = verdict({ reportDir: work, baselineDir: path.join(work, SURVEY_BASELINES), noBaselines: false, gates: null });
-  fs.writeFileSync(path.join(work, 'static-verdict.json'), JSON.stringify(withoutPlaces(v)));
+  fs.writeFileSync(path.join(work, 'static-verdict.json'), JSON.stringify(withoutPlaces(judged(work))));
   const passed = coverage.exit === null || coverage.exit === 0;
   fs.writeFileSync(path.join(work, 'summary.json'), JSON.stringify({ run, branch, commit, label: 'survey', verdict: passed ? 'PASSED' : 'FAILED', coverage: coverage.totals, coverageBuild: true, survey: true }));
   let token;

@@ -14,7 +14,7 @@
   { "name": "load_1m", "type": "FLOAT", "mode": "NULLABLE", "description": "The 1-minute load at the decision." },
   { "name": "load_5m", "type": "FLOAT", "mode": "NULLABLE", "description": "The 5-minute load at the decision." },
   { "name": "cores", "type": "INTEGER", "mode": "NULLABLE", "description": "The machine's cores (nproc)." },
-  { "name": "lanes_running", "type": "INTEGER", "mode": "NULLABLE", "description": "--lanes-running K: lanes already running, each adding 5 points to the reserve." },
+  { "name": "lanes_running", "type": "INTEGER", "mode": "NULLABLE", "description": "--lanes-running K: lanes already running, each adding its executor's share to the reserve (#2597)." },
   { "name": "reserve_pct", "type": "FLOAT", "mode": "NULLABLE", "description": "The 5-hour reserve this run held the window to: 10 + 5 per lane running." },
   { "name": "weekly_reserve_pct", "type": "FLOAT", "mode": "NULLABLE", "description": "The weekly reserve (GATE_WEEKLY_RESERVE_PCT, 10 by default; 0 is off)." },
   { "name": "weekly_ignored", "type": "BOOLEAN", "mode": "NULLABLE", "description": "The train's issue says **Weekly window:** ignored (#738)." },

@@ -25,7 +25,9 @@ export const STAGES = ['issue_opened', 'pr_opened', 'tests_start', 'tests_end', 
   // #1740: a locked test's author wrote it, the developer flagged it, the author revised or kept it.
   'test_written', 'test_flagged', 'test_revised', 'test_kept',
   // #2230: a run's launcher saw its parts refused by the quota, then every part start, or its wait expire.
-  'tests_waiting', 'tests_resumed', 'tests_wait_expired'];
+  'tests_waiting', 'tests_resumed', 'tests_wait_expired',
+  // #2607: the release is on the public source (quality/published.mjs).
+  'published'];
 const LINK_HOSTS = ['https://storage.cloud.google.com/', 'https://console.cloud.google.com/', 'https://github.com/', 'https://dash.cloudflare.com/'];
 
 const int = (value) => (Number.isFinite(Number(value)) && value !== null && value !== '' && typeof value !== 'boolean' ? Math.round(Number(value)) : null);

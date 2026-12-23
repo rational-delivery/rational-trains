@@ -79,19 +79,32 @@ verdict() {
 }
 if [ "$check" = 0 ] && ! [[ "$train" =~ ^[0-9]+$ && "$car" =~ ^[0-9]+$ ]]; then usage; fi
 cores=$(nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null)
-# A value the loader refuses is a STOP: waiting fixes nothing.
+stand_in=0
+[[ "${GATE_USAGE_URL:-}" =~ ^http://(127\.0\.0\.1|localhost)(:[0-9]+)?/ ]] && stand_in=1
+# A lane's share is its train's executor's (#2597): the train is read only while lanes run, a stand-in's never from GitHub.
+reserves_args=(--reserves)
+if [ "$check" = 0 ] && [ "$lanes" -gt 0 ]; then
+  if [ -n "${GATE_SETTINGS_STAND_IN:-}" ]; then reserves_args+=(--train "$train" --stand-in "$GATE_SETTINGS_STAND_IN")
+  elif [ -z "${GATE_LEFT_PCT:-}" ] && [ "$stand_in" = 0 ]; then reserves_args+=(--train "$train"); fi
+fi
+# A value the loader refuses is a STOP: waiting fixes nothing. The figures are found by their shape: gh may speak before them.
 RESERVE=""; WEEKLY_RESERVE=""
-if ! reserves=$(node "$here/train/settings.mjs" --reserves 2>&1) || ! [[ "$reserves" =~ ^[0-9]+\ [a-z]+\ [0-9]+\ [a-z]+$ ]]; then
+if ! reserves=$(node "$here/train/settings.mjs" "${reserves_args[@]}" 2>&1) || ! figures=$(grep -E '^([0-9]+ [a-z]+ ){3}[a-z]+$' <<< "$reserves"); then
   printf '%s\n' "$reserves"
   verdict STOP "settings: the gate's reserves could not be read, as said above: fix the value where it is set, then run the gate again" 3 reserves
 fi
-read -r reserve_base reserve_level WEEKLY_RESERVE weekly_level <<< "$reserves"
+read -r reserve_base reserve_level WEEKLY_RESERVE weekly_level lane_share lane_executor lane_level <<< "$figures"
+lane_why=$(grep "^the lanes' share is " <<< "$reserves")
+case "$lane_executor" in
+  codex) lane_name=Codex; lane_key=GATE_CODEX_LANE_RESERVE_PCT ;;
+  *) lane_name=Claude; lane_key=GATE_LANE_RESERVE_PCT ;;
+esac
 # A value the loader refuses, at any level, is a STOP, never Sonnet alone in its place.
 if ! car_reviewers=$(node "$here/lib/settings.mjs" RT_CAR_REVIEWERS 2>&1); then
   printf '%s\n' "$car_reviewers"
   verdict STOP "settings: RT_CAR_REVIEWERS could not be read, as said above: fix the value where it is set, then run the gate again" 3 reviewers
 fi
-RESERVE=$(( reserve_base + 5 * lanes ))
+RESERVE=$(( reserve_base + lane_share * lanes ))
 read_load() {
   local file=${GATE_LOADAVG_FILE:-/proc/loadavg} from text num='^[0-9]+([.][0-9]+)?$'
   l1=""; l5=""; l15=""
@@ -128,8 +141,6 @@ load_note=""; [ -n "${GATE_LOADAVG:-}" ] && load_note=" (GATE_LOADAVG: stood in)
 weekly_check=1
 [ "$WEEKLY_RESERVE" = 0 ] && weekly_check=0
 [ -n "${GATE_LEFT_PCT:-}" ] && [ -z "${GATE_WEEKLY_LEFT_PCT:-}" ] && weekly_check=0
-stand_in=0
-[[ "${GATE_USAGE_URL:-}" =~ ^http://(127\.0\.0\.1|localhost)(:[0-9]+)?/ ]] && stand_in=1
 # Read BEFORE the usage windows, so a train that ignores the weekly window is not held by the stale fallback either.
 weekly_off=0; weekly_note=""
 if [ "$weekly_check" = 1 ] && [ "$check" = 0 ]; then
@@ -180,8 +191,9 @@ pct=${left%% *}; resets=${left#* }
 weekly_said=""; [ -n "$week" ] && weekly_said=", weekly ${WEEKLY_RESERVE}%"
 echo "reserves: 5-hour ${RESERVE}%${weekly_said}"
 # Its own line, so train-watch's reading of the one above is as it was.
-lanes_said=""; [ "$lanes" -gt 0 ] && lanes_said=" + 5 for each of $lanes running lane(s)"
+lanes_said=""; [ "$lanes" -gt 0 ] && lanes_said=" + ${lane_share} for each of $lanes running $lane_name lane(s) ($lane_key, $lane_level)"
 echo "reserves from: GATE_RESERVE_PCT ${reserve_base} (${reserve_level})${lanes_said}, GATE_WEEKLY_RESERVE_PCT ${WEEKLY_RESERVE} (${weekly_level})"
+[ "$lanes" -gt 0 ] && [ -n "$lane_why" ] && echo "$lane_why"
 [ -n "$acct_said" ] && echo "usage $acct_line"
 if [ "$used_account" = "?" ]; then
   echo "usage $acct_line"
@@ -204,6 +216,7 @@ if [ "$pct" = "?" ]; then
   verdict WAIT "usage unreadable${usage_why:+: $usage_why}${acct_said}" 2
 fi
 with=""; [ "$lanes" -gt 0 ] && with=", with $lanes lane(s) running"
+[ -n "$with" ] && [ "$lane_executor" = codex ] && with+=" on $lane_name, ${lane_share}% each ($lane_key)"
 # Unrounded: 14.6% left is under a 15% reserve.
 if [ "$pct" != none ]; then
   if ! [[ "$pct" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then verdict WAIT "usage unreadable: $pct" 2; fi

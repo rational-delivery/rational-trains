@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "analysis-classes.json",
+  "title": "The analysis classes (#2589): what a repository measures of itself, by purpose. A tool, its version and its threshold are the operator's: a tool's declaration (static.schema.json, spec.classes) says which classes it serves.",
+  "$defs": {
+    "id": { "enum": ["mutation", "coverage", "complexity", "boundaries", "dependency-hygiene", "vulnerabilities", "secrets", "patterns", "duplication", "dead-code", "lint", "types"] }
+  },
+  "classes": [
+    { "id": "mutation", "measures": "whether the tests notice a changed line", "result": { "kind": "figure", "direction": "higher" } },
+    { "id": "coverage", "measures": "how much of the code the tests run", "result": { "kind": "figure", "direction": "higher" } },
+    { "id": "complexity", "measures": "functions too complex to follow or to test", "result": { "kind": "count" } },
+    { "id": "boundaries", "measures": "imports that cross a boundary or close a cycle", "result": { "kind": "count" } },
+    { "id": "dependency-hygiene", "measures": "dependencies unused, undeclared or outdated", "result": { "kind": "count" } },
+    { "id": "vulnerabilities", "measures": "dependencies with a known vulnerability", "result": { "kind": "count" } },
+    { "id": "secrets", "measures": "secrets in the code", "result": { "kind": "count" } },
+    { "id": "patterns", "measures": "security and correctness patterns in the code", "result": { "kind": "count" } },
+    { "id": "duplication", "measures": "copied code", "result": { "kind": "figure", "direction": "lower" } },
+    { "id": "dead-code", "measures": "code nothing uses", "result": { "kind": "count" } },
+    { "id": "lint", "measures": "lint rules broken", "result": { "kind": "count" } },
+    { "id": "types", "measures": "type errors", "result": { "kind": "count" } }
+  ]
+}

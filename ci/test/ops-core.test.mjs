@@ -462,7 +462,7 @@ test("car columns: effort per car and the train's model, drawn only where the ta
   assert.ok(by.effort.min_px >= 900 && by.model.min_px > by.effort.min_px);
   const ix = indexOf(raw);
   const t = ix.trainOf.get(ARRIVED);
-  const withRail = { ...raw, calls: { ...raw.calls, train_quality: { [ARRIVED]: { railgun: { ok: true, data: { cars: t.cars.map((c, i) => ({ car_issue: c.car, effort: i % 2 ? 'high' : 'medium' })) } } } } } };
+  const withRail = { ...raw, calls: { ...raw.calls, train_quality: { [ARRIVED]: { railgun: { ok: true, data: { cars: t.cars.map((c, i) => ({ car_issue: c.car, developer_effort: i % 2 ? 'high' : 'medium' })) } } } } } };
   const tb = carTable(withRail, t);
   assert.deepEqual(tb.cars.slice(0, 2).map((c) => c.effort), ['medium', 'high'], 'effort per car, from railgun');
   assert.ok(carTable(raw, t).cars.every((c) => c.effort === null), 'unread is unknown');

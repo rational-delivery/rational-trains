@@ -16,12 +16,12 @@ test('[2104-69a63c] rt-setup step 9 retells the finale after a no to the proof c
   for (const text of both('rt-setup')) {
     assert.match(text, /A no to the proof car ends it too\*\* \(#2104\)/);
     assert.ok(text.includes('`Rational Trains is installed and checked`'));
-    assert.ok(text.includes('`Off, so the trains neither pass nor fail them: lint (RT_LINT=none), …`'));
+    assert.ok(text.includes('`Off, so the trains neither pass nor fail them: lint, …`'));
     assert.ok(text.includes('switch them on with node rational-trains/train/setup/wizard.mjs --only machine-install'));
   }
   for (const text of both('train-groom')) {
     assert.match(text, /The break-in car comes first in a product's first train\*\* \(#2104/);
-    for (const said of ['`checks off:`', '`RT_LINT`', 'node rational-trains/train/analysers.mjs', 'node rational-trains/ci/survey.mjs', 'The other cars depend on it.']) assert.ok(text.includes(said), said);
+    for (const said of ['`checks off`', '--draft <check>`', '`RT_LINT`', 'node rational-trains/train/analysers.mjs', 'node rational-trains/ci/survey.mjs', 'The other cars depend on it.']) assert.ok(text.includes(said), said);
   }
 });
 
@@ -29,7 +29,7 @@ test('[2104-69a63c] rt-setup step 9 retells the finale after a no to the proof c
 test("[2104-d0fa2b] train-groom step 7's message carries the signal's checks off and pushes off lines as printed, and nothing when neither is", () => {
   for (const text of both('train-groom')) {
     const step7 = text.slice(text.indexOf('## 7. Show the owner'), text.indexOf('## 8. Acceptance'));
-    assert.ok(step7.includes("signal's `== checks off:` and `== pushes are off` lines"), step7);
+    assert.ok(step7.includes("signal's `!! checks off with no owner decision`, `== checks off by the owner's decision` and `== pushes are off` lines"), step7);
     assert.ok(step7.includes('it says nothing when neither is printed'));
   }
 });

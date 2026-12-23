@@ -3,6 +3,9 @@
 import { scan } from './jscpd.mjs';
 import { SYSTEM_DIR } from './ratchet.mjs';
 
+/** @public jscpd's own (#2589), read as jscpd.mjs's is */
+export { CLASSES } from './jscpd.mjs';
+
 /** What it runs from the app's node_modules: without them it is not applicable. */
 export const FROM_APP = ['jscpd'];
 /** Runs only where the system is the repository's root; anywhere else it is not applicable. */

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// node rational-trains/ci/static/run.mjs [--report <dir>] [--after-tests] [<tool> ...] | --explicit-limit: every not-off tool of the baseline
+// node rational-trains/ci/static/run.mjs [--report <dir>] [--after-tests] [<tool> ...] | --explicit-limit | --night-mutation: every not-off tool of the baseline
 // folders, each in its own process, its result in <report>/static/<tool>.json; the verdict is ratchet.mjs's. A tool whose
 // adapter exports AFTER_TESTS runs only in the --after-tests pass, which run-tests.sh starts once the tests have ended.
-// The adapter's contract (run(ctx), its { notApplicable } return, FROM_APP, FROM_ROOT, FROM_PATH, FROM_DIRS, SYSTEM_ONLY, REPORT_ONLY, NOT_LOCAL, AFTER_TESTS, LIMIT_MS): docs/designs/static-analysis.md.
+// The adapter's contract (run(ctx), its { notApplicable } return, FROM_APP, FROM_ROOT, FROM_SOURCES, FROM_PATH, FROM_DIRS, SYSTEM_ONLY, REPORT_ONLY, NOT_LOCAL, AFTER_TESTS, LIMIT_MS, CLASSES): docs/designs/static-analysis.md.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -11,14 +11,19 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { CLASS_TOOLS_FILE, classRecord } from './classes.mjs';
 import { isExcess } from './excess.mjs';
 import { lcovFiles } from '../lcov.mjs';
 import { onPath } from './on-path.mjs';
+import { CLASSES_OFF, modeUnder } from './policy.mjs';
 import { BASELINE_DIRS, CONTEXT_FILE, NOT_INSTALLED, ROOT, SYSTEM_DIR, baselineFile, listTools, readBaseline, readContextFile } from './ratchet.mjs';
-import { NOT_RUN, asExports, invoke, noAdapter, productAdapters, scratchCopy } from './registry.mjs';
+import { NOT_RUN, SCOPE, asExports, boundsMutation, configDigest, invoke, mutationRun, noAdapter, productAdapters, scopeAsked, scratchCopy } from './registry.mjs';
+import { readJson } from '../../lib/files.mjs';
 import { product, productFact } from '../../lib/product.mjs';
+import { checksOf } from '../../lib/seams/checks.mjs';
+import { isMetric, servesMutation } from '../../lib/seams/mutation.mjs';
 import { grantedEnv } from '../../lib/seams/validate.mjs';
-import { NOT_GATED, gateOn, loadSettings } from '../../lib/settings.mjs';
+import { NOT_GATED, REGISTRY, gateOn, loadSettings } from '../../lib/settings.mjs';
 import { copyPrefix, inCopy, systemPrefix } from '../../lib/system-root.mjs';
 
 export { lcovFiles } from '../lcov.mjs';
@@ -36,7 +41,7 @@ export const LIMIT_MS = (() => {
 })();
 /** The cores the limits above were set for: RT_TEST_MACHINE's E2_HIGHCPU_32 (#2220). */
 export const REFERENCE_CORES = 32;
-/** The most a slow machine stretches them: the first pass stays inside a build's 1800 s; run-tests.sh gives the second what is left. */
+/** The most a slow machine stretches them: the first pass stays inside the shortest build's 1800 s; run-tests.sh gives the second what is left. */
 export const MAX_SCALE = 4;
 /** The stage's `timeout` in run-tests.sh at a scale of 1: above MAX_LIMIT_MS, so a tool is stopped by its own timer first. */
 export const STAGE_MS = 330_000;
@@ -154,7 +159,7 @@ export function shape(raw, { root = ROOT, copy = copyPrefix() } = {}) {
   if (raw === null || typeof raw !== 'object') throw new Error('the adapter returned nothing');
   const metrics = {};
   for (const [name, value] of Object.entries(raw.metrics ?? {})) {
-    if (!Number.isFinite(value)) throw new Error(`metric "${name}" is ${JSON.stringify(value)}: a number`);
+    if (!isMetric(name, value)) throw new Error(`metric "${name}" is ${JSON.stringify(value)}: a number`);
     Object.defineProperty(metrics, name, { value, enumerable: true, writable: true, configurable: true });
   }
   const version = raw.version === undefined || raw.version === null || raw.version === '' ? null : String(raw.version).trim();
@@ -198,15 +203,18 @@ export function context({ tool, root, tmp, lcov = [], reportDir = null, limitMs 
   return { tool, root, tmp, lcov, reportDir, limitMs, exec, npmVersion, appBin, rel: (file) => relTo(root, file) };
 }
 
-async function child({ tool, staticDir, root, tmp, out, lcov, declaration, source, rawDir, reportDir, limitMs }) {
+/** Beside `notApplicable`: nothing was due on this run, so its classes wait for no reading (#2589). @param {{ notDue?: unknown }} run */
+const notDue = (run) => (run.notDue === true ? { notDue: true } : {});
+
+async function child({ tool, staticDir, root, tmp, out, lcov, declaration, source, scope, rawDir, reportDir, limitMs }) {
   let written;
   try {
     const ctx = context({ tool, root, tmp, lcov, reportDir, limitMs: Number(limitMs) || null });
     const adapter = declaration ? null : await import(pathToFileURL(path.join(staticDir, `${tool}.mjs`)).href);
     if (adapter && typeof adapter.run !== 'function') throw new Error(`${RT}ci/static/${tool}.mjs exports no run(ctx)`);
-    const raw = adapter ? await adapter.run(ctx) : await invoke(declaration, { exec: ctx.exec, tmp, source, report: rawDir ?? undefined });
+    const raw = adapter ? await adapter.run(ctx) : await invoke(declaration, { exec: ctx.exec, tmp, source, report: rawDir ?? undefined, scope });
     // An adapter that finds nothing of its kind on this run says so (mutator: no source file changed, #744).
-    written = typeof raw?.notApplicable === 'string' && raw.notApplicable.trim() ? { ok: false, notApplicable: true, reason: why(raw.notApplicable) } : { ok: true, ...shape(raw, { root }), ...(raw.state === 'failed' ? { state: 'failed' } : {}) };
+    written = typeof raw?.notApplicable === 'string' && raw.notApplicable.trim() ? { ok: false, notApplicable: true, reason: why(raw.notApplicable), ...notDue(raw) } : { ok: true, ...shape(raw, { root }), ...(raw.state === 'failed' ? { state: 'failed' } : {}) };
   } catch (error) {
     written = { ok: false, reason: error?.code === 'ERR_MODULE_NOT_FOUND' && !declaration && !fs.existsSync(path.join(staticDir, `${tool}.mjs`)) ? noAdapter(tool) : why(error), ...(error?.cause === NOT_RUN.noResult ? { cause: NOT_RUN.noResult } : {}) };
   }
@@ -260,20 +268,26 @@ export const waitsForTests = (tool, { staticDir = HERE, adapters = null } = {}) 
     () => false
   );
 
+/** What an adapter's FROM_SOURCES finds lacking, in words, and which of it the branch removed. @param {Record<string, any>} adapter @param {string} root @param {{ systemDir: string, appDir: string, removed: string[] | null }} o @returns {{ lacks: string, gone: string[] }} */
+const lackedBy = (adapter, root, { removed, ...o }) => adapter.FROM_SOURCES?.(root, { ...o, removed: removed ?? [] }) ?? { lacks: '', gone: [] };
+
+/** What an adapter needs of the tree asked about, by that tree's settings, which may not be this checkout's (#2659). @param {Record<string, any>} adapter @param {{ root: string, appDir: string, fact: (key: string) => string | null }} tree */
+const fromRoot = (adapter, tree) => adapter.fromRootOf?.(tree) ?? adapter.FROM_ROOT ?? [];
+
 /**
- * Why a tool does not apply (SYSTEM_ONLY where the system is not the root, a FROM_APP package the app lacks, a FROM_ROOT file the repository lacks), or null.
- * A FROM_ROOT file the branch removed throws: that tool did not run, never a gate switched off by deleting its config.
- * @param {string} tool @param {{ root?: string, staticDir?: string, appDir?: string, removed?: string[] | null, systemDir?: string, adapters?: import('./registry.mjs').Adapters | null }} [options]
+ * Why a tool does not apply (SYSTEM_ONLY where the system is not the root, a FROM_APP package the app lacks, a FROM_ROOT file or the FROM_SOURCES the repository lacks), or null.
+ * One of those files the branch removed throws: that tool did not run, never a gate switched off by deleting its config.
+ * @param {string} tool @param {{ root?: string, staticDir?: string, appDir?: string, removed?: string[] | null, systemDir?: string, adapters?: import('./registry.mjs').Adapters | null, fact?: (key: string) => string | null }} [options]
  * @returns {Promise<string | null>}
  */
-export async function notApplicable(tool, { root = ROOT, staticDir = HERE, appDir = product().appDir, removed = null, systemDir = SYSTEM_DIR, adapters = null } = {}) {
+export async function notApplicable(tool, { root = ROOT, staticDir = HERE, appDir = product().appDir, removed = null, systemDir = SYSTEM_DIR, adapters = null, fact = productFact } = {}) {
   const found = await exportsOf(tool, { staticDir, adapters });
   if (!found) return null;
   const { file, adapter } = found;
   if (adapter.SYSTEM_ONLY !== undefined && typeof adapter.SYSTEM_ONLY !== 'boolean') throw new Error(`${file} sets SYSTEM_ONLY to something that is not true or false`);
   if (adapter.SYSTEM_ONLY && systemDir !== '.') return SYSTEM_ONLY_REASON;
   const needs = adapter.FROM_APP ?? [];
-  const files = adapter.FROM_ROOT ?? [];
+  const files = fromRoot(adapter, { root, appDir, fact });
   const names = (list) => Array.isArray(list) && list.every((p) => typeof p === 'string' && p);
   if (!names(needs)) throw new Error(`${file} sets FROM_APP to something that is not a list of package names`);
   if (!Array.isArray(files) || !files.every((f) => [f].flat().length && names([f].flat()))) throw new Error(`${file} sets FROM_ROOT to something that is not a list of paths (each a path, or a list of paths one of which will do)`);
@@ -283,9 +297,10 @@ export async function notApplicable(tool, { root = ROOT, staticDir = HERE, appDi
   const declared = { ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies };
   const missing = needs.filter((p) => !Object.hasOwn(declared, p) && !fs.existsSync(path.join(app, 'node_modules', p, 'package.json')));
   const absent = files.map((f) => [f].flat()).filter((any) => !any.some((f) => fs.existsSync(path.join(root, f))));
-  const gone = absent.flat().filter((f) => removed?.includes(f));
+  const sources = lackedBy(adapter, root, { systemDir, appDir, removed });
+  const gone = [...absent.flat().filter((f) => removed?.includes(f)), ...sources.gone];
   if (gone.length) throw new Error(`this branch removed ${gone.join(', ')}, which ${tool} cannot run without`);
-  const reasons = [missing.length ? `the app (${appDir}) does not install ${missing.join(', ')}` : '', absent.length ? `the repository has no ${absent.map((any) => any.join(' or ')).join(', no ')}` : ''];
+  const reasons = [missing.length ? `the app (${appDir}) does not install ${missing.join(', ')}` : '', absent.length ? `the repository has no ${absent.map((any) => any.join(' or ')).join(', no ')}` : '', sources.lacks];
   return reasons.filter(Boolean).join('; ') || null;
 }
 
@@ -305,6 +320,49 @@ export async function notInstalled(tool, { staticDir = HERE, has = onPath, env =
   if (!Array.isArray(dirs) || !dirs.every((d) => typeof d === 'string' && d)) throw new Error(`${file}'s FROM_DIRS returns something that is not a list of folders`);
   const missing = [...bins.filter((bin) => !has(bin)), ...dirs.filter((dir) => !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory())];
   return missing.length ? missing.join(', ') : null;
+}
+
+/** The app's lint and type check as class tools, by their own names (#460). @param {{ name: string, run: string }[]} checks @returns {import('./classes.mjs').ClassTool[]} */
+const checkTools = (checks) =>
+  checks.filter((c) => Object.hasOwn(CHECK_CLASSES, c.name)).map((c) => ({ tool: c.name, classes: [{ class: CHECK_CLASSES[c.name], metric: '*', unit: 'findings', direction: 'lower' }], absent: c.run.startsWith('absent:') ? c.run.slice('absent:'.length) : null }));
+const CHECK_CLASSES = Object.freeze({ lint: 'lint', typecheck: 'types' });
+
+/**
+ * The tools that serve a class (#2589): every adapter that declares one, the product's in place of the system's, and the
+ * app's lint and type check, each with why it does not apply here, from the files and the PATH alone: nothing is run.
+ * `has` null asks nothing of this machine, where the runs are elsewhere; the system's own tools are no product's.
+ * @param {{ root?: string, staticDir?: string, adapters?: import('./registry.mjs').Adapters, appDir?: string, systemDir?: string, has?: ((bin: string) => boolean) | null, checks?: { name: string, run: string }[], fact?: (key: string) => string | null }} [options]
+ * @returns {Promise<import('./classes.mjs').ClassTool[]>}
+ */
+export async function classTools({ root = ROOT, staticDir = HERE, adapters = productAdapters({ root }), appDir = product().appDir, systemDir = SYSTEM_DIR, has = onPath, checks = checksOf({ app: appDir, root }), fact = productFact } = {}) {
+  const shipped = fs.readdirSync(staticDir).flatMap((f) => /^([a-z][a-z0-9-]*)\.mjs$/.exec(f)?.[1] ?? []);
+  const tools = await Promise.all(
+    [...new Set([...adapters.tools.keys(), ...shipped])].map(async (tool) => {
+      const adapter = (await exportsOf(tool, { staticDir, adapters }))?.adapter;
+      if (!Array.isArray(adapter?.CLASSES) || (adapter.SYSTEM_ONLY && systemDir !== '.')) return [];
+      const absent = await notApplicable(tool, { root, staticDir, appDir, systemDir, adapters, fact }).catch(why);
+      const missing = has && (await notInstalled(tool, { staticDir, has, adapters }).catch(why));
+      return [{ tool, classes: adapter.CLASSES, absent, missing, waits: adapter.AFTER_TESTS !== undefined }];
+    })
+  );
+  return [...tools.flat(), ...checkTools(checks)];
+}
+
+/**
+ * The stage's record of them in its report, which the verdict reads; one that cannot be made is said, and stops nothing.
+ * `keep`: one already there stays, since the pass after the tests may run on the machine that merges a run's parts (#2225).
+ * @param {string} reportDir @param {Parameters<typeof classTools>[0] & { keep?: boolean }} [options]
+ */
+export async function recordClasses(reportDir, { keep = false, ...options } = {}) {
+  if (keep && fs.existsSync(path.join(reportDir, CLASS_TOOLS_FILE))) return;
+  try {
+    const checks = readJson(path.join(reportDir, 'checks.json')) ?? undefined;
+    const tools = await classTools({ ...(checks ? { checks } : {}), ...options });
+    fs.mkdirSync(reportDir, { recursive: true });
+    fs.writeFileSync(path.join(reportDir, CLASS_TOOLS_FILE), `${JSON.stringify(tools, null, 2)}\n`);
+  } catch (error) {
+    console.log(`== static: the analysis classes were not recorded (${why(error)}): the verdict cannot read them`);
+  }
 }
 
 const killNow = (/** @type {number} */ pid) => {
@@ -345,15 +403,18 @@ function environOf(/** @type {string} */ pid) {
  * Runs one tool's adapter in its own process; resolves to `{ ok, ... }` with `seconds`, never rejects. `timers`: the tests'.
  * `declaration`: a product's trusted declaration, run by its profile on `source` (#461), in place of the module, in a process
  * whose environment is only what it declares (#462), its secrets resolved here; its raw artifact kept in `rawDir`; one from
- * the trusted copy runs from a scratch copy of it in its tmp.
+ * the trusted copy runs from a scratch copy of it in its tmp; `scope`: what it is asked to read (#2604), all of it for none.
  */
-export function runTool(tool, { root = ROOT, staticDir = HERE, limitMs = LIMIT_MS, node = process.execPath, running = null, timers = globalThis, lcov = [], declaration: given = null, source = null, rawDir = null, reportDir = null } = {}) {
+export function runTool(tool, { root = ROOT, staticDir = HERE, limitMs = LIMIT_MS, node = process.execPath, running = null, timers = globalThis, lcov = [], declaration: given = null, source = null, scope = null, rawDir = null, reportDir = null } = {}) {
   return new Promise((resolve) => {
     const started = performance.now();
     const work = fs.mkdtempSync(path.join(os.tmpdir(), `static-${tool}-`));
     const out = path.join(work, 'result.json');
     const tmp = path.join(work, 'tmp');
     fs.mkdirSync(tmp);
+    // A file: a car's paths may be more than one argument holds.
+    const scopeFile = path.join(work, 'scope.json');
+    if (scope) fs.writeFileSync(scopeFile, JSON.stringify(scope));
     let timedOut = false;
     let settled = false;
     let tail = '';
@@ -368,7 +429,7 @@ export function runTool(tool, { root = ROOT, staticDir = HERE, limitMs = LIMIT_M
       return resolve({ ok: false, seconds: 0, reason: why(error) });
     }
     // detached: the adapter leads its own process group, so the limit kills whatever it started too.
-    const proc = spawn(node, [SELF, '--child', tool, '--static-dir', staticDir, '--root', root, '--tmp', tmp, '--out', out, '--lcov', JSON.stringify(lcov), '--limit-ms', String(limitMs), ...(reportDir ? ['--report-dir', reportDir] : []), ...(declaration ? ['--declaration', declaration, '--source', JSON.stringify(source), ...(rawDir ? ['--raw-dir', rawDir] : [])] : [])], { cwd: root, detached: true, env: { ...env, [mark]: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const proc = spawn(node, [SELF, '--child', tool, '--static-dir', staticDir, '--root', root, '--tmp', tmp, '--out', out, '--lcov', JSON.stringify(lcov), '--limit-ms', String(limitMs), ...(reportDir ? ['--report-dir', reportDir] : []), ...(declaration ? ['--declaration', declaration, '--source', JSON.stringify(source), ...(scope ? ['--scope', scopeFile] : []), ...(rawDir ? ['--raw-dir', rawDir] : [])] : [])], { cwd: root, detached: true, env: { ...env, [mark]: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
     const killGroup = () => {
       // Never without a pid of its own: a group id of 0 would be this process's group.
       if (!Number.isInteger(proc.pid) || proc.pid <= 1) return;
@@ -404,7 +465,7 @@ export function runTool(tool, { root = ROOT, staticDir = HERE, limitMs = LIMIT_M
       // A whole result that landed counts, even one written as the limit struck.
       if (left?.ok === true) return resolve({ ...left, seconds });
       if (timedOut) return resolve({ ok: false, cause: NOT_RUN.timedOut, seconds, reason: `timed out after ${Math.round(limitMs / 1000)} s` });
-      if (left?.ok === false) return resolve({ ok: false, ...(left.notApplicable === true ? { notApplicable: true } : {}), ...(left.cause === NOT_RUN.noResult ? { cause: left.cause } : {}), seconds, reason: why(left.reason) });
+      if (left?.ok === false) return resolve({ ok: false, ...(left.notApplicable === true ? { notApplicable: true, ...notDue(left) } : {}), ...(left.cause === NOT_RUN.noResult ? { cause: left.cause } : {}), seconds, reason: why(left.reason) });
       const last = tail.trim().split('\n').slice(-3).join(' | ').slice(-REASON_MAX);
       resolve({ ok: false, cause: NOT_RUN.noResult, seconds, reason: `it crashed (${how})${last ? `: ${last}` : ''}` });
     };
@@ -416,7 +477,7 @@ export function runTool(tool, { root = ROOT, staticDir = HERE, limitMs = LIMIT_M
 export function resultOf(tool, mode, run) {
   const base = { tool, mode };
   if (mode === 'off') return { ...base, status: 'off', reason: run?.reason ?? null, version: null, seconds: null, total: null, rules: {}, metrics: {} };
-  if (run.notApplicable) return { ...base, status: 'not applicable', reason: run.reason, version: null, seconds: null, total: null, rules: {}, metrics: {} };
+  if (run.notApplicable) return { ...base, status: 'not applicable', reason: run.reason, ...notDue(run), version: null, seconds: null, total: null, rules: {}, metrics: {} };
   // #745: not installed stays "did not run" in the result and the journal, its missing names beside the reason.
   if (!run.ok) return { ...base, status: run.state ?? 'did not run', reason: run.reason, ...(run.notInstalled ? { notInstalled: run.notInstalled } : {}), ...(run.cause ? { cause: run.cause } : {}), version: null, seconds: run.seconds ?? null, total: null, rules: {}, metrics: {} };
   return { ...base, status: run.state ?? 'ok', reason: run.reason ?? null, version: run.version, seconds: run.seconds, total: run.total, rules: run.rules, metrics: run.metrics, ...(run.functions ? { functions: run.functions } : {}) };
@@ -452,25 +513,88 @@ export async function pool(items, limit, fn) {
   return out;
 }
 
+/** The scope a tool of the system's reads (#2603): the invocation's, and RT_STATIC_SOURCE and RT_STATIC_EXTENSIONS where the settings registry names it their reader. @param {string} tool */
+function scopeOf(tool) {
+  const reads = (/** @type {string} */ key) => REGISTRY.find((e) => e.key === key)?.readers.some((r) => r.endsWith(`ci/static/${tool}.mjs`));
+  const read = Object.entries({ source: 'staticSource', extensions: 'staticExtensions' }).filter(([, key]) => reads(key));
+  return { ...SCOPE, ...Object.fromEntries(read.map(([name, key]) => [name, productFact(key)])) };
+}
+
+/**
+ * What a tool's result says of the tool beside its version (#2603): the classes it serves, the digest of its configuration
+ * and its scope. An adapter that cannot be loaded serves none, and a file that cannot be read gives no digest: its run says why.
+ * @param {string} tool @param {{ root: string, staticDir: string, adapters: import('./registry.mjs').Adapters | null }} at
+ */
+async function madeOf(tool, { root, staticDir, adapters }) {
+  const own = adapters?.tools.get(tool);
+  const adapter = await exportsOf(tool, { staticDir, adapters }).then((found) => found?.adapter ?? {}, () => /** @type {Record<string, any>} */ ({}));
+  const config = await Promise.resolve().then(() => configDigest(adapter, root, own)).catch(() => null);
+  return { classes: Array.isArray(adapter.CLASSES) ? adapter.CLASSES : [], config, scope: /** @type {import('./reading.mjs').Scope} */ (own ? SCOPE : scopeOf(tool)) };
+}
+
+/**
+ * A tool's mode before it is run, and its run where the files alone settle it: a baseline that cannot be read, RT_GATES, every
+ * class of it off (#2603), no adapter. An adapter is loaded only for a tool that is on. @param {string} tool @param {Record<string, any>} options stageTool's
+ * @returns {Promise<{ mode: string | null, run?: Record<string, any>, made?: Awaited<ReturnType<typeof madeOf>> }>}
+ */
+async function standingOf(tool, { root, staticDir, baselineDir, gates, adapters, record }) {
+  let mode;
+  try {
+    mode = readBaseline(baselineDir, tool).mode;
+  } catch (error) {
+    return { mode: null, run: { ok: false, reason: `its baseline cannot be read: ${why(error)}` } };
+  }
+  if (!gateOn(gates, tool)) return { mode: 'off', run: { ok: false, reason: NOT_GATED } };
+  if (mode === 'off') return { mode };
+  const made = await madeOf(tool, { root, staticDir, adapters });
+  if (modeUnder({ mode, served: made.classes, record }) === 'off') return { mode: 'off', run: { ok: false, reason: CLASSES_OFF }, made };
+  const own = adapters?.tools.get(tool);
+  const lacking = own ? own.refused : fs.existsSync(path.join(staticDir, `${tool}.mjs`)) ? null : noAdapter(tool, adapters);
+  return { mode, made, ...(lacking ? { run: { ok: false, reason: lacking } } : {}) };
+}
+
+/**
+ * The product's mutation tools a night asks for a share (#2604): each that a car's run would, so none its baseline, RT_GATES
+ * or its classes' policies switch off (#2603). One with no baseline is asked: a car's run reads it once it has one.
+ * @param {{ root?: string, adapters?: import('./registry.mjs').Adapters, baselineDir?: readonly string[], fact?: (key: string) => string | null }} [options]
+ */
+export function nightTools({ root = ROOT, adapters = productAdapters({ root }), baselineDir = BASELINE_DIRS, fact = productFact } = {}) {
+  const record = classRecord(root, fact('analysisClasses')).classes;
+  const on = (/** @type {string} */ tool, /** @type {any} */ own) => {
+    const mode = listTools(baselineDir).includes(tool) ? readBaseline(baselineDir, tool).mode : 'report';
+    return gateOn(fact('gates'), tool) && modeUnder({ mode, served: own.declaration.spec.classes, record }) !== 'off';
+  };
+  return [...adapters.tools].filter(([tool, own]) => boundsMutation(own) && on(tool, own)).map(([tool, own]) => ({ tool, own }));
+}
+
 const sarifState = (run) => (run.ok || run.notApplicable || run.cause ? undefined : 'unavailable');
+
+/**
+ * One tool's process and the scope it read: a product's as this run asks it, a mutation tool's result held to the profile (#2604).
+ * @param {string} tool @param {import('./registry.mjs').ProductAdapter | undefined} own @param {Awaited<ReturnType<typeof madeOf>>} made @param {{ whole?: boolean, changed: { files?: string[] } | null, root: string, source: import('./registry.mjs').Source | null } & Record<string, any>} o
+ */
+async function turnOf(tool, own, made, { root, whole = readContextFile(path.join(root, CONTEXT_FILE)).release, changed, ...o }) {
+  const asked = scopeAsked(own, { whole, changed });
+  if (asked.run) return { run: asked.run, scope: asked.scope };
+  const bound = boundsMutation(own) ? asked.scope : null;
+  const ran = await runTool(tool, { ...o, root, declaration: own?.at ?? null, scope: asked.scope });
+  const run = servesMutation(made.classes) ? mutationRun(ran, bound) : ran;
+  // #463: a SARIF analyser that ran and gave no count is unavailable, red by the state matrix; one that ran out of time or
+  // left no result did not run (#2220).
+  if (own?.declaration?.spec.format === 'sarif') run.state ??= sarifState(run);
+  return { run, scope: bound ?? (['changed', 'share'].includes(run.metrics?.sample) ? { ...made.scope, mode: 'affected' } : made.scope) };
+}
 
 /**
  * One tool's turn in the stage, its result as runStage writes it: the baseline's mode, RT_GATES, the adapter's declarations,
  * then its run; never rejects. The options are runStage's, each given; `adapters` the registry's product side, none if null.
  * @param {string} tool
- * @param {{ root: string, staticDir: string, baselineDir: readonly string[], limitMs: number, scale?: number, running: Set<() => void> | null, timers: typeof globalThis, appDir?: string, local: boolean, changed?: { files?: string[], removed?: string[] } | null, afterTests: boolean, lcov: string[], has: (bin: string) => boolean, gates: string | null, adapters?: import('./registry.mjs').Adapters | null, reportDir?: string | null }} options
+ * @param {{ root: string, staticDir: string, baselineDir: readonly string[], limitMs: number, scale?: number, running: Set<() => void> | null, timers: typeof globalThis, appDir?: string, local: boolean, changed?: { files?: string[], removed?: string[] } | null, afterTests: boolean, lcov: string[], has: (bin: string) => boolean, gates: string | null, adapters?: import('./registry.mjs').Adapters | null, reportDir?: string | null, whole?: boolean, record?: import('./policy.mjs').ClassRecord }} options
  */
-export async function stageTool(tool, { root, staticDir, baselineDir, limitMs, scale, running, timers, appDir, local, changed, afterTests, lcov, has, gates, adapters = null, reportDir = null }) {
-  let mode = null;
-  let run;
-  try {
-    mode = readBaseline(baselineDir, tool).mode;
-  } catch (error) {
-    run = { ok: false, reason: `its baseline cannot be read: ${why(error)}` };
-  }
-  if (!run && !gateOn(gates, tool)) [mode, run] = ['off', { ok: false, reason: NOT_GATED }];
+export async function stageTool(tool, { root, staticDir, baselineDir, limitMs, scale, running, timers, appDir, local, changed, afterTests, lcov, has, gates, adapters = null, reportDir = null, whole, record = classRecord(root, productFact('analysisClasses')).classes }) {
+  const { mode, made, ...stood } = await standingOf(tool, { root, staticDir, baselineDir, gates, adapters, record });
+  let run = stood.run;
   const own = adapters?.tools.get(tool);
-  if (!run && mode !== 'off' && (own ? own.refused : !fs.existsSync(path.join(staticDir, `${tool}.mjs`)))) run = { ok: false, reason: own?.refused ?? noAdapter(tool, adapters) };
   let limit = limitMs;
   if (!run && mode !== 'off') {
     try {
@@ -480,20 +604,22 @@ export async function stageTool(tool, { root, staticDir, baselineDir, limitMs, s
     }
   }
   let reportOnly = null;
+  let notLocal = null;
   if (!run && mode !== 'off') {
     try {
       const declared = await declaredBy(tool, { staticDir, adapters });
-      reportOnly = declared.reportOnly;
+      ({ reportOnly, notLocal } = declared);
       if (reportOnly && mode === 'enforce') run = { ok: false, reason: `its baseline enforces it, and it is report-only: ${reportOnly}` };
-      else if (local && declared.notLocal) run = { ok: false, reason: declared.notLocal };
     } catch (error) {
       run = { ok: false, reason: why(error) };
     }
   }
   if (!run && mode !== 'off') {
     try {
-      const reason = (await notApplicable(tool, { root, staticDir, appDir, removed: changed?.removed ?? null, adapters })) ?? (afterTests && !lcov.length ? NO_COVERAGE : null);
+      const reason = await notApplicable(tool, { root, staticDir, appDir, removed: changed?.removed ?? null, adapters });
       if (reason) run = { ok: false, notApplicable: true, reason };
+      else if (local && notLocal) run = { ok: false, reason: notLocal };
+      else if (afterTests && !lcov.length) run = { ok: false, notApplicable: true, notDue: true, reason: NO_COVERAGE };
     } catch (error) {
       run = { ok: false, reason: why(error) };
     }
@@ -507,12 +633,11 @@ export async function stageTool(tool, { root, staticDir, baselineDir, limitMs, s
     }
   }
   if (!run && mode !== 'off') {
-    run = await runTool(tool, { root, staticDir, limitMs: limit, running, timers, lcov, declaration: own?.at ?? null, source: adapters?.source ?? null, rawDir: own?.at && reportDir ? path.join(reportDir, 'static', 'raw', tool) : null, reportDir });
-    // #463: a SARIF analyser that ran and gave no count is unavailable, red by the state matrix; one that ran out of time or
-    // left no result did not run (#2220).
-    if (own?.declaration?.spec.format === 'sarif') run.state ??= sarifState(run);
+    const turn = await turnOf(tool, own, made, { whole, changed, root, staticDir, limitMs: limit, running, timers, lcov, source: adapters?.source ?? null, rawDir: own?.at && reportDir ? path.join(reportDir, 'static', 'raw', tool) : null, reportDir });
+    run = turn.run;
+    made.scope = turn.scope;
   }
-  return { ...resultOf(tool, mode, run), ...(reportOnly ? { reportOnly } : {}) };
+  return { ...resultOf(tool, mode, run), ...(reportOnly ? { reportOnly } : {}), ...made };
 }
 
 /**
@@ -521,9 +646,11 @@ export async function stageTool(tool, { root, staticDir, baselineDir, limitMs, s
  * `afterTests`: the pass after the tests, of the AFTER_TESTS tools alone, each given `lcov`; the first pass runs the rest.
  * `gates`: RT_GATES's value; a tool it leaves out reads as off, its adapter never loaded. `adapters`: the product's (#461).
  * `scale`: what the machine stretches each adapter's own limit by (stageLimits); `limitMs` comes already stretched.
- * @param {{ root?: string, staticDir?: string, baselineDir?: readonly string[], reportDir?: string, only?: string[] | null, limitMs?: number, scale?: number, log?: (line: string) => void, running?: Set<() => void> | null, timers?: typeof globalThis, appDir?: string, concurrency?: number, local?: boolean, changed?: { files?: string[], removed?: string[] } | null, afterTests?: boolean, lcov?: string[], has?: (bin: string) => boolean, gates?: string | null, adapters?: import('./registry.mjs').Adapters | null }} [options]
+ * `record`: the operator's of the classes; a tool all of whose classes it switches off is not run (#2603). `whole`: a release
+ * run (the tree's context says so) or a survey, whose mutation tool is asked for all the code, a car's for its changed files (#2604).
+ * @param {{ root?: string, staticDir?: string, baselineDir?: readonly string[], reportDir?: string, only?: string[] | null, limitMs?: number, scale?: number, log?: (line: string) => void, running?: Set<() => void> | null, timers?: typeof globalThis, appDir?: string, concurrency?: number, local?: boolean, changed?: { files?: string[], removed?: string[] } | null, afterTests?: boolean, lcov?: string[], has?: (bin: string) => boolean, gates?: string | null, adapters?: import('./registry.mjs').Adapters | null, whole?: boolean, record?: import('./policy.mjs').ClassRecord }} [options]
  */
-export async function runStage({ root = ROOT, staticDir = HERE, baselineDir = BASELINE_DIRS, reportDir, only = null, limitMs = LIMIT_MS, scale, log = console.log, running = null, timers = globalThis, appDir, concurrency = Infinity, local = false, changed = readContextFile(path.join(root, CONTEXT_FILE)).changed, afterTests = false, lcov = afterTests ? lcovFiles(reportDir) : [], has = onPath, gates = null, adapters = productAdapters({ root }) } = {}) {
+export async function runStage({ root = ROOT, staticDir = HERE, baselineDir = BASELINE_DIRS, reportDir, only = null, limitMs = LIMIT_MS, scale, log = console.log, running = null, timers = globalThis, appDir, concurrency = Infinity, local = false, changed = readContextFile(path.join(root, CONTEXT_FILE)).changed, afterTests = false, lcov = afterTests ? lcovFiles(reportDir) : [], has = onPath, gates = null, adapters = productAdapters({ root }), whole, record } = {}) {
   const dir = path.join(reportDir, 'static');
   fs.mkdirSync(dir, { recursive: true });
   // An off tool stays in the first pass: its adapter is never loaded.
@@ -540,7 +667,7 @@ export async function runStage({ root = ROOT, staticDir = HERE, baselineDir = BA
   const tools = phase.filter((tool) => !only?.length || only.includes(tool));
   // This pass's earlier results go first, one missing reading "did not run"; the other pass's stay (#741).
   for (const tool of phase) fs.rmSync(path.join(dir, `${tool}.json`), { force: true });
-  const each = { root, staticDir, baselineDir, limitMs, scale, running, timers, appDir, local, changed, afterTests, lcov, has, gates, adapters, reportDir };
+  const each = { root, staticDir, baselineDir, limitMs, scale, running, timers, appDir, local, changed, afterTests, lcov, has, gates, adapters, reportDir, whole, record };
   return pool(
     tools,
     concurrency,
@@ -576,8 +703,8 @@ export function stopOnSignal() {
 
 const limitsLine = (/** @type {ReturnType<typeof stageLimits>} */ l) => `== static: limits x${l.scale.toFixed(2)} for ${os.availableParallelism()} cores (set for ${REFERENCE_CORES}): a tool ${l.limitMs / 1000} s${l.explicit ? ' (RT_STATIC_LIMIT_MS as set)' : ''}, the stage ${l.stageSeconds} s`;
 
-/** The launcher's question, answered before any stage (#2220). */
-const ASKED = { '--explicit-limit': () => ((l) => (l.explicit ? l.limitMs : ''))(stageLimits()) };
+/** The launchers' questions, answered before any stage: the limit as set (#2220), and the night's mutation tools (#2604). */
+const ASKED = { '--explicit-limit': () => ((l) => (l.explicit ? l.limitMs : ''))(stageLimits()), '--night-mutation': () => nightTools().map((t) => t.tool).join(' ') };
 
 function flag(argv, name) {
   const at = argv.indexOf(name);
@@ -587,7 +714,7 @@ function flag(argv, name) {
 async function main(argv) {
   if (argv[0] === '--child') {
     // Exit once the result is written: whatever the adapter left open must not hold this process until the limit.
-    process.exit(await child({ tool: argv[1], staticDir: flag(argv, '--static-dir'), root: flag(argv, '--root'), tmp: flag(argv, '--tmp'), out: flag(argv, '--out'), lcov: JSON.parse(flag(argv, '--lcov') ?? '[]'), declaration: flag(argv, '--declaration') ?? null, source: JSON.parse(flag(argv, '--source') ?? 'null'), rawDir: flag(argv, '--raw-dir') ?? null, reportDir: flag(argv, '--report-dir') ?? null, limitMs: flag(argv, '--limit-ms') }));
+    process.exit(await child({ tool: argv[1], staticDir: flag(argv, '--static-dir'), root: flag(argv, '--root'), tmp: flag(argv, '--tmp'), out: flag(argv, '--out'), lcov: JSON.parse(flag(argv, '--lcov') ?? '[]'), declaration: flag(argv, '--declaration') ?? null, source: JSON.parse(flag(argv, '--source') ?? 'null'), scope: readJson(flag(argv, '--scope') ?? '', null), rawDir: flag(argv, '--raw-dir') ?? null, reportDir: flag(argv, '--report-dir') ?? null, limitMs: flag(argv, '--limit-ms') }));
   }
   const reportAt = argv.indexOf('--report');
   const reportDir = path.resolve(reportAt === -1 ? path.join(ROOT, 'report') : (argv[reportAt + 1] ?? ''));
@@ -596,6 +723,7 @@ async function main(argv) {
   console.log(limitsLine(limits));
   // A survey's cloud run: every product collector in report mode, whatever its baseline.
   if (process.env.RUN_SURVEY === '1') {
+    await recordClasses(reportDir, { keep: afterTests });
     const { surveyStatic } = await import('../survey.mjs');
     await surveyStatic({ reportDir, afterTests, running: stopOnSignal(), log: console.log, limitMs: limits.limitMs, scale: limits.scale });
     return 0;
@@ -606,6 +734,7 @@ async function main(argv) {
     console.error(`${unknown.length ? `not a tool or an option: ${unknown.join(', ')}` : '--report needs a folder'}\nnode ${RT}ci/static/run.mjs [--report <dir>] [--after-tests] [<tool> ...] | --explicit-limit   (the tools: ${listTools().join(', ')})`);
     return 2;
   }
+  await recordClasses(reportDir, { keep: afterTests });
   const results = await runStage({ reportDir, only, afterTests, limitMs: limits.limitMs, scale: limits.scale, running: stopOnSignal(), gates: productFact('gates') });
   for (const r of results.filter((x) => only.includes(x.tool) && x.status === 'off')) {
     console.log(r.reason ? `   ${r.tool} is ${r.reason}` : `   ${r.tool} is off (${path.relative(ROOT, baselineFile(BASELINE_DIRS, r.tool))}): set its mode to report to run it`);

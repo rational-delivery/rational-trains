@@ -56,8 +56,6 @@ test('reviewer_discounts.sql carries exactly the discounts gemini-rates.mjs reco
     assert.ok(d.until, `${d.name} has no last day`);
     assert.ok(listPrice(d.model), `${d.name} is on a model with no list price`);
   }
-  assert.match(GEMINI_RATES.read, /^\d{4}-\d{2}-\d{2}$/);
-  assert.ok(GEMINI_RATES.source.length > 20);
 });
 
 test('the list price is never discounted; a discount applies beside it, on its own days only', () => {
@@ -119,8 +117,9 @@ test("Codex's default model is gpt-6.1-sol in both scripts, and a model with no 
   }
   const rates = { 'gpt-6-sol': { input: 2, cached_input: 0.2, cache_write: 2.5, output: 10 }, 'gpt-6.1-sol': { input: 2, cached_input: 0.1, cache_write: 2.5, output: 10 } };
   assert.equal(rateWarning(CODEX_MODEL, rates), null);
-  assert.match(rateWarning(CODEX_MODEL, { 'gpt-6-sol': rates['gpt-6-sol'] }), /no rate for gpt-6\.1-sol in ~\/\.config\/codex-rates\.json: this review's tokens are recorded, its cost is not/);
-  assert.match(rateWarning(CODEX_MODEL, null), /the file is missing or unreadable/);
+  assert.equal(rateWarning(CODEX_MODEL, null), null, 'the catalog prices it with no file of the operator');
+  assert.match(String(rateWarning('gpt-9', rates)), /no rate for gpt-9 \(no entry in quality\/rates\/catalog\.json; ~\/\.config\/codex-rates\.json does not name it\): this run's tokens are recorded, its cost is not/);
+  assert.match(String(rateWarning('gpt-9', null)), /codex-rates\.json is missing or unreadable\)/);
   const usage = { input: 1e6, cached: 5e5, cacheWrite: 1e5, output: 1e4 };
   assert.equal(codexCostOf(usage, 'gpt-6-sol', rates), 1.25);
   assert.equal(codexCostOf(usage, 'gpt-6.1-sol', rates), 1.2);

@@ -1,5 +1,6 @@
 // @ts-check
 import '../../lib/test-names.mjs';
+import { ANALYSIS_CLASSES } from '../../lib/seams/validate.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -396,13 +397,14 @@ test('#1187 the arrived proof closes the install with the finale', async () => {
   assert.ok(text.includes('✅ proved: the train has arrived\n🎉 Congratulations: Rational Trains is installed and proved. Train 42 arrived, version 0.5.4 released\n'), text);
   for (const said of ["the trains' schedule (:10, :30, :50, every hour) and the watchdog", '`tw`', 'shows every train\nEvery train on one page, with what waits for you and their quality: `/rational-trains:factory` in Claude Code, the Factory Center in your browser\n', 'Your next step: install the code analysers (`node ', 'train/analysers.mjs` prints the commands)', '"form a train from issue #N" (the train-groom skill)', 'say "train-polish"', `The words the trains use, each with one meaning: https://github.com/${PUBLIC_SOURCE}/blob/main/docs/glossary.md (a product's copy carries no docs/)\n`, 'open a new Claude Code session here', PAGE, 'train/update.mjs --check', 'train/uninstall.mjs --root . --dry-run']) assert.ok(text.includes(said), said);
   assert.match(text, /Not on yet, when you want them: Train Guard's board: `node \S+ --only deployment`\npushes are off \(WATCHDOG_NOTIFY_CMD unset; no NTFY_TOPIC in ~\/\.config\/rt-train\/notify\.env\): .* --only machine-install\nEnjoy building!\n/);
-  assert.match(text, /without them the trains skip those checks\nOff, so the trains neither pass nor fail them: lint \(no lint script in package\.json\), .*\. Your first train puts a break-in car first that switches them on \(train-groom\)\n/);
+  assert.match(text, /without them the trains skip those checks\nOff, so the trains neither pass nor fail them: lint, format, typecheck, .* says why\)\. Your first train puts a break-in car first that switches them on \(train-groom\); any other train but the proof waits for you to switch each on, or record the owner's decision \(.*\)\n/);
   assert.ok(text.indexOf('Your next step') < text.indexOf('How to work from here'), 'the analysers come first');
   at.done();
   const all = standIn();
   fs.mkdirSync(path.join(all.io.home, '.config', 'rt-train'), { recursive: true });
   fs.writeFileSync(path.join(all.io.home, '.config', 'rt-train', 'notify.env'), 'NTFY_TOPIC=topic\n');
-  const values = { boardNumber: '7', notifyCommand: 'notify.sh', carReviewers: 'sonnet,kimi_agentic', lint: 'cmd:true', formatCheck: 'cmd:true', typecheck: 'cmd:true' };
+  const values = { boardNumber: '7', notifyCommand: 'notify.sh', carReviewers: 'sonnet,kimi_agentic', lint: 'cmd:true', formatCheck: 'cmd:true', typecheck: 'cmd:true', analysisClasses: 'classes.json', testExecutor: 'local' };
+  fs.writeFileSync(path.join(all.io.root, 'classes.json'), JSON.stringify(Object.fromEntries(ANALYSIS_CLASSES.map((c) => [c.id, { inapplicable: 'a stand-in' }]))));
   const on = { ...all.io, settings: () => ({ ...SETTINGS, get: (/** @type {string} */ k) => values[/** @type {keyof typeof values} */ (k)] ?? SETTINGS.get(k) }) };
   assert.equal(await main(['--only', 'proof'], { io: /** @type {any} */ (on), steps }), 0);
   assert.ok(!all.text().includes('Not on yet') && !all.text().includes('Off, so') && all.text().includes('shows every train\n') && all.text().includes('--dry-run`\nEnjoy building!\n'), all.text());

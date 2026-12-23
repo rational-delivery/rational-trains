@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { issueOf, ratesFor, price, entryOf, sessionUsage } from '../../quality/sessions.mjs';
+import { rateOf } from '../../quality/rates/index.mjs';
+import { issueOf, price, entryOf, sessionUsage } from '../../quality/sessions.mjs';
 import { kindOf, humanHours, isReleaseHead, movedLines, parseDiff, diffFiles } from '../../quality/human.mjs';
 import { costRow, FIELDS } from '../../quality/project-fields.mjs';
 import { backfill, backfillRow, boardTotals, recompute, trainsOf, SOURCE } from '../../quality/backfill-human.mjs';
@@ -24,10 +25,10 @@ test('a response at list prices', () => {
   assert.deepEqual(tokens, { input: 2, cache_write_5m: 0, cache_write_1h: 3310, cache_read: 852187, output: 1238 });
   assert.equal(price({ cache_creation_input_tokens: 1000 }, 'claude-opus-5-5').tokens.cache_write_5m, 1000);
   assert.equal(price({ output_tokens: 1e6 }, 'claude-opus-5-5', 'fast').costUsd, 40);
-  assert.equal(ratesFor('claude-haiku-4-5-20251001').output, 5);
+  assert.equal(rateOf('claude-haiku-4-5-20251001').rate?.card.output, 5);
   assert.equal(price({ output_tokens: 10 }, '<synthetic>').costUsd, null);
-  assert.equal(ratesFor('claude-opus-5-6'), null);
-  assert.equal(ratesFor('claude-opus-5-5').input, 4);
+  assert.equal(rateOf('claude-opus-5-7').rate, null);
+  assert.equal(rateOf('claude-opus-5-5').rate?.card.input, 4);
 });
 
 test("the session's share of a car, each request once", async () => {

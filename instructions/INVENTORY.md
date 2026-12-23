@@ -107,7 +107,7 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | "Polish and hotfixes never hold the next train" | deleted | said in full by conductor-rules.md's **Polish never holds a train** (`instructions/release.md`) |
 | "a polish or hotfix session ends with the" | instructions/trains.md | the `train-polish` skill |
 | "A train is formed with the" | instructions/trains.md | the `train-groom` skill, and the owner's go asked for, ticked by the owner or on their direct instruction alone (#2141) |
-| "The train skills are named `train-<name>`" | instructions/trains.md | #1040; the pointer skills `factory`, `rt-setup`, `market-evaluation`, `report-pdf` are not (#1841), nor `engineering-principles` (#2326) |
+| "The train skills are named `train-<name>`" | instructions/trains.md | #1040; the pointer skills `factory`, `rt-setup`, `market-evaluation`, `report-pdf` are not (#1841), nor `engineering-principles` (#2326), nor `writing-tests` (#2606) |
 | "A reviewer never reads this file" | always | extended by #1443 to the instruction files, which the harnesses remove too (`NOT_FOR_REVIEWERS`) |
 | § Working in this repo: every task gets a worktree | instructions/sessions.md | #2139: the recipe moved for any deployment, which the plugin alone never gave it; a product takes its own copy out of `AGENTS.md` (the release's manual tail) |
 | **Do every task in its own git worktree** | instructions/sessions.md | #2139: with the two-line recipe |
@@ -185,6 +185,7 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | **A product's train releases its product only** | instructions/trains.md | #1153: its conductor and lanes run no `update.mjs`, plugin refresh, `claude update`, `/gstack-upgrade` or factory check; 2c is the factory's trains' own, a product's close-out reads it "not needed" (#1100) |
 | **The go is a row, checked twice** | instructions/trains.md | #1592: the station records the go as a grant with the digest of the plan its edit left; the signal starts the train only with that plan unmoved, and the queue refuses its release into `main` when it moved |
 | **Authority is a grant of its own, the merges' alone** | instructions/trains.md | #1981: the other go boxes start the train; Authority, recorded apart and checked against `RT_OWNERS`, decides its merges: unticked, the queue holds each car and the release at its last check for the owner and frees the car's lane, and a later tick lets the queue merge them in order |
+| **A check that is off holds a train's start** | instructions/trains.md | #2602: until it is switched on or the owner's dated decision, linked to their own comment, covers it; the proof train and a train led by a break-in car excepted; asked again past its date or on a new stack; no session words a decision for the owner |
 | **Who ticks the go boxes** | instructions/trains.md | #2141: the owner by default; a session only on the owner's direct instruction in its own conversation, after a green make-up lint, never over a ❌, the owner's words and the date recorded in the Authority section |
 | **A changed plan is grilled again** | instructions/trains.md | #2141: a car added (a polish car and a change at the start's re-read too), folded, rescoped or trimmed, or a train extended: the grill scoped to the change, its verification and the make-up lint again before the plan is reported ready or the car handed on; every kind of vehicle |
 | **A car moved out of a riding train** | instructions/trains.md | #1329: its row stays, marked `↪️ moved to #N`, and its sub-issue is detached; the roster, the order and the lint leave it out |
@@ -255,6 +256,7 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | **The train branch, nightly: full** | instructions/cloud-tests.md | #1828: the nightly train job (`RT_NIGHTLY_TRAIN_JOB`), the whole suite on the running `train/*` |
 | **To force full** | instructions/cloud-tests.md | #1827: `cloud-test.sh --full` |
 | **The report's head says the tier** | instructions/cloud-tests.md | #1827: `Tests: affected, N of M files` or `Tests: full`; health figures count full runs only (#1826) |
+| **A product's browsers go into the runner image, at `/opt/ms-playwright`** | instructions/cloud-tests.md | #2534: the system's image sets `PLAYWRIGHT_BROWSERS_PATH`; the product's install command puts them there, as root alone |
 | **Train #1837 ships `RT_TEST_SCOPE=full`** | instructions/cloud-tests.md | #1835 flips the default after the manual tail |
 
 ## `rational-trains/instructions/reviews.md`
@@ -325,7 +327,7 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | **Dispatch every specialist in ONE message, then analyse:** | instructions/reviews.md | |
 | **Size the pass to the risk, not to the line count.** | instructions/reviews.md | with its table |
 | **Sonnet reviews every car; Codex and Gemini its round 1 where `RT_CAR_REVIEWERS` names them; Codex the train too** | instructions/reviews.md | |
-| **Sonnet 5.5 at high effort** | instructions/reviews.md | |
+| **Sonnet 5.6 at high effort** | instructions/reviews.md | |
 | **Gemini** | instructions/reviews.md | |
 | **The system's defaults (#185): Sonnet alone per car** | instructions/reviews.md | #185: Claude alone per train |
 | **Who else reviews round 1 is `RT_CAR_REVIEWERS`** | instructions/reviews.md | #1707: Kimi in Gemini's shadow |

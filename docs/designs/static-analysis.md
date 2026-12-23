@@ -98,6 +98,10 @@ them (a name in both is an unreadable baseline, which fails the run).
 That is deliberate: the six tool cars ran in three lanes at once, and a shared
 list would have been a file every one of them had to edit.
 
+**What a tool measures is said by its classes, never by its name**
+([Analysis by class](#analysis-by-class-2589)): a product's Clippy is `lint`,
+whatever it is called.
+
 **Formatting is a lane of the run, not a tool of this stage** (#1543). Every
 cloud test run runs the product's `pnpm run format:check` (Prettier, #1540)
 from the repository's root, beside lint, with its own exit status: a file
@@ -110,6 +114,160 @@ root and commit the result. **`rational-trains/` is outside it**:
 `.prettierignore` leaves the system to its own lint, with the release files,
 generated files, Markdown and JSON. A product with no `format:check` script
 reads "not on this branch", which fails nothing.
+
+## Analysis by class (#2589)
+
+The system names **what** a repository measures of itself, by purpose; the
+[operator](../glossary.md#operator) of each deployment finds the tools for its
+stack, configures them in the product and takes the first readings. A list of
+tools that do not apply says nothing about a need: a Rust workspace with no
+JavaScript configuration still has duplication, dead code and tests to
+measure.
+
+**The catalogue** is data, `rational-trains/lib/seams/analysis-classes.json`:
+twelve classes, each its `id`, what it measures in a line, and the result it
+expects (a count of findings, or a figure and which way is better). It names no
+tool, version or threshold: those stay the operator's.
+
+`mutation`, `coverage`, `complexity`, `boundaries`, `dependency-hygiene`,
+`vulnerabilities`, `secrets`, `patterns`, `duplication`, `dead-code`, `lint`,
+`types`.
+
+**A tool says which classes it serves**, one or several, and several tools may
+serve one:
+
+- a product's declaration by `spec.classes`, each `{ class, metric, unit,
+  direction, pin }`: `metric` one of the tool's rules or metrics, or `*` for
+  its total; `unit` the words shown beside the number (`findings`, `lines`,
+  `basis points`, `%`); `direction` which way is better; `pin` its pinned
+  version or image digest. A class outside the catalogue is refused by name.
+  The rest of the operator's record is the declaration's already: the
+  implementation (`adapter`), the command (`invoke`), the format, the budget
+  (`limitMs`), the scope (the invocation's);
+- a shipped adapter by its `CLASSES` export
+  ([What an adapter says of itself](#what-an-adapter-says-of-itself-1756));
+- the app's lint and type check (`RT_LINT`, `RT_TYPECHECK`,
+  [#460](product-seams.md#the-checks-seam-lint-format-and-types-as-declared-commands-460))
+  serve `lint` and `types` by their own names, `lint` and `typecheck`. Each is
+  read where it passed or counted what failed it; an exit that failed and
+  counted nothing (a command not found) is no reading.
+
+A figure is read only from the tool's own result, never from a rule the ratchet
+adds at 0 because a baseline names it. A rule that found nothing is given by a
+count of 0, as every shipped adapter gives the rules it looked for and a SARIF
+declaration's `sarif.rules` does; one the result does not name was switched off,
+misnamed or not counted, and the class is not measured by it.
+
+**The operator's record** is the JSON file `RT_ANALYSIS_CLASSES` names,
+committed in the product:
+
+```json
+{
+  "types": { "inapplicable": "shell scripts alone" },
+  "vulnerabilities": { "required": true },
+  "mutation": { "required": true, "policy": "gate", "limit": 0 },
+  "duplication": { "policy": "recommend" }
+}
+```
+
+Only the record makes a class inapplicable, each with its reason; a tool
+turned away because the repository lacks its file or package never does. A
+record that cannot be read, or that names a class outside the catalogue,
+**fails the run** and says why. `policy` and `limit` are
+[below](#the-owners-policy-per-class-2603).
+
+**The matrix** (`rational-trains/ci/static/classes.mjs`, `classMatrix`) gives
+each class one state:
+
+| state | when |
+|---|---|
+| `unmapped` | no tool here serves it: none declares it, or each that does is not applicable, switched off, or not on this machine with no baseline |
+| `inapplicable` | the record says so, with its reason |
+| `awaiting first reading` | a tool that applies declares it, and none has a baseline, so no run reads it; or its tool ran and gave no such figure, or read no file |
+| `measured` | a tool that serves it ran `ok` and gave its figure. Each that did is named, with its unit. Shown as `measured (not comparable)` where one was read otherwise than [its baseline's reading](#where-the-counts-came-from-2603) |
+| `failed to run` | no tool measured it, and one that serves it did not run, was unavailable or failed its run |
+| `out of budget` | no tool measured it, and each that tried ran out of its time (#2220) |
+| `mapped` | no reading was due: the files alone were read (the deployment check), its tool [waits for a coverage build](#a-tool-that-waits-for-the-tests-741) and this run is none, or the tool said so (`notDue`, below). Never shown as measured |
+
+**`mutation` has one result for any tool** (#2604):
+[the profile](product-seams.md#the-mutation-profile-2604), six outcomes apart,
+the sample they are of and a score only from a whole one. The matrix, the
+report's Mutation table and the Factory Center show the score with its sample
+(`score 75% of the changed files`), or why there is none; a sample in which no
+mutant came to an outcome is `awaiting first reading`. The weekly report counts
+the car runs' (query 31).
+
+**No class is measured from an empty set.** The stage records which tools
+serve what in the run's `static-classes.json`, before it runs any
+(`classTools` in `run.mjs`: the files and the `PATH`, nothing run), and the
+verdict reads it with the tools' rows.
+
+**A required class follows `RT_STATIC_MISSING`** ([The verdict](#the-verdict)):
+one that is unmapped, awaiting, failed to run or out of budget is named on the
+run's first line, fails a car's run under `fail`, and fails a release run under
+either value, whatever `RT_GATES` leaves out. A `mapped` one holds nothing: a
+class only a coverage build reads is not due on a car's run. Every tool's own
+row, and every other gate, reads as before.
+
+**Where it is shown**, each from the one matrix: `summary.json`'s
+`staticAnalysis.classes`; the line `classes: 9 measured, 1 unmapped
+(duplication), …` under the static verdict in the log; the **By class** table
+that opens the report's Static analysis section; the survey's first section,
+with what to map first; the deployment check's item *the analysis classes*
+([The doctor](doctor.md#the-deployment-checks-analysis-classes-2589)); one
+`static_findings` row of `kind` `class` per class; the Factory Center, above
+the analysers, which says a tool by the classes it serves; and the weekly
+report (query 29).
+
+### The owner's policy per class (#2603)
+
+A tool's mode holds all its rules or none, and one tool may serve several
+classes. So the owner says in the record how each class's readings are used:
+
+| `policy` | what the ratchet does with the class's rules |
+|---|---|
+| `off` | the class is not measured (`unmapped`, "its policy is off"); a tool all of whose classes are off is not run |
+| `report` | counted and shown, never held |
+| `recommend` | as `report`, and the car report has one line per such class whose count rose over its baseline on the run |
+| `ratchet` | held at its baseline, as `enforce` holds a tool's |
+| `gate` | held at the record's `limit`, whatever the baseline |
+
+**No policy, nothing changes:** the class asks what its tool's baseline mode
+does (`enforce` as `ratchet`, `report` as `report`, `off` as `off`), so an
+installation reads after its upgrade as it did before, and nothing is
+rewritten.
+
+- **Which rules are a class's:** those its tool's declared `metric` names, a
+  rule's `:excess` with it (a gate's limit is not the excess's, which keeps
+  the baseline's mode there); `*` names every rule no other class of the tool
+  names. So `{ "lint": { "policy": "ratchet" }, "complexity": { "policy":
+  "report" } }` holds ESLint's lint rules and only reports its two complexity
+  rules. A rule no class names (jscpd's `clones`) keeps the baseline's mode
+  while any class of its tool is held.
+- **A rule two classes name satisfies both:** the ratchet of one and the gate
+  of the other each hold it, and what fails names its class.
+- **`limit`** is one number for every figure the class's tools give, or one
+  per figure (`{ "score_pct": 80, "mutant-survived": 0 }`), which holds those
+  alone. A report-only tool's figures are never held. A figure whose better is
+  `higher` is held from below. A gate reads
+  metrics too (a percentage, a score), which a baseline never counts. What a
+  run could not hold as its class asks is said beside its reading: a ratchet
+  whose figure is only a metric, a gate whose figure the run did not give.
+- **The tool's mode follows:** a tool with any class at `ratchet` or `gate` is
+  `enforce` everywhere below (missing at a release, no slack, named on the
+  first line), whatever its baseline says; with none, `report`. A baseline
+  that is `off`, or a tool `RT_GATES` leaves out, stays off.
+- **A policy that can hold nothing fails the run**, saying why: every tool that
+  serves the class here is report-only (`REPORT_ONLY`) or the app's own lint or
+  type check, whose lane is their gate; or its only holding tool is off, by
+  its baseline or by `RT_GATES` (#2656), whether anything else read the class
+  or not; or no tool the ratchet holds gives a figure its `limit` names. A tool
+  that only did not run this time is judged as any missing tool.
+- A gate holds what was measured, `required` that it was measured. A survey
+  gates nothing and measures every class, whatever the record says.
+
+A car that lowers any of it needs the CEO's approval
+([below](#a-raise-needs-the-ceos-approval-1704)).
 
 ## The system's own gate (#1256)
 
@@ -377,8 +535,9 @@ itself, with each verdict, and the stop when espree is nowhere.
    or the limit its adapter sets ([below](#a-tools-own-time-limit-1418)).
    It writes one result per tool, `<report>/static/<tool>.json`: the tool, its
    mode, its status (`ok`, `did not run` with the reason, `off`), its version,
-   its seconds, the count per rule and the places. An `off` tool's adapter is
-   never loaded.
+   its seconds, the count per rule and the places, the classes it serves, the
+   digest of its configuration and its scope. A tool whose baseline is `off`
+   never has its adapter loaded.
 3. **`rational-trains/ci/static/ratchet.mjs`** compares the results with the baselines and
    gives the verdict. `rational-trains/ci/run-tests.sh` prints it into the build's log.
 4. **`rational-trains/ci/report.mjs`** takes the same reading for the run's verdict: a
@@ -419,6 +578,8 @@ with no result did not run.
   number of clones, and how OSV holds critical and high and only reports
   medium and low. A rule cannot be under both.
 - **`note`:** free text, optional.
+- **`reading`:** where the counts came from, optional
+  ([below](#where-the-counts-came-from-2603)).
 - No other key is allowed, `tool` must be the file's own name, and a count is a
   whole number, 0 or more.
 
@@ -437,7 +598,8 @@ the verdict is FAILED. An empty folder is still a folder with no tool.
 product fact reads `none`: the product has no baselines. Only the system's
 folder is read, so no product tool is listed, run or held, and nothing of the
 product's is lowered or refused at a release. The log, the check before the
-upload and the report say `no baselines (RT_STATIC_BASELINES=none)`. Such a
+upload and the report say `no baselines (RT_STATIC_BASELINES=none)`, and a run
+with no other tool is [NOT MEASURED](#the-verdict), never PASSED (#2601). Such a
 product's runs write no `static/` folder, so a release that has no folder left
 to lower (none of the product's, and a copy's system folder kept) fetches
 nothing from the run: it still needs the run of exactly its commit, and says
@@ -450,7 +612,61 @@ product's folder to `none` drops its enforced baselines, and the raise check
 holds each one like a deleted file (below). `RT_HOT_FILES=none` likewise
 marks no hot file.
 
+### Where the counts came from (#2603)
+
+A count taken by jscpd 5.3.3 over `src` and one by jscpd 5.4.4 over `src
+packages` look the same in the file. So a baseline may carry its reading:
+
+```json
+"reading": {
+  "commit": "abc1234",
+  "date": "2026-12-22",
+  "version": "5.3.3",
+  "config": "sha256:…",
+  "scope": { "mode": "full" }
+}
+```
+
+- **`config`** is one digest of the tool's `FROM_ROOT` files, and of a
+  product's declaration with the files its `argv` names. A tool that names no
+  such file has `null` (ESLint and crapper among them): its configuration is
+  not compared. OSV-Scanner's and `deps`' is the lockfile they read.
+- **`scope`** is what the tool was asked to read (`affected` without its paths), with `RT_STATIC_SOURCE` and
+  `RT_STATIC_EXTENSIONS` for the tools that read them.
+- **Who writes it:** the survey's drafts, and `--update <tool> --raise
+  --approved <link>`. A lowering keeps the reading it found. A baseline without
+  one reads as ever, and is compared with nothing.
+- **A run whose version, configuration or scope differs says so**, on the
+  tool's line, in the report, in `summary.json` and in the class's state:
+  `not comparable since the reading of abc1234: version 5.3.3 → 5.4.4`. The
+  counts are judged all the same: no rule loosens on it. `--update` and the
+  release's lowering say the same line **before** they write. A new reading is
+  taken with `--raise --approved`, which needs no trailer where no count rose,
+  but for a mutation tool's other sample ([below](#a-raise-needs-the-ceos-approval-1704)).
+- **A mutation tool's reading also says what its counts are compared with**
+  (#2604): a run over another kind of sample than its `scope.mode` (`affected`,
+  a car's changed files; `full`, the whole code) is not held by that baseline.
+  `--raise --approved` takes a run of another sample; it never takes an
+  incomplete one, with the tool named or not, so no baseline is lowered, or
+  first written, from part of a sample (#2656).
+
 ## The verdict
+
+The stage's verdict is one of three words (#2601):
+
+- **FAILED**: a tool's row fails the run, by the table below. It wins over the
+  other two.
+- **PASSED**: nothing fails, and at least one tool ran `ok`.
+- **NOT MEASURED**: nothing fails, and no tool ran `ok`: none is listed, or
+  each is `off`, not applicable, or did not run in a way that fails nothing.
+  It is the glossary's [not measured](../glossary.md#not-measured), and it
+  **fails nothing**, a release included: the ratchet exits 0, no gate is
+  added, and a run whose tests passed stays PASSED. A reader asks "is it
+  FAILED", never "is it PASSED". The word is `NOT_MEASURED`, exported by
+  `rational-trains/ci/static/ratchet.mjs`.
+
+The modes below are the baseline's as the [policies of the tool's
+classes](#the-owners-policy-per-class-2603) make them.
 
 | the tool is | what the run does |
 |---|---|
@@ -458,12 +674,14 @@ marks no hot file.
 | in `report` | it runs. Its counts and their change against the baseline are shown. It fails nothing |
 | in `enforce`, every held rule at or below its baseline | passes. A rule below its baseline: "the baseline can be lowered", with the command. **In a release run into `main`** (#1381), a rule below its baseline **fails the run**, naming the rule, both numbers and the command |
 | in `enforce`, a held rule above its baseline | **the run FAILS**, naming the rule, the two numbers and the places |
+| in `enforce`, a figure past its class's `gate` (#2603) | **the run FAILS**, naming the class, the figure and the limit; with every finding of it drift, as the next row |
 | in `enforce`, a held rule above its baseline, every finding of it **drift** (#1781: the adapter marked it outside what the branch changed; only [osv](static-analysis/osv.md#drift-on-a-car-strict-on-a-release-1781) marks any) | **reported, not failed** in a car's run (`change: 'drift'`), and pushed to the phone once per advisory. **In a release run into `main`** it is an increase and **fails the run** |
 | did not run (it threw, crashed, ran out of time, has no adapter, or the stage left no result) | said in red, with the reason; a tool in `enforce` is named on the run's first line (#2220). **Fails nothing** in a car's run, but under **`RT_STATIC_MISSING=fail`** a tool in `enforce` that ran out of time, crashed or left no result **fails it** ([below](#a-tool-not-installed-on-the-machine-745)). **In a release run into `main`** (#1700), a tool in `enforce` that did not run **fails the run**, its reason followed by "a release into main does not open without every enforced tool's result" |
 | not installed on this machine (#745: a command of its `FROM_PATH` is not on the `PATH`, or a folder of its `FROM_DIRS` is not there; [below](#a-tool-not-installed-on-the-machine-745)) | a did not run that names what is missing. **`RT_STATIC_MISSING=warn`** (the default): a warning in the log, the wrapper's lines and the report, failing nothing. **`fail`**: the run FAILS. **In a release run into `main`** a tool in `enforce` fails it under either value, as any tool that did not run |
 | not applicable (#1694: the product does not install it; #1753: the repository lacks a file it cannot run without) | said, with the reason. **Fails nothing**, a release's included: it is a result |
 | unreadable (its baseline file is broken), or in `enforce` for a report-only tool (#1756: its adapter's `REPORT_ONLY`; the stage does not run it) | **the run FAILS**, naming the file and what is wrong |
 | a product's SARIF analyser (#463, [the SARIF profile](product-seams.md#the-sarif-profile-a-products-analyser-without-javascript-463)) whose invocation failed (`executionSuccessful: false`), or that is unavailable (SARIF that does not read, a command that cannot start, a secret not held) | its own state, never a did not run nor zero findings; one that ran out of time or wrote no SARIF at all did not run (#2220), judged as above. **Failed: the run FAILS** in `enforce`, a car's run as a release's; in `report` it is shown, failing nothing. **Unavailable: the run FAILS** in either mode |
+| a [class](#analysis-by-class-2589) the operator's record marks `required` that the run did not measure (#2589: unmapped, awaiting its first reading, failed to run or out of budget) | named on the run's first line. **`RT_STATIC_MISSING=warn`**: fails nothing. **`fail`: the run FAILS. In a release run into `main`** it fails under either value. A record that cannot be read fails the run |
 | a product's declaration that takes a name no product's tool may (`rt-*`, a gate's or a system check's), an `RT_GATES` name with neither an adapter nor a baseline, or a merge-base copy of the product's adapters that is not its record's (#461) | **the run FAILS** under any `RT_GATES`, naming the file or the name; the system's own tool runs as ever |
 
 ## Reading a failure
@@ -476,6 +694,17 @@ say the same thing:
 !! eslint · sonarjs/cognitive-complexity: 41 findings, the baseline allows 40 (+1)
       in the files this branch changed: <app>/src/pages/property/PropertyForm.js:212
 ```
+
+A stage that measured nothing says why in the same place, with no `!!`:
+
+```
+== static analysis: NOT MEASURED: no tool: no baselines (RT_STATIC_BASELINES=none)
+```
+
+The reason is the stage's own line: `no tool: …`, `every tool is off`,
+`10 not applicable`, `3 did not run`. The report page's tile is amber,
+`not measured: <why>`; the car report and the train report say it on their
+tests line, and the Factory Center shows it first among the analysers.
 
 - **The rule and the two numbers** are exact.
 - **The places are the nearest answer to "which one is new".** A baseline holds
@@ -597,7 +826,31 @@ ratchet.
    `rational-trains/ci/static/baseline/`; `none` names no folder, #1811). A file moved with the folder is
    compared with its old copy, so a raise made in the same change is held,
    never read as a new tool's first counts.
-6. **What is never judged:** a lowered or unchanged count; what tightens (a
+   **So is a mutation baseline's other sample** (#2656): `affected` to `full`
+   or back, in a baseline that is enforced, un-holds every run of the sample it
+   was read over, so it needs the trailer on its commit though no count moved
+   (`(the sample) affected → full`). So does a first sample where the merge
+   base's file has no reading, whose counts held every run (`any → full`);
+   where no record is named the check cannot tell such a file from another
+   tool's, and says so of `affected` alone. `--update <tool> --raise
+   --approved <link>` prints the trailer for it, with or without a rule's rise.
+6. **So is a class's bar in the record** (#2603, `RT_ANALYSIS_CLASSES`): a
+   policy that does less (`ratchet` or `gate`, then `recommend`, `report`,
+   `off`), `required` dropped, a class newly `inapplicable`, or a figure
+   permitted more than before. A `ratchet` and a `gate` are compared by what
+   they permit, never by their names: a baseline at 0 to a gate at 10 is a
+   raise, a baseline at 12 to the same gate is not, and a floor loosens
+   downwards. The run fails naming the record's file, the class and both
+   entries (`mutation: gate at 0 → gate at 3 (mutmut · survived 0 → 3)`) until
+   the commit that did it carries the trailer. The record is read as the
+   product file of each side names it, so pointing `RT_ANALYSIS_CLASSES`
+   elsewhere is judged too, and each baseline above is read under the record:
+   a count a `ratchet` holds is a raise in a file whose mode is `report`.
+   A figure a `ratchet` is asked to hold and its baseline does not name is a
+   rule at 0 or a metric nothing holds, which the run's result settles.
+   A tightening needs no approval. Which figures a tool declares for a class
+   is the declaration's, read as the merge base has it, and is not judged here.
+7. **What is never judged:** a lowered or unchanged count; what tightens (a
    rule the merge base held under `reportOnly`, or a tool not in `enforce`
    there, that is now held; a new tool's file, which holds what nothing held);
    and a run whose context could not be worked out (no merge base), which says
@@ -653,6 +906,10 @@ released tree, so the next train starts with zero slack. Two pieces hold it:
      is not.
    - **It never raises.** A count above its baseline is a `!!` line and stays
      where it is; the release PR's cloud run fails on it, as any run would.
+   - **An enforced tool it passed over is named with its reason** (#2656), in
+     the log and in the release PR: a mutation tool whose run was over another
+     sample than its baseline's, or an incomplete one, and a tool not
+     applicable there.
    - A tool in `report` is not lowered: it holds nothing.
    - **A product holding the system as a copy lowers its own baselines
      alone** (#93): with `rational-trains.copy` at its root and the system a
@@ -675,6 +932,11 @@ released tree, so the next train starts with zero slack. Two pieces hold it:
    !! jscpd · duplicated-lines: 1004 findings, and the baseline still allows 1080: a release into main leaves no slack
          lower it: node rational-trains/ci/static/ratchet.mjs --update jscpd --run <this run> (train-release.mjs does it at the release)
    ```
+
+   **But a mutation baseline of the whole code fails no release by its slack**
+   (#2656): the run step 1 lowers from is a car's, over the changed files, so
+   the release's own is the first that can tell. Its line says so, with the
+   command that lowers it from that run.
 
    So a release that skipped step 1, or a baseline edited by hand, cannot
    land with slack. An enforced tool that did not run fails it too (#1700,
@@ -855,7 +1117,10 @@ export async function run(ctx) {
     holds them per rule as `descriptions: [{ place, text }]`, apart from
     drift's `notes`. The report page shows them beside their place, under a
     rule above its baseline and in the tool's rule table, in `report` mode as
-    in `enforce`. `static-verdict.json`, and
+    in `enforce`; a rule nobody holds lists there its other places too, the
+    first 20 (#2649). A declared tool's `descriptions` reach the page the same
+    way, each at the place it names; a SARIF result's own message is no such
+    description, and stays in the raw file alone (#2656). `static-verdict.json`, and
     so the journal's `static_findings`, keeps counts and metrics only: no
     description goes into a row.
   - `reason` beside the findings (#1756) says what part of the tool's work was
@@ -884,7 +1149,7 @@ export async function run(ctx) {
 
 A tool that cannot apply to the repository is a fact about the repository, not
 a failure of the run. Before it starts, `notApplicable()` in `run.mjs` reads
-two optional exports of its adapter, files only, never running the tool:
+three optional exports of its adapter, files only, never running the tool:
 
 - **`FROM_APP`**, the npm packages it takes from the app's `node_modules`
   (#1694). One the app's `package.json` neither declares nor installs makes
@@ -893,6 +1158,14 @@ two optional exports of its adapter, files only, never running the tool:
   (#1753). A list inside the list is met by any one of its files. One the
   repository lacks makes it **not applicable**:
   `the repository has no pnpm-lock.yaml or package-lock.json`.
+- **`FROM_SOURCES`** (#2649), a function of the root for a tool that reads
+  source files, which no fixed list names: null where the repository has one
+  to read, else what it lacks and which of the files the branch removed were
+  one. crapper's and mutator's: a `package.json` at the root or in the app, or
+  a JavaScript or TypeScript source in their measured scope. JavaScript with
+  no manifest keeps its reading and its enforced check; a repository with
+  neither is **not applicable**, and `coverage`, `complexity` and `mutation`
+  read `unmapped` there. The seam's declaration does not carry it.
 
 | tool | `FROM_APP` | `FROM_ROOT` |
 |---|---|---|
@@ -926,7 +1199,8 @@ two optional exports of its adapter, files only, never running the tool:
 - **A file the branch removed is not a repository without it.** The run's
   context (`rational-trains/ci/static-context.json`) carries `removed`, the
   files deleted against the merge base, a rename's old name included; a
-  `FROM_ROOT` file among them makes the tool **did not run**
+  `FROM_ROOT` file among them, or the last manifest and measured source of
+  `FROM_SOURCES`, makes the tool **did not run**
   (`this branch removed .gitleaks.toml, which gitleaks cannot run without`),
   which a release fails on (#1700). So no branch switches a gate off by
   deleting its config. With no context (a local run by hand), an absent file
@@ -959,12 +1233,21 @@ Three more optional exports, each a reason, read by `declaredBy()` in `run.mjs`:
   `enforce` the stage does not run it, and the ratchet fails that baseline
   ([The verdict](#the-verdict)). Today: [deps](static-analysis/deps.md).
 - **`NOT_LOCAL`**: [the check before the upload](#the-check-before-the-upload-1779)
-  skips it and names this reason. Today: deps (the network, and nothing held).
+  skips it and names this reason, once the tool applies: with nothing to read
+  it is not applicable there too (#2649). Today: deps (the network, and
+  nothing held).
 - **`AFTER_TESTS`**: the tool reads the run's coverage, so it runs in the pass
   after the tests, never beside them
   ([A tool that waits for the tests](#a-tool-that-waits-for-the-tests-741)).
   [crapper](static-analysis/crapper.md) is the first (#743),
   [mutator](static-analysis/mutator.md) the second (#744).
+
+And one that is a list: **`CLASSES`** (#2589), the
+[analysis classes](#analysis-by-class-2589) it serves, each `{ class, metric,
+unit, direction }`. Every shipped adapter has it (`static-declare.test.mjs`),
+and it is what the report and the Factory Center say of the tool; one without
+it runs as ever and serves no class. Its version is the app's lockfile's or the
+runner image's, so it gives no `pin`.
 
 And `run()` may return a `reason` beside its findings: the part of its work it
 did not count, and why. The tool stays `ok`; the log line, the report and the
@@ -975,7 +1258,10 @@ registry).
 tool measures is not on this run, which only running it could tell (mutator:
 no source file changed since the base). The tool reads **not applicable**
 with that reason, as a tool `notApplicable()` turned away does, never `ok`
-with no findings.
+with no findings. Where nothing was due on this run (no source file changed) it
+adds **`notDue: true`** (#2589), and its [classes](#analysis-by-class-2589) read
+`mapped`; without it a tool that waits for the tests could not look (the changed
+lines are not known), and they read `failed to run`.
 
 ### A tool that waits for the tests (#741)
 
@@ -1044,10 +1330,12 @@ The 120 seconds, an adapter's own `LIMIT_MS`, `MAX_LIMIT_MS` and the stage's
 330 seconds were set on 32 cores (`RT_TEST_MACHINE`'s `E2_HIGHCPU_32`). A
 machine of fewer stretches them all by the same factor, its cores against 32
 (`os.availableParallelism()`, `REFERENCE_CORES` in `run.mjs`), at least 1 and at
-most `MAX_SCALE`, 4, so the first pass stays inside a build's 1800 seconds: an
+most `MAX_SCALE`, 4, so the first pass stays inside the shortest build's 1800 seconds: an
 `E2_HIGHCPU_8` car run gives a tool 480 seconds, semgrep 1000, the stage 1320.
 The pass after the tests takes the first pass's seconds at most, and only
-what is left of the 1800 less 240 for the report and its upload, so a run
+what is left of the build's 2400 seconds (of 1800 in the nightly train's build,
+which ends there, and the daily coverage's, which has steps of its own before
+the tests, #2628) less 240 for the report and its upload, so a run
 never loses its report; a tool it stops reads as did not run.
 
 - **Computed on the worker**, by `stageLimits()` in `run.mjs`, at the start of
@@ -1200,8 +1488,11 @@ node rational-trains/ci/survey.mjs --cloud   # through cloud-test.sh --survey, o
   branch accepts them**, and the ratchet reads them as any baseline; a new
   file in `report` is no raise (#1704), and neither is switching one to
   `enforce` later.
-- **The report**, `survey/<date>/report.md` on that branch and printed: each
-  figure, what was not measurable and why, what each draft holds, and what to
+- **The report**, `survey/<date>/report.md` on that branch and printed: the
+  [classes](#analysis-by-class-2589) first (#2589), each with what measured it
+  or why nothing did, the unmapped ones under **What to map first** with what
+  each expects (the suite's own coverage measures `coverage` where no tool
+  did); then each figure, what was not measurable and why, what each draft holds, and what to
   switch to `enforce` first: the tools that ran, fewest findings first (one at
   0 holds nothing back), never a report-only one.
 - **The rows** (#1757): the run is in the journal as any run, `label` survey
@@ -1290,8 +1581,26 @@ never fails; `--update` rewrites the tool's file and lowers only, and
 `--raise` refuses without `--approved` (#1704); a broken
 baseline file fails the run; and the tree itself, where every tool is one
 baseline file with an adapter and a page, and no code lists the tools.
+`rational-trains/ci/test/analysis-classes-2589.test.mjs` holds the classes: the
+catalogue, a product's declared tools, each state, a required class under both
+policies, and each place that shows them.
+`rational-trains/ci/test/class-policy-2603.test.mjs` holds the reading and the
+policies: what writes a reading, what does not compare and where it is said,
+each policy, a tool of two classes, and a policy that can hold nothing.
+`rational-trains/ci/test/analysis-two-stacks-2605.test.mjs` is the classes'
+smoke, end to end on two stacks (#2605), with real runs of `cloud-test.sh` on
+this machine. Gauge I's Python product (`fixtures/gauge-i/`, the class files in
+its `classes/` folder) maps ruff, mypy, bandit and a stand-in mutmut to `lint`,
+`types`, `patterns` and `mutation` with no file of the core changed: the seeded
+surviving mutant reaches the page at its line, the gate at 0 fails on it, and
+bandit off the `PATH` is named. The blank product, installed with no baselines,
+says `NOT MEASURED`, lists its classes unmapped in the run, the survey and the
+deployment check, and holds its next train until the owner's decision, again
+after its date and again once a Cargo workspace joins. An assertion whose
+message opens `a gap of the core` holds what the core reads wrong today: the
+car that mends it turns it.
 `rational-trains/ci/test/raise-approval-1704.test.mjs` holds the raise check
-(#1704) in a throwaway git repository: a raise committed with the trailer
+(#1704), the class record's too (#2603), in a throwaway git repository: a raise committed with the trailer
 passes; the same raise without it, with another repository's link, or not
 committed fails naming the rule; a lowering passes; a raise in
 `system-baseline/` is held the same way. `release-mark-1392.test.mjs` adds

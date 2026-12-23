@@ -3,12 +3,12 @@
   "mode": "enforce",
   "note": "The factory's own first baseline (#883), from its car's coverage build, approved by the owner's go on #889 (D3), in enforce by D4: CRAP per function over the system's own code from the coverage build's LCOV, functions above CRAP 30 held. crapper runs only in a coverage build, so the release queue takes one of the tree being merged (train/queue-crap.mjs). Its functions list, the base the close-out's 0b and the release name new functions against (#1430), is written by the first lowering from a coverage run that records one: until then the names read unavailable and the count alone decides. docs/designs/static-analysis/crapper.md has the rule and the metrics.",
   "rules": {
-    "crap-over-30": 182
+    "crap-over-30": 179
   },
   "reportOnly": {},
   "functions": {
-    "run": "2026-12-21T19-05-02Z_train-0.8.8_c0770e9f_d73c89",
-    "commit": "c0770e9f",
+    "run": "2026-12-23T07-47-12Z_train-0.8.8.1_08989d08_f68d44",
+    "commit": "08989d08",
     "list": [
       "ci.copy-refresh/refresh",
       "ci.coverage/changedCoverage",
@@ -26,14 +26,10 @@
       "ci.static.gitleaks/stage",
       "ci.static.knip/read",
       "ci.static.local/main",
-      "ci.static.mutator/run",
       "ci.static.osv/readScan",
-      "ci.static.ratchet/judgeTool",
-      "ci.static.ratchet/logLines",
       "ci.static.ratchet/main",
-      "ci.static.ratchet/raisesOf",
-      "ci.static.ratchet/readResult",
       "ci.static.registry/main",
+      "ci.static.registry/servedAt",
       "ci.static.run/main",
       "ci.static.run/stageTool",
       "ci.static.run/tally",
@@ -83,6 +79,7 @@
       "move.issues/mapIssues",
       "move.issues/reportOf",
       "move.issues/withoutFences",
+      "move.publish/recordPublications",
       "move.refs/main",
       "move.rehearse/reportOf",
       "move.sides/main",
@@ -103,7 +100,6 @@
       "quality.bench.rtb-set/fetchJson",
       "quality.bench.rtb-set/main",
       "quality.car-summary/carSummary",
-      "quality.check-views.dora/doraRow",
       "quality.check-views.scope/checkTestScope",
       "quality.check-views.trains/trainsRecordedWant",
       "quality.ingest-inbox/ingestInbox",
@@ -189,6 +185,7 @@
       "train.uninstall/deploymentWorktrees",
       "train.usage/readUsage",
       "train.watch.rt-version/main",
+      "train.watch.train-cost/roles",
       "train.watch.train-frame/headRows",
       "train.watch.train-railgun/trainLine",
       "train.watch.train-status-brief/briefLines"

@@ -47,7 +47,7 @@ test('into main the gate refuses a crapper below its baseline; into a train bran
   assert.equal(built, 1);
 });
 
-const ordinary = { run: 'run-1', lowered: [{ tool: 'jscpd', rule: 'clones', before: 9, after: 8 }], files: ['ci/static/system-baseline/jscpd.json'], writes: [['/x/jscpd.json', 'j']], didNotRun: [], above: [], invalid: [] };
+const ordinary = { run: 'run-1', lowered: [{ tool: 'jscpd', rule: 'clones', before: 9, after: 8 }], files: ['ci/static/system-baseline/jscpd.json'], writes: [['/x/jscpd.json', 'j']], didNotRun: [], passedOver: [{ tool: 'osv', reason: 'o' }, { tool: 'crapper', reason: 'not applicable' }], above: [], invalid: [] };
 const coverage = { run: 'cov-1', lowered: [{ tool: 'jscpd', rule: 'clones', before: 9, after: 7 }, { tool: 'crapper', rule: 'crap-over-30', before: 251, after: 240 }], files: ['ci/static/system-baseline/jscpd.json', 'ci/static/system-baseline/crapper.json'], writes: [['/x/jscpd.json', 'j2'], ['/x/crapper.json', 'c']], didNotRun: [], above: [], invalid: [] };
 
 const lowering = ({ cached, dryRun = false, held = true }) => {
@@ -67,6 +67,7 @@ test("the release lowers crapper from the commit's coverage build and every othe
   assert.deepEqual(out.lowered, [ordinary.lowered[0], coverage.lowered[1]]);
   assert.deepEqual(out.files, ['ci/static/system-baseline/jscpd.json', 'ci/static/system-baseline/crapper.json']);
   assert.deepEqual(out.writes, [['/x/jscpd.json', 'j'], ['/x/crapper.json', 'c']]);
+  assert.deepEqual(out.passedOver, [{ tool: 'osv', reason: 'o' }], 'crapper was lowered, so it is not said to be passed over');
   assert.equal(lowering({ cached: record(), held: false }).out, ordinary);
   const dry = lowering({ cached: null, dryRun: true });
   assert.equal(dry.out, ordinary);

@@ -132,7 +132,7 @@ const versionIn = (dir, script) => ownVersion(path.join(dir, path.dirname(path.d
 /** #2417: the catch-up's words, the same for its button and its copy text, which a terminal runs from any folder. @param {string | null} to */
 const catchUpWords = (to) => [CATCH_UP_TOOL, ...(to ? ['--to', to] : [])];
 /** @param {Ctx} c @param {any} hop */
-const catchUpOf = (c, hop) => catchUpStep(copyText(['node', ...catchUpWords(hop?.to ?? null)], where(c)), hop?.to ?? null);
+const catchUpOf = (c, hop) => catchUpStep(copyText(['node', ...catchUpWords(hop?.to ?? null)], where(c)), hop?.to ?? null, Boolean(hop?.you?.some((/** @type {any} */ s) => s.id === 'update')));
 
 /**
  * #2417: the parts' commands, each with its folder: the checkout's fast-forward, and the plugin's refresh by the plan the catch-up

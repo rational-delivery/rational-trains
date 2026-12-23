@@ -618,6 +618,7 @@ place, `lib/system-root.mjs`:
 | A marketplace either repository holds, refreshed as one owner's | `lib/plugin-refresh.mjs` | both |
 | The blank smoke, which reads either name as no leak | `ci/system-smoke.mjs` | both |
 | The factory's release published on the public source, only from the factory (#2344) | `train/queue-artifacts.mjs` `publishPublic` | both |
+| Each public release recorded on the factory's release PR, in the factory's journal alone (#2607) | `quality/published.mjs` | both |
 
 `ci/test/two-names-1969.test.mjs` lists every module that reads either
 name, with its side, and fails on one it does not list, on the old

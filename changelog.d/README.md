@@ -21,7 +21,10 @@ The kind is one of three:
   registry); a journal schema change that needs `setup.sh --tables` or
   `--views`; a command or flag removed or changed in meaning; an instruction
   in `rational-trains/instructions/` that changes what a conductor or lane
-  does.
+  does. Each of its bullets has an entry in `HOP_NOTES`
+  (`train/update-changes.mjs`) for the version its train releases, in the
+  same PR, or the release stops and names it (#2541,
+  [the notes' rule](/docs/designs/updating.md#the-hop-as-one-list-2208)).
 - **`feature`**: something new the system can do, with nothing above.
 - **`fix`**: a defect mended, with nothing above.
 

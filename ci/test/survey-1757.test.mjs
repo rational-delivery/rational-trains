@@ -13,6 +13,7 @@ import { summarise } from '../report.mjs';
 import { drafts, journal, reportText, surveyStatic } from '../survey.mjs';
 import { formatBaseline, parseBaseline, SURVEY_BASELINES } from '../static/ratchet.mjs';
 import { runRow } from '../../quality/testRuns.mjs';
+import { ANALYSIS_CLASSES } from '../../lib/seams/validate.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { TEST_CHECKOUT, OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
 import { copySystem } from './fixtures/product.mjs';
@@ -103,6 +104,35 @@ test("#2005 the cloud survey's static stage: run.mjs under RUN_SURVEY=1 over the
   const by = Object.fromEntries(first.map((t) => [t, JSON.parse(fs.readFileSync(path.join(work, 'static', `${t}.json`), 'utf8'))]));
   assert.deepEqual([by.deps.status, by.deps.mode, by.deps.total], ['ok', 'report', 1], 'a collector that ran is in report mode');
   assert.deepEqual([by.eslint.status, by.eslint.reason], ['not applicable', 'the app (.) does not install eslint, eslint-plugin-sonarjs']);
+});
+
+// protects: [2589-c07c4a] a repository nobody measured shown a list of tools that do not apply, and never what it does not measure
+test('[2589-c07c4a] the report opens with the classes, each unmapped one under what to map first, with what it expects', async () => {
+  const { root, survey } = await fixture();
+  const write = (file, value) => (fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }), fs.writeFileSync(path.join(root, file), value));
+  write('rational-trains/ci/static/quiet.mjs', "export const CLASSES = [{ class: 'secrets', metric: '*', unit: 'findings', direction: 'lower' }];\nexport async function run() { return { version: '1', findings: [] }; }\n");
+  fs.appendFileSync(path.join(root, 'rational-trains.product.conf'), '\nRT_ANALYSIS_CLASSES=classes.json\n');
+  write('classes.json', JSON.stringify({ patterns: { inapplicable: 'plain JavaScript' } }));
+  const work = tmp('rt-survey-2589-');
+  const script = `const survey = await import(${JSON.stringify(pathToFileURL(path.join(root, 'rational-trains/ci/survey.mjs')).href)});
+const taken = await survey.surveyHere({ reportDir: ${JSON.stringify(work)}, has: () => false, limitMs: 120_000 });
+console.log(survey.reportText({ ...taken, date: '${DATE}', commit: 'abc1234', where: 'on this machine', drafts: [], branch: 'survey/${DATE}', dir: 'b', none: true }));`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: root, encoding: 'utf8', timeout: 120_000 });
+  assert.equal(r.status, 0, r.stderr);
+  const sections = r.stdout.split(/^(?=## )/m);
+  assert.match(sections[1], /^## By class\n/, 'the first section');
+  const cells = Object.fromEntries([...sections[1].matchAll(/^\| ([a-z-]+) \| ([a-z ]+) \| (.*) \|$/gm)].filter((m) => m[1] !== 'class').map((m) => [m[1], [m[2], m[3]]]));
+  assert.deepEqual(Object.keys(cells), ANALYSIS_CLASSES.map((c) => c.id));
+  assert.deepEqual([cells.secrets, cells.patterns], [['measured', 'quiet: 0 findings'], ['inapplicable', 'plain JavaScript']]);
+  assert.deepEqual(cells.types, ['unmapped', 'typecheck: no typecheck script in package.json'], 'a check nobody declared is no reading a run would take');
+  assert.deepEqual(cells.coverage, ['measured', 'the suite: lines 75%, statements 75%, branches 50%, functions 80%'], "the survey's own coverage measures the class where no tool did");
+  assert.deepEqual(cells.duplication, ['unmapped', 'jscpd: the app (.) does not install jscpd, the repository has no .jscpd.json']);
+  const first = sections[1].slice(sections[1].indexOf('### What to map first'));
+  const unmapped = Object.keys(cells).filter((id) => cells[id][0] === 'unmapped');
+  assert.ok(unmapped.length >= 6, r.stdout);
+  assert.deepEqual([...first.matchAll(/^- `([a-z-]+)`, /gm)].map((m) => m[1]), unmapped);
+  assert.match(first, /^- `duplication`, copied code: a figure, lower is better$/m);
+  assert.match(survey.reportText({ date: DATE, commit: 'a', where: 'x', results: [], coverage: { reason: 'none' }, drafts: [], branch: 'b', dir: 'd', none: true }), /## By class\n\nNot read: /);
 });
 
 // protects: a generic collector that reads coverage (a system baseline beside it) dropped from a survey, or run before the LCOV exists

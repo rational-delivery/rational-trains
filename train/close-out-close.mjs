@@ -17,7 +17,7 @@ import { bodyNow, changedMeanwhile, closeOutSteps, ingestSteps, readCloseOuts, r
 
 /** @typedef {import('./render.mjs').Step} Step */
 /** @typedef {import('./render.mjs').TrainRow} TrainRow */
-/** @typedef {(issue: number, status: string, opts?: any) => Promise<{ ok: boolean, error?: string }>} Move */
+/** @typedef {(issue: number, status: string, opts?: any) => Promise<{ ok: boolean, moved?: boolean, error?: string }>} Move */
 /** @typedef {(tables: Record<string, Record<string, any>[]>, opts?: any) => Promise<{ ok: boolean, error?: string }>} Record_ */
 /** @typedef {(train: number, state: string, opts?: any) => { journal?: Promise<any> }} SetState */
 /** @typedef {{ setStateImpl?: SetState, write?: (tables: Record<string, Record<string, any>[]>) => Promise<any> }} Finish */
@@ -80,7 +80,7 @@ export async function closeIfDone({ number, row, body, steps, dryRun = false, gh
     return { closed: false, lines: [`!! #${number}: not closed (${why(error)})`] };
   }
   const moved = await moveImpl(number, 'Done', { gh, source: 'close-out-close' });
-  const line = `== #${number}: closed${moved.ok ? '' : `; its Status is not Done (${moved.error})`}`;
+  const line = `== #${number}: closed${moved.ok ? '' : `; its Status is ${moved.moved ? 'Done on the board, but' : 'not Done:'} ${moved.error}`}`;
   if (row?.state !== 'arrived') return { closed: true, lines: [line] };
   const done = await finishTrain({ train: row.train, from: row.state, number, body, gh, repo, ...finish });
   return { closed: true, lines: done.ok ? [`${line}; ${done.text}`] : [line, done.text] };

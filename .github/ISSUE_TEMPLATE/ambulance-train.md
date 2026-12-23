@@ -41,8 +41,8 @@ The Kind line is the word alone, nothing after it (`signal.mjs --set-state` refu
 per car: the dispatcher forces one model on every subagent of a conductor. Either line goes under
 the Kind line, outside this comment, on a line of its own with the value alone on it:
 
-**Developer model:** claude-opus-5-5
-**Conductor model:** claude-opus-5-5
+**Developer model:** claude-opus-5-6
+**Conductor model:** claude-opus-5-6
 
 The dispatcher starts the conductor with them (`--model`, `CLAUDE_CODE_SUBAGENT_MODEL`) in place of
 its configuration (dispatch.env, then ROLES), and its start comment names the line. A value that is
@@ -114,7 +114,7 @@ The roles are written once, in the tools: `ROLES` in `rational-trains/train/sett
 - **The conductor watches its lanes** (omicron-soft/rational-trains#1585): at every beat it reads the heartbeat's `== lane watch:` lines (`rational-trains/train/lane-watch.mjs`, every process under its session, its lanes' included). On a self-matching wait or a wait on nothing it messages the lane (`SendMessage`) to stop that task (`TaskStop`) and wait on a PID or the line a script prints, and records it here; a lane that has not acted by the next beat is pushed as `⛔ BLOCK` and its car is stopped (re-routed or blocked), never left waiting. A silent lane is a question to the lane, not a block. A flag names the pid, lane, car, age and route, never the command.
 - Every other subagent the conductor starts (a search, a read) runs on the developers' model too, which the dispatcher cannot tell apart: keep them few.
 
-**The reviews** are as the Rules say (Sonnet 5.5, and round 1's other reviewers). **Codex reviews every car in round 1** (omicron-soft/rational-trains#1567), on the ChatGPT plan alone.
+**The reviews** are as the Rules say (Sonnet 5.6, and round 1's other reviewers). **Codex reviews every car in round 1** (omicron-soft/rational-trains#1567), on the ChatGPT plan alone.
 
 **A conductor never waits at a dialog.** Claude Code's own "Teach auto mode about your environment?" once stopped a conductor until a person answered it. Its lasting answer, **Don't show again**, is the owner's one machine-wide setting, made once by hand; a session never makes it. The dispatcher says once when a conductor's pane has shown a question for 5 minutes, naming the line, and never answers it, except a permission prompt: that one it answers No, never Yes, by its one key and nothing typed after it.
 
@@ -149,7 +149,7 @@ Before a car starts, **and only then** (a car already running is never stopped b
   - **The ceiling** (the owner's ruling of 2026-10-14: a real load ceiling, WAIT, not kill-Chromium and go on): a 1-minute or a 5-minute load still above three quarters of the cores is a **WAIT**, exit 2: the car does not start, and the gate runs again every 10 minutes. It said GO to a third lane at load 7.2 on 8 cores the night the box overheated and switched itself off. A running lane is never stopped by it.
 - **The 5-hour usage window** (the figure `/usage` shows, read from the account's usage endpoint):
   - **10% or more left: go** (a car with a fix round uses 6–8%).
-  - **With lanes running, 10% + 5% for each lane already running**: `--lanes-running <K>`. The lanes share one window. A running lane is never stopped by the gate.
+  - **With lanes running, 10% + the share of each lane already running**: `--lanes-running <K>`. A Claude lane's share is 5% (`GATE_LANE_RESERVE_PCT`), a Codex lane's 2% (`GATE_CODEX_LANE_RESERVE_PCT`, an estimate of the Claude work it still causes). The lanes share one window. A running lane is never stopped by the gate.
   - **Under 10% left, or unreadable: do not start the car.** Wait, and re-run the gate **every 10 minutes**.
   - Start the car once the window has **reset**. Then keep going car after car, until the next time it is under 10% before a car.
   - Each pause and each resume is a one-line comment here, with the percentage and the reset time.
@@ -235,7 +235,7 @@ One worktree, one PR and one release per car. **With lanes** (`docs/designs/trai
 - **Worktree per car:** `../<deployment>-wt-<issue>`, the deployment's worktree prefix (`RT_DEPLOYMENT`'s name, or the first deployment's prefix, `worktreePrefix()` in `rational-trains/quality/sessions.mjs`, where it names none; any other name loses the car's session cost), branch `feat/<issue>-<slug>` (or `fix/` for a bug), **from `origin/train/<Version>`**, the train branch (a car cut from `main` would carry a hotfix's release files the branch has not merged yet, and the queue refuses it), then the product's install (`RT_INSTALL_COMMAND`) and a copy of its app's `.env`, where it has one (`RT_APP_DIR`). Beside it, `rational-trains.env` (the project, dataset and repository the tools run under) needs no copy: a worktree with none of its own reads the primary checkout's, and without either every tool stops with one message naming the file to create. Never touch the primary checkout.
 - **Tests where the deployment runs them** before a push: `rational-trains/ci/cloud-test.sh`, in Google Cloud, or on this machine with `RT_GCP_PROJECT=none` (`node rational-trains/lib/config.mjs cloud` says which), and it records its own run. Single files may run locally between fixes.
 - **Review of every car** (the `train-review` skill):
-  - **Sonnet 5.5** runs locally (`claude-pr.mjs`, high effort, or `--effort xhigh` on money or data) and its triaged verdict gates the merge.
+  - **Sonnet 5.6** runs locally (`claude-pr.mjs`, high effort, or `--effort xhigh` on money or data) and its triaged verdict gates the merge.
   - **Every other reviewer `RT_CAR_REVIEWERS` names** (Codex, Gemini, DeepSeek, Kimi; the car's `**Reviewers:**` line wins) reviews in round 1 only (rounds 2 and 3 are Sonnet's alone), and does not block.
   - **Codex reviews every car in round 1** (omicron-soft/rational-trains#1567) where `RT_CAR_REVIEWERS` names it, beside Sonnet, on the ChatGPT plan alone, never the Platform key. A run that failed, timed out, hit the plan's limit or found no ChatGPT login is said in the car report and never holds the car: it goes on Sonnet's round. Codex's verified real P1 and P2 are fixed like Sonnet's. Every finding is verified against the code before it counts.
   - Post the car report (`car-report.mjs --post`). It also writes the car's reviews and findings to the journal: the BigQuery dataset `rational-trains.env` names, or the SQLite journal on this machine with `RT_GCP_PROJECT=none`. A review of an earlier commit of the PR is kept as that commit's round by itself, so nothing has to be recorded before a fix is pushed.

@@ -67,7 +67,16 @@ test('#1753 FROM_ROOT: a repository without the file reads "not applicable", nam
   assert.equal(verdict({ reportDir, baselineDir, release: true }).tools.find((t) => t.tool === 'config').failed, true);
 });
 
-test('#1753 the blank product: every tool is not applicable, with its reason, and the release passes', () => {
+// protects: a tool with nothing to read called failed for the machine it is on, or one that only the cloud runs gone quiet here
+test('[2649-76f4f3] on this machine a cloud-only tool with nothing to read is not applicable, and one that applies still says why it is not run here', async () => {
+  for (const [files, said] of [[{}, ['not applicable', 'the repository has no a.lock']], [{ 'a.lock': '' }, ['did not run', 'the network is the cloud run’s']]]) {
+    const dir = tree({ ...files, 'package.json': '{}', 'static/tele.mjs': "export const FROM_ROOT = ['a.lock'];\nexport const NOT_LOCAL = 'the network is the cloud run’s';\nexport async function run() { return { version: '1', findings: [] }; }\n", 'baseline/tele.json': formatBaseline({ tool: 'tele', mode: 'report', rules: {}, reportOnly: {} }) });
+    const [r] = await runStage({ root: dir, staticDir: path.join(dir, 'static'), baselineDir: [path.join(dir, 'baseline')], reportDir: path.join(dir, 'report'), appDir: '.', changed: null, local: true, log: () => {} });
+    assert.deepEqual([r.status, r.reason], said);
+  }
+});
+
+test('[2601-ea714c] #1753 the blank product: every tool is not applicable, with its reason, and the release passes, not measured', () => {
   const scratch = tmp('rt-1753-blank-');
   const product = path.join(scratch, 'product');
   fs.cpSync(path.join(here, 'fixtures/blank-product'), product, { recursive: true });
@@ -94,7 +103,7 @@ test('#1753 the blank product: every tool is not applicable, with its reason, an
   assert.match(results.depcruise.reason, /\.dependency-cruiser\.cjs$/);
   for (const tool of ['crapper', 'mutator']) assert.equal(results[tool].reason, NO_COVERAGE, `${tool} waits for the tests, and the blank product has no coverage`);
   const release = verdict({ reportDir, baselineDir, release: true, missing: 'fail' });
-  assert.deepEqual([release.verdict, release.counts.notApplicable, release.counts.didNotRun ?? 0], ['PASSED', tools.length, 0], '#745: a tool that cannot apply is never "not installed", under fail too');
+  assert.deepEqual([release.verdict, release.counts.notApplicable, release.counts.didNotRun ?? 0], ['NOT MEASURED', tools.length, 0], '#745: a tool that cannot apply is never "not installed", under fail too');
 });
 
 test('#1753 the first product: every tool applies, and the file-bound ones say which files', { skip: notHeld('pnpm-lock.yaml') }, async () => {

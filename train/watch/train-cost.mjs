@@ -31,14 +31,18 @@ export const askedOf = (snap, n) => (Array.isArray(snap?.status?.trains) ? snap.
 /**
  * #1106: each role as its transcript reads it; before one, as the dispatcher's start asked for it, marked so.
  * @param {{ conductor: { models: string, effort: string | null }, car: { models: string, effort: string | null } }} seen
- * @param {{ conductor?: { model: string, effort: string }, developers?: { model: string, effort: string } } | null} asked
+ * @param {{ conductor?: { model: string, effort: string }, developers?: { model: string, effort: string }, executor?: string | null } | null} asked
  */
 export function rolesLine(seen, asked) {
+  const by = asked?.executor && asked.executor !== 'claude' ? asked.executor : null;
+  const said = (ask) => `${ask.model === 'CODEX_MODEL' ? "CODEX_MODEL, Codex's default" : shortModel(ask.model)}${ask.effort ? ` (${ask.effort})` : ''}`;
   const part = (label, read, ask) => {
     if (read.models) return `${label}: ${read.models}${read.effort ? ` (${read.effort})` : ''}`;
-    return ask?.model ? `${label} asked for: ${shortModel(ask.model)}${ask.effort ? ` (${ask.effort})` : ''}` : null;
+    return ask?.model ? `${label} asked for: ${said(ask)}` : null;
   };
-  return [part('conductor', seen.conductor, asked?.conductor), part('car', seen.car, asked?.developers)].filter(Boolean).join(' · ');
+  // A Codex developer leaves no transcript here: the subagents' are the conductor's Claude helpers' (#2600).
+  const lanes = by ? [asked.developers?.model && `car asked for: ${by} ${said(asked.developers)}`, part('helpers', seen.car)] : [part('car', seen.car, asked?.developers)];
+  return [part('conductor', seen.conductor, asked?.conductor), ...lanes].filter(Boolean).join(' · ');
 }
 
 const START = /^стартуй #(\d+)\b/;
@@ -216,7 +220,6 @@ const fmtModels = (models) => [...models.entries()].sort((a, b) => b[1] - a[1]).
 
 function roles(t) {
   const seen = { conductor: { models: fmtModels(t?.models.conductor ?? new Map()), effort: t?.effort.conductor ?? null }, car: { models: fmtModels(t?.models.car ?? new Map()), effort: t?.effort.car ?? null } };
-  if (seen.conductor.models && seen.car.models) return rolesLine(seen, null);
   let snap = null;
   try { snap = readJson(path.join(process.env.TRAIN_WATCH_STATE_DIR || stateDir(), 'snapshot.json'), null); } catch { /* a deployment name the loader refuses: no snapshot */ }
   return rolesLine(seen, askedOf(snap, N));

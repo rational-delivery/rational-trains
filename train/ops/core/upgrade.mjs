@@ -20,15 +20,16 @@ export const CATCH_UP = 'catch-up';
 const CAUGHT = new Set(['checkout', 'server', 'mcp', 'plugin']);
 
 /**
- * #2211: Bring this machine to `to` (null: main's release); `command`, the copy text the node side builds with its folder (#2417).
- * @param {string} command @param {string | null} to @returns {Step & { to: string | null }}
+ * #2211, #2541: Finish update, which brings this machine to `to` (null: main's release); `command`, the copy text the node side builds with
+ * its folder (#2417); `merges`: the copy's update still has a pull request to merge first.
+ * @param {string} command @param {string | null} to @param {boolean} [merges] @returns {Step & { to: string | null }}
  */
-export const catchUpStep = (command, to) => ({
+export const catchUpStep = (command, to, merges = false) => ({
   id: CATCH_UP,
-  text: "The primary checkout fast-forwarded to main, this page's server restarted on it, the plugin updated in every scope it is installed in, and each open session whose status MCP is behind listed by its name with what it needs",
+  text: `${merges ? 'After the pull request merges, press' : 'Press'} Finish update: it brings this checkout and the plugin to ${to ?? "main's release"} and lists each open session to reconnect; this page restarts`,
   command,
   button: true,
-  label: `Bring this machine to ${to ?? "main's release"}`,
+  label: 'Finish update',
   to,
 });
 
@@ -49,17 +50,31 @@ function blockedBy(activation, steps, ran) {
     const said = line.replace(MARK, '');
     const command = activation.commands.find((c) => line.includes(c)) ?? null;
     const at = command ? steps.findIndex((s) => s.command === command) : -1;
-    const step = at < 0 ? { id: `activation:${i}`, text: said, command, button: false } : steps.splice(at, 1)[0];
+    const step = at < 0 ? { id: `activation:${i}`, text: `${command ? 'Run the command' : 'Do what this line says'}, then the next tick tries the activation again: ${said}`, command, button: false } : steps.splice(at, 1)[0];
     const r = ran(step);
     return { ...step, ...(r.state === 'waiting' ? { state: /** @type {State} */ ('refused'), why: at < 0 ? failed : `${failed}: ${said}` } : r) };
   });
 }
 
 /** @param {Part} p */
-const partRow = (p) => ({ id: `part:${p.name}:${p.version ?? '-'}`, text: `${upper(p.label)}${p.version ? ` runs ${p.version}` : ''}: ${p.text}` });
+const partId = (p) => `part:${p.name}:${p.version ?? '-'}`;
+
+/** @param {Part} p */
+const partNews = (p) => ({ id: partId(p), text: `${upper(p.label)}${p.version ? ` runs ${p.version}` : ''}: ${p.text}` });
+
+/** #2541: a part a person moves, said as what to do. @param {Part} p */
+const partStep = (p) => ({ id: partId(p), text: `${p.version ? `Bring ${p.label} up to date, now on ${p.version}` : `Check ${p.label}`}: ${p.text}` });
 
 /** @param {Hop | null} out @param {Stop | null} activation @param {number} parts */
 const titleOf = (out, activation, parts) => (out ? `${out.from} → ${out.to}` : activation ? `${activation.version ?? 'The new release'}: its activation waits` : `${parts} part${parts === 1 ? '' : 's'} behind`);
+
+/** @typedef {{ hop?: Hop | null, unread?: string | null, runs?: Record<string, Run>, running?: string | null, [more: string]: any }} Read GET /upgrade.json's answer, or why there was none */
+
+/** #2541: what the page holds after an answer: one that failed or timed out says `unread` alone, so the last hop and its runs stay. @param {Read | null} was @param {Read} answer @returns {Read} */
+export const readAfter = (was, answer) => ({ ...was, ...answer, hop: answer.hop ?? was?.hop ?? null });
+
+/** #2541: whether the page reads again in seconds: while a step it shows runs, whatever the last answer said. @param {Read | null} read */
+export const pollsOn = (read) => Boolean(read?.running) || Object.values(read?.runs ?? {}).some((r) => r.state === 'running');
 
 const NONE = Object.freeze({ you: [], system: [], new: [], more: 0, changelog: null, to: undefined });
 
@@ -92,8 +107,8 @@ export function upgradeOf({ hop, unread = null, activation = null, parts = [], r
     title: titleOf(out, activation, parts.length),
     source: hop ? hop.source : null,
     changelog: h.changelog,
-    you: [...[...blocked, ...steps.map((s) => ({ ...s, ...ran(s) }))].map((r) => inFolder(r, dir)), ...catching, ...own('you').filter((p) => !(caught && p.name === 'checkout')).map((p) => ({ ...partRow(p), command: p.command, button: false, state: /** @type {State} */ ('waiting'), why: null }))],
-    system: [...h.system, ...own('system').map(partRow)],
+    you: [...[...blocked, ...steps.map((s) => ({ ...s, ...ran(s) }))].map((r) => inFolder(r, dir)), ...catching, ...own('you').filter((p) => !(caught && p.name === 'checkout')).map((p) => ({ ...partStep(p), command: p.command, button: false, state: /** @type {State} */ ('waiting'), why: null }))],
+    system: [...h.system, ...own('system').map(partNews)],
     new: h.new,
     more: h.more,
     unread,

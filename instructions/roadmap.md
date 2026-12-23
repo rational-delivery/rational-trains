@@ -45,7 +45,7 @@ issue: `.github/SECURITY.md` sends it to private vulnerability reporting
 before its recommendation, a spike's result states the gain three ways: for
 the owner on the subscription (the share of the weekly window, and the trains
 it buys back), for a client at API prices (dollars a week, priced with
-`quality/claude-rates.json`, each request counted once by its id as
+`quality/rates/catalog.json`, each request counted once by its id as
 `quality/sessions.mjs` counts it), and as a share of what the work costs
 today; weighed against the owner's bar of one or two more trains a week. A
 share of tokens alone is no result: most of them are cache reads.

@@ -66,8 +66,8 @@ process.env.RT_PRODUCT_ROOT = PRODUCT;
 /** #1862: read before the imports, so a copy updated while they load reads as behind, never as current. */
 const { codeOf } = await import('./code.mjs');
 const LOADED = codeOf(path.resolve(HERE, '..', '..'));
-const [{ stateDir }, { loadSettings, settingsHash }, { allViews }, { failPending, mergeHeavy, readTrainQuality, refreshHeavy, refreshQuick }, { mcpClient }, { todoKept, todoRead }, { ours }, { starSource }, { directionPlaces, readDirection }, { writeNow }, { systemPrefix }, { say, messagesOf }, { ACTIONS, recentOf }, { findingAnswer, firstLine, upgradeRuns }] = await Promise.all([
-  import('../../lib/files.mjs'), import('../../lib/settings.mjs'), import('./core/model.mjs'), import('./core/refresh.mjs'), import('./node/mcp-client.mjs'), import('./core/todo.mjs'), import('./hub.mjs'), import('./node/star-source.mjs'), import('../../lib/instructions.mjs'), import('../status/snapshot-now.mjs'), import('../../lib/system-root.mjs'), import('../say.mjs'), import('./core/messages.mjs'), import('./node/posts.mjs'),
+const [{ stateDir }, { loadSettings, settingsHash }, { allViews }, { failPending, mergeHeavy, readTrainQuality, refreshHeavy, refreshQuick }, { mcpClient }, { todoKept, todoRead }, { ours }, { starSource }, { directionPlaces, readDirection }, { writeNow }, { systemPrefix }, { say, messagesOf }, { ACTIONS, recentOf }, { findingAnswer, firstLine, upgradeRuns }, { ANALYSIS_CLASSES }] = await Promise.all([
+  import('../../lib/files.mjs'), import('../../lib/settings.mjs'), import('./core/model.mjs'), import('./core/refresh.mjs'), import('./node/mcp-client.mjs'), import('./core/todo.mjs'), import('./hub.mjs'), import('./node/star-source.mjs'), import('../../lib/instructions.mjs'), import('../status/snapshot-now.mjs'), import('../../lib/system-root.mjs'), import('../say.mjs'), import('./core/messages.mjs'), import('./node/posts.mjs'), import('../../lib/seams/validate.mjs'),
 ]);
 
 let STATE = stateDir();
@@ -171,7 +171,7 @@ async function run(mode, why) {
     const next = await refreshQuick(callTool, S.raw, { mode, todo: keepsTodo(fresh) ? null : fresh, log: (l) => S.job.log.push(l) });
     // #2101: a to-do read that landed while this ran (a write's wake) is newer than the one it started from.
     if (S.raw && S.raw.todo !== seenTodo) next.todo = S.raw.todo;
-    Object.assign(next, { server: mcp.serverInfo(), product: PRODUCT, system: path.resolve(HERE, '..', '..'), star: keptStar(), direction: direction() });
+    Object.assign(next, { server: mcp.serverInfo(), product: PRODUCT, system: path.resolve(HERE, '..', '..'), star: keptStar(), direction: direction(), classes: ANALYSIS_CLASSES });
     S.raw = next;
     keep();
     S.last = { ...S.job, ok: true, took_ms: Date.now() - t0, snapshot };

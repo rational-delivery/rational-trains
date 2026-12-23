@@ -866,6 +866,13 @@ test('#904 a posting step that fails changes nothing the signal says, and the ne
   }
 });
 
+// protects: a tick saying it put a train on the board whose full Train field took no option
+test('#2574 a train the full Train field left out is said as not put there', async () => {
+  const said = await postUnposted([{ number: 9800, shortName: 'Night Queue', version: '0.5.20' }], { gh: () => '', board: async () => ({ ok: true, numbers: new Map([[9801, 1]]), warning: null, full: true }) });
+  assert.equal(said.length, 1);
+  assert.match(said[0], /could not put it there \(the Train field is full\); the next tick tries again$/);
+});
+
 test('#904 the pages say what the tick does', () => {
   const dispatcher = read('docs/designs/train-dispatcher.md');
   for (const word of ["**Train Guard's posting step (#904).**", '`unposted`', '`postUnposted`', '`POST_BUDGET_MS`', '`trainLast`', '**A train that\n  has its `Train` is never touched**']) assert.ok(dispatcher.includes(word), `train-dispatcher.md: ${word}`);

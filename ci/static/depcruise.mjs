@@ -11,9 +11,13 @@ import { copyPrefix, inCopy } from '../../lib/system-root.mjs';
 const APP = product().appDir;
 /** What it runs from the app's node_modules: without them it is not applicable. */
 export const FROM_APP = ['dependency-cruiser', 'typescript'];
+/** @public the analysis classes it serves (#2589): run.mjs and declare.mjs read it through import(), which knip cannot follow */
+export const CLASSES = Object.freeze([{ class: 'boundaries', metric: '*', unit: 'findings', direction: 'lower' }]);
 const CONFIG = '.dependency-cruiser.cjs';
 /** The config it is started with: without it, not applicable. */
 export const FROM_ROOT = [inApp(CONFIG, APP)];
+/** @public FROM_ROOT of another tree (#2659): run.mjs reads it through import(), which knip cannot follow @param {{ appDir: string }} tree */
+export const fromRootOf = ({ appDir }) => [inApp(CONFIG, appDir)];
 /** Unset, the app's src. */
 const OLD_SCOPE = Object.freeze({ folders: Object.freeze(['src']), extensions: null });
 /**

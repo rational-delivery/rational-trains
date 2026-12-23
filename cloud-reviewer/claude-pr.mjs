@@ -30,6 +30,8 @@ import { accessName, API_KEY, claudeAccess, ENV_FILE, loadSettings } from '../li
 import { BILLING, REVIEWER_KEYS } from '../lib/reviewers.mjs';
 import { durationOf, superviseGroup, tiedTo } from '../lib/supervise.mjs';
 import { reviewerSetting, reviewerWhole } from './lib/reviewer-settings.mjs';
+import { servedBy } from './lib/served-models.mjs';
+import { noRateOf, rateOf } from '../quality/rates/index.mjs';
 import { lockedFocus } from '../train/queue-locked-tests.mjs';
 import { issueOfPr } from '../train/queue-notes.mjs';
 
@@ -55,7 +57,7 @@ export const DEEPSEEK_TIMEOUT_SECONDS = reviewerWhole('RT_DEEPSEEK_TIMEOUT_SECON
 export const KIMI_TIMEOUT_SECONDS = reviewerWhole('RT_KIMI_TIMEOUT_SECONDS');
 const TIMEOUTS = { sonnet: SONNET_TIMEOUT_SECONDS, deepseek: DEEPSEEK_TIMEOUT_SECONDS, kimi: KIMI_TIMEOUT_SECONDS };
 
-export const servedBy = (alias) => (/^claude-opus/i.test(String(alias ?? '')) ? 'deepseek-v4-pro' : 'deepseek-flash');
+export { servedBy };
 
 // A Claude name only: any other is served as flash, silently, under a name that says something else.
 export function deepseekModel(alias) {
@@ -124,11 +126,17 @@ export function checkEnv(reviewer, env, access = null) {
   return env;
 }
 
-// From the rates file, never the CLI's total_cost_usd (Anthropic's list price for the alias). Each model priced as the
-// one the endpoint served; a part that cannot be priced makes the whole unknown, never $0.
+/**
+ * At the operator's rates file or the catalog, never the CLI's total_cost_usd (Anthropic's list price for the alias).
+ * Each model priced as the one the endpoint served; a part that cannot be priced makes the whole unknown, never $0.
+ * @param {{ usage?: Record<string, number> | null, byModel?: Record<string, any>[] } | null | undefined} ev
+ * @param {{ rates: object | null, at: string, alias: string, served?: (alias: string) => string, shown?: string }} o
+ */
 export function priceAgentic(ev, { rates, at, alias, served = servedBy, shown = '~/.config/deepseek-rates.json' }) {
-  const ratesRead = rates ? { read: rates.read ?? null, source: rates.source ?? null } : null;
   const parts = ev?.byModel?.length ? ev.byModel : ev?.usage ? [{ alias, ...ev.usage }] : [];
+  // The rates of the model the run asked for: a run's side calls are the same provider's, at the same file or catalog.
+  const own = rateOf(served(alias), { local: rates }).rate;
+  const ratesRead = own ? { read: own.checked, source: own.source } : null;
   const unknown = (costNote) => ({ costUsd: null, pricedAt: null, costNote, rates: ratesRead });
   if (!parts.length) return unknown('no usage reported');
   let usd = 0;
@@ -136,7 +144,7 @@ export function priceAgentic(ev, { rates, at, alias, served = servedBy, shown = 
   for (const p of parts) {
     const model = served(p.alias);
     const priced = costOf({ cached: p.cached, cacheMiss: p.input - p.cached, cacheWrite: p.cacheWrite, output: p.output }, model, rates, at);
-    if (!priced) return unknown(!rates?.models?.[model] ? `no rate for ${model} in ${shown}` : 'the rates file cannot price this run');
+    if (!priced) return unknown(noRateOf(model, rates, shown) ?? 'the rates cannot price this run');
     usd += priced.usd;
     window = priced.window;
   }

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { systemFiles } from '../copy-integrity.mjs';
-import { gatesInEffect, summarise } from '../report.mjs';
+import { gatesInEffect, renderReport, summarise } from '../report.mjs';
 import { collectors, surveyStatic } from '../survey.mjs';
 import { judgeTool, logLines, verdict } from '../static/ratchet.mjs';
 import { materialize, productAdapters, TRUSTED_FILE } from '../static/registry.mjs';
@@ -200,6 +200,30 @@ test("#1313 a command declaration's drift and notes reach the ratchet, which rep
   const row = car.rules.find((r) => r.rule === 'F401');
   assert.deepEqual([row.change, row.drift, row.notes, car.failed], ['drift', 1, [note], false]);
   assert.deepEqual([release.rules.find((r) => r.rule === 'F401').change, release.failed], ['increase', true]);
+});
+
+// protects: what a declared tool says of a place dropped on its way to the page, and a rule nobody holds listed past the page's limit or as an increase
+test("[2649-0d17b2] a declared tool's description reaches its place, and a rule no policy holds lists the rest up to the page's limit", async () => {
+  const places = Array.from({ length: 23 }, (_, i) => `app/main.py:${i + 1}`);
+  const base = answer('base', 1);
+  const result = { ...base, payload: { rules: { F401: { count: 23, severity: 'warning', places, descriptions: [{ place: 'app/main.py:2', text: 'os <unused>' }, { place: 'app/other.py:9', text: 'at no place of its own' }] } }, total: 23, metrics: {} } };
+  const pages = {};
+  for (const mode of ['report', 'enforce']) {
+    const p = product({ result, baseline: { mode, rules: { F401: 23 } } });
+    const adapters = productAdapters({ root: p.root, folder: FOLDER, record: null });
+    const { reportDir, by } = await stage(p, p.root, adapters);
+    assert.deepEqual([by.lintish.total, by.lintish.rules.F401.count, by.lintish.rules.F401.places.length], [23, 23, 23]);
+    assert.deepEqual(by.lintish.rules.F401.descriptions, [{ place: 'app/main.py:2', text: 'os <unused>' }]);
+    for (const name of ['lint', 'typecheck', 'reviewer', 'ci', 'vitest']) fs.writeFileSync(path.join(reportDir, `${name}.txt`), '');
+    const env = { LINT_STATUS: '0', FORMAT_STATUS: '0', TYPECHECK_STATUS: '0', REVIEWER_STATUS: '0', CI_STATUS: '0', VITEST_STATUS: '0', SUITE_COMMAND: 'test', SUITE_REPORT: 'none' };
+    const summary = summarise(reportDir, env, { baselineDir: p.baselineDir, adapters, changed: null, release: false, typingContext: null, record: { classes: {}, problem: null } });
+    assert.equal(summary.staticAnalysis.verdict, 'PASSED');
+    pages[mode] = renderReport(summary);
+    assert.ok(pages[mode].includes('<pre>app/main.py:2: os &lt;unused&gt;</pre>'), mode);
+  }
+  const rest = places.filter((p) => p !== 'app/main.py:2');
+  assert.ok(pages.report.includes(`<pre>${rest.slice(0, 20).join(', ')} and 2 more</pre>`));
+  assert.ok(!pages.enforce.includes('app/main.py:1,'), 'a rule held at its baseline lists no place, as before');
 });
 
 test('#461 a missing trusted copy, a module and an argv outside the repository are each a tool that did not run', async () => {

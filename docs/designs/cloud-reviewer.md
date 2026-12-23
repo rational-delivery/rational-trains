@@ -21,7 +21,7 @@ Every autopilot car gets **Sonnet's review** of its PR, and in its first round
 `sonnet` alone), with the same review task and the same quote gate (the owner, 2026-10-05,
 #479: "a local run with sonnet 5.5 with high effort + check the free gemini
 response ... Codex still check the arrived train in the end"):
-- **Sonnet 5.5 at high effort**, locally, on the Claude subscription
+- **Sonnet 5.6 at high effort**, locally, on the Claude subscription
   (`rational-trains/cloud-reviewer/claude-pr.mjs`). Its triaged verdict gates the merge.
 - **Gemini on Vertex AI, through Antigravity (`agy`) on this machine**
   (`gemini-agy.mjs`, #2096), read-only in a mount namespace of its own (#2095),
@@ -370,7 +370,7 @@ for Deployment until Sonnet has reviewed its fix. A round 2 or 3 without a
 Gemini review is not such a case: none was due, so the report names the model
 to run again (Sonnet there) and never Gemini.
 
-A reviewer's column heading names the effort its run recorded (`Sonnet 5.5
+A reviewer's column heading names the effort its run recorded (`Sonnet 5.6
 (xhigh)`), never a fixed "(high)" (#860). A bare id such as `G1` that names a
 row of an older commit's review, which the report does not show, goes to the
 row it does show for the same finding (a late review's `R1G1`, or the round's
@@ -484,7 +484,8 @@ car's own `**Reviewers:**` line), and `RT_AGY_MODEL` chooses Neon or Hydrogen.
   since the two would share one checkout and bill twice; a lock whose process
   is gone, or that is past its budget and five minutes, holds nothing.
 - **Its price, before it starts**: a model with no row in
-  `lib/gemini-rates.mjs` is refused before agy starts, as `deploy.sh` refuses
+  the [rates catalog](quality-metrics.md#the-rates-catalog-what-each-model-costs-2594)
+  is refused before agy starts, as `deploy.sh` refuses
   one for the job, since its cost would be unknown. Gemini 4 Neon is $3.00
   input, $0.15 cached and $15.00 output per 1M tokens, Hydrogen $1.50, $0.075
   and $7.50: flat, on the global endpoint, their SKUs in the rows, read on
@@ -519,7 +520,7 @@ car's own `**Reviewers:**` line), and `RT_AGY_MODEL` chooses Neon or Hydrogen.
 
 ### How Sonnet runs (#479)
 
-`claude -p --model claude-sonnet-5-5 --effort high --safe-mode --restricted
+`claude -p --model claude-sonnet-5-6 --effort high --safe-mode --restricted
 --tools Read,Grep,Glob --strict-mcp-config --no-session-persistence
 --output-format stream-json`, in a fresh worktree at the PR's pushed head, with
 the prompt on stdin and an environment cut down to what the CLI needs to find
@@ -757,8 +758,9 @@ Google-managed secret, because a job cannot read a laptop's file.
 **What it costs.** Real money, on DeepSeek's prepaid balance: the report
 labels it `platform key`, and `To Pay (USD)` counts it with Codex's
 ([Quality metrics](quality-metrics.md#cars-and-their-reviews-live-since-488)).
-It is priced only from `~/.config/deepseek-rates.json`, which holds DeepSeek's
-pricing page with the day it was read (2026-10-13): per million tokens, cache
+It is priced from the [rates catalog](quality-metrics.md#the-rates-catalog-what-each-model-costs-2594),
+or this machine's `~/.config/deepseek-rates.json` where that names the model:
+DeepSeek's pricing page with the day it was read: per million tokens, cache
 hit $0.022, cache miss $0.66 and output $1.98 off-peak, twice that at peak,
 which is 01:00–04:00 and 06:00–10:00 UTC on weekdays. Reasoning is billed as
 output. A run is priced by its start (`pricedAt`); a Chinese public holiday,
@@ -1058,8 +1060,8 @@ child's environment only. **Never the Secret Manager secret**, which is the
 job's. With neither, the run says `not logged in: run deepseek-login` (the
 code's word for "no key"), in its column too.
 
-**The price** comes from `~/.config/deepseek-rates.json`, as the toolless
-run's does, peak or off-peak by the run's start, cache reads at the cache-hit
+**The price** is the rates catalog's or `~/.config/deepseek-rates.json`'s,
+as the toolless run's is, peak or off-peak by the run's start, cache reads at the cache-hit
 price and the rest of the input at the miss price, each model the CLI used
 (`modelUsage`) priced as the model the endpoint served for it
 (`priceAgentic`). **Never the CLI's `total_cost_usd`**: the CLI prices every
@@ -1166,10 +1168,10 @@ every file written, with the key redacted. What is its own:
   spike, and the provider's default, `max`, is the dearest.
 - **The price comes from the run's own usage**: the result event's `usage`
   (input, cache read, cache write, output, with `thinking_tokens` inside the
-  output and never added again) at the rates file's prices (`priceKimi`),
-  never per-message events, which miss the output. The rates file is
-  `~/.config/kimi-rates.json` (`RT_KIMI_RATES_FILE`), flat prices, a cache
-  write at its own `input_cache_write` price:
+  output and never added again) at the [rates catalog's](quality-metrics.md#the-rates-catalog-what-each-model-costs-2594)
+  prices (`priceKimi`), never per-message events, which miss the output. A
+  machine's own `~/.config/kimi-rates.json` (`RT_KIMI_RATES_FILE`) wins over
+  it: flat prices, a cache write at its own `input_cache_write` price:
 
   ```json
   { "read": "2026-10-25", "source": "https://www.kimi.ai/membership/pricing",
@@ -1180,8 +1182,8 @@ every file written, with the key redacted. What is its own:
   does not know, about 2.8 times Kimi's, kept as `cliListCostUsd` and never
   summed. For the same reason **`--max-budget-usd` is no guard** (on the spike
   it stopped a run at about a third of its budget): the timeout is,
-  `RT_KIMI_TIMEOUT_SECONDS`, 30 minutes (the spike's runs took 4 to 6). No
-  rates file, no price: `costNote` says which file, never $0.
+  `RT_KIMI_TIMEOUT_SECONDS`, 30 minutes (the spike's runs took 4 to 6). A
+  model neither prices has no cost: `costNote` says why, never $0.
 - **Its result** is `~/.cache/rt-reviews/kimi_agentic-<N>/pr-<N>/result.json`
   (`reviewer: kimi_agentic`, `harness: agentic`, `model: kimi-k3.1-pro`,
   `endpoint`, `billing: platform key`), with a start marker and a copy per
@@ -1365,7 +1367,7 @@ such as an empty field shown as a payment of 0. So it is an
 | `lib/prompt.mjs` | the prompt's assembly, in English, shaped by Google's Gemini 3 guidance: data first, instructions last; read the code before judging; a verbatim quote and `path:line` per finding; [P1] and [P2] only (#529), with what P1 means here (#712); "Disputed design", "Needs a test" and "Known issues" for what is not a defect. Its words are `rational-trains/prompts/review/`, the product's facts its own page (#1444, below) |
 | `lib/check-quotes.mjs` | **the gate**: see below |
 | `lib/stream.mjs` | reads Gemini's event stream (`-o stream-json`): the answer, the tokens, and which files it really opened |
-| `lib/deepseek.mjs` | what the DeepSeek reviewers share (#1049): the key, `DEEPSEEK_API_KEY` through the settings loader, else its old place `~/.deepseek/auth.json`, said once (`readKey`, #1430), the rates file and the price (`readRates`, `isPeak`, `costOf`), the scrub with the key redacted (`cleanWith`), and a no-review result where the report reads it (`noteNoReview`); and what Gemini's one-request review hands over (`collectFiles`, `changedNames`, `estimateTokens`, `retryWait`) |
+| `lib/deepseek.mjs` | what the DeepSeek reviewers share (#1049): the key, `DEEPSEEK_API_KEY` through the settings loader, else its old place `~/.deepseek/auth.json`, said once (`readKey`, #1430), the operator's rates file and the price (`readRates`, `costOf`), the scrub with the key redacted (`cleanWith`), and a no-review result where the report reads it (`noteNoReview`); and what Gemini's one-request review hands over (`collectFiles`, `changedNames`, `estimateTokens`, `retryWait`) |
 | `gemini-agy.mjs` | a car's Gemini review in Antigravity on this machine (#2096): the checkout, the price check, `lib/agy.mjs`'s run, the quote gate, and the verdict where the job's went; `--detach` returns once the start marker is written |
 | `cloud-run.mjs` | the laptop's side of the Gemini job: `start` and `wait`, and `keepVerdict`, which `gemini-agy.mjs` keeps its verdict with. `start --reviewer deepseek` and `collect`, the retired DeepSeek job's (#891), only say where its review went (#1049) |
 | `lib/pr-checkout.mjs` | a PR's head, checked out fresh in a worktree for a local reviewer, with nothing in it that git does not track |
@@ -1806,9 +1808,10 @@ reaches the issue only through the triage, which reads it first and writes its
 own words. A job with no developer credentials anywhere near it would close
 this for good; that is a follow-up, not this car.
 
-**Cost** is reported in tokens. It is priced only from
-`~/.config/codex-rates.json`, the rule `codex-usage` follows: an invented rate
-that looks authoritative is worse than none.
+**Cost** is reported in tokens, and priced request by request from the
+[rates catalog](quality-metrics.md#the-rates-catalog-what-each-model-costs-2594) or
+this machine's `~/.config/codex-rates.json`: an invented rate that looks
+authoritative is worse than none.
 
 **The close-out's cost follows the cached-input price** (#2148). Most of a
 close-out review's input tokens are cache hits, and the share rises with the train's size:
@@ -1862,7 +1865,7 @@ The scorecard's DeepSeek close-out pair (`deepseek_closeout_*`) reads
 `deepseek_agentic close-out`
 ([Quality metrics](quality-metrics.md#the-scorecard-one-row-of-figures-per-train-663)).
 
-**Priced** from `~/.config/deepseek-rates.json` (`priceAgentic`), each brief
+**Priced** as a car's DeepSeek review is (`priceAgentic`), each brief
 by its own start: off-peak, or peak at twice the price (01:00–04:00 and
 06:00–10:00 UTC on weekdays; in Warsaw 03:00–06:00 and 08:00–12:00). The
 summary says `priced at off-peak`, or the mix, and the train section has a
@@ -1958,7 +1961,8 @@ either harness):
   `codex` only. No train reads them, and no session changes them: they are
   machine-wide settings.
 - **A model needs its rate first.** `costOf` records no cost for a model that
-  `~/.config/codex-rates.json` does not price, deliberately never $0. So a
+  neither the [rates catalog](quality-metrics.md#the-rates-catalog-what-each-model-costs-2594)
+  nor `~/.config/codex-rates.json` prices, deliberately never $0. So a
   switch without a rate loses exactly the figure it is measured by, and the
   run would not say. Both scripts now say it on stderr before the review
   starts (`rateWarning`), and go on. `gpt-6.1-sol` was added there by hand on
@@ -2067,9 +2071,10 @@ run and the car waits for a person; the Platform key is kept for this.
 
 ### Gemini's price, and the discount beside it (#896)
 
-`rational-trains/cloud-reviewer/lib/gemini-rates.mjs` holds what `review.mjs` prices a
-run at: each model's list price, its SKUs and the day it was read, and the
-**dated discounts** on it. Gemini 3.1 Pro: $2.00 input, $0.20 cached, $12.00
+`rational-trains/cloud-reviewer/lib/gemini-rates.mjs` prices what `review.mjs` runs:
+each model's list price, its SKUs and the day it was read are the
+[rates catalog's](quality-metrics.md#the-rates-catalog-what-each-model-costs-2594), and the
+**dated discounts** on it are the module's own. Gemini 3.1 Pro: $2.00 input, $0.20 cached, $12.00
 output per million tokens, and $4.00 / $0.40 / $18.00 for a request whose
 prompt is above 200k tokens, a tier that is per request and that no review of
 ours has reached ([Quality metrics](quality-metrics.md#gemini-31-pro-above-200k-tokens-a-price-per-request-and-our-rows-are-right-974)).
@@ -2081,8 +2086,9 @@ gets no cost, never $0. Of the two discounts recorded, Argon's launch price
 (half, 2026-10-14 to 2026-11-30) applied through 2026-11-30 and 3.1 Pro's
 does not:
 [Quality metrics](quality-metrics.md#the-list-price-and-the-discount-beside-it)
-says why, and how to put one in force. The module is in `lib/`, which the image
-copies whole; like any change here, it reaches the Cloud Run Job at the next
+says why, and how to put one in force. The image copies `lib/` and
+`quality/rates/` whole, so the job prices from the catalog every local reviewer
+reads; like any change here, it reaches the Cloud Run Job at the next
 `deploy.sh`. **The car report shows what was paid** (#1023): the effective cost
 in each review's cost cell, with the list price beside it where a discount made
 them differ (`$2.00 (credits; $4.00 at list)`), and the train report adds the
@@ -2148,7 +2154,8 @@ the model the reviewer was built and measured on, and the system's default
 - **Proving it on a real review:** the first Argon review's `tokens.output`
   (`total − input`, so thinking included) against 3.1 Pro's ~30k.
 - **A model needs two things before it reviews anything:** a price in
-  `lib/gemini-rates.mjs` (or its reviews are recorded with no cost) and its
+  the [rates catalog](quality-metrics.md#the-rates-catalog-what-each-model-costs-2594)
+  (or its reviews are recorded with no cost) and its
   thinking level in `gemini-settings.json`. `deploy.sh` refuses a
   `REVIEW_MODEL` that lacks either before it builds anything (a typo would
   otherwise deploy in silence), and `test/review-model-974.test.mjs` holds its
@@ -2186,11 +2193,11 @@ module, `lib/reviewer-settings.mjs`.
 | `RT_GEMINI_CLI_LINE` | system | `0.62` | `review.mjs`: the CLI line whose tool allowlist was verified (#464) |
 | `RT_GEMINI_TIMEOUT_SECONDS` | system | `1800` | `review.mjs` without `--timeout`, `lib/direct.mjs` (`gemini-direct.mjs`) |
 | `RT_TOOLLESS_MAX_PROMPT_TOKENS` | system | `400000` | `lib/direct.mjs`: the most one toolless request carries |
-| `RT_SONNET_MODEL`, `RT_SONNET_TIMEOUT_SECONDS` | system | `claude-sonnet-5-5`, `1800` | `claude-pr.mjs` |
+| `RT_SONNET_MODEL`, `RT_SONNET_TIMEOUT_SECONDS` | system | `claude-sonnet-5-6`, `1800` | `claude-pr.mjs` |
 | `RT_SONNET_EFFORT` | system (a product's file may set its own) | `high` | the gate's review effort for a car with no `**Review effort:**` line (`train/settings.mjs` `reviewEffortOf`), and `claude-pr.mjs` without `--effort` (#185) |
 | `RT_DEEPSEEK_MODEL`, `RT_DEEPSEEK_TIMEOUT_SECONDS` | system | `claude-opus-5-5`, `3600` | `claude-pr.mjs`, `deepseek-train.mjs` through it |
 | `RT_DEEPSEEK_EFFORT` | system | `high` | `claude-pr.mjs --reviewer deepseek` and `deepseek-train.mjs` without `--effort` (#1492), through `lib/deepseek.mjs` |
-| `RT_CLAUDE_TRAIN_MODEL`, `RT_CLAUDE_TRAIN_EFFORT`, `RT_CLAUDE_TRAIN_TIMEOUT_SECONDS` | system (a product's file may set its own) | `claude-opus-5-5`, `xhigh`, `3600` | `claude-train.mjs` without `--model`, `--effort`, `--timeout` (#184) |
+| `RT_CLAUDE_TRAIN_MODEL`, `RT_CLAUDE_TRAIN_EFFORT`, `RT_CLAUDE_TRAIN_TIMEOUT_SECONDS` | system (a product's file may set its own) | `claude-opus-5-6`, `xhigh`, `3600` | `claude-train.mjs` without `--model`, `--effort`, `--timeout` (#184) |
 | `RT_CLOSEOUT_REVIEWERS` | system (a product's file may set its own) | `claude` since #185 (before it `codex,deepseek`, which a product keeps with its own line) | `codex-train.mjs`, `deepseek-train.mjs` and `claude-train.mjs` first, through `lib/train-run.mjs` `closeoutOff`: one it leaves out exits 0 with `== <reviewer> at the close-out: off by RT_CLOSEOUT_REVIEWERS (…)`; the status brief shows each reviewer the list names, in its order, and any other whose review was posted (#1705, #185) |
 | `RT_CAR_REVIEWERS` | system (a product's file, or `rational-trains.env`, may set its own) | `sonnet` since #185 (before it `sonnet,gemini,deepseek_agentic`) | `lib/reviewers.mjs` `carReviewers` first: the gate's default reviewers and the car report's round-1 columns (#1707, above) |
 | `RT_DEEPSEEK_KEY_FILE`, `RT_DEEPSEEK_RATES_FILE` | system | `~/.deepseek/auth.json`, `~/.config/deepseek-rates.json` | `lib/deepseek.mjs` (`~/` is the user's home) |
@@ -3129,14 +3136,31 @@ no map, or for the mutator, every one stays.
 **The lanes' shared setup**, `lib/test-names.mjs`, runs first in every lane
 test (`node --test --import`) whether the test imports it or not: a file in
 its import closure is full, and so is every file when that closure cannot be
-resolved. What the setup itself reads (the fixture product's file, the stand-in
-tools, the settings registry's reader lists) are its stand-ins and data, not
-every test's edges. **A car's note**, `changelog.d/<n>.md` in the system's
-folder, is no module and still not full: it maps to the tests that name the
-`changelog.d` folder, the tests that import or run a module that names it,
-and the unbounded ones. No module naming the folder, or the setup naming it,
-is full; any other non-module change stays full. What the rule does not
-follow, and the full runs of the release queue and the nightly train job
+resolved. **So the setup imports only Node's modules and two of the system's**
+(#2609): `lib/env-names.mjs` (the variables' names, the env-file parser and its
+`ConfigError`), which imports nothing, and `lib/system-root.mjs` (the
+checkout's root), which imports only Node's. Never add an import of the core to
+it. `lib/settings.mjs` still exports what moved to the two, so no caller
+changed. Until then the setup imported the settings, the config, the board and
+gh, 26 modules in all, and every lane test loaded them before the setup had set
+the made-up names and the test's HOME. What it needs of the core it holds
+itself: the eight names' variables, a copy of `KEYS`' that a test holds equal,
+and the stand-in board, left on `globalThis` under
+`Symbol.for('rational-trains.test-board')`, where `boardId()` takes it for the
+made-up owner and number with no deployment. A car that changes
+`lib/settings.mjs` still runs the lanes whole, by the share below and no longer
+by this rule: 864 of the 939 lane tests import it themselves (2026-12-22).
+What the setup itself reads (the fixture product's file, the stand-in tools)
+are its stand-ins, and what two core modules name (`NAMES_ONLY`: the settings
+registry's reader lists, and the refresh `lib/stops.mjs` starts, never under a
+test) is data, not every test's edges. Tests:
+`rational-trains/ci/test/lane-setup-2609.test.mjs`.
+**A car's note**, `changelog.d/<n>.md` in the system's folder, is no module and
+still not full: it maps to the tests that name the `changelog.d` folder, the
+tests that import or run a module that names it, and the unbounded ones. No
+module naming the folder, or the setup naming it, is full; any other non-module
+change stays full. What the rule does not follow, and the full runs of the
+release queue and the nightly train job
 catch: a library that lists folders (`lib/boundary.mjs`'s `treeFiles`) when a
 test points it at the checkout, and a path a library builds from data.
 **The product's Vitest app**:

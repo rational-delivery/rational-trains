@@ -1,0 +1,16 @@
+{
+  "contract": 1,
+  "kind": "declaration",
+  "seam": "static",
+  "adapter": { "id": "ruff", "version": "0.8.4" },
+  "invoke": { "profile": "command", "argv": ["ruff", "check", "app", "--output-format=sarif", "--output-file=ruff.sarif"] },
+  "enforcement": "enforce",
+  "spec": {
+    "tool": "ruff",
+    "format": "sarif",
+    "applicable": { "files": ["pyproject.toml"], "onPath": ["ruff"] },
+    "limitMs": 60000,
+    "classes": [{ "class": "lint", "metric": "*", "unit": "findings", "direction": "lower", "pin": "0.8.4" }],
+    "sarif": { "output": "ruff.sarif", "rules": ["E501", "F401"] }
+  }
+}

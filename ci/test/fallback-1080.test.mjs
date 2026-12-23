@@ -11,6 +11,7 @@ import { GATE_NAMES, gateOn, loadSettings, PRODUCT_FILE, OLD_MACHINE_NAMES } fro
 import { appEnvSecret, FACT_KEYS, IDENTITY_KEYS, loadFacts, OLD_APP_ENV_SECRET, OLD_PLACES, OLD_PRODUCT_LABEL, OLD_PRODUCTION, previewProject, production, productLabel, productLiveDetail, testLanesOf } from '../../lib/product.mjs';
 import { managerOf, OLD_INSTALL_FILTERS, runnerTag } from '../runner-tag.mjs';
 import { suiteOf } from '../report.mjs';
+import { classRecord } from '../static/classes.mjs';
 import { listTools, MODES, readBaseline } from '../static/ratchet.mjs';
 import { hotFiles } from '../../train/release-queue.mjs';
 import { loadReleaseFiles, OLD_RELEASE_FILES } from '../../train/release-files.mjs';
@@ -355,6 +356,10 @@ const FALLBACK = {
       },
     ]),
   ),
+  analysisClasses: {
+    old: 'no record: no class is inapplicable or required (#2589)',
+    check: (f) => (Object.keys(classRecord(ROOT, f.get('analysisClasses')).classes).length ? "The first product's record of the classes, which the old path never reads" : null),
+  },
   eslintConfig: {
     old: "ESLint's own lookup, the app's eslint.config.*",
     check: (f) => (configFile('/app', (k) => (k === 'eslintConfig' ? f.get(k) : null)) === undefined ? null : "The first product's RT_ESLINT_CONFIG names a config the old path never reads"),

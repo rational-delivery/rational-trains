@@ -18,6 +18,39 @@ const costs = (pr, at, tokens, api) => ({
 const review = (pr, head, round, [input, output], [read, files], real, o = {}) => ({ pr, head, reviewer: 'sonnet', recorded_at: T('11-08T00:00'), source: 'fixture', round, tokens_input: input, tokens_output: output, changed_read: read, changed_files: files, verified_real: real, ...o });
 const revert = (sha, pr, branch, at) => ({ sha, recorded_at: T(at), source: 'fixture', committed_at: T(at), subject: `Revert "Merge pull request #${pr} from o/${branch}"`, path: null });
 
+/**
+ * #2607: a release of a deployment with no production, published 11-02 at 12:00, with one car of 10 lines at `cap`, and what followed it, in a
+ * repository of its own.
+ * @param {number} cap @param {[branch: string, merged: string, published: string | null][]} followers
+ */
+function publication(cap, followers) {
+  const released = [['train/1.0.1', '11-02T10:00', '11-02T12:00'], ...followers].map(([branch, merged, published], i) => ({ pr: cap * 10 + i, issue: cap * 100 + i, branch, merged, published }));
+  const [pr, issue] = [cap * 10 + 9, cap * 100 + 9];
+  const rows = {
+    cars: [
+      opened(pr, issue, cap * 100, '11-01T09:00', cap),
+      car(pr, issue, cap * 100, '11-01T10:00', { opened: '11-01T09:00' }),
+      ...released.flatMap((r) => [opened(r.pr, r.issue, null, '11-01T09:00', cap), release(r.pr, r.issue, `1.0.${r.pr}`, r.branch, r.merged)]),
+    ],
+    car_diffs: [diff(pr, 10, '11-01T10:00')],
+    car_commits: [commit(pr, '11-01T09:00')],
+    car_events: released.flatMap((r) => [
+      event(`${r.pr}:verified`, 'production_verified', r.merged, { pr: r.pr, detail: `1.0.${r.pr}: no production` }),
+      ...(r.published ? [event(`${r.pr}:published:1.0.${r.pr}`, 'published', r.published, { pr: r.pr, detail: `1.0.${r.pr}: published on fx-owner/public` })] : []),
+    ]),
+  };
+  return Object.fromEntries(Object.entries(rows).map(([table, list]) => [table, list.map((/** @type {object} */ r) => ({ ...r, repo: `fx-owner/publication-${cap}` }))]));
+}
+const PUBLICATIONS = [
+  publication(610, [['train/1.0.2', '11-03T10:00', '11-03T12:00']]),
+  publication(620, [['fix/62001-late', '11-02T13:00', null], ['train/1.0.2', '11-03T10:00', null]]),
+  publication(630, [['fix/63001-early', '11-02T11:00', '11-02T11:30']]),
+  publication(640, [['train/1.0.2', '11-02T13:00', '11-04T10:00'], ['fix/64002-hot', '11-03T10:00', '11-03T12:00']]),
+  publication(650, [['feat/65001-planned', '11-03T10:00', '11-03T12:00']]),
+];
+/** @param {string} table */
+const publicationRows = (table) => PUBLICATIONS.flatMap((p) => p[table]);
+
 // Train 9800's release 9801 is live, then a fix/ hotfix (9841) before the next vehicle, then reverted whole: its cars A
 // (9812, 50 lines), B (9822, 150, reverted on its own after production) and C (9832 + 9833, 350) sit in three bins.
 // Train 9850's release 9851 is live with nothing after it: D (9862, 450 at a cap of 500) and E (9872, its diff not
@@ -52,6 +85,7 @@ export const SIZE_EFFECT_CASE = Object.freeze({
     release(9961, 9960, '0.9.9.1', null, '11-11T10:00'),
     opened(9971, 9970, null, '11-12T08:00', 300),
     release(9971, 9970, '0.9.9.2', 'fix/9970-primary-follows-main', '11-12T10:00'),
+    ...publicationRows('cars'),
   ],
   trains: [9800, 9850, 9900, 9930].map((n) => ({ event_id: `t${n}`, train_issue: n, recorded_at: T('10-30T00:00'), source: 'fixture', state: 'arrived', kind: 'standard' })),
   car_diffs: [
@@ -61,10 +95,12 @@ export const SIZE_EFFECT_CASE = Object.freeze({
     ...diffs(9951, '11-07T15:00', [['rational-trains.copy', 1], ['CHANGELOG.md', 2]]),
     ...diffs(9961, '11-11T10:00', [['rational-trains/train/update.mjs', 40], ['rational-trains.copy', 1], ['.github/ISSUE_TEMPLATE/train-close-out.md', 5], ['CHANGELOG.md', 3], ['VERSION', 1]]),
     ...diffs(9971, '11-12T10:00', [['rational-trains.product.conf', 2], ['scripts/primary-busy.sh', 8], ['docs/designs/working-in-the-repo.md', 6], ['CHANGELOG.md', 3], ['VERSION', 1]]),
+    ...publicationRows('car_diffs'),
   ],
   car_commits: [
     commit(9812, '11-01T09:00'), commit(9822, '11-01T10:00'), commit(9832, '10-31T10:00'), commit(9833, '11-01T10:00'), commit(9841, '11-02T14:00'), commit(9862, '11-08T13:00'),
     commit(9912, '11-04T10:00'), commit(9921, '11-05T14:00'), commit(9942, '11-06T10:00'), commit(9961, '11-11T09:00'), commit(9971, '11-12T09:00'),
+    ...publicationRows('car_commits'),
   ],
   car_events: [
     event('9811:go', 'status_in_progress', '11-01T08:00', { detail: '#9811' }),
@@ -75,6 +111,7 @@ export const SIZE_EFFECT_CASE = Object.freeze({
     event('9841:live', 'live', '11-02T15:10', { pr: 9841, detail: 'app (production)' }),
     event('9851:verified', 'production_verified', '11-10T10:05', { pr: 9851, detail: '0.9.9.0' }),
     ...[[9901, '11-05T10:05'], [9921, '11-05T15:05'], [9931, '11-07T10:05'], [9951, '11-07T15:05'], [9961, '11-11T10:05'], [9971, '11-12T10:05']].map(([pr, at]) => event(`${pr}:verified`, 'production_verified', at, { pr, detail: `${pr}` })),
+    ...publicationRows('car_events'),
   ],
   car_costs: [
     costs(9812, '11-01T12:00', [100, 1000, 10000, 900], '6.000'),
@@ -102,7 +139,10 @@ export const SIZE_EFFECT_COLUMNS = Object.freeze([
 ]);
 
 const N = null;
-export const SIZE_EFFECT_WANT = Object.freeze([
+/** @param {number} cap @param {string} bin @param {number | null} lines @param {number[]} windows in_production, settled, open_windows, release_hotfix_cars */
+const publicationWant = (cap, bin, lines, [live, settled, open, hotfixes]) => [cap, bin, 1, lines, 0, N, N, 0, N, N, 0, N, N, N, N, 0, N, live, settled, open, 0, 0, hotfixes];
+/** The rows of the deployment's own repository, all that a reader of one repository gets. */
+export const SIZE_EFFECT_OWN = Object.freeze([
   [250, '0-100', 2, 70, 1, 12000, 240, 1, 11000, 220, 1, 0.12, 0.5, 2, 1, 1, 120, 2, 2, 0, 0, 1, 1],
   [250, '101-200', 1, 150, 1, 24000, 160, 1, 27500, 183.3333, 1, 0.08, 0.6667, 1.3333, 2, 1, 150, 1, 1, 0, 1, 1, 1],
   [250, '301-400', 1, 350, 1, 36000, 102.8571, 0, N, N, 1, 0.0543, 0.75, 0.2857, 2, 0, N, 1, 1, 0, 0, 1, 1],
@@ -110,6 +150,21 @@ export const SIZE_EFFECT_WANT = Object.freeze([
   [300, 'unknown', 1, N, 0, N, N, 0, N, N, 0, N, N, N, N, 0, N, 1, 1, 0, 0, 0, 0],
   [500, '401+', 1, 450, 1, 50000, 111.1111, 1, 33000, 73.3333, 1, 0.0556, 0.5, 0.6667, 1, 1, 1440, 1, 0, 1, 0, 0, 0],
   [500, 'unknown', 1, N, 0, N, N, 0, N, N, 0, N, N, N, N, 0, N, 1, 0, 1, 0, 0, 0],
+]);
+export const SIZE_EFFECT_WANT = Object.freeze([
+  ...SIZE_EFFECT_OWN,
+  // The next release published settles the car; merged alone, or a hotfix merged alone, it does not.
+  publicationWant(610, '0-100', 10, [1, 1, 0, 0]),
+  publicationWant(620, '0-100', 10, [1, 0, 1, 0]),
+  publicationWant(620, 'unknown', N, [0, 0, 0, 0]),
+  // A hotfix published before the release it was merged after is no escape; one published before the next vehicle is.
+  publicationWant(630, '0-100', 10, [1, 0, 1, 0]),
+  publicationWant(630, 'unknown', N, [1, 0, 1, 0]),
+  publicationWant(640, '0-100', 10, [1, 1, 0, 1]),
+  publicationWant(640, 'unknown', N, [1, 0, 1, 0]),
+  // A planned direct release closes the window and is no escape.
+  publicationWant(650, '0-100', 10, [1, 1, 0, 0]),
+  publicationWant(650, 'unknown', N, [1, 0, 1, 0]),
 ]);
 
 /** @param {Record<string, any>} r */
@@ -132,7 +187,7 @@ export async function checkSizeEffect({ sql, run, say }) {
   try {
     const got = (await run(sizeEffectSql(sql))).map(sizeEffectRow);
     const ok = JSON.stringify(got) === JSON.stringify(SIZE_EFFECT_WANT);
-    say(ok, `${what}: ${ok ? "a production release with cars in three bins, its hotfix and its whole revert the release's, never a car's; a car's own revert after production its escape, one before none; a car of two PRs summed; an unknown part left out, never 0; open windows counted" : `got ${JSON.stringify(got)}, want ${JSON.stringify(SIZE_EFFECT_WANT)}`}`);
+    say(ok, `${what}: ${ok ? "a production release with cars in three bins, its hotfix and its whole revert the release's, never a car's; a car's own revert after production its escape, one before none; a car of two PRs summed; an unknown part left out, never 0; open windows counted; a release with no production dated by its publication, its followers by theirs" : `got ${JSON.stringify(got)}, want ${JSON.stringify(SIZE_EFFECT_WANT)}`}`);
   } catch (error) {
     say(false, `${what}: ${/** @type {Error} */ (error).message}`);
   }

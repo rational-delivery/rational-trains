@@ -187,10 +187,10 @@ test('#989 #1441 the precedence: the issue, then the configuration through the l
     assert.throws(() => configuredRoles({ env: { DISPATCH_CONDUCTOR_EFFORT: 'High' }, localDir: null }), /the conductor's effort \(DISPATCH_CONDUCTOR_EFFORT\) is not an effort the CLI takes .*"High", from DISPATCH_CONDUCTOR_EFFORT in the environment/);
     fs.writeFileSync(file, 'DISPATCH_DEVELOPER_EFFORT=medium\n');
     const defaults = defaultsOf(configuredRoles({ env: {}, localDir: local }));
-    assert.deepEqual(defaults, { developerEffort: 'medium', reviewEffort: 'high', reviewers: [...DEFAULT_REVIEWERS], runsAlone: false, reviewRounds: 2, developerModel: 'claude-opus-5-5', conductorModel: ROLES.conductorModel, levels: { developerEffort: 'local', developerModel: 'system', conductorModel: 'system' } });
+    assert.deepEqual(defaults, { developerEffort: 'medium', reviewEffort: 'high', reviewers: [...DEFAULT_REVIEWERS], runsAlone: false, reviewRounds: 2, developerModel: 'claude-opus-5-6', conductorModel: ROLES.conductorModel, levels: { developerEffort: 'local', developerModel: 'system', conductorModel: 'system' } });
     assert.deepEqual(settingsLines({ car: 7, train: 6, settings: resolve({ car: 7, carBody: '', train: 6, trainBody: '', defaults }).settings }).slice(0, 2), [
       `settings: car #7: developer effort medium (local), review effort high (default), reviewers ${DEFAULT_REVIEWERS.join(', ')} (default), runs alone no (default), review rounds 2 (default), feature flag none (default)`,
-      `settings: train #6: developer model claude-opus-5-5 (system), conductor model ${ROLES.conductorModel} (system)`,
+      `settings: train #6: developer model claude-opus-5-6 (system), conductor model ${ROLES.conductorModel} (system)`,
     ]);
     const r = resolve({ car: 7, carBody: '**Developer effort:** max\n**Review effort:** xhigh', train: 6, trainBody: '**Conductor model:** claude-opus-5-5', defaults });
     assert.deepEqual(Object.fromEntries(Object.entries(r.settings).map(([k, v]) => [k, [v.value, v.from]])), {
@@ -200,7 +200,7 @@ test('#989 #1441 the precedence: the issue, then the configuration through the l
       runsAlone: [false, null],
       reviewRounds: [2, null],
       featureFlag: [null, null],
-      developerModel: ['claude-opus-5-5', null],
+      developerModel: ['claude-opus-5-6', null],
       conductorModel: ['claude-opus-5-5', 6],
       developerExecutor: ['claude', null],
     });
@@ -312,13 +312,13 @@ test('#1441 the reserves and the roles, each printed with its level; a refused r
 
     const cli = spawnSync(process.execPath, [SETTINGS, '--reserves'], { env: { PATH: process.env.PATH, HOME: home, [TEST_CHECKOUT]: process.env[TEST_CHECKOUT] }, encoding: 'utf8' });
     assert.equal(cli.status, 0, cli.stderr);
-    assert.equal(cli.stdout, '10 system 5 local\n');
+    assert.equal(cli.stdout, "10 system 5 local 5 claude system\nthe lanes' share is Claude's (GATE_LANE_RESERVE_PCT): no train is named, so who runs its lanes is not known\n");
 
     const check = gate(['--check', '--lanes-running', '1'], { HOME: home, GATE_WEEKLY_LEFT_PCT: '50' });
     assert.equal(check.status, 0, check.stdout + check.stderr);
     const lines = check.stdout.split('\n');
     assert.equal(lines[0], 'reserves: 5-hour 15%, weekly 5%', "train-watch's line, as it was");
-    assert.equal(lines[1], 'reserves from: GATE_RESERVE_PCT 10 (system) + 5 for each of 1 running lane(s), GATE_WEEKLY_RESERVE_PCT 5 (local)');
+    assert.equal(lines[1], 'reserves from: GATE_RESERVE_PCT 10 (system) + 5 for each of 1 running Claude lane(s) (GATE_LANE_RESERVE_PCT, system), GATE_WEEKLY_RESERVE_PCT 5 (local)');
     assert.equal(lastLine(check), 'GATE: GO');
 
     fs.writeFileSync(path.join(local, 'dispatch.env'), 'GATE_WEEKLY_RESERVE_PCT=5\nGATE_RESERVE_PCT=ten\n');
@@ -331,7 +331,7 @@ test('#1441 the reserves and the roles, each printed with its level; a refused r
     fs.writeFileSync(path.join(local, 'dispatch.env'), 'GATE_WEEKLY_RESERVE_PCT=5\nDISPATCH_CONDUCTOR_EFFORT=medium\n');
     assert.equal(
       configuredLine({ HOME: home }),
-      `settings: reserves 5-hour 10% (system) + 5% per running lane, weekly 5% (local); the conductor on \`${ROLES.conductorModel}\` (system) at \`medium\` (local), its subagents on \`${ROLES.subagentModel}\` (system), developers at \`${ROLES.developerEffort}\` (system)`,
+      `settings: reserves 5-hour 10% (system) + 5% per running claude lane (system) or 2% per running codex lane (system), weekly 5% (local); the conductor on \`${ROLES.conductorModel}\` (system) at \`medium\` (local), its subagents on \`${ROLES.subagentModel}\` (system), developers at \`${ROLES.developerEffort}\` (system)`,
     );
     fs.writeFileSync(path.join(local, 'dispatch.env'), 'DISPATCH_CONDUCTOR_EFORT=medium\n');
     assert.match(configuredLine({ HOME: home }), /^settings: REFUSED .*dispatch\.env, line 1: DISPATCH_CONDUCTOR_EFORT, which no tool reads.*The nearest known one is DISPATCH_CONDUCTOR_EFFORT/);
@@ -598,7 +598,7 @@ test('#989 the rule is written where it is read', { skip: notHeld('CLAUDE.md') }
   assert.match(claude, /close-out\*\* \(#467\), with DeepSeek beside it \(`deepseek-train\.mjs`/);
   for (const file of ['.github/ISSUE_TEMPLATE/autopilot-train.md', '.github/ISSUE_TEMPLATE/ambulance-train.md']) {
     const text = read(file);
-    assert.match(text, /<!-- Optional \(#989\): this train's models[\s\S]*\*\*Developer model:\*\* claude-opus-5-5\n\*\*Conductor model:\*\* claude-opus-5-5[\s\S]*?-->/, `${file}: the train's lines, in a comment`);
+    assert.match(text, /<!-- Optional \(#989\): this train's models[\s\S]*\*\*Developer model:\*\* claude-opus-5-6\n\*\*Conductor model:\*\* claude-opus-5-6[\s\S]*?-->/, `${file}: the train's lines, in a comment`);
     assert.deepEqual(trainLines(text, 1), { set: {}, refused: [] }, `${file}: copied as it is, it sets no model`);
     assert.deepEqual(carLines(text, 1), { set: {}, refused: [] }, `${file}: and no car setting`);
     assert.match(text, /\*\*A value the allowlist refuses is `GATE: STOP`, exit 3\*\*/, `${file}: the gate's STOP`);

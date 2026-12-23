@@ -839,6 +839,11 @@ tests' fixtures and the pages that name the first product, which the scrub
    is, and only the release is checked. A release whose artifact failed
    after the push (exit 1, saying so) is published by the same command run
    again; with both there it says `nothing to do` and changes nothing.
+8. **The journal** (#2607): on the public source, either way, it runs
+   `quality/published.mjs --post`, which records every public release the
+   factory's journal lacks
+   ([a publication is production](quality-metrics.md#a-publication-is-production-2607)).
+   Its failure is one `!!` line, never the publish's.
 
 The first publish was the owner's, by hand, once the scrub had made the dry
 run green: no tool run creates the public repository.

@@ -29,7 +29,7 @@ import { activate as activateRelease } from './activate.mjs';
 import { quote } from './command-result.mjs';
 import { COPY_VERSION } from './copy-offer.mjs';
 import { CALL_LIMIT_MS } from './release-queue.mjs';
-import { changesMarkdown, MARKDOWN_CAP, standLines, whereItStands } from './update-changes.mjs';
+import { breakingOf, changesMarkdown, contextOf, MARKDOWN_CAP, shortOf, standLines, whereItStands } from './update-changes.mjs';
 import { CLAUDE_SETTINGS } from './setup/plugin-settings.mjs';
 import { discardCommands, LOCAL_SETTINGS, runCommand, STEPS, trial, trialOf, trialPlace } from './update-trial.mjs';
 import { beyond, end, firstOf, gitSteps, holdRefused, hookFollows, JOB_SYNC, keepNewerNames, lastJson, logDiscard, machine, machineStep, NO_REPO, notDeployedHere, outsideScopes, ownCheck, ownGh, pinUnwritten, pinWritten, QUEUE, reasonOf, recordNames, refuseIfRuns, RELEASE_STEP, releaseStep, releaseThroughQueue, settle, startRefused, stateOf, teammatesDown, unfinished, unmoved } from './update-run.mjs';
@@ -240,7 +240,8 @@ function hereOf(o) {
   const { root, gh = (args) => ghText(args), run = runCommand, env = process.env, log = console.log, ask = askTerminal, tests = cloudTests, queue = releaseQueue, activate = activateRelease, sync = jobSync, receiver = receiverDeploy } = o;
   const { home, ticks, claudeHome } = homesOf(o.home, env);
   const deployment = o.deployment === undefined ? deploymentOf(env) : o.deployment;
-  const git = (/** @type {string} */ dir, /** @type {string[]} */ args) => run('git', ['-C', dir, ...args]);
+  // The pre-push hook's guard refuses a root that does not hold the pushing worktree: #2546
+  const git = (/** @type {string} */ dir, /** @type {string[]} */ args) => run('git', ['-C', dir, ...args], { env: { RT_PRODUCT_ROOT: dir } });
   const base = primaryCheckout(root) ?? root;
   const repo = productRepo(git, root);
   // Asked again at each use: the machine step's state move leaves a link at the old name, which a rename would replace.
@@ -274,11 +275,13 @@ const standWords = (stand) => (stand.current ? `already on ${stand.to}` : stand.
 /** The stand said, and the summary begun. @param {Here} u */
 function begin(u) {
   const { stand } = u;
-  for (const line of standLines(stand)) u.log(line);
+  const ctx = contextOf(u.root, u.o.source, u.env);
+  for (const line of standLines(stand, { ctx })) u.log(line);
   u.atRoot = stand.copy.state === 'own';
   u.again = againOf(u);
   u.from = stand.copy.state === 'before-releases' ? "a copy from before the system's releases" : stand.from;
-  u.s = { from: u.from, to: stand.to, down: stand.down, breaking: stand.changes.breaking.map((/** @type {any} */ c) => `${c.version} ${c.line}`), did: [], left: [], teammates: [] };
+  const { actions, changed } = breakingOf(stand, ctx);
+  u.s = { from: u.from, to: stand.to, down: stand.down, actions, changed: changed.map((c) => `${c.version} ${shortOf(c.line)}`), did: [], left: [], teammates: [] };
   u.s.did.push(`where it stands: ${standWords(stand)}`);
 }
 
@@ -488,7 +491,7 @@ function openPr(u, title, released) {
   const tail = trialTail(u.t, released);
   let url;
   try {
-    url = ownGh(u, ['pr', 'create', '--base', 'main', '--head', u.t.branch, '--title', title, '--body', `${changesMarkdown(u.stand, MARKDOWN_CAP - tail.length)}${tail}`]).trim().split('\n').at(-1) ?? '';
+    url = ownGh(u, ['pr', 'create', '--base', 'main', '--head', u.t.branch, '--title', title, '--body', `${changesMarkdown(u.stand, MARKDOWN_CAP - tail.length, contextOf(u.root, u.o.source, u.env))}${tail}`]).trim().split('\n').at(-1) ?? '';
   } catch (error) {
     return { url: '', why: `gh pr create failed: ${reasonOf(error)}` };
   }

@@ -127,7 +127,7 @@ test('#2402 the hop: read once per 10 minutes and once at a time, fresh on askin
 // protects: a hop that failed or printed no JSON read as a hop, or its reason lost
 test('#2402 an unread hop says the tool\'s last line, else its exit', async () => {
   const said = await harness({ answer: () => ({ code: 2, out: '', err: 'gh: something\nupdate-changes: HTTP 503\n' }) }).u.view(false);
-  assert.deepEqual([said.hop, said.unread, said.catch_up.to, said.catch_up.label], [null, 'HTTP 503', null, "Bring this machine to main's release"]);
+  assert.deepEqual([said.hop, said.unread, said.catch_up.to, said.catch_up.label], [null, 'HTTP 503', null, 'Finish update']);
   assert.equal((await harness({ answer: () => ({ code: 1, out: '', err: '' }) }).u.view(false)).unread, 'update-changes.mjs ended with 1');
   assert.equal((await harness({ answer: () => ({ code: 0, out: 'not json', err: '' }) }).u.view(false)).unread, 'update-changes.mjs ended with 0');
   assert.equal((await harness({ answer: () => ({ code: 0, out: 'null', err: 'no hop' }) }).u.view(false)).unread, 'no hop');
@@ -176,7 +176,7 @@ test('#2402 a button runs only the hop\'s own node or bash step of its id, and a
   }
   assert.deepEqual(h.u.up.runs, {}, 'a step that is not one is never kept');
   const behind = await h.u.start('journal-tables');
-  const why = 'the primary checkout holds no release, not 9.0.0, whose step this is: bring it to 9.0.0 first, Bring this machine to 9.0.0 on this screen';
+  const why = 'the primary checkout holds no release, not 9.0.0, whose step this is: bring it to 9.0.0 first, Finish update on this screen';
   assert.deepEqual([behind.status, behind.body, h.u.up.runs['journal-tables'].state, h.u.up.runs['journal-tables'].why], [409, { refused: why }, 'refused', why]);
   write(path.join(h.product, 'rational-trains', 'VERSION'), '8.0.0\n');
   assert.match(String((await h.u.start('journal-tables')).body.refused), /^the primary checkout holds 8\.0\.0, not 9\.0\.0/);

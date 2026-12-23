@@ -97,8 +97,10 @@ function boardOfCar(bc) {
   return { bv, why };
 }
 
-const railFields = (r) => ({ rg_lph: whole(r?.rg_net), code_add: num(r?.code_add), tests_add: num(r?.tests_add), effort: r?.effort ?? null });
-const carFields = (c) => ({ n: c.car, place: c.place ?? null, state: c.state, title: c.title, depends: c.depends ?? [], size: sizeOf(c.size?.said), pr: c.pr ?? null, tests: c.tests?.verdict ?? null, tests_total: num(c.tests?.total), tests_passed: num(c.tests?.passed), tests_skipped: num(c.tests?.skipped), rounds: c.review?.rounds ?? null });
+const railFields = (r) => ({ rg_lph: whole(r?.rg_net), code_add: num(r?.code_add), tests_add: num(r?.tests_add) });
+/** The words for a passed run whose tests nobody counted; null for any other. */
+const testsUnknown = (c) => (c.tests?.verdict === 'PASSED' && num(c.tests.total) == null ? `PASSED, tests: count unknown${c.test_runs?.[0]?.id ? ` (run ${c.test_runs[0].id})` : ''}` : null);
+const carFields = (c) => ({ n: c.car, place: c.place ?? null, state: c.state, title: c.title, depends: c.depends ?? [], size: sizeOf(c.size?.said), pr: c.pr ?? null, tests: c.tests?.verdict ?? null, tests_total: num(c.tests?.total), tests_passed: num(c.tests?.passed), tests_skipped: num(c.tests?.skipped), tests_unknown: testsUnknown(c), rounds: c.review?.rounds ?? null });
 
 /** #1657: the development session and its reviews at API prices, test compute left out; either part unknown, the price is. */
 export function devReviewUsd(cost) {
@@ -121,10 +123,25 @@ function measuredOf(f) {
   return { lines: z.bare_code_lines, partial: !!z.bare_partial, large: !!z.large };
 }
 
-/** The car's own developer model and effort as it got them, else as set, else the train's model and railgun's effort. */
-function developerOf(f, r, trainModel) {
+/** The station's word where it could read no effort set. */
+const NO_EFFORT = Object.freeze(['refused', 'unread', 'none']);
+
+/** The levels in a transcript's `high 40, medium 3` (quality/sessions.mjs turnsSaid). @param {string | null | undefined} said */
+export const effortLevels = (said) => [...String(said ?? '').matchAll(/(\S+) \d+/g)].map((m) => m[1]);
+const severalEfforts = (d) => {
+  const levels = effortLevels(d.effort_turns);
+  return levels.length > 1 ? levels : [...new Set((Array.isArray(d.turns) ? d.turns : []).map((t) => t.effort).filter(Boolean))];
+};
+
+/** #2600: what ran as recorded, else what was set, said so in effort_from; railgun's column, never its `no effort data` label. */
+function developerOf(f, r, c, trainModel) {
   const d = f?.developer ?? {};
-  return { model: d.model ?? d.set_model ?? trainModel, model_own: !!(d.model ?? d.set_model), effort: d.effort ?? r?.effort ?? d.set_effort ?? null };
+  const ran = effortLevels(d.effort_turns).length > 1 ? null : (d.effort ?? r?.developer_effort ?? null);
+  const set = d.set_effort ?? (NO_EFFORT.includes(c.effort_set) ? null : c.effort_set) ?? null;
+  const efforts = ran == null ? severalEfforts(d) : [];
+  const shown = ran ?? (efforts.length ? null : set);
+  const from = ran == null ? (shown && 'set') : d.effort == null ? r.effort_from : d.effort_from;
+  return { model: d.model ?? d.set_model ?? trainModel, model_own: !!(d.model ?? d.set_model), effort: shown, effort_from: from ?? null, effort_set: set, efforts };
 }
 
 /** The close-out's findings by the car's PR, per reviewer, as tw's close-out column (#1276); null while `findings` is unread; kept findings leave a PR they lack unread (#1949). */
@@ -207,7 +224,7 @@ function carRow(c, x) {
     ...carFields(c), critical: x.cp.has(c.car),
     reviews: withBacklog(reviewsByReviewer(c.review?.verdicts ?? [], agentless), known),
     closeout: x.closeout ? (x.closeout.by.get(Number(c.pr)) ?? (x.closeout.kept ? null : {})) : null,
-    ...railFields(r), ...chainOf(r, bv, bc), ...developerOf(f, r, x.model),
+    ...railFields(r), ...chainOf(r, bv, bc), ...developerOf(f, r, c, x.model),
     measured: measuredOf(f), review_min: rev.seconds == null ? null : Math.round(rev.seconds / 60), files_read: rev.files, files_of: rev.files_of, unique: rev.unique,
     test_runs: bv.test_runs, passed_pct: bv.passed_pct, flaky: bv.flaky, real: bv.real, false: bv.false,
     cost: bv.cost, to_pay: bv.to_pay, api: bv.api, dev_review_usd: devReviewUsd(x.costOf.get(c.car)), human_h: bv.human_h, pr_to_live_min: bv.pr_to_live_min,
@@ -377,13 +394,13 @@ export function carColumns(reviewers) {
     col('rg', 'RG l/h', 680, { title: "railgun: code and test lines an hour of verified work, from the car's GO" }),
     col('code_add', 'code +', 1050, { kind: 'num', field: 'code_add', title: 'code lines the car added' }),
     col('tests_add', 'tests +', 1050, { kind: 'num', field: 'tests_add', title: 'test lines the car added' }),
-    col('cost', 'cost', 950, { kind: 'usd', field: 'cost', title: 'what the car cost; hover a cell for To Pay, the API price and the human equivalent' }),
+    col('cost', 'cost', 950, { kind: 'usd', field: 'cost', title: 'reviews and tests, at API prices; hover a cell for To Pay, the API-equivalent and the human equivalent' }),
     col('pr_to_live', 'PR→live', 1300, { kind: 'min', field: 'pr_to_live_min', optional: true, title: 'minutes from the PR to production; drawn when a car of the train went live' }),
     col('review_min', 'rev. time', 1150, { kind: 'min', field: 'review_min', title: "minutes the car's reviews ran, every reviewer and round (review_runs_facts.seconds)" }),
     col('files', 'files read', 1150, { title: "the changed files the car's reviewers opened, of those changed, every reviewer and round" }),
     col('unique', 'unique', 1250, { kind: 'num', field: 'unique', title: 'real findings no other reviewer brought on the same commit' }),
-    col('effort', 'effort', 900, { title: "the car's developer effort (its thinking level) as the journal got it (cars_latest), else railgun's, else as set on its issue" }),
-    col('model', 'model', 1150, { title: "the car's developer model as the journal got it (cars_latest), else the train's: a faint name is the train's" }),
+    col('effort', 'effort', 900, { title: "the car's developer effort (its thinking level) as the journal got it: its transcript's (cars_latest) or its driver's turns' (turn_usage); a faint one is only set, not observed" }),
+    col('model', 'model', 1150, { title: "the car's developer model as the journal got it (cars_latest, or its driver's turns in turn_usage), else the train's: a faint name is the train's" }),
     col('size', 'est. size', 1000, { title: "the size the car's issue estimated (its Size line)" }),
     col('measured', 'measured', 1000, { title: "the code lines its merged PRs added, bare (v_pr_size, cloc-like); ≥ when a PR was measured in part" }),
   ];

@@ -124,15 +124,15 @@ test("the release PR's body closes the train issue and nothing else", () => {
 test('the shared prompt calibrates P1, briefly, among the instructions', () => {
   const p = buildPrompt({ facts: PRODUCT_FACTS, rt: '', prLine: 'PR #1', diff: 'diff --git a/x b/x' });
   const task = p.slice(p.indexOf('<task>'));
-  const step = task.match(/^7\. Calibrate \[P1\][^\n]*$/m)?.[0];
-  assert.ok(step, 'step 7 calibrates [P1], inside <task>');
+  const step = task.match(/^8\. Calibrate \[P1\][^\n]*$/m)?.[0];
+  assert.ok(step, 'step 8 calibrates [P1], inside <task>');
   assert.ok(step.length < 700, `the calibration stays a few lines (${step.length} characters)`);
   assert.match(step, /a reader's money or data wrong, or shown to another person; a page or an action a reader uses broken; or a security hole/);
   assert.match(step, /An admin-only page or log, the diagnostics, and the internal tooling under rational-trains\/ and tools\/ are \[P2\] at most, unless the defect puts wrong code or data into production or leaks a secret/);
   assert.match(step, /session replay records a reader's own names and figures unmasked on purpose/);
   assert.match(step, /"Disputed design"/);
   assert.ok(task.indexOf(step) < task.indexOf('Use exactly this format'), 'before the format example');
-  assert.match(task, /^8\. Keep the report under 900 words/m);
+  assert.match(task, /^9\. Keep the report under 900 words/m);
   assert.ok(step.includes('docs/designs/analytics.md'));
 });
 

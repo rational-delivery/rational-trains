@@ -7,7 +7,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
-import { BASELINE_DIRS, ROOT, logLines, readContextFile, verdict } from './ratchet.mjs';
+import { BASELINE_DIRS, NOT_MEASURED, ROOT, logLines, readContextFile, verdict } from './ratchet.mjs';
 import { concurrencyOf, runStage, stopOnSignal } from './run.mjs';
 import { productFact } from '../../lib/product.mjs';
 
@@ -16,7 +16,7 @@ const USAGE = 'node rational-trains/ci/static/local.mjs [--context <static conte
 export { concurrencyOf };
 
 /**
- * @typedef {{ verdict: 'PASSED' | 'FAILED', seconds: number, ran: number, skipped: { tool: string, reason: string }[], judged: ReturnType<typeof verdict> }} LocalCheck
+ * @typedef {{ verdict: string, seconds: number, ran: number, skipped: { tool: string, reason: string }[], judged: ReturnType<typeof verdict> }} LocalCheck
  */
 
 /**
@@ -33,13 +33,14 @@ export async function localCheck({ root = ROOT, staticDir, baselineDir = BASELIN
     const v = verdict({ reportDir, baselineDir, changed: changed && { ...changed, raises: [] }, release: false, missing: 'warn', gates, adapters });
     // #463: a SARIF analyser unavailable here (not installed, say) is the cloud run's to judge, as a tool that did not run.
     const here = (t) => t.state !== 'did not run' && t.state !== 'unavailable';
+    const ran = v.tools.filter((t) => t.state === 'ok').length;
     return {
-      verdict: v.tools.some((t) => here(t) && t.failed) ? 'FAILED' : 'PASSED',
+      verdict: v.tools.some((t) => here(t) && t.failed) ? 'FAILED' : ran ? 'PASSED' : NOT_MEASURED,
       seconds: Math.round((performance.now() - started) / 100) / 10,
-      ran: v.tools.filter((t) => t.state === 'ok').length,
+      ran,
       skipped: v.tools.filter((t) => !here(t)).map((t) => ({ tool: t.tool, reason: t.reason })),
       // The lowering is the cloud run's to print: its command names that run's results, and these are removed.
-      judged: { ...v, tools: v.tools.filter(here).map((t) => ({ ...t, lowerable: [] })) },
+      judged: { ...v, classes: undefined, tools: v.tools.filter(here).map((t) => ({ ...t, lowerable: [] })) },
     };
   } finally {
     fs.rmSync(reportDir, { recursive: true, force: true });

@@ -308,3 +308,66 @@ SELECT * EXCEPT (repo) FROM `{{project}}.{{dataset}}.v_car_size_effect` WHERE re
 -- 28. Manual steps per release, by kind (rt#959): each train's steps by kind, newest row per step; the target is 0 steps
 --     where `allowed` is FALSE, and `unknown` (allowed NULL) is a step written before the kind column.
 SELECT * EXCEPT (repo) FROM `{{project}}.{{dataset}}.v_manual_steps_by_kind` WHERE repo = '{{journal_repo}}' ORDER BY train_issue, allowed, kind;
+
+-- 29. Analysis by class (#2589) by week: main's newest run that recorded its classes, a survey left out. `applicable`
+--     leaves out the inapplicable alone, and `unmapped` names the classes no tool serves. A week with no such run reads
+--     "not measured", its share NULL, never 0.
+WITH runs AS (
+  SELECT FORMAT_DATE('%G-W%V', DATE(started_at, '{{time_zone}}')) wk, run_id, started_at, branch, survey
+  FROM `{{project}}.{{dataset}}.test_runs_latest` WHERE NOT IFNULL(dirty, FALSE) AND repo = '{{journal_repo}}'
+),
+classes AS (
+  SELECT r.wk, r.run_id, r.started_at, s.tool class, s.status, RANK() OVER (PARTITION BY r.wk ORDER BY r.started_at DESC, r.run_id DESC) newest
+  FROM runs r JOIN `{{project}}.{{dataset}}.static_findings_latest` s ON s.run_id = r.run_id
+  WHERE r.branch = 'main' AND NOT IFNULL(r.survey, FALSE) AND s.kind = 'class' AND s.repo = '{{journal_repo}}'
+)
+SELECT w.wk, MAX(c.run_id) run_id, IF(COUNT(c.class) = 0, 'not measured', 'measured') reading,
+       IF(COUNT(c.class) = 0, NULL, COUNTIF(c.status = 'measured')) measured, IF(COUNT(c.class) = 0, NULL, COUNTIF(c.status != 'inapplicable')) applicable,
+       ROUND(100 * SAFE_DIVIDE(COUNTIF(c.status = 'measured'), COUNTIF(c.status != 'inapplicable')), 1) measured_pct,
+       STRING_AGG(IF(c.status = 'unmapped', c.class, NULL), ', ' ORDER BY c.class) unmapped,
+       STRING_AGG(IF(c.status IN ('failed to run', 'out of budget', 'awaiting first reading', 'mapped'), CONCAT(c.class, ' (', c.status, ')'), NULL), ', ' ORDER BY c.class) not_read
+FROM (SELECT DISTINCT wk FROM runs) w LEFT JOIN classes c ON c.wk = w.wk AND c.newest = 1
+GROUP BY 1 ORDER BY 1;
+
+-- 30. The locked arm (#2598) by the week a car's first PR opened: its bug-fix cars by outcome. `off` is RT_TEST_ONE unset or
+--     none; `unknown` has no answer on record, or a none from before its cause was kept. A week with no such car reads
+--     "not measured", its counts NULL, never 0.
+WITH weeks AS (
+  SELECT DISTINCT FORMAT_DATE('%G-W%V', DATE(opened_at, '{{time_zone}}')) wk
+  FROM `{{project}}.{{dataset}}.cars_latest` WHERE opened_at IS NOT NULL AND repo = '{{journal_repo}}'
+),
+locks AS (SELECT DISTINCT car_issue FROM `{{project}}.{{dataset}}.locked_tests_latest` WHERE state = 'locked' AND repo = '{{journal_repo}}'),
+arm AS (
+  SELECT FORMAT_DATE('%G-W%V', DATE(l.opened_at, '{{time_zone}}')) wk,
+         CASE WHEN l.arm_off THEN 'off' WHEN l.author_none THEN IFNULL(l.none_cause, 'unknown') WHEN k.car_issue IS NULL THEN 'unknown' ELSE 'locked' END outcome
+  FROM `{{project}}.{{dataset}}.v_locked_tests` l LEFT JOIN locks k ON k.car_issue = l.car_issue
+  WHERE l.arm = 'locked' AND l.repo = '{{journal_repo}}'
+)
+SELECT w.wk, IF(COUNT(a.outcome) = 0, 'not measured', 'measured') reading, NULLIF(COUNT(a.outcome), 0) cars,
+       IF(COUNT(a.outcome) = 0, NULL, COUNTIF(a.outcome = 'locked')) locked, IF(COUNT(a.outcome) = 0, NULL, COUNTIF(a.outcome = 'not_reproduced')) not_reproduced,
+       IF(COUNT(a.outcome) = 0, NULL, COUNTIF(a.outcome = 'author_none')) answered_none, IF(COUNT(a.outcome) = 0, NULL, COUNTIF(a.outcome = 'off')) off,
+       IF(COUNT(a.outcome) = 0, NULL, COUNTIF(a.outcome = 'unknown')) unknown
+FROM weeks w LEFT JOIN arm a ON a.wk = w.wk
+GROUP BY 1 ORDER BY 1;
+
+-- 31. Mutation testing by week (#2604): the mutants the week's car runs caught and survived, each car branch's newest result per
+--     tool, over its changed files alone; the score is the complete samples' together. A week with none reads "not measured", its
+--     figures NULL, never 0, and so does the score of a week with no complete sample.
+WITH runs AS (
+  SELECT FORMAT_DATE('%G-W%V', DATE(started_at, '{{time_zone}}')) wk, run_id, started_at, branch
+  FROM `{{project}}.{{dataset}}.test_runs_latest` WHERE NOT IFNULL(dirty, FALSE) AND repo = '{{journal_repo}}'
+),
+results AS (
+  SELECT r.wk, r.branch, r.started_at, r.run_id, s.tool,
+         MAX(IF(s.rule = 'caught', s.value, NULL)) caught, MAX(IF(s.rule = 'survived', s.value, NULL)) survived, MAX(IF(s.rule = 'complete', s.value, 0)) whole
+  FROM runs r JOIN `{{project}}.{{dataset}}.static_findings_latest` s ON s.run_id = r.run_id
+  WHERE REGEXP_CONTAINS(IFNULL(r.branch, ''), r'^[a-z]+/[0-9]+(-|$)') AND s.kind = 'metric' AND s.repo = '{{journal_repo}}'
+  GROUP BY 1, 2, 3, 4, 5
+  HAVING COUNTIF(s.rule IN ('sample:changed', 'baseline:passed')) = 2
+),
+newest AS (SELECT *, RANK() OVER (PARTITION BY wk, branch, tool ORDER BY started_at DESC, run_id DESC) place FROM results)
+SELECT w.wk, IF(COUNT(n.tool) = 0, 'not measured', 'measured') reading, NULLIF(COUNT(DISTINCT n.branch), 0) cars, SUM(n.caught) caught, SUM(n.survived) survived,
+       IF(COUNT(n.tool) = 0, NULL, COUNTIF(n.whole = 1)) complete_samples, IF(COUNT(n.tool) = 0, NULL, COUNTIF(n.whole = 0)) incomplete_samples,
+       ROUND(100 * SAFE_DIVIDE(SUM(IF(n.whole = 1, n.caught, 0)), SUM(IF(n.whole = 1, n.caught + n.survived, 0))), 1) score_pct
+FROM (SELECT DISTINCT wk FROM runs) w LEFT JOIN newest n ON n.wk = w.wk AND n.place = 1
+GROUP BY 1 ORDER BY 1;

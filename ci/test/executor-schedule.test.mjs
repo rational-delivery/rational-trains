@@ -304,7 +304,7 @@ test('[2237-5d3cf2] a schedule runs with no Google Cloud configured', () => {
     assert.match(step(m, SQLITE), /^the nightly schedule on this machine's crontab: the nightly runs: the crontab line is already there/);
     const run = night('night', SQLITE);
     assert.equal(run.status, 0, run.said);
-    assert.deepEqual(run.calls.map((c) => c.what), ['product.mjs', 'cloud-test.sh', 'product.mjs', 'cloud-test.sh', 'mutation-nightly.mjs']);
+    assert.deepEqual(run.calls.map((c) => c.what), ['product.mjs', 'cloud-test.sh', 'product.mjs', 'cloud-test.sh', 'run.mjs', 'mutation-nightly.mjs']);
   } finally {
     fs.rmSync(d, { recursive: true, force: true });
   }

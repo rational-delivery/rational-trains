@@ -37,7 +37,7 @@ runner image ([#742](../cloud-reviewer.md#the-runner-image-carries-crapper-and-m
 | `crap-over-30` (a rule) | one finding per function above CRAP 30, at its file | **by the ratchet**, once the baseline is in `enforce`; in `report` it is counted only |
 | `functions` (a metric) | the functions crapper scored | no |
 | `crap_over_10` (a metric) | the functions above CRAP 10 | no |
-| `crap_over_30` (a metric) | the functions above CRAP 30, the rule's count as a figure | no |
+| `crap_over_30` (a metric) | the functions above CRAP 30, the rule's count as a figure | no: a class's [policy](../static-analysis.md#the-owners-policy-per-class-2603) judges the rule |
 | `crap_max` (a metric) | the highest score | no |
 
 The metrics are journaled as `metric` rows, never held.

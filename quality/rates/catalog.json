@@ -1,0 +1,179 @@
+{
+  "schema": 1,
+  "version": "2026-12-22",
+  "cadence_days": 90,
+  "currency": "USD",
+  "per": "million tokens",
+  "note": "Each provider's published list price, read on its official page on the entry's `checked` day (#2594). `input` is uncached input, `cache_write` by retention, `fast` multiplies every rate, `long` is the card of one request whose whole prompt is over `over` tokens, `peak` the card of a run that starts in its UTC windows. A price the page does not give is `status: unknown` with its `reason`, never a number.",
+  "models": {
+    "claude-opus-5-6": { "provider": "anthropic", "input": 4, "cache_write": { "5m": 5, "1h": 8 }, "cache_read": 0.2, "output": 20, "fast": 2, "source": "https://platform.claude.com/docs/en/about-claude/pricing", "checked": "2026-12-22" },
+    "claude-opus-5-5": { "provider": "anthropic", "input": 4, "cache_write": { "5m": 5, "1h": 8 }, "cache_read": 0.2, "output": 20, "fast": 2, "source": "https://platform.claude.com/docs/en/about-claude/pricing", "checked": "2026-12-22" },
+    "claude-opus-5": { "provider": "anthropic", "input": 5, "cache_write": { "5m": 6.25, "1h": 10 }, "cache_read": 0.5, "output": 25, "fast": 2, "source": "https://platform.claude.com/docs/en/about-claude/pricing", "checked": "2026-12-22" },
+    "claude-opus-4-8": { "provider": "anthropic", "input": 5, "cache_write": { "5m": 6.25, "1h": 10 }, "cache_read": 0.5, "output": 25, "source": "https://platform.claude.com/docs/en/about-claude/pricing", "checked": "2026-12-22" },
+    "claude-sonnet-5-6": { "provider": "anthropic", "input": 2, "cache_write": { "5m": 2.5, "1h": 4 }, "cache_read": 0.1, "output": 10, "source": "https://platform.claude.com/docs/en/about-claude/pricing", "checked": "2026-12-22" },
+    "claude-sonnet-5-5": { "provider": "anthropic", "input": 2, "cache_write": { "5m": 2.5, "1h": 4 }, "cache_read": 0.1, "output": 10, "source": "https://platform.claude.com/docs/en/about-claude/pricing", "checked": "2026-12-22" },
+    "claude-sonnet-5": { "provider": "anthropic", "input": 2, "cache_write": { "5m": 2.5, "1h": 4 }, "cache_read": 0.2, "output": 10, "source": "https://platform.claude.com/docs/en/about-claude/pricing", "checked": "2026-12-22" },
+    "claude-haiku-5-5": {
+      "provider": "anthropic",
+      "input": 0.1,
+      "cache_write": { "5m": 0.125, "1h": 0.2 },
+      "cache_read": 0.01,
+      "output": 0.5,
+      "long": { "over": 100000, "input": 0.5, "cache_write": { "5m": 0.625, "1h": 1 }, "cache_read": 0.05, "output": 2.5 },
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "checked": "2026-12-22"
+    },
+    "claude-haiku-4-5": { "provider": "anthropic", "input": 1, "cache_write": { "5m": 1.25, "1h": 2 }, "cache_read": 0.1, "output": 5, "source": "https://platform.claude.com/docs/en/about-claude/pricing", "checked": "2026-12-22" },
+    "claude-fable-5-2": { "provider": "anthropic", "input": 8, "cache_write": { "5m": 10, "1h": 16 }, "cache_read": 0.2, "output": 40, "fast": 2, "source": "https://platform.claude.com/docs/en/about-claude/pricing", "checked": "2026-12-22" },
+    "claude-fable-5-1": { "provider": "anthropic", "input": 10, "cache_write": { "5m": 12.5, "1h": 20 }, "cache_read": 0.25, "output": 50, "source": "https://platform.claude.com/docs/en/about-claude/pricing", "checked": "2026-12-22" },
+    "claude-fable-5": { "provider": "anthropic", "input": 10, "cache_write": { "5m": 12.5, "1h": 20 }, "cache_read": 1, "output": 50, "source": "https://platform.claude.com/docs/en/about-claude/pricing", "checked": "2026-12-22" },
+    "gpt-6.3-astra": {
+      "provider": "openai",
+      "input": 8,
+      "cache_write": { "30m": 10, "12h": 20 },
+      "cache_read": 0.4,
+      "output": 40,
+      "long": { "over": 272000, "input": 16, "cache_write": { "30m": 20, "12h": 40 }, "cache_read": 0.8, "output": 60 },
+      "source": "https://developers.openai.com/api/docs/pricing/",
+      "checked": "2026-12-22"
+    },
+    "gpt-6.2-astra": {
+      "provider": "openai",
+      "input": 8,
+      "cache_write": { "30m": 10, "12h": 20 },
+      "cache_read": 0.4,
+      "output": 40,
+      "long": { "over": 272000, "input": 16, "cache_write": { "30m": 20, "12h": 40 }, "cache_read": 0.8, "output": 60 },
+      "source": "https://developers.openai.com/api/docs/pricing/",
+      "checked": "2026-12-22"
+    },
+    "gpt-6-astra": {
+      "provider": "openai",
+      "input": 10,
+      "cache_write": { "30m": 12.5, "12h": 25 },
+      "cache_read": 1,
+      "output": 50,
+      "long": { "over": 272000, "input": 20, "cache_write": { "30m": 25, "12h": 50 }, "cache_read": 2, "output": 75 },
+      "source": "https://developers.openai.com/api/docs/pricing/",
+      "checked": "2026-12-22"
+    },
+    "gpt-6.2-sol": {
+      "provider": "openai",
+      "input": 2,
+      "cache_write": { "30m": 2.5, "12h": 5 },
+      "cache_read": 0.1,
+      "output": 10,
+      "long": { "over": 272000, "input": 4, "cache_write": { "30m": 5, "12h": 10 }, "cache_read": 0.2, "output": 15 },
+      "source": "https://developers.openai.com/api/docs/pricing/",
+      "checked": "2026-12-22"
+    },
+    "gpt-6.1-sol": {
+      "provider": "openai",
+      "input": 2,
+      "cache_write": { "30m": 2.5, "12h": 5 },
+      "cache_read": 0.1,
+      "output": 10,
+      "long": { "over": 272000, "input": 4, "cache_write": { "30m": 5, "12h": 10 }, "cache_read": 0.2, "output": 15 },
+      "source": "https://developers.openai.com/api/docs/pricing/",
+      "checked": "2026-12-22"
+    },
+    "gpt-6-sol": {
+      "provider": "openai",
+      "input": 2,
+      "cache_write": { "30m": 2.5, "12h": 5 },
+      "cache_read": 0.2,
+      "output": 10,
+      "long": { "over": 272000, "input": 4, "cache_write": { "30m": 5, "12h": 10 }, "cache_read": 0.4, "output": 15 },
+      "source": "https://developers.openai.com/api/docs/pricing/",
+      "checked": "2026-12-22"
+    },
+    "gpt-6.1-terra": {
+      "provider": "openai",
+      "input": 1,
+      "cache_write": { "30m": 1.25, "12h": 2.5 },
+      "cache_read": 0.05,
+      "output": 5,
+      "long": { "over": 272000, "input": 2, "cache_write": { "30m": 2.5, "12h": 5 }, "cache_read": 0.1, "output": 7.5 },
+      "source": "https://developers.openai.com/api/docs/pricing/",
+      "checked": "2026-12-22"
+    },
+    "gpt-6-luna": {
+      "provider": "openai",
+      "input": 0.1,
+      "cache_write": { "30m": 0.125, "12h": 0.25 },
+      "cache_read": 0.01,
+      "output": 0.5,
+      "long": { "over": 272000, "input": 0.2, "cache_write": { "30m": 0.25, "12h": 0.5 }, "cache_read": 0.02, "output": 0.75 },
+      "source": "https://developers.openai.com/api/docs/pricing/",
+      "checked": "2026-12-22"
+    },
+    "gemini-3.1-pro-preview": {
+      "provider": "google",
+      "input": 2,
+      "cache_read": 0.2,
+      "output": 12,
+      "long": { "over": 200000, "input": 4, "cache_read": 0.4, "output": 18 },
+      "source": "https://cloud.google.com/vertex-ai/generative-ai/pricing",
+      "skus": "\"Gemini 3.0 / 3.1 Pro Text Input - Predictions\" EAC4-305F-1249, \"Text Input Caching\" 8308-9CED-8950, \"Text Output - Predictions\" 2737-2D33-D986; above 200k in one request: \"Text Input (Long) - Predictions\" E0A5-FB5D-79F4, \"Text Input Caching (Long)\" 8A47-3936-DC92, \"Text Output (Long) - Predictions\" 3CE8-93F8-3C8F",
+      "checked": "2026-12-22"
+    },
+    "gemini-4-argon": {
+      "provider": "google",
+      "input": 4,
+      "cache_read": 0.2,
+      "output": 20,
+      "effective": "2026-12-01",
+      "source": "https://cloud.google.com/vertex-ai/generative-ai/pricing",
+      "skus": "\"Gemini 4 Argon Global Text Input - Online Predictions\" 3BAE-62B7-C9B9, \"Global Text Input Caching Online\" 3B3E-7322-E883, \"Global Text Output - Online Predictions\" 1E84-F91D-8B95",
+      "checked": "2026-12-22"
+    },
+    "gemini-4-neon": {
+      "provider": "google",
+      "input": 3,
+      "cache_read": 0.15,
+      "output": 15,
+      "note": "The global endpoint's price. The page prices cache writes from 2027-01-12 ($3.75); a run's usage names no written tokens, so none is priced here.",
+      "source": "https://cloud.google.com/vertex-ai/generative-ai/pricing",
+      "skus": "Gemini 4 Neon global text input BD37-A5DA-7EB1, input caching FEAF-9EAF-DE2D, text output 6C09-0CBD-7C87",
+      "checked": "2026-12-22"
+    },
+    "gemini-4-hydrogen": {
+      "provider": "google",
+      "input": 1.5,
+      "cache_read": 0.075,
+      "output": 7.5,
+      "note": "The global endpoint's price. The page prices cache writes from 2027-01-12 ($1.875); a run's usage names no written tokens, so none is priced here.",
+      "source": "https://cloud.google.com/vertex-ai/generative-ai/pricing",
+      "skus": "Gemini 4 Hydrogen global text input F4D7-3BA1-107D, input caching 5B21-AB3A-5B24, text output E576-C50D-41EF",
+      "checked": "2026-12-22"
+    },
+    "gemini-3-flash-preview": {
+      "provider": "google",
+      "status": "unknown",
+      "reason": "Vertex AI's price page gives its Standard input and cached input and no Standard text output price; the Gemini API's page prices another service",
+      "source": "https://cloud.google.com/vertex-ai/generative-ai/pricing",
+      "checked": "2026-12-22"
+    },
+    "deepseek-v4-pro": {
+      "provider": "deepseek",
+      "aliases": ["claude-opus-*"],
+      "input": 0.66,
+      "cache_read": 0.022,
+      "output": 1.98,
+      "peak": { "days": [1, 2, 3, 4, 5], "utc": [["01:00", "04:00"], ["06:00", "10:00"]], "input": 1.32, "cache_read": 0.044, "output": 3.96 },
+      "source": "https://api-docs.deepseek.com/quick_start/pricing",
+      "checked": "2026-12-22"
+    },
+    "deepseek-flash": {
+      "provider": "deepseek",
+      "aliases": ["claude-*"],
+      "input": 0.15,
+      "cache_read": 0.003,
+      "output": 0.6,
+      "peak": { "days": [1, 2, 3, 4, 5], "utc": [["01:00", "04:00"], ["06:00", "10:00"]], "input": 0.3, "cache_read": 0.006, "output": 1.2 },
+      "source": "https://api-docs.deepseek.com/quick_start/pricing",
+      "checked": "2026-12-22"
+    },
+    "kimi-k3.1-pro": { "provider": "moonshot", "input": 2, "cache_write": { "5m": 2, "1h": 4 }, "cache_read": 0.2, "output": 10, "source": "https://platform.kimi.ai/docs/pricing/chat", "checked": "2026-12-22" }
+  }
+}

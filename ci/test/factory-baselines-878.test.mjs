@@ -63,7 +63,7 @@ test('#878 an archive install with its own folder, or none, reads no factory bas
   const own = archive('RT_STATIC_BASELINES=.rational/baseline\n');
   baseline(path.join(own, '.rational/baseline'), 'osv', { high: 1 });
   assert.deepEqual(probe(own), { dir: '.rational/baseline', dirs: ['.rational/baseline'], tools: ['osv'], note: null, verdict: 'PASSED', rows: [['osv', 'ok', 1]] });
-  assert.deepEqual(probe(archive('RT_STATIC_BASELINES=none\n')), { dir: null, dirs: [], tools: [], note: NO_BASELINES, verdict: 'PASSED', rows: [] });
+  assert.deepEqual(probe(archive('RT_STATIC_BASELINES=none\n')), { dir: null, dirs: [], tools: [], note: NO_BASELINES, verdict: 'NOT MEASURED', rows: [] });
 });
 
 // protects: an unset or switched-off reader keeps the counts its old place holds, and an emptied one says so rather than fail
@@ -75,10 +75,10 @@ test('#878 the old place: its own files are read as before, and an empty one say
   assert.deepEqual(probe(kept, { RT_PRODUCT_FACTS: 'off' }), read, 'RT_PRODUCT_FACTS=off');
 
   const emptied = archive('');
-  for (const env of [{}, { RT_PRODUCT_FACTS: 'off' }]) assert.deepEqual(probe(emptied, env), { dir: null, dirs: [], tools: [], note: EMPTY_OLD_PLACE.replace('ci/static/', 'rational-trains/ci/static/'), verdict: 'PASSED', rows: [] }, JSON.stringify(env));
+  for (const env of [{}, { RT_PRODUCT_FACTS: 'off' }]) assert.deepEqual(probe(emptied, env), { dir: null, dirs: [], tools: [], note: EMPTY_OLD_PLACE.replace('ci/static/', 'rational-trains/ci/static/'), verdict: 'NOT MEASURED', rows: [] }, JSON.stringify(env));
   const said = spawnSync(process.execPath, ['rational-trains/ci/static/ratchet.mjs', '--report', path.join(emptied, 'report')], { cwd: emptied, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: emptied, ...NAMES_ENV } });
   assert.equal(said.status, 0, said.stderr);
-  assert.match(said.stdout, /^== static analysis: PASSED: no baselines \(the old place, rational-trains\/ci\/static\/baseline\/, holds none since #878/m);
+  assert.match(said.stdout, /^== static analysis: NOT MEASURED: no tool: no baselines \(the old place, rational-trains\/ci\/static\/baseline\/, holds none since #878/m);
   assert.doesNotMatch(said.stdout, /cannot be read/);
 });
 

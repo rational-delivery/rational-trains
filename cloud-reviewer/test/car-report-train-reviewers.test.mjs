@@ -34,14 +34,14 @@ test("[2096-5a6e63] with RT_CAR_REVIEWERS=sonnet the car report has no Gemini co
   const alone = deploymentList('sonnet');
   assert.deepEqual([alone.keys, alone.due, alone.level], [['sonnet'], [], 'env']);
   const body = report(alone);
-  assert.match(body, /^\| \| Sonnet 5\.5 \(high\) \|$/m);
+  assert.match(body, /^\| \| Sonnet 5\.6 \(high\) \|$/m);
   assert.match(body, /^\*\*Reviews\*\*: the same PR, the same review task and quote gate\. Sonnet has no shell, and its prompt says so\. /m);
   assert.match(body, /^\| gate \| ` PASS \(no findings\) ` \|$/m);
   assert.deepEqual(['reviewers', 'requested', 'notStarted'].map((k) => postedData(body)[k]), [['sonnet'], ['sonnet'], []]);
 
   const both = deploymentList('sonnet,gemini');
   const listed = report(both);
-  assert.match(listed, /^\| \| Sonnet 5\.5 \(high\) \| Gemini \|$/m);
+  assert.match(listed, /^\| \| Sonnet 5\.6 \(high\) \| Gemini \|$/m);
   assert.match(listed, /^\| gate \| ` PASS \(no findings\) ` \| not started \|$/m);
   assert.deepEqual(['reviewers', 'requested', 'notStarted'].map((k) => postedData(listed)[k]), [['sonnet', 'gemini'], ['sonnet', 'gemini'], ['gemini']]);
 
@@ -59,7 +59,7 @@ test('[2096-fff6df] with RT_CAR_REVIEWERS=sonnet the train report has no Gemini 
   const cars = withRequested([now, before], (car) => 2000 + car.pr, { gh: issues({}), deployment: alone });
   assert.deepEqual(cars.map((c) => c.requested), [['sonnet'], ['sonnet']], "the older report's request is read again from its car's settings");
   for (const train of [renderTrain(cars), renderTrain([before])]) {
-    assert.match(train, /^\| \| Sonnet 5\.5 \(high\) \|$/m);
+    assert.match(train, /^\| \| Sonnet 5\.6 \(high\) \|$/m);
     assert.match(train, /^\| cars reviewed \| \d \|$/m);
     assert.doesNotMatch(train, /Gemini|not started/);
   }
@@ -77,7 +77,7 @@ test("[2096-fff6df] a car whose own **Reviewers:** line names gemini under a Son
   assert.match(said.join(''), /^== #2099's \*\*Reviewers:\*\* line not read \(gh: not found\): RT_CAR_REVIEWERS's list stands for it$/m);
 
   const body = report(own);
-  assert.match(body, /^\| \| Sonnet 5\.5 \(high\) \| Gemini \|$/m);
+  assert.match(body, /^\| \| Sonnet 5\.6 \(high\) \| Gemini \|$/m);
   assert.match(body, /^\| gate \| ` PASS \(no findings\) ` \| not started \|$/m);
   assert.match(body, /^\*\*Round 1's reviewers:\*\* Sonnet, Gemini, from #2097's own \*\*Reviewers:\*\* line, which wins over `RT_CAR_REVIEWERS`\.$/m);
   const data = postedData(body);
@@ -87,6 +87,6 @@ test("[2096-fff6df] a car whose own **Reviewers:** line names gemini under a Son
   const cars = withRequested([{ ...data, pr: 9 }, before], () => 2097, { gh, deployment: alone });
   assert.deepEqual(cars.map((c) => c.requested), [requested, ['sonnet', 'gemini']]);
   const train = renderTrain(cars);
-  assert.match(train, /^\| \| Sonnet 5\.5 \(high\) \| Gemini \|$/m);
+  assert.match(train, /^\| \| Sonnet 5\.6 \(high\) \| Gemini \|$/m);
   assert.match(train, /^\| cars reviewed \| 2 \| 0 \(not started on 2\) \|$/m);
 });

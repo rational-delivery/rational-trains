@@ -8,9 +8,16 @@ import { copyPrefix, inCopy } from '../../lib/system-root.mjs';
 const APP = product().appDir;
 /** What it runs from the app's node_modules: without them it is not applicable. */
 export const FROM_APP = ['jscpd'];
+/** @public the analysis classes it serves (#2589): run.mjs and declare.mjs read it through import(), which knip cannot follow */
+export const CLASSES = Object.freeze([
+  { class: 'duplication', metric: 'percentage', unit: '%', direction: 'lower' },
+  { class: 'duplication', metric: 'duplicated-lines', unit: 'lines', direction: 'lower' },
+]);
 const CONFIG = '.jscpd.json';
 /** The config it is started with: without it, not applicable. */
 export const FROM_ROOT = [inApp(CONFIG, APP)];
+/** @public FROM_ROOT of another tree (#2659): run.mjs reads it through import(), which knip cannot follow @param {{ appDir: string }} tree */
+export const fromRootOf = ({ appDir }) => [inApp(CONFIG, appDir)];
 const REPORT = 'jscpd-report.json';
 
 const whole = (value) => Number.isInteger(value) && value >= 0;

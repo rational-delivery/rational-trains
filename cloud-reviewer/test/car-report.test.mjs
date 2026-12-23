@@ -183,7 +183,7 @@ test("a new car's report shows Sonnet and Gemini; an old one Codex and Gemini", 
   const rows = findingsOf({ sonnet, gemini });
   applyVerdicts(rows, {}, [['S1', { verdict: 'real', note: 'fixed' }], ['G1', { verdict: 'false', note: 'no' }]]);
   const body = renderCar({ pr: 480, head: HEAD, tests, sonnet, gemini, rows, version: '0.1.184' });
-  assert.match(body, /^\| \| Sonnet 5\.5 \| Gemini \|$/m);
+  assert.match(body, /^\| \| Sonnet 5\.6 \| Gemini \|$/m);
   assert.match(body, /\| cost \| \$0\.62 \(subscription\) \| \$0\.97 \(credits\) \|/);
   assert.match(body, /\| verified real \| \*\*1\*\* \| \*\*0\*\* \|/);
   assert.doesNotMatch(body, /Codex/);
@@ -191,9 +191,9 @@ test("a new car's report shows Sonnet and Gemini; an old one Codex and Gemini", 
   assert.deepEqual(data.reviewers, ['sonnet', 'gemini']);
   assert.equal(data.totals.sonnet.real, 1);
   const old = renderCar({ pr: 473, head: HEAD, tests, codex, gemini, rows: findingsOf({ codex, gemini }), version: '0.1.180' });
-  assert.match(old, /^\| \| Sonnet 5\.5 \| Codex \| Gemini \|$/m, "a car from before #479 shows Sonnet's column: its review is the gate (#1567)");
+  assert.match(old, /^\| \| Sonnet 5\.6 \| Codex \| Gemini \|$/m, "a car from before #479 shows Sonnet's column: its review is the gate (#1567)");
   assert.doesNotMatch(old, /· round 1/, 'a Codex review alone takes no round');
-  assert.match(renderCar({ pr: 481, head: HEAD, tests, sonnet, codex, gemini, rows: findingsOf({ sonnet, codex, gemini }), version: null }), /^\| \| Sonnet 5\.5 \| Codex \| Gemini \|$/m);
+  assert.match(renderCar({ pr: 481, head: HEAD, tests, sonnet, codex, gemini, rows: findingsOf({ sonnet, codex, gemini }), version: null }), /^\| \| Sonnet 5\.6 \| Codex \| Gemini \|$/m);
 });
 
 test('the train report adds up Sonnet, Codex and Gemini across old and new cars', () => {
@@ -201,7 +201,7 @@ test('the train report adds up Sonnet, Codex and Gemini across old and new cars'
   const oldCar = { pr: 1, tests: { verdict: 'PASSED', seconds: 90, costUsd: 0.2 }, codex: s(true, 2, 0, 0.4), gemini: s(true, 1, 1, 0.5), findings: [] };
   const newCar = { pr: 2, tests: { verdict: 'PASSED', seconds: 90, costUsd: 0.2 }, totals: { sonnet: s(true, 3, 1, 0.6), codex: s(false, 0, 0, 0), gemini: s(true, 0, 2, 0.5) }, findings: [] };
   const body = renderTrain([oldCar, newCar]);
-  assert.match(body, /^\| \| Sonnet 5\.5 \| Codex \| Gemini \|$/m);
+  assert.match(body, /^\| \| Sonnet 5\.6 \| Codex \| Gemini \|$/m);
   assert.match(body, /\| cars reviewed \| 1 \| 1 \| 2 \|/);
   assert.match(body, /\| verified real \| \*\*3\*\* \| \*\*2\*\* \| \*\*1\*\* \|/);
   assert.match(body, /\| cost \| \$0\.60 \(subscription\) \| \$0\.40 \(platform key\) \| \$1\.00 \(credits\) \|/);
@@ -740,7 +740,7 @@ test('#1707 Kimi is a column of its own, K1 rows, round 1 only and never gating'
   applyVerdicts(rows, {}, [parseVerdict('S1=false:no'), parseVerdict('K1=real:fixed in abc1234')]);
   const from = { keys: ['sonnet', 'gemini', 'kimi_agentic'], level: 'local', error: null };
   const body = renderCar({ pr: 1707, head: HEAD, tests, ...results, rows, known: knownOf(results), version: null, due: ['gemini', 'kimi_agentic'], dueFrom: from, started: { gemini: false, kimi_agentic: true } });
-  assert.match(body, /^\| \| Sonnet 5\.5 \| Gemini \| Kimi, agentic \(high\) \|$/m);
+  assert.match(body, /^\| \| Sonnet 5\.6 \| Gemini \| Kimi, agentic \(high\) \|$/m);
   assert.match(body, /^\| model \| ` claude-sonnet-5-5 ` \| – \| ` kimi-k3\.1-pro ` \|$/m);
   assert.match(body, /\| K1 = S1 \| Kimi \| P1 \|/);
   assert.match(body, /^\*\*Round 1's reviewers:\*\* Sonnet, Gemini, Kimi, from `RT_CAR_REVIEWERS` \(local level\)/m);

@@ -367,6 +367,7 @@ meaning (#1573).
 | lines an hour, the chain GO → PR → ready → merged, lines merged per train | `railgun` |
 | each reviewer's verdicts, precision and cost | `review_yield` |
 | a train's ride, rung by rung | `ride_check` |
+| a train's **cost** line (#2595): `paid`, reviews and tests at API prices, the API-equivalent, each with the cars it covers; `partial: N of M cars complete` while a car has no API-equivalent, with the parts missing | `board` (`To Pay (USD)`, `Cost (USD)`, `API price (USD)`); the parts, the snapshot's `costs.cars` |
 | a train's cost by part (reviews, cloud tests, sessions) | `cost_per_car` |
 | the usage windows (5-hour, weekly) and their reserves | the snapshot's `status.machine` (#1265): the gate's own cache as the snapshot's writer read it |
 | the Dispatcher's health strip | `health` (#1270, #1271): its red findings alone (#1478), each with its since and link; when none, "no errors", what was checked, and how many infos wait in the Inbox; the amber findings and the closed ones behind a link each (#2207) |
@@ -671,17 +672,20 @@ the header's hop link and from the `⚠ N behind` mark.
   activation (`activation.json`'s `version`) has not reached the copy's release, the hop starts there (`--from`), as
   the #2210 notice's does; once the primary checkout holds the target, the copy's update is merged and no step. It asks GitHub,
   so the server reads it again at most every 10 minutes, after a step's run, or on **↻ Read again** (`?fresh=1`); the
-  page reads it at its load and every 5 minutes. `core/upgrade.mjs`'s `upgradeOf` builds the screen from it, the
+  page reads it at its load and every 5 minutes, and every 5 seconds while a step's row reads `running…`: an answer that
+  failed or timed out keeps the row and the poll, until one shows the step ended (`readAfter`, `pollsOn`, #2541). `core/upgrade.mjs`'s `upgradeOf` builds the screen from it, the
   snapshot's failed activation (`status.deployment.activation`, #2210) and the parts behind.
 - **Three sections, in this order.**
   - **What you need to do**: first each ❌ line of a failed activation, `refused` with that line (a hop step whose command
     the line names takes its place, keeping its button); then the hop's own steps; then the parts behind that a person
     moves. A step the hub can run (the hop's `button`: the copy's update, the journal's tables and views) has **Run**;
-    any other shows its command with Copy, or its words alone. Each says its state: `waiting`, `running…`, `done`, or
+    any other shows its command with Copy, or its words alone. Every row is an instruction (#2541): what to press or
+    run, and when ("After the pull request merges, press Finish update"). Each says its state: `waiting`, `running…`, `done`, or
     `refused` with why.
   - **What the system does itself**: the hop's system steps (the activation, the update's settings and machine steps)
     and the parts the system moves (this page's server, the watchdog, the dispatcher where the hop does not say it).
-  - **What's new**: the hop's few lines, then "And N smaller changes" with the full changelog as a link. A `#N` there is
+  - **What's new**: the hop's few lines, a breaking one first and marked **Breaking:** (a breaking line no reviewed
+    note classifies is here too, never a step, #2541), then "And N smaller changes" with the full changelog as a link. A `#N` there is
     the system's issue, linked on its source.
 - **Every command a person copies runs from any folder** (#2417): `dir` is the primary checkout, and each command of
   the hop and of a failed activation is shown behind `cd <dir> &&`, the folder single-quoted where it holds a space or
@@ -736,7 +740,7 @@ the header's hop link and from the `⚠ N behind` mark.
   one whose launch is not read is left running, said. A hub newer than this copy is never replaced, and a supervised
   hub whose own checkout still holds an older release says so. Under the page, a step that would end the page's server
   says to run the catch-up from a terminal. The screen offers it under
-  what you need to do as one button, **Bring this machine to `<target>`**, with its command (`cd <dir> && node <this
+  what you need to do as one button, **Finish update**, whose row says this page restarts (#2541), with its command (`cd <dir> && node <this
   copy>/train/catch-up.mjs --to <target>`, the button's own words) and Copy beside it, after
   the hop's steps while a release is out or while the checkout, this page's server or a session's MCP is behind, where
   it stands for the checkout's own row. `GET /upgrade.json` carries it as `catch_up`; its button runs this server's
@@ -786,6 +790,9 @@ runs, and the hub guard against a real running hub with an older copy's helper (
 whose path holds a space and a quote, and runs a button there; runs the plugin's shown refresh over two accounts and
 three scopes, pinned and unpinned, and through a folder's marketplace; runs the catch-up's plugin step by the same plan
 and names the sessions behind; and checks the parts read again once the catch-up ends (#2417).
+`ci/test/upgrade-words-2541.test.mjs` holds the screen over 0.8.7 to what is left to press, every row to an
+instruction, the poll to a running row, `update.mjs`'s summary to the same notes, and a system release to a note for
+each breaking line (#2541).
 
 ### The layout check (`ci/ops-layout.mjs`, #1261)
 

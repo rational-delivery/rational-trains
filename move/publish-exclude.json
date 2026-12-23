@@ -9,6 +9,8 @@
     { "path": "ci/test/scrub-1972.test.mjs", "why": "the scrub's own test (#1972): it plants the first product's ids and figures to prove the fence's list catches them, and reads that list, which the export leaves out" },
     { "path": "ci/test/public-readme.test.mjs", "why": "the public pages' own test (#1987): it plans the export from the factory's tree, where public/ is an overlay not yet laid, and reads the taboo list, which the export leaves out; in the published tree it could not pass" },
     { "path": "rational-trains.product.conf", "why": "this deployment's own product file (its runner repository, its label, its reviewers): the public repository is a mirror of the release and holds no deployment (#1782)" },
+    { "path": "ci/check-decisions.json", "why": "this deployment's own record: its owner's decisions to leave a check off, which only its product file names (RT_CHECK_DECISIONS), itself left out (#2602)" },
+    { "path": "ci/test/check-decisions-2602.test.mjs", "why": "it reads this deployment's product file and its record of check decisions, both left out: in the published tree it could not pass (#2602)" },
     { "path": "ci/test/fixtures/previous-release.tar.gz", "why": "an archive of the release 0.7.18, from before the scrub (#1972): it holds the first product's ids, bills and addresses, and no scan reads inside an archive (#2059)" },
     { "path": "ci/test/fixtures/smoke-machine.mjs", "why": "the smokes' machine, which lays the previous release from its archive, left out with it (#2059)" },
     { "path": "ci/test/ingest-inbox.test.mjs", "why": "it reads the previous release from its archive, left out with it (#2059)" },

@@ -57,7 +57,7 @@ export const logFile = (pr, dir) => path.join(dir, `${NAME}-${pr}.log`);
 export const lockFile = (pr, dir) => path.join(dir, `${NAME}-${pr}.lock`);
 
 /** A model with no row would cost nothing in the journal: refused before agy starts, as deploy.sh refuses the job's. @param {string} model */
-const unpriced = (model) => (listPrice(model) ? null : `${model} has no price in lib/gemini-rates.mjs: agy was not started`);
+const unpriced = (model) => (listPrice(model) ? null : `${model} has no price in quality/rates/catalog.json: agy was not started`);
 
 /** @param {unknown} error */
 const firstLine = (error) => String(/** @type {any} */ (error)?.message ?? error ?? '').trim().split('\n')[0].slice(0, 300);

@@ -131,7 +131,7 @@ steps by it, and a test holds it to this template.
   node rational-trains/cloud-reviewer/claude-train.mjs --train <train issue> --from <last main commit before the train> --to <the train's last merge> --post <this issue>
   ```
   Claude (omicron-soft/rational-trains#184; the system's default list, `claude` alone, since omicron-soft/rational-trains#185) reads as
-  DeepSeek does, with Read, Grep and Glob, at Opus 5.5 and xhigh
+  DeepSeek does, with Read, Grep and Glob, at Opus 5.6 and xhigh
   (`RT_CLAUDE_TRAIN_MODEL`, `RT_CLAUDE_TRAIN_EFFORT`), on the operator's own
   Claude login, two briefs at once; its ids are `L1`…
   Codex reads with a shell on the OpenAI Platform key; DeepSeek (on

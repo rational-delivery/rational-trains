@@ -1,5 +1,7 @@
 // The Telemetry tab's journal tools (#1268, #1269) as small views: each one's rows, or its error, and when it was read.
 import { num, round, unmeasuredOf } from './base.mjs';
+import { CLASS_STATE, saidOf } from '../../../lib/seams/classes.mjs';
+import { profileIn, profileSaid } from '../../../lib/seams/mutation.mjs';
 
 const TOP = 20;
 const SHOWN = 10;
@@ -95,20 +97,36 @@ function section(raw, name, rowsOf) {
   return { ok: true, error: null, read, rows: rowsOf(c.data), source: sourceOf(c), unmeasured: unmeasuredOf(c) };
 }
 
-/** Per static analyser its own row and its rules' counts: over the baseline is a count above it. */
+/** Per static analyser its own row and its rules' counts, a run's stage row first: over the baseline is a count above it. */
 function analysers(data) {
   const rows = data.findings ?? [];
-  return rows.filter((r) => r.kind === 'tool').map((t) => {
+  const row = (t, rules, over) => ({ tool: t.tool, status: t.status ?? null, mode: t.mode ?? null, reason: t.reason ?? null, version: t.version ?? null, seconds: num(t.seconds), count: num(t.count), rules, over });
+  const tools = rows.filter((r) => r.kind === 'tool').map((t) => {
     const rules = rows.filter((r) => r.tool === t.tool && r.kind === 'rule');
-    return { tool: t.tool, status: t.status ?? null, mode: t.mode ?? null, reason: t.reason ?? null, version: t.version ?? null, seconds: num(t.seconds), count: num(t.count), rules: rules.length, over: rules.filter((r) => r.failed === true).length };
+    return row(t, rules.length, rules.filter((r) => r.failed === true).length);
   });
+  return [...stageRows(rows).map((t) => row(t, null, null)), ...tools];
 }
 
-const TOOL_SAYS = Object.freeze({
-  'rt-tsc': 'type errors', eslint: 'lint rules, complexity among them', crapper: 'functions too complex for their tests', jscpd: 'copied code',
-  knip: 'unused exports', depcruise: 'import cycles and forbidden imports', semgrep: 'security and correctness patterns', osv: 'dependencies with a known vulnerability',
-  deps: 'outdated dependencies', gitleaks: 'secrets in the code', mutator: 'mutation testing', 'rt-max-lines': 'files over 800 lines',
-});
+/** The row of a run whose static stage measured nothing and had no tool to write. */
+const stageRows = (rows) => rows.filter((r) => r.kind === 'stage');
+
+/** The states a class row may read, the most to do first (#2589); one this release does not know comes before them all. */
+const CLASS_ORDER = Object.values(CLASS_STATE);
+const QUIET = Object.freeze([CLASS_STATE.mapped, CLASS_STATE.measured, CLASS_STATE.inapplicable]);
+
+/** The run's class rows (#2589), each with its tools' words, every figure with its unit, and what it measures as `catalogue` says; none for a run from before them. */
+function classesOf(rows, catalogue) {
+  const classes = rows.filter((r) => r.kind === 'class').map((r) => {
+    const tools = r.status === CLASS_STATE.inapplicable ? [] : saidOf(r.reason);
+    return { id: r.tool, measures: catalogue.find((c) => c.id === r.tool)?.measures ?? '', state: r.status ?? null, required: r.mode === 'required', failed: r.failed === true, amber: !QUIET.includes(r.status), tools, reason: tools.length ? null : (r.reason ?? null) };
+  });
+  return classes.sort((a, b) => CLASS_ORDER.indexOf(a.state) - CLASS_ORDER.indexOf(b.state));
+}
+
+/** What a tool looks for: the words of the classes it serves, '' where the run's rows name none. */
+const saysOf = (tool, classes) => classes.filter((c) => c.tools.some((t) => t.tool === tool)).map((c) => c.measures || c.id).join('; ');
+
 /** A run that did not measure (did not run, invalid, not applicable…) comes first, never drawn as clean (the grill of 2026-11-24). */
 const ACT_ORDER = Object.freeze({ unmeasured: 0, over: 1, below: 2, held: 3, report: 4, clean: 5 });
 const SHOWN_RULES = 3;
@@ -128,7 +146,7 @@ function unmeasuredWhy(t, rows, all) {
   return files && num(files.value) === 0 ? `measured no file${t.reason ? `: ${t.reason}` : ''}` : null;
 }
 
-function actTool(t, rows) {
+function actTool(t, rows, says) {
   const all = rows.filter((r) => r.kind === 'rule' && r.tool === t.tool).map(ruleOf);
   const rules = all.filter((r) => r.count || r.baseline || r.state === 'unmeasured').sort((a, b) => ACT_ORDER[a.state] - ACT_ORDER[b.state] || (b.count ?? 0) - (a.count ?? 0));
   const by = (s) => rules.filter((r) => r.state === s).length;
@@ -136,16 +154,19 @@ function actTool(t, rows) {
   const why = t.status === 'ok' ? unmeasuredWhy(t, rows, all) : t.reason;
   const counted = by('over') ? 'over' : by('below') ? 'below' : all.some((r) => r.state === 'held') ? 'held' : 'report';
   const state = t.status !== 'ok' || why ? 'unmeasured' : total === 0 && !by('below') ? 'clean' : counted;
-  return { tool: t.tool, says: TOOL_SAYS[t.tool] ?? '', status: t.status ?? null, reason: why ?? null, mode: t.mode ?? null, total, state, over: by('over'), below: by('below'), rules: rules.slice(0, SHOWN_RULES), more: Math.max(0, rules.length - SHOWN_RULES) };
+  const mutation = profileIn(rows.filter((r) => r.kind === 'metric' && r.tool === t.tool));
+  return { tool: t.tool, says, status: t.status ?? null, ...(mutation ? { mutation: profileSaid(mutation) } : {}), reason: why ?? null, mode: t.mode ?? null, total, state, over: by('over'), below: by('below'), rules: rules.slice(0, SHOWN_RULES), more: Math.max(0, rules.length - SHOWN_RULES) };
 }
 
-/** Where to act (#1542): each analyser of the newest run against its ratchet, the most to do first; null when the run was not read. */
+/** Where to act (#1542): the classes first (#2589), then each analyser of the newest run against its ratchet, the most to do first; null when the run was not read. */
 function actOf(raw) {
   const c = raw?.calls?.static_analysers;
   if (!c?.ok) return null;
   const rows = c.data?.findings ?? [];
-  const tools = rows.filter((r) => r.kind === 'tool' && r.status !== 'off').map((t) => actTool(t, rows));
-  return { run: c.data?.run_id ?? null, branch: c.data?.branch ?? null, tools: tools.sort((a, b) => ACT_ORDER[a.state] - ACT_ORDER[b.state] || (b.total ?? 0) - (a.total ?? 0)) };
+  const classes = classesOf(rows, raw.classes ?? []);
+  const tools = rows.filter((r) => r.kind === 'tool' && r.status !== 'off').map((t) => actTool(t, rows, saysOf(t.tool, classes)));
+  tools.sort((a, b) => ACT_ORDER[a.state] - ACT_ORDER[b.state] || (b.total ?? 0) - (a.total ?? 0));
+  return { run: c.data?.run_id ?? null, branch: c.data?.branch ?? null, classes, tools: [...stageRows(rows).map((t) => actTool(t, rows, 'static analysis')), ...tools] };
 }
 
 const computeRow = (r) => ({ n: r.train_issue, version: r.train_version ?? null, runs: num(r.runs), failed: num(r.failed_runs), unpriced: num(r.unpriced_runs), minutes: r.build_seconds == null ? null : Math.round(r.build_seconds / 60), usd: num(r.cost_usd), test_usd: num(r.test_cost_usd), coverage_usd: num(r.coverage_cost_usd), queue_usd: num(r.queue_cost_usd) });

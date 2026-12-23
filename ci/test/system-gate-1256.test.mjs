@@ -159,6 +159,7 @@ test('rt-max-lines: one finding per long file, and a suppression is counted, not
   assert.deepEqual(got.metrics, { files: 3 });
   assert.deepEqual(got.findings, [
     { rule: 'max-lines', severity: 'warning', file: `${systemPrefix()}train/big.mjs`, line: 801 },
+    { rule: 'max-lines', count: 0 },
     { rule: 'suppressed-max-lines', count: 1 },
   ]);
 
@@ -199,7 +200,7 @@ test('rt-max-lines: an inline config or disable comment on a long file is still 
   const got = await rtMaxLines(ctx);
   assert.deepEqual(got.metrics, { files: 5 }, 'the three, the config and its helper');
   const byRule = (rule) => got.findings.filter((f) => f.rule === rule);
-  assert.deepEqual(byRule('max-lines').map((f) => path.basename(f.file)).sort(), ['disabled.mjs', 'off.mjs']);
+  assert.deepEqual(byRule('max-lines').filter((f) => f.count !== 0).map((f) => path.basename(f.file)).sort(), ['disabled.mjs', 'off.mjs']);
   assert.deepEqual(byRule('suppressed-max-lines'), [{ rule: 'suppressed-max-lines', count: 0 }]);
-  assert.deepEqual(got.findings.map((f) => f.rule).sort(), ['max-lines', 'max-lines', 'suppressed-max-lines'], 'and nothing about the comments themselves');
+  assert.deepEqual(got.findings.map((f) => f.rule).sort(), ['max-lines', 'max-lines', 'max-lines', 'suppressed-max-lines'], 'its own 0 (#2589), and nothing about the comments themselves');
 });

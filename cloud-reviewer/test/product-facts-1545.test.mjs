@@ -54,6 +54,7 @@ const FACTS = {
   RT_PRODUCT_LABEL: ['project', 'example-product'],
   RT_APP_ENV_SECRET: ['project', 'ci-app-env'],
   RT_GATES: ['project', 'tests lint eslint'],
+  RT_ANALYSIS_CLASSES: ['project', 'ci/classes.json'],
   RT_STATIC_SOURCE: ['project', 'src lib'],
   RT_STATIC_EXTENSIONS: ['project', '.mjs,.ts'],
   RT_ESLINT_CONFIG: ['project', 'lint/eslint.config.mjs'],
@@ -120,7 +121,7 @@ test('#1545 none set: every fact null, the switch on, the calibration where the 
     fs.rmSync(dir, { recursive: true, force: true });
   }
   const committed = loadFacts({ env: {}, settings: loadSettings({ env: {}, root: null, localDir: null, repoRoot: PRODUCT, probes: NO_PROBES }) });
-  const acme = { ...Object.fromEntries(Object.entries(FACTS).map(([v, [level, value]]) => [v, level === 'project' ? value : null])), RT_RELEASE_TEXT_CHECK: 'apps/web/src/test/doctrine/releaseTextCheck.js', RT_PRODUCT_LABEL: null, RT_PRODUCT_ADAPTER: null, RT_LINT: null, RT_FORMAT_CHECK: null, RT_FORMAT_FIX: null, RT_TYPECHECK: null, RT_INSTALL_COMMAND: null, RT_RUNNER_DOCKERFILE: null, RT_INSTALL_INPUTS: null, RT_PREPARE_COMMAND: null, RT_PREPARE_OUTPUTS: null, RT_SWEEP_BUILD: null, RT_RELEASE_RECORD: null, RT_GATES: null, RT_STATIC_SOURCE: null, RT_STATIC_EXTENSIONS: null, RT_ESLINT_CONFIG: null };
+  const acme = { ...Object.fromEntries(Object.entries(FACTS).map(([v, [level, value]]) => [v, level === 'project' ? value : null])), RT_RELEASE_TEXT_CHECK: 'apps/web/src/test/doctrine/releaseTextCheck.js', RT_PRODUCT_LABEL: null, RT_PRODUCT_ADAPTER: null, RT_ANALYSIS_CLASSES: null, RT_LINT: null, RT_FORMAT_CHECK: null, RT_FORMAT_FIX: null, RT_TYPECHECK: null, RT_INSTALL_COMMAND: null, RT_RUNNER_DOCKERFILE: null, RT_INSTALL_INPUTS: null, RT_PREPARE_COMMAND: null, RT_PREPARE_OUTPUTS: null, RT_SWEEP_BUILD: null, RT_RELEASE_RECORD: null, RT_GATES: null, RT_STATIC_SOURCE: null, RT_STATIC_EXTENSIONS: null, RT_ESLINT_CONFIG: null };
   const later = new Set(['RT_PRODUCTION_URL', 'RT_PREVIEW_PROJECT']);
   for (const variable of Object.keys(FACTS)) {
     const value = committed.get(keyOf(variable));

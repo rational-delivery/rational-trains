@@ -74,8 +74,9 @@ test("a Kimi run is priced from its usage at the rates file, the spike's $0.52",
   assert.notEqual(priced.costUsd, ev.costUsd);
   const dearWrite = { ...RATES, models: { [MODEL]: { ...RATES.models[MODEL], input_cache_write: 4.0 } } };
   assert.equal(priceKimi(ev, { rates: dearWrite, at: '2026-10-25T12:00:00Z', model: MODEL }).costUsd, Math.round((hand + (112_000 * 2) / 1e6) * 1000) / 1000);
-  assert.deepEqual(priceKimi(ev, { rates: null, at: '2026-10-25T12:00:00Z', model: MODEL }).costUsd, null);
-  assert.equal(priceKimi(ev, { rates: { models: {} }, at: '2026-10-25T12:00:00Z', model: MODEL, shown: '~/.config/kimi-rates.json' }).costNote, `no rate for ${MODEL} in ~/.config/kimi-rates.json`);
+  assert.equal(priceKimi(ev, { rates: null, at: '2026-10-25T12:00:00Z', model: MODEL }).costUsd, 0.523, 'with no file of the operator, the catalog');
+  const unlisted = priceKimi(ev, { rates: { models: {} }, at: '2026-10-25T12:00:00Z', model: 'kimi-k9', shown: '~/.config/kimi-rates.json' });
+  assert.deepEqual([unlisted.costUsd, unlisted.costNote], [null, 'no rate for kimi-k9 (no entry in quality/rates/catalog.json; ~/.config/kimi-rates.json does not name it)']);
   const ds = { models: { 'deepseek-v4-pro': { input: 1, input_cache_hit: 0.1, output: 2 } } };
   const dsEv = readClaudeEvents(JSON.stringify({ ...SPIKE, modelUsage: { 'claude-opus-5-5': SPIKE.modelUsage[MODEL] } }), '/tmp/checkout');
   assert.equal(priceAgentic(dsEv, { rates: ds, at: '2026-10-25T12:00:00Z', alias: 'claude-opus-5-5' }).costUsd, Math.round(((813_000 * 0.1 + 113_600 * 1 + 13_300 * 2) / 1e6) * 1000) / 1000);

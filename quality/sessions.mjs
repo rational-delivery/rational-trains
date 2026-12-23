@@ -4,13 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { fileURLToPath } from 'node:url';
 
 import { cacheDir, deploymentOf } from '../lib/files.mjs';
 import { ConfigError, DEPLOYMENT_NAME, isDeployment, loadSettings } from '../lib/settings.mjs';
+import { CATALOG as RATES, priceOf } from './rates/index.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const RATES = JSON.parse(fs.readFileSync(path.join(HERE, 'claude-rates.json'), 'utf8'));
+export { RATES };
 const ROOT = path.join(os.homedir(), '.claude', 'projects');
 
 /** The first deployment's name where one is needed (the inbox's, the views'), so its prefix with none declared. */
@@ -200,27 +199,18 @@ export function descriptionOf(file) {
   }
 }
 
-// Anything else is unknown, never another model's rates: "claude-opus-5-6" is not "claude-opus-5".
-export function ratesFor(model, rates = RATES) {
-  const id = String(model ?? '');
-  if (rates.models[id]) return rates.models[id];
-  const dated = id.match(/^(.*)-\d{8}$/);
-  return dated && rates.models[dated[1]] ? rates.models[dated[1]] : null;
+/** One request's tokens as its usage says them: a cache write whose lifetime is not said is a 5-minute one. */
+export function tokensOf(usage) {
+  const u = usage ?? {};
+  const w5m = u.cache_creation ? Number(u.cache_creation.ephemeral_5m_input_tokens ?? 0) : Number(u.cache_creation_input_tokens ?? 0);
+  return { input: Number(u.input_tokens ?? 0), cache_write_5m: w5m, cache_write_1h: Number(u.cache_creation?.ephemeral_1h_input_tokens ?? 0), cache_read: Number(u.cache_read_input_tokens ?? 0), output: Number(u.output_tokens ?? 0) };
 }
 
-// An unknown model has no price (null), never 0.
+/** One request at the catalog's price: null for an unknown model, never 0 and never another model's. */
 export function price(usage, model, speed, rates = RATES) {
-  const u = usage ?? {};
-  const w1h = Number(u.cache_creation?.ephemeral_1h_input_tokens ?? 0);
-  const w5m = u.cache_creation ? Number(u.cache_creation.ephemeral_5m_input_tokens ?? 0) : Number(u.cache_creation_input_tokens ?? 0);
-  const tokens = { input: Number(u.input_tokens ?? 0), cache_write_5m: w5m, cache_write_1h: w1h, cache_read: Number(u.cache_read_input_tokens ?? 0), output: Number(u.output_tokens ?? 0) };
-  const card = ratesFor(model, rates);
-  if (!card) return { tokens, costUsd: null };
-  const prompt = tokens.input + tokens.cache_write_5m + tokens.cache_write_1h + tokens.cache_read;
-  const r = card.long && prompt > card.long.over ? { ...card, ...card.long } : card;
-  const fast = speed === 'fast' ? (r.fast ?? 1) : 1;
-  const cost = (tokens.input * r.input + tokens.cache_write_5m * r.cache_write_5m + tokens.cache_write_1h * r.cache_write_1h + tokens.cache_read * r.cache_read + tokens.output * r.output) / 1e6;
-  return { tokens, costUsd: cost * fast };
+  const tokens = tokensOf(usage);
+  const { input, cache_write_5m, cache_write_1h, cache_read, output } = tokens;
+  return { tokens, costUsd: priceOf([{ input, cache_read, cache_write: { '5m': cache_write_5m, '1h': cache_write_1h }, output }], model, null, { speed, catalog: rates }).usd };
 }
 
 const requestOf = (j) => j?.requestId ?? j?.message?.id;
@@ -230,7 +220,7 @@ function entryFrom(j, { anyCwd = false, prefix = null } = {}) {
   const usage = j?.message?.usage;
   const id = requestOf(j);
   if (j?.type !== 'assistant' || (!issue && !anyCwd) || !usage || !id) return null;
-  const { tokens } = price(usage, j.message?.model, usage.speed);
+  const tokens = tokensOf(usage);
   const t = [tokens.input, tokens.cache_write_5m, tokens.cache_write_1h, tokens.cache_read, tokens.output];
   if (t.every((v) => v === 0)) return null;
   return { r: id, i: issue, m: j.message?.model ?? null, s: usage.speed ?? null, t, d: j.timestamp ?? null };

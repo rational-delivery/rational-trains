@@ -26,8 +26,33 @@ helpers in #1999, with no change in behaviour.
 | `setTitle(pr, title)` | nothing | `gh pr edit <pr> --title <title>` |
 | `merge(pr, head)` | nothing; a merge commit only while the head is exactly `head` | `gh pr merge <pr> --merge --match-head-commit <head>` |
 
-The tracker (issues, sub-issues, labels, comments) and CI are not here: they
-are the next train's ports.
+The tracker (sub-issues, labels, comments) and CI are not here: they are other
+ports, but for the part below.
+
+## The issue tracker (#2608)
+
+`IssueTracker` in `port.mjs` is what a tool that files an issue by itself needs,
+in the same results and refusals:
+
+| operation | what it answers | on GitHub (`githubTracker` in `lib/code-host/github/issues.mjs`) |
+|---|---|---|
+| `openIssueWith(marker)` | the open issue whose body holds the marker, or null | `gh issue list --state open --search '"<the marker's words>" in:body' --json number,url`: GitHub finds it, and no tool reads a body |
+| `createIssue({ title, body, kind, priority, side })` | its number and URL; a refusal is `indeterminate` | `gh issue create`, the labels `bug`, `P1` and the product's side |
+| `advisories()`, optional | the open critical and high advisories, each with its package, id, vulnerable range and first patched version | Dependabot's alerts, by `ci/static/deps.mjs`'s reader, and only where `gh api repos/<repo>` says `private`: an issue of any other repository would publish them |
+
+A tracker with no advisories leaves the third out, and its caller goes on
+without. `fakeTracker(world)` in `lib/code-host/fake.mjs` is the tests'.
+
+## A recorded approval (#2602)
+
+A decision the owner records links the comment they said it in. `Approvals`
+in the same file has one operation, `approval(ref)`: who wrote the comment,
+whether the host says the repository is theirs, and its text; `null` where the
+repository holds no such comment, and a refusal for a reference of no shape
+the host's comments have. `githubApprovals` (`lib/code-host/github/owners.mjs`)
+reads an issue's or a pull request's comment, a review, a review's comment and
+a Discussion's comment over REST, once, with no wait at a rate limit; whether
+the words approve anything is the caller's to judge.
 
 ## A result or a refusal
 

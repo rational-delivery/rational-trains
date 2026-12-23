@@ -59,9 +59,9 @@ test('[1740-be1dcf] an existing SQLite journal takes locked_tests and locked_tes
   assert.deepEqual(await latest(), []);
 });
 
-// protects: a lock that reads a superseded file, loses a none answer that has no file, or counts a retried write twice
+// protects: [2655-ba94fa] a column added amid 0.8.8's, which bq update refuses; a lock that reads a superseded file, loses a none answer that has no file, or counts a retried write twice
 test('[1740-be1dcf] the fields §3 names, one row per revision and file: a write, a revision, a keep and a none, each kept, a retried write one row', async () => {
-  assert.deepEqual(tableSchema('locked_tests').map((f) => f.name), ['car_issue', 'revision', 'path', 'recorded_at', 'source', 'state', 'train_issue', 'pr', 'commit', 'blob', 'author', 'author_model', 'harness', 'reason', 'seconds', 'tokens_input', 'tokens_cached', 'tokens_output', 'cost_usd', 'billing', 'repo', 'rt_version', 'plugin_version', 'node_version', 'settings_digest']);
+  assert.deepEqual(tableSchema('locked_tests').map((f) => f.name), ['car_issue', 'revision', 'path', 'recorded_at', 'source', 'state', 'train_issue', 'pr', 'commit', 'blob', 'author', 'author_model', 'harness', 'reason', 'seconds', 'tokens_input', 'tokens_cached', 'tokens_output', 'cost_usd', 'billing', 'repo', 'rt_version', 'plugin_version', 'node_version', 'settings_digest', 'none_cause']);
   const rows = [
     row(1, 'ci/test/bug-1748.test.mjs'),
     row(1, 'ci/test/bug-1748-more.test.mjs', { blob: B2 }),
@@ -138,16 +138,24 @@ test('[1740-fe7177] RT_TEST_AUTHORS: codex, claude-other, claude-same by default
   assert.throws(() => here({ RT_TEST_AUTHORS: 'codex,deepseek' }).get('testAuthors'), (e) => e instanceof ConfigError && /\(RT_TEST_AUTHORS\) is not a list of the test authors: codex, claude-other, claude-same/.test(e.message));
 
   assert.deepEqual(testAuthors('claude-opus-5-5', { settings: s }), [
-    { author: 'codex', harness: 'codex', model: null },
-    { author: 'claude-other', harness: 'claude-code', model: 'claude-sonnet-5-5' },
-    { author: 'claude-same', harness: 'claude-code', model: 'claude-opus-5-5' },
+    { author: 'codex', harness: 'codex', model: null, effort: 'high' },
+    { author: 'claude-other', harness: 'claude-code', model: 'claude-sonnet-5-6', effort: 'high' },
+    { author: 'claude-same', harness: 'claude-code', model: 'claude-opus-5-5', effort: 'high' },
   ]);
-  assert.deepEqual(testAuthors('claude-sonnet-5-5', { settings: here({ RT_TEST_AUTHORS: 'claude-same,claude-other' }) }), [
-    { author: 'claude-same', harness: 'claude-code', model: 'claude-sonnet-5-5' },
-    { author: 'claude-other', harness: 'claude-code', model: 'claude-opus-5-5' },
+  assert.deepEqual(testAuthors('claude-sonnet-5-6', { settings: here({ RT_TEST_AUTHORS: 'claude-same,claude-other' }) }), [
+    { author: 'claude-same', harness: 'claude-code', model: 'claude-sonnet-5-6', effort: 'high' },
+    { author: 'claude-other', harness: 'claude-code', model: 'claude-opus-5-6', effort: 'high' },
   ]);
   for (const unknown of [null, '']) assert.throws(() => testAuthors(unknown, { settings: s }), /the developer's model is not known, so claude-other and claude-same of RT_TEST_AUTHORS cannot be placed on a model/, 'R1S1: never a guess that may be the developer\'s own model');
-  assert.deepEqual(testAuthors(null, { settings: here({ RT_TEST_AUTHORS: 'codex' }) }), [{ author: 'codex', harness: 'codex', model: null }], 'Codex needs no developer model');
+  assert.deepEqual(testAuthors(null, { settings: here({ RT_TEST_AUTHORS: 'codex' }) }), [{ author: 'codex', harness: 'codex', model: null, effort: 'high' }], 'Codex needs no developer model');
+});
+
+// protects: [2655-dd1b8e] claude-other put on the developer's own model, named by a short or a dotted form
+test('[2655-dd1b8e] a Claude name that is no exact id may be any model of its family, an exact one only itself', () => {
+  const other = (model, models = 'claude-sonnet-5-6,claude-opus-5-6') => testAuthors(model, { settings: here({ RT_TEST_AUTHORS: 'claude-other', RT_TEST_AUTHOR_MODELS: models }) })[0].model;
+  for (const name of ['sonnet-5-6', 'Sonnet-5.6', 'claude-sonnet-5.6', 'sonnet', 'claude-sonnet-5-6[1m]', 'us.anthropic.claude-sonnet-5-6-v1:0']) assert.equal(other(name), 'claude-opus-5-6', name);
+  assert.equal(other('sonnet-5-6', 'claude-sonnet-5-6'), null, 'none other: skipped, never the same');
+  for (const name of ['claude-sonnet-5-5', 'opus-5-6', 'gpt-5.5-codex']) assert.equal(other(name), 'claude-sonnet-5-6', name);
 });
 
 // protects: this repository's locked tests run without the lanes' made-up names, or by a command the adapter cannot read

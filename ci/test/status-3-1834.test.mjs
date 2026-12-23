@@ -49,14 +49,13 @@ test('[1912-a7c6e5] two open sub-items under a done parent are two roots, and bo
 });
 
 // protects: [1834-d83cf4] a car with an API price and no paid cost left out of the train's API total
-test('[1834-d83cf4] a car priced at API prices alone counts among the priced, in the API total; api_unknown counts only cars with no API price', () => {
+test('[1834-d83cf4] a car priced at API prices alone counts among the priced, in the API total; its reviews and tests stay unknown', () => {
   const r = structuredClone(raw);
+  const shown = () => (({ reviews_tests, api, priced, of }) => [reviews_tests, api, priced, of])(trainDetail(r, ARRIVED).cost);
   boardOf(r).cars = [{ car: 1, values: { 'Cost (USD)': 2, 'API price (USD)': 5 } }, { car: 2, values: { 'Cost (USD)': null, 'API price (USD)': 3 } }, { car: 3, values: { 'Cost (USD)': 1, 'API price (USD)': null } }, { car: 4, values: {} }];
-  assert.deepEqual(trainDetail(r, ARRIVED).cost, { usd: 3, usd_unknown: 1, api: 8, api_unknown: 1, priced: 3, of: 4 });
+  assert.deepEqual(shown(), [{ usd: 3, known: 2, unknown: 2 }, { usd: 8, known: 2, unknown: 2 }, 2, 4]);
   boardOf(r).cars = [{ car: 2, values: { 'API price (USD)': 3 } }];
-  assert.deepEqual(trainDetail(r, ARRIVED).cost, { usd: null, usd_unknown: 1, api: 3, api_unknown: 0, priced: 1, of: 1 });
-  const page = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../train/ops/index.html'), 'utf8');
-  assert.ok(page.includes("d.cost.usd == null ? 'paid cost unknown'"), 'the page draws no paid sum it does not have');
+  assert.deepEqual(shown(), [{ usd: null, known: 0, unknown: 1 }, { usd: 3, known: 1, unknown: 0 }, 1, 1]);
 });
 
 // protects: [1834-b2d202] "+N unknown" in the trains table for cars that were never worked

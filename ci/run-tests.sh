@@ -343,10 +343,12 @@ node $rt/ci/junit.mjs --keep "$src/report" --app "$app" --since "$started" --sui
 # Vitest empties coverage/ as it starts, so the system lanes' LCOV joins it only now.
 for file in "$src"/report/system-*.lcov; do [ -f "$file" ] && mkdir -p "$src/report/coverage" && mv "$file" "$src/report/coverage/"; done
 # The tools that wait for the tests (AFTER_TESTS) read this run's LCOV, in the first pass's budget; a cloud run's only in
-# what is left of cloudbuild-tests.yaml's 1800 s less 240 s for the report and its upload (#2220), a local run having no limit.
+# what is left of cloudbuild-tests.yaml's 2400 s less 240 s for the report and its upload (#2220), a local run having no limit.
+# The two scheduled builds keep 600 s less: the nightly train's ends at 1800 s, the daily coverage's has steps before this script (#2628).
 after_seconds=$static_seconds
 if [ "$local_run" != 1 ]; then
-  after_seconds=$((1800 - 240 - SECONDS))
+  after_seconds=$((2400 - 240 - SECONDS))
+  case "${RUN_LABEL:-}" in nightly-train | coverage-daily) after_seconds=$((after_seconds - 600)) ;; esac
   [ "$after_seconds" -gt "$static_seconds" ] && after_seconds=$static_seconds
   [ "$after_seconds" -lt 30 ] && after_seconds=30
 fi

@@ -284,7 +284,7 @@ test('each reader file: a repository condition for every table it reads', () => 
 test("the weekly report's queries: this deployment's rows, the shared ones named", () => {
   const text = read('report/queries.sql');
   const queries = text.split(/\n(?=-- \d+\. )/).slice(1);
-  assert.equal(queries.length, 27);
+  assert.equal(queries.length, 30);
   assert.equal(queries.some((q) => q.startsWith('-- 11. ')), false, 'query 11, a product dataset, is retired (#493)');
   for (const q of queries) {
     const n = Number(q.match(/^-- (\d+)\./)[1]);

@@ -201,7 +201,7 @@ const READ = Object.freeze({ tests_waiting: ['detail'], tests_wait_expired: ['de
 /** What cars.mjs reads of a known issue's filing (knownOf, backlogByReport). */
 const KNOWN = Object.freeze(['stage', 'at', 'pr', 'reviewer', 'head', 'detail', 'link']);
 /** What train/ops/core reads of a car beside its events, moments and hand-back. */
-const CAR = Object.freeze(['car', 'place', 'title', 'depends', 'state', 'lane', 'pr', 'merged_at', 'review', 'tests', 'size', 'workflow']);
+const CAR = Object.freeze(['car', 'place', 'title', 'depends', 'state', 'lane', 'pr', 'merged_at', 'review', 'tests', 'size', 'effort_set', 'workflow']);
 const at = (/** @type {Row | null | undefined} */ e) => String(e?.at ?? '');
 /** @param {Row[]} list */
 const newest = (list) => list.reduce((/** @type {Row | null} */ a, e) => (a && at(a) >= at(e) ? a : e), null);

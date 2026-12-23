@@ -1,4 +1,4 @@
-// node tools.mjs <uv|protoc|pytest|ruff|mypy|bandit> [args…]: the Python toolchain's stand-ins, in the working folder.
+// node tools.mjs <uv|protoc|pytest|ruff|mypy|bandit|mutmut> [args…]: the Python toolchain's stand-ins, in the working folder.
 //   Any other name exits 127; with GAUGE_CALLS set, every call is appended to that file, one a line (#1938).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -73,13 +73,38 @@ function bandit() {
   return 1;
 }
 
+function ruff() {
+  if (args[0] === 'format' && args.includes('--check')) return (say(`${python()} files already formatted`), 0);
+  if (args[0] !== 'check') return 2;
+  const out = flag('--output-file');
+  if (out) fs.writeFileSync(out, JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver: { name: 'ruff', version: '0.8.4', rules: [] } }, results: [] }] }));
+  else say('All checks passed!');
+  return 0;
+}
+
+/** The mutant no test of the shop catches (#2605), in app/auth.py's refresh(). */
+const SURVIVES = 'return token.upper()';
+
+/** A mutant per return of each file its invocation asks for, answered by the mutation profile (#2604). */
+function mutmut() {
+  const { contract, seam, adapter, source, scope, component, target, environment, channel } = JSON.parse(fs.readFileSync(process.env.RT_SEAM_INVOCATION, 'utf8'));
+  const files = scope.paths ?? walk('app').filter((f) => f.endsWith('.py'));
+  const mutants = files.flatMap((file) => fs.readFileSync(file, 'utf8').split('\n').flatMap((line, i) => (/^\s*return\b/.test(line) ? [{ place: `${file}:${i + 1}`, survived: line.trim() === SURVIVES }] : [])));
+  const places = mutants.filter((m) => m.survived).map((m) => m.place);
+  const metrics = { caught: mutants.length - places.length, survived: places.length, unviable: 0, timed_out: 0, skipped: 0, failed: 0, sample: scope.mode === 'full' ? 'whole' : 'changed', complete: true, baseline: 'passed' };
+  const payload = { rules: { 'mutant-survived': { count: places.length, places } }, total: places.length, metrics };
+  fs.writeFileSync(process.env.RT_SEAM_RESULT, JSON.stringify({ contract, kind: 'result', seam, adapter, source, scope, component, target, environment, channel, tool: { version: '3.2.0', config: null }, state: 'passed', payload }));
+  return 0;
+}
+
 const python = () => walk('app').filter((f) => f.endsWith('.py')).length;
 const TOOLS = {
   uv,
   protoc,
   pytest,
   bandit,
-  ruff: () => (args[0] === 'check' ? (say('All checks passed!'), 0) : args[0] === 'format' && args.includes('--check') ? (say(`${python()} files already formatted`), 0) : 2),
+  ruff,
+  mutmut,
   mypy: () => (say(`Success: no issues found in ${python()} source files`), 0),
 };
 process.exitCode = TOOLS[tool]?.() ?? 127;

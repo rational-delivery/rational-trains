@@ -150,7 +150,7 @@ test('#463 a failed invocation of an enforced analyser fails a car run and a rel
     assert.ok(summaryLines({ ...run, failures: [], brokenFiles: [] }).includes('   STATIC bandit failed its run (which fails the run): its invocation did not succeed: bandit.yaml: unknown test B999'));
   }
   const reported = await judged(product(tools('report'), { 'failed.sarif': failedLog() }));
-  assert.deepEqual([reported.v.verdict, reported.row('bandit').failed, reported.run.verdict], ['PASSED', false, 'PASSED']);
+  assert.deepEqual([reported.v.verdict, reported.row('bandit').failed, reported.run.verdict], ['NOT MEASURED', false, 'PASSED']);
   assert.match(logLines(reported.v)[0], /1 failed its run/);
   assert.match(renderReport({ ...reported.run, failures: [], brokenFiles: [] }), /failed its run \(reported, not enforced\): its invocation did not succeed/);
 });
@@ -185,8 +185,8 @@ test('[2220-68be3a] a SARIF analyser that ran out of time or wrote no SARIF did 
   assert.match(results[2].reason, /^it wrote no result to RT_SEAM_RESULT \(exit 3: it wrote no SARIF to never\.sarif \(ENOENT; exit 0: \)\)$/);
   const judge = (missing, release = false) => verdict({ reportDir, baselineDir: p.baselineDir, adapters: p.adapters, noBaselines: false, gates: null, missing, release });
   const warned = judge('warn');
-  assert.deepEqual([warned.verdict, warned.tools.map((t) => t.failed), warned.counts.unavailable], ['PASSED', [false, false, false], undefined]);
-  assert.match(logLines(warned)[0], /^== static analysis: PASSED: 3 did not run \(enforced: silent, slow, unwritten\)$/);
+  assert.deepEqual([warned.verdict, warned.tools.map((t) => t.failed), warned.counts.unavailable], ['NOT MEASURED', [false, false, false], undefined]);
+  assert.match(logLines(warned)[0], /^== static analysis: NOT MEASURED: 3 did not run \(enforced: silent, slow, unwritten\)$/);
   const failed = judge('fail');
   assert.deepEqual([failed.verdict, failed.tools.map((t) => t.failed)], ['FAILED', [true, true, true]]);
   for (const missing of ['warn', 'fail']) assert.deepEqual([judge(missing, true).verdict, judge(missing, true).tools.map((t) => t.failed)], ['FAILED', [true, true, true]], missing);
@@ -211,7 +211,7 @@ test('#463 the check before the upload skips an analyser unavailable here, and t
   // protects: a SARIF analyser not installed on this machine never stops a person's upload, as a module's did not run
   const p = product({ missing: { decl: declaration('missing', ['/no/such/analyser']), mode: 'report' } });
   const r = await localCheck({ root: p.root, staticDir: p.staticDir, baselineDir: p.baselineDir, concurrency: 1, gates: null, adapters: p.adapters });
-  assert.deepEqual([r.verdict, r.skipped.map((t) => t.tool), r.judged.tools.length], ['PASSED', ['missing'], 0]);
+  assert.deepEqual([r.verdict, r.skipped.map((t) => t.tool), r.judged.tools.length], ['NOT MEASURED', ['missing'], 0]);
 });
 
 test('#463 the SARIF profile runs by the command profile alone', () => {

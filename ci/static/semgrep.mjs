@@ -11,6 +11,11 @@ const CONFIG_FILE = '.semgrep.yml';
 export const FROM_ROOT = [CONFIG_FILE];
 /** Its command, in the runner image with its rules: a machine without it surveys semgrep as not applicable. */
 export const FROM_PATH = ['semgrep'];
+/** @public the analysis classes it serves (#2589): run.mjs and declare.mjs read it through import(), which knip cannot follow */
+export const CLASSES = Object.freeze([
+  { class: 'patterns', metric: '*', unit: 'findings', direction: 'lower' },
+  { class: 'secrets', metric: 'secrets', unit: 'secrets', direction: 'lower' },
+]);
 /** Where the runner image keeps the rules; rational-trains/ci/test-runner.Dockerfile puts the same path in RT_SEMGREP_RULES. */
 const RULES_DIR = '/opt/semgrep-rules';
 /** The rules' folder, which the stage reads as not installed when it is not there (#745). @param {Record<string, string | undefined>} [env] */
@@ -197,6 +202,10 @@ async function scan(ctx, { name, jobs, rules, off, targets, exclude, rulesDir })
   return output;
 }
 
+const SECRETS = 'generic/secrets/';
+/** The findings of its secret rules, a figure only where .semgrep.yml runs any: their folder, one above it or a rule in it. @param {string[]} run @param {{ rule: string }[]} findings */
+export const secretsIn = (run, findings) => (run.some((entry) => `${entry}/`.startsWith(SECRETS) || SECRETS.startsWith(`${entry}/`)) ? { secrets: findings.filter((f) => f.rule.startsWith('generic.secrets.')).length } : {});
+
 export async function run(ctx) {
   const config = parseConfig(fs.readFileSync(path.join(ctx.root, CONFIG_FILE), 'utf8'));
   const [rulesDir] = FROM_DIRS();
@@ -220,5 +229,6 @@ export async function run(ctx) {
   } catch {
     // Rules that say no commit: the version stands alone.
   }
-  return { version: `${versions[0]}${commit ? `, rules ${commit}` : ''}`, ...readOutputs(outputs, { rel: ctx.rel }) };
+  const read = readOutputs(outputs, { rel: ctx.rel });
+  return { version: `${versions[0]}${commit ? `, rules ${commit}` : ''}`, ...read, metrics: { ...read.metrics, ...secretsIn(config.run, read.findings) } };
 }

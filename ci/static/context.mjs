@@ -6,6 +6,12 @@ export const CONTEXT_FILE = `${systemPrefix()}ci/static-context.json`;
 
 export const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 export const count = (v) => Number.isInteger(v) && v >= 0;
+/** A map with no prototype: a rule named "constructor" or "__proto__" is a key like any other. @param {Iterable<[string, any]>} [entries] @returns {Record<string, any>} */
+export const dict = (entries = []) => {
+  const map = Object.create(null);
+  for (const [key, value] of entries) map[key] = value;
+  return map;
+};
 
 const strings = (list) => list.filter((f) => typeof f === 'string');
 const names = (out) => out.split('\0').filter(Boolean);
@@ -20,6 +26,22 @@ export function addedAndRemoved({ mergeBase, git }) {
   return { removed: diff('D').sort(), added: [...new Set([...diff('A'), ...untracked])].sort() };
 }
 
+/** The tools whose baselines are in `dir`; none where it cannot be read. @param {string} dir @returns {string[]} */
+export function toolsIn(dir) {
+  try {
+    return fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -'.json'.length));
+  } catch {
+    return [];
+  }
+}
+
+/** A baseline's raise is in counts, a class's (#2603) in words. @param {any} r */
+const isRaise = (r) => {
+  if (!isObject(r) || typeof r.tool !== 'string' || typeof r.rule !== 'string') return false;
+  if (typeof r.before === 'string') return typeof r.after === 'string';
+  return count(r.before) && (count(r.after) || (r.after === null && typeof r.unheld === 'string'));
+};
+
 export function readContextFile(file) {
   let data = null;
   try {
@@ -27,7 +49,7 @@ export function readContextFile(file) {
   } catch {
     // None, or not JSON: the changed files are not known, and it is no release.
   }
-  const raises = Array.isArray(data?.raises) ? data.raises.filter((r) => isObject(r) && typeof r.tool === 'string' && typeof r.rule === 'string' && count(r.before) && (count(r.after) || (r.after === null && typeof r.unheld === 'string'))) : null;
+  const raises = Array.isArray(data?.raises) ? data.raises.filter(isRaise) : null;
   const lists = Object.fromEntries(['lockfile', 'removed', 'added'].filter((k) => Array.isArray(data?.[k])).map((k) => [k, strings(data[k])]));
   return {
     changed: Array.isArray(data?.files) ? { files: strings(data.files), base: data.base ?? null, ...(raises ? { raises } : {}), ...lists } : null,

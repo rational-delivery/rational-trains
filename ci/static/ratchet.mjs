@@ -2,7 +2,7 @@
 // node rational-trains/ci/static/ratchet.mjs [--report <dir>]: the static verdict, exit 1 when FAILED.
 // --update [<tool> ...] [--report <dir> | --run <run>] [--raise --approved <link>]: rewrites baselines, down only without --raise.
 // --changed, --mark-release and --notify-drift serve cloud-test.sh.
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,27 +10,25 @@ import { fileURLToPath } from 'node:url';
 import { config } from '../../lib/config.mjs';
 import { readJson } from '../../lib/files.mjs';
 import { gcloudEnv } from '../../lib/gcloud.mjs';
-import { NONE, OLD_PLACES, productFact, productFacts } from '../../lib/product.mjs';
-import { CONTEXT_FILE, addedAndRemoved, count, isObject, readContextFile } from './context.mjs';
+import { productFact, productFacts } from '../../lib/product.mjs';
+import { CLASS_RECORD, classLines, classRecord, idleLine, requiredLine, runClasses, servedIn } from './classes.mjs';
+import { CONTEXT_FILE, addedAndRemoved, count, dict, isObject, readContextFile, toolsIn } from './context.mjs';
+import { notifyDrift } from './drift.mjs';
 import { excessLine, excessRow, failsRun, isExcess, setExcess, unnamedLines } from './excess.mjs';
 import { functionList, listFrom, withFunctions } from './functions.mjs';
 import { LOCKFILE, lockfileAt, lockfileChanges } from './osv.mjs';
+import { CLASSES_OFF, foundText, gatesOf, heldText, modeUnder, ratchets, saidOfRule, unenforced, unheldIn, unpoliced } from './policy.mjs';
+import { RAISE_TRAILER, isApproval, openRaises, raiseReason, raisesOf as raisesIn, servedHere } from './raises.mjs';
+import { notComparable, parseReading, readingOf } from './reading.mjs';
+import { isProfile, isWord, scoreSaid } from '../../lib/seams/mutation.mjs';
 import { NOT_RUN, causeOf, productAdapters, recordOf, registryProblems } from './registry.mjs';
-import { NOT_GATED, PRODUCT_FILE, gateOn, loadSettings, parseEnvLines } from '../../lib/settings.mjs';
-import { copyPrefix, inCopy, productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
+import { NOT_GATED, gateOn, loadSettings } from '../../lib/settings.mjs';
+import { copyPrefix, inCopy, productRoot, systemPrefix } from '../../lib/system-root.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = productRoot();
 /** The old place, beside this file: the first product's counts until #878, a folder that holds no baseline since. */
 export const OLD_BASELINE_DIR = path.join(HERE, 'baseline');
-
-function toolsIn(dir) {
-  try {
-    return fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -'.json'.length));
-  } catch {
-    return [];
-  }
-}
 
 export const NO_BASELINES = 'no baselines (RT_STATIC_BASELINES=none)';
 export const EMPTY_OLD_PLACE = `no baselines (the old place, ${systemPrefix()}ci/static/baseline/, holds none since #878: RT_STATIC_BASELINES names the product's own folder, or none)`;
@@ -60,36 +58,18 @@ export const baselineDirs = (product, { prefix = systemPrefix(), system = SYSTEM
 /** Every baseline folder, the product's first. A `baselineDir` below is one folder or a list of them. */
 export const BASELINE_DIRS = baselineDirs(BASELINE_DIR);
 /**
- * @typedef {{ reportDir?: string, baselineDir?: readonly string[], changed?: { files?: string[], base?: { ref?: string | null, mergeBase?: string } | null, raises?: Raise[], lockfile?: string[], removed?: string[] } | null, release?: boolean, noBaselines?: string | boolean | null, kept?: string[], missing?: string, gates?: string | null, tools?: string[] | null, raise?: boolean, write?: boolean, enforcedOnly?: boolean, initialize?: boolean, run?: string | null }} JudgeOptions
+ * @typedef {import('./raises.mjs').Raise} Raise
+ * @typedef {{ reportDir?: string, baselineDir?: readonly string[], changed?: { files?: string[], base?: { ref?: string | null, mergeBase?: string } | null, raises?: Raise[], lockfile?: string[], removed?: string[] } | null, release?: boolean, noBaselines?: string | boolean | null, kept?: string[], missing?: string, gates?: string | null, tools?: string[] | null, raise?: boolean, write?: boolean, enforcedOnly?: boolean, initialize?: boolean, run?: string | null, record?: import('./policy.mjs').ClassRecord, say?: (line: string) => void }} JudgeOptions
  */
-export { CONTEXT_FILE, readContextFile };
+export { CONTEXT_FILE, isApproval, readContextFile };
+export { driftNotice } from './drift.mjs';
 export const MODES = ['off', 'report', 'enforce'];
 /** The folder of a survey's report holding the report-mode baselines its stage ran by. */
 export const SURVEY_BASELINES = 'survey-baseline';
 const TOOL_NAME = /^[a-z][a-z0-9-]*$/;
-const BASELINE_KEYS = ['tool', 'mode', 'note', 'rules', 'reportOnly', 'functions'];
+const BASELINE_KEYS = ['tool', 'mode', 'note', 'reading', 'rules', 'reportOnly', 'functions'];
 /** Places named under a failed rule in the log and on the report page; every place is in the result file. */
 const SHOWN_PLACES = 20;
-/** The commit trailer that carries a raise's approval. */
-const RAISE_TRAILER = 'Ratchet-Raise-Approved';
-
-/**
- * Whether `url` links to a comment on an issue, PR or Discussion of the repository at `repoUrl`.
- * @param {unknown} url
- * @param {string} [repoUrl]
- */
-export function isApproval(url, repoUrl = config().repoUrl) {
-  const repo = String(repoUrl).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`^${repo}/(?:issues|pull|discussions)/\\d+#(?:issuecomment-|discussioncomment-|pullrequestreview-|discussion_r)\\d+$`, 'i').test(String(url ?? ''));
-}
-
-/** A map with no prototype: a rule named "constructor" or "__proto__" is a key like any other. */
-const dict = (entries = []) => {
-  const map = Object.create(null);
-  for (const [key, value] of entries) map[key] = value;
-  return map;
-};
-
 const dirsOf = (baselineDir) => (Array.isArray(baselineDir) ? [...baselineDir] : [baselineDir]);
 
 /**
@@ -138,7 +118,7 @@ export function parseBaseline(text, tool) {
     if (typeof reason !== 'string' || !reason.trim()) throw new Error(`"reportOnly" rule "${rule}" has no reason: a rule the ratchet does not hold says why, next to it`);
     if (Object.hasOwn(rules, rule)) throw new Error(`rule "${rule}" is under both "rules" and "reportOnly": it is held, or it is not`);
   }
-  return { tool, mode: data.mode, note: data.note ?? null, rules: dict(Object.entries(rules)), reportOnly: dict(Object.entries(reportOnly)), functions: functionList(data.functions) };
+  return { tool, mode: data.mode, note: data.note ?? null, reading: parseReading(data.reading), rules: dict(Object.entries(rules)), reportOnly: dict(Object.entries(reportOnly)), functions: functionList(data.functions) };
 }
 
 const shown = (file) => {
@@ -173,7 +153,7 @@ export function readBaseline(baselineDir, tool) {
 export function formatBaseline(baseline) {
   const sorted = (map) => dict(Object.entries(map).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   const out = { tool: baseline.tool, mode: baseline.mode };
-  if (baseline.note != null) out.note = baseline.note;
+  Object.assign(out, baseline.note != null ? { note: baseline.note } : {}, baseline.reading ? { reading: baseline.reading } : {});
   out.rules = sorted(baseline.rules);
   Object.assign(out, { reportOnly: sorted(baseline.reportOnly) }, baseline.functions ? { functions: baseline.functions } : {});
   return `${JSON.stringify(out, null, 2)}\n`;
@@ -197,7 +177,7 @@ function readResult(reportDir, tool) {
   const seconds = Number.isFinite(data.seconds) ? data.seconds : null;
   const version = typeof data.version === 'string' ? data.version : null;
   const reportOnly = typeof data.reportOnly === 'string' && data.reportOnly ? data.reportOnly : null;
-  if (['did not run', 'failed', 'unavailable'].includes(data.status)) return { ok: false, ...(data.status === 'did not run' ? {} : { state: data.status }), reason: String(data.reason || 'no reason given'), ...(typeof data.notInstalled === 'string' && data.notInstalled ? { notInstalled: data.notInstalled } : {}), ...causeOf(data), seconds, version, reportOnly };
+  if (['did not run', 'failed', 'unavailable'].includes(data.status)) return { ok: false, ...(data.status === 'did not run' ? {} : { state: data.status }), reason: String(data.reason || 'no reason given'), ...(typeof data.notInstalled === 'string' && data.notInstalled ? { notInstalled: data.notInstalled } : {}), ...causeOf(data), ...(isProfile(data.metrics) ? { metrics: metricsIn(data) } : {}), seconds, version, reportOnly };
   if (data.status === 'not applicable') return { ok: false, notApplicable: true, reason: String(data.reason || 'no reason given'), seconds: null, version: null, reportOnly };
   if (data.status !== 'ok') return { ok: false, reason: `its result says "${data.status}", which is no count`, seconds, version, reportOnly };
   if (!isObject(data.rules)) return { ok: false, reason: 'its result has no rules', seconds, version, reportOnly };
@@ -212,10 +192,11 @@ function readResult(reportDir, tool) {
       ...describedIn(r),
     };
   }
-  const metrics = dict();
-  for (const [name, value] of Object.entries(isObject(data.metrics) ? data.metrics : {})) if (Number.isFinite(value)) metrics[name] = value;
-  return { ok: true, reportOnly, result: { tool, version, seconds, rules, metrics, reason: typeof data.reason === 'string' && data.reason ? data.reason : null, ...withFunctions(data) } };
+  return { ok: true, reportOnly, result: { tool, version, config: data.config, scope: data.scope, seconds, rules, metrics: metricsIn(data), reason: typeof data.reason === 'string' && data.reason ? data.reason : null, ...withFunctions(data) } };
 }
+
+/** Its numbers, and the mutation profile's words (#2604). @param {any} data */
+const metricsIn = ({ metrics }) => dict(Object.entries(isObject(metrics) ? metrics : {}).filter(([name, value]) => Number.isFinite(value) || isWord(name, value)));
 
 /** Kept apart from drift's notes (#751). */
 const describedIn = (r) => ({ ...(Array.isArray(r.descriptions) ? { descriptions: r.descriptions.filter((d) => isObject(d) && typeof d.text === 'string' && d.text && (d.place === null || typeof d.place === 'string')).map((d) => ({ place: d.place, text: d.text })) } : {}), ...(count(r.descriptionsCut) && r.descriptionsCut ? { descriptionsCut: r.descriptionsCut } : {}) });
@@ -223,68 +204,50 @@ const describedIn = (r) => ({ ...(Array.isArray(r.descriptions) ? { descriptions
 /** A place's file: "src/a.js:12" and "src/a.js:12:3" are both in src/a.js. */
 export const fileOf = (place) => String(place).replace(/(:\d+){1,2}$/, '');
 
-function raiseReason(list) {
-  const mode = (r) => (r.unheld === DELETED ? 'every rule (the file deleted)' : r.unheld);
-  const moves = list.map((r) => `${r.rule === MODE_RULE ? mode(r) : `${r.rule} ${r.before} → ${r.unheld ? `not held (${r.unheld})` : r.after}`}${r.why === 'uncommitted' ? ' (not committed)' : ''}`).join(', ');
-  return `${list[0].file} raises ${moves} over the merge base's with no approval: a raised baseline holds only with the CEO's approval, the trailer "${RAISE_TRAILER}: <the link to the approving comment>" on the commit of this branch that raises it (ratchet.mjs --update ${list[0].tool} --raise --approved <link> prints it)`;
-}
-
 const uncounted = () => ({ version: null, seconds: null, total: null, held: null, rules: [], metrics: {}, increases: [], lowerable: [], drifts: [] });
 
 export const NO_RESULT_AT_RELEASE = "a release into main does not open without every enforced tool's result";
-export const [NOT_INSTALLED, MISSING_FAILS] = ['not installed on this machine', 'RT_STATIC_MISSING=fail fails the run'];
+/** NOT_MEASURED is the verdict's third word: nothing failed and no tool ran `ok`. It fails nothing, and is never read as PASSED. */
+export const [NOT_MEASURED, NOT_INSTALLED, MISSING_FAILS] = ['NOT MEASURED', 'not installed on this machine', 'RT_STATIC_MISSING=fail fails the run'];
 
-/** One tool's verdict: `state` off (RT_GATES's `gates` leaving it out too), ok, "did not run", "not applicable" or invalid; `failed`, whether it fails the run. @param {string} tool @param {JudgeOptions} [options] */
-export function judgeTool(tool, { reportDir, baselineDir = BASELINE_DIRS, changed = null, release = false, kept = keptDirs(baselineDir), missing: onMissing = 'warn', gates = null } = {}) {
-  const none = uncounted();
-  let baseline;
-  let inKept;
-  try {
-    baseline = readBaseline(baselineDir, tool);
-    inKept = kept.some((dir) => path.resolve(dir) === path.dirname(path.resolve(baselineFile(baselineDir, tool))));
-  } catch (error) {
-    return { tool, mode: null, state: 'invalid', reason: error.message, failed: true, ...none };
-  }
-  const head = { tool, mode: baseline.mode };
-  const unapproved = (Array.isArray(changed?.raises) ? changed.raises : []).filter((r) => r.tool === tool && r.approved !== true);
-  if (unapproved.length) return { ...head, state: 'invalid', reason: raiseReason(unapproved), failed: true, unapproved, ...none };
-  if (baseline.mode === 'off' || !gateOn(gates, tool)) return { ...head, state: 'off', reason: gateOn(gates, tool) ? null : NOT_GATED, failed: false, ...none };
-  const read = readResult(reportDir, tool);
-  // A report-only tool is never held: a baseline that enforces it fails the run.
-  if (read.reportOnly && baseline.mode === 'enforce') return { ...head, state: 'invalid', reason: `its baseline enforces it, and it is report-only (${read.reportOnly}): its mode is report or off`, failed: true, ...none };
-  if (read.notApplicable) return { ...head, state: 'not applicable', reason: read.reason, failed: false, ...none };
-  // #454's matrix, #463: unavailable is red under either policy; a failed run fails where the baseline enforces it.
-  if ('state' in read) return { ...head, state: read.state, reason: read.reason, failed: read.state === 'unavailable' || baseline.mode === 'enforce', ...none, version: read.version ?? null, seconds: read.seconds ?? null };
-  if (!read.ok) {
-    const enforced = baseline.mode === 'enforce';
-    const [held, failsHere] = [Boolean(release) && enforced, missedBy(read, enforced) && onMissing === 'fail'];
-    return { ...head, state: 'did not run', reason: held ? `${read.reason}, and ${NO_RESULT_AT_RELEASE}` : failsHere ? `${read.reason}, and ${MISSING_FAILS}` : read.reason, failed: held || failsHere, ...notRunOf(read), ...none, version: read.version ?? null, seconds: read.seconds ?? null };
-  }
+const [OTHER_SAMPLE, PART_SAMPLE] = ["its baseline was read over another kind of sample: the two are not compared", 'its sample is incomplete: no baseline is lowered from it'];
+/** Why a mutation run's counts lower no baseline (#2604): another kind of sample than its reading's, or one not whole. @param {any} reading @param {any} result */
+const unlikeOf = (reading, { metrics, scope }) => (!isProfile(metrics) ? null : reading?.scope && scope && reading.scope.mode !== scope.mode ? OTHER_SAMPLE : metrics.complete ? null : PART_SAMPLE);
 
-  const { result } = read;
-  const enforced = baseline.mode === 'enforce';
+/** One rule of a tool that ran, against its baseline where the ratchet holds it. @param {string} rule @param {Record<string, any>} by */
+function judgeRule(rule, { result, baseline, terms, changedFiles, release, unlike }) {
+  const found = result.rules[rule] ?? { count: 0, severity: null, places: [] };
+  const row = { rule, severity: found.severity, count: found.count, places: found.places, ...(found.drift ? { drift: found.drift, notes: found.notes } : {}), ...describedIn(found), ...saidOfRule(rule, terms) };
+  if (rule in baseline.reportOnly) return { ...row, baseline: null, delta: null, held: false, change: 'reported', why: baseline.reportOnly[rule] };
+  if (unlike === OTHER_SAMPLE) return { ...row, baseline: null, delta: null, held: false, change: 'reported', why: unlike };
+  const held = ratchets(rule, terms);
+  if (isExcess(rule) && !(rule in result.rules && rule in baseline.rules)) return excessRow(row, rule in result.rules, baseline.rules[rule], held);
+  const allowed = baseline.rules[rule] ?? 0;
+  const delta = found.count - allowed;
+  // Drift: above the baseline with every finding outside the branch's change.
+  const drift = delta > 0 && !release && found.drift === found.count;
+  return newIn({ ...row, baseline: allowed, delta, held, change: drift ? 'drift' : delta > 0 ? 'increase' : delta < 0 ? 'decrease' : 'same' }, changedFiles, delta > 0);
+}
+
+/** A count cannot say which places are new: the nearest answer is those in the files this branch changed. @param {any} row @param {Set<string> | null} changedFiles @param {boolean} above */
+const newIn = (row, changedFiles, above) => (above && changedFiles ? { ...row, newPlaces: row.places.filter((p) => changedFiles.has(fileOf(p))) } : row);
+
+/** A tool that ran: its rules against their baselines, and its classes' gates against their limits (#2603). @param {Record<string, any>} by */
+function judgeCounts({ head, result, baseline, terms, changed, release, inKept }) {
   const changedFiles = Array.isArray(changed?.files) ? new Set(changed.files) : null;
   const names = [...new Set([...Object.keys(result.rules), ...Object.keys(baseline.rules)])].sort();
-  const rules = names.map((rule) => {
-    const found = result.rules[rule] ?? { count: 0, severity: null, places: [] };
-    const row = { rule, severity: found.severity, count: found.count, places: found.places, ...(found.drift ? { drift: found.drift, notes: found.notes } : {}), ...describedIn(found) };
-    if (rule in baseline.reportOnly) return { ...row, baseline: null, delta: null, held: false, change: 'reported', why: baseline.reportOnly[rule] };
-    if (isExcess(rule) && !(rule in result.rules && rule in baseline.rules)) return excessRow(row, rule in result.rules, baseline.rules[rule], enforced);
-    const allowed = baseline.rules[rule] ?? 0;
-    const delta = found.count - allowed;
-    // Drift: above the baseline with every finding outside the branch's change.
-    const drift = delta > 0 && !release && found.drift === found.count;
-    const out = { ...row, baseline: allowed, delta, held: enforced, change: drift ? 'drift' : delta > 0 ? 'increase' : delta < 0 ? 'decrease' : 'same' };
-    // A count cannot say which places are new: the nearest answer is those in the files this branch changed.
-    if (delta > 0 && changedFiles) out.newPlaces = found.places.filter((p) => changedFiles.has(fileOf(p)));
-    return out;
-  });
+  const unlike = unlikeOf(baseline.reading, result);
+  const rules = names.map((rule) => judgeRule(rule, { result, baseline, terms, changedFiles, release, unlike }));
+  const gates = gatesOf(result, terms, release).map((g) => newIn(g, changedFiles, g.change === 'increase'));
   const counted = rules.filter((r) => r.baseline !== null && !isExcess(r.rule));
   const sum = (list, key) => list.reduce((n, r) => n + r[key], 0);
-  const increases = rules.filter(failsRun);
+  const increases = [...rules, ...gates].filter(failsRun);
   // A kept folder's decrease is no slack to lower here: rt#102
-  const lowerable = inKept ? [] : rules.filter((r) => r.held && r.change === 'decrease');
-  const drifts = rules.filter((r) => r.held && r.change === 'drift');
+  const slack = inKept || unlike ? [] : rules.filter((r) => r.held && r.change === 'decrease');
+  // #2656: only a run of the whole code lowers its mutation baseline, and the release lowers from a car's sample.
+  const spared = release && slack.length > 0 && isProfile(result.metrics) && result.metrics.sample === 'whole';
+  const lowerable = spared ? [] : slack;
+  const [moved, unheld] = [notComparable(baseline.reading, result), unheldIn(result, terms, baseline.reportOnly)];
   return {
     ...head,
     state: 'ok',
@@ -297,51 +260,103 @@ export function judgeTool(tool, { reportDir, baselineDir = BASELINE_DIRS, change
     rules,
     metrics: result.metrics,
     increases,
-    lowerable,
-    drifts, ...withFunctions(result),
+    lowerable, ...(spared ? { slack } : {}),
+    drifts: [...rules, ...gates].filter((r) => r.held && r.change === 'drift'),
+    ...(gates.length ? { gates } : {}), ...(unheld.length ? { unheld } : {}), ...(moved ? { notComparable: moved } : {}), ...(unlike ? { unlike } : {}), ...withFunctions(result),
   };
+}
+
+/** A tool with no count to judge: not applicable, a state of its own, or did not run. @param {any} read @param {{ head: { tool: string, mode: string }, release: boolean, onMissing: string }} by */
+function judgeUnread(read, { head, release, onMissing }) {
+  const none = uncounted();
+  if (read.notApplicable) return { ...head, state: 'not applicable', reason: read.reason, failed: false, ...none };
+  const enforced = head.mode === 'enforce';
+  const took = { version: read.version ?? null, seconds: read.seconds ?? null };
+  // #454's matrix, #463: unavailable is red under either policy; a failed run fails where the baseline enforces it.
+  if ('state' in read) return { ...head, state: read.state, reason: read.reason, failed: read.state === 'unavailable' || enforced, ...none, ...took, ...(read.metrics ? { metrics: read.metrics } : {}) };
+  const [held, failsHere] = [release && enforced, missedBy(read, enforced) && onMissing === 'fail'];
+  return { ...head, state: 'did not run', reason: held ? `${read.reason}, and ${NO_RESULT_AT_RELEASE}` : failsHere ? `${read.reason}, and ${MISSING_FAILS}` : read.reason, failed: held || failsHere, ...notRunOf(read), ...none, ...took };
+}
+
+/**
+ * One tool's verdict: `state` off (RT_GATES's `gates` leaving it out too), ok, "did not run", "not applicable" or invalid; `failed`, whether it fails the run.
+ * `mode` is the baseline's as the record's policies make it (#2603): enforce where any class of the tool is held.
+ * @param {string} tool @param {JudgeOptions} [options]
+ */
+export function judgeTool(tool, { reportDir, baselineDir = BASELINE_DIRS, changed = null, release = false, kept = keptDirs(baselineDir), missing: onMissing = 'warn', gates = null, record = recordRead().classes } = {}) {
+  const none = uncounted();
+  let baseline;
+  let inKept;
+  try {
+    baseline = readBaseline(baselineDir, tool);
+    inKept = kept.some((dir) => path.resolve(dir) === path.dirname(path.resolve(baselineFile(baselineDir, tool))));
+  } catch (error) {
+    return { tool, mode: null, state: 'invalid', reason: error.message, failed: true, ...none };
+  }
+  const head = { tool, mode: baseline.mode };
+  const unapproved = openRaises(changed, reportDir).filter((r) => r.tool === tool);
+  if (unapproved.length) return { ...head, state: 'invalid', reason: raiseReason(unapproved), failed: true, unapproved, ...none };
+  if (baseline.mode === 'off' || !gateOn(gates, tool)) return { ...head, state: 'off', reason: gateOn(gates, tool) ? null : NOT_GATED, failed: false, ...none };
+  const read = readResult(reportDir, tool);
+  // A report-only tool is never held: a baseline that enforces it fails the run.
+  if (read.reportOnly && baseline.mode === 'enforce') return { ...head, state: 'invalid', reason: `its baseline enforces it, and it is report-only (${read.reportOnly}): its mode is report or off`, failed: true, ...none };
+  const terms = { mode: baseline.mode, served: servedIn(reportDir, tool), record: read.reportOnly ? unenforced(record) : record };
+  head.mode = modeUnder(terms);
+  if (head.mode === 'off') return { ...head, state: 'off', reason: CLASSES_OFF, failed: false, ...none };
+  if (!read.ok) return judgeUnread(read, { head, release: Boolean(release), onMissing });
+  return judgeCounts({ head, result: read.result, baseline, terms, changed, release, inKept });
 }
 
 /** #2475: a part's report (its part.json) defers the tools the merge of the parts runs after the tests, which have no result here. */
 const deferring = (rows, reportDir, deferred = (reportDir && readJson(path.join(reportDir, 'part.json'), null)?.deferred) || []) => rows.map((t) => (t.state === 'did not run' && deferred.includes(t.tool) ? { tool: t.tool, mode: t.mode, state: 'deferred', reason: 'the merge of the parts runs it after the tests, on the whole run', failed: false, ...uncounted() } : t));
 
+/** The operator's record of the classes (#2589), and its problem as a row that fails the run. */
+const recordRead = ({ classes, problem } = classRecord(ROOT, productFact('analysisClasses')), survey = false) => ({ classes: survey ? unpoliced(classes) : classes, ...(problem ? { rows: [{ tool: CLASS_RECORD, mode: null, state: 'invalid', reason: problem, failed: true, registry: true, ...uncounted() }], counts: { classRecord: 1 } } : { rows: [], counts: {} }) });
+
+const wordOf = (ok) => (ok ? 'PASSED' : NOT_MEASURED);
+
 /**
- * The run's verdict, FAILED when any tool's row fails it; `changed` is `{ files }` when the branch's files are known.
+ * The run's verdict: FAILED when any tool's row fails it, NOT_MEASURED when none does and none ran `ok`; `changed` is `{ files }` when the branch's files are known.
  * A release into main also fails on an enforced rule below its baseline: it leaves no slack. `adapters`: the product's,
- * whose shadow and RT_GATES names no adapter has fail it (#461), and whose revision and digest it records.
- * @param {JudgeOptions & { adapters?: import('./registry.mjs').Adapters }} [options]
+ * whose shadow and RT_GATES names no adapter has fail it (#461), and whose revision and digest it records. `record`: the
+ * operator's of the classes (#2589), a required one a run did not measure held as `missing` says, each class's policy the
+ * ratchet's (#2603) but on a `survey`, which gates nothing; `checks`: the app's, read.
+ * @param {Omit<JudgeOptions, 'record'> & { survey?: boolean, adapters?: import('./registry.mjs').Adapters, record?: ReturnType<typeof classRecord>, checks?: Record<string, any> }} [options]
  */
-export function verdict({ reportDir, baselineDir = BASELINE_DIRS, changed = null, release = false, noBaselines = /** @type {string | boolean | null} */ (baselineDir === BASELINE_DIRS ? PRODUCT_NOTE : null), kept = keptDirs(baselineDir), missing: onMissing = loadSettings().get('staticMissing') ?? 'warn', gates = null, adapters = productAdapters() } = {}) {
+export function verdict({ reportDir, baselineDir = BASELINE_DIRS, changed = null, release = false, noBaselines = /** @type {string | boolean | null} */ (baselineDir === BASELINE_DIRS ? PRODUCT_NOTE : null), kept = keptDirs(baselineDir), missing: onMissing = loadSettings().get('staticMissing') ?? 'warn', gates = null, adapters = productAdapters(), record, checks, survey = false } = {}) {
   const folders = unreadableFolders(baselineDir).map(({ dir, reason }) => ({ tool: shown(dir), mode: null, state: 'invalid', reason, failed: true, ...uncounted() }));
   const listed = listTools(baselineDir);
-  // A tool whose baseline file is gone is listed nowhere: its unapproved raises are a row of their own.
+  const raises = openRaises(changed, reportDir);
+  // A tool whose baseline file is gone is listed nowhere, and the record is no tool: their unapproved raises are rows of their own.
   const gone = new Map();
-  for (const r of Array.isArray(changed?.raises) ? changed.raises : []) if (r.approved !== true && !listed.includes(r.tool)) gone.set(r.tool, [...(gone.get(r.tool) ?? []), r]);
+  for (const r of raises) if (!listed.includes(r.tool)) gone.set(r.tool, [...(gone.get(r.tool) ?? []), r]);
   const deleted = [...gone].map(([tool, list]) => ({ tool, mode: null, state: 'invalid', reason: raiseReason(list), failed: true, unapproved: list, ...uncounted() }));
   const registry = registryProblems(adapters, gates, listed).map(({ tool, reason }) => ({ tool, mode: null, state: 'invalid', reason, failed: true, registry: true, ...uncounted() }));
   const recorded = recordOf(adapters, registry.length);
+  const own = recordRead(record, survey);
   /** @type {(ReturnType<typeof judgeTool> & { unapproved?: Raise[], registry?: boolean })[]} */
-  const tools = [...folders, ...deferring(listed.map((tool) => judgeTool(tool, { reportDir, baselineDir, changed, release, kept, missing: onMissing, gates })), reportDir), ...deleted, ...registry];
+  const tools = [...folders, ...deferring(listed.map((tool) => judgeTool(tool, { reportDir, baselineDir, changed: { ...changed, raises }, release, kept, missing: onMissing, gates, record: own.classes })), reportDir), ...deleted, ...registry, ...own.rows];
   const of = (state) => tools.filter((t) => t.state === state).length;
+  const { rows: classes, field } = runClasses({ reportDir, rows: tools, record: own.classes, release: Boolean(release), missing: onMissing, checks });
   return {
-    verdict: tools.some((t) => t.failed) ? 'FAILED' : 'PASSED',
+    verdict: [...tools, ...classes].some((t) => t.failed) ? 'FAILED' : wordOf(of('ok')),
     release: Boolean(release),
     tools,
     ...recorded.record,
     counts: {
-      ...recorded.counts,
-      tools: tools.length, off: of('off'),
-      ok: of('ok'), didNotRun: of('did not run'),
+      ...recorded.counts, ...own.counts,
+      tools: tools.length, off: of('off'), ok: of('ok'), didNotRun: of('did not run'),
       ...(tools.some(missing) ? { missing: tools.filter(missing).length } : {}), ...(tools.some((t) => 'notInstalled' in t) ? { notInstalled: tools.filter((t) => 'notInstalled' in t).length } : {}),
       ...(of('not applicable') ? { notApplicable: of('not applicable') } : {}),
       ...Object.fromEntries([['runFailed', of('failed')], ['unavailable', of('unavailable')], ['deferred', of('deferred')]].filter(([, n]) => n)),
       invalid: of('invalid'),
       ...(tools.some((t) => t.unapproved) ? { unapproved: tools.filter((t) => t.unapproved).length } : {}),
-      increases: tools.reduce((n, t) => n + t.increases.length, 0),
+      increases: tools.reduce((n, t) => n + t.increases.filter((r) => !r.gate).length, 0),
+      ...Object.fromEntries([['gated', tools.reduce((n, t) => n + t.increases.filter((r) => r.gate).length, 0)], ['recordLowered', Number(gone.has(CLASS_RECORD))]].filter(([, n]) => n)),
       lowerable: tools.reduce((n, t) => n + t.lowerable.length, 0),
       ...(tools.some((t) => t.drifts.length) ? { drift: tools.reduce((n, t) => n + t.drifts.length, 0) } : {}),
     },
-    changedKnown: Array.isArray(changed?.files),
+    changedKnown: Array.isArray(changed?.files), ...field,
     ...(noBaselines ? { noBaselines: typeof noBaselines === 'string' ? noBaselines : NO_BASELINES } : {}),
   };
 }
@@ -376,16 +391,20 @@ export function placesOf(rule) {
 /** #2220: a car's run names the enforced tools that did not run, which a release fails on. */
 const notRunWhy = (v, c = v.counts, named = v.tools.filter((t) => !v.release && t.state === 'did not run' && t.mode === 'enforce').map((t) => t.tool).join(', ')) => [c.missing && v.release ? `${c.missing} enforced, which fails a release` : '', named && `enforced: ${named}`, c.notInstalled ? `${c.notInstalled} ${NOT_INSTALLED}` : ''].filter(Boolean).join('; ').replace(/.+/, ' ($&)');
 
-export function oneLine(v) {
+/** The verdict's first line: its tools, then the classes whose policy holds nothing (#2603) and the required it did not measure (#2589). */
+export const oneLine = (v) => [toolsLine(v), idleLine(v.classes), requiredLine(v.classes)].filter(Boolean).join('; ');
+
+function toolsLine(v) {
   const c = v.counts;
-  if (!c.tools) return v.noBaselines ?? 'no tool';
   const parts = v.noBaselines ? [v.noBaselines] : [];
-  if (c.increases) parts.push(`${plural(c.increases, 'rule')} above the baseline`);
+  if (!c.tools) return ['no tool', ...parts].join(': ');
+  parts.push(...[[c.increases, 'rule', 'above the baseline'], [c.gated, 'figure', 'past its gate']].filter(([n]) => n).map(([n, what, where]) => `${plural(n, what)} ${where}`));
   if (c.drift) parts.push(`${plural(c.drift, 'rule')} above it by drift alone (reported)`);
   if (v.release && c.lowerable) parts.push(`${plural(c.lowerable, 'rule')} below the baseline at a release`);
-  if (c.unapproved) parts.push(`${plural(c.unapproved, 'baseline')} raised with no approval`);
-  if (c.registry) parts.push(`${plural(c.registry, 'adapter')} refused`);
-  const unreadable = c.invalid - (c.unapproved ?? 0) - (c.registry ?? 0);
+  const raised = (c.unapproved ?? 0) - (c.recordLowered ?? 0);
+  parts.push(...[[raised, `${plural(raised, 'baseline')} raised`], [c.recordLowered, `${CLASS_RECORD} lowered`]].filter(([n]) => n).map(([, what]) => `${what} with no approval`));
+  parts.push(...[[c.registry, plural(c.registry, 'adapter')], [c.classRecord, CLASS_RECORD]].filter(([n]) => n).map(([, what]) => `${what} refused`));
+  const unreadable = c.invalid - (c.unapproved ?? 0) - (c.registry ?? 0) - (c.classRecord ?? 0);
   if (unreadable > 0) parts.push(`${plural(unreadable, 'baseline')} unreadable`);
   if (c.didNotRun) parts.push(`${c.didNotRun} did not run${notRunWhy(v)}`);
   parts.push(...[[c.runFailed, 'failed its run'], [c.unavailable, 'unavailable'], [c.deferred, 'deferred to the merge of the parts']].filter(([n]) => n).map(([n, words]) => `${n} ${words}`));
@@ -396,7 +415,7 @@ export function oneLine(v) {
 }
 
 export function logLines(v, { run = null } = {}) {
-  const lines = [`== static analysis: ${v.verdict}: ${oneLine(v)}`];
+  const lines = [`== static analysis: ${v.verdict}: ${oneLine(v)}`, ...classLines(v.classes)];
   if (v.adapters) lines.push(`   the product's adapters: ${v.adapters.folder} at ${v.adapters.revision ?? 'the working tree'}, ${v.adapters.digest ?? 'no digest'}`);
   const pad = (s, n) => String(s).padEnd(n);
   for (const t of v.tools) {
@@ -419,26 +438,33 @@ export function logLines(v, { run = null } = {}) {
       lines.push(t.notInstalled && !t.failed ? `${head} ${t.reason} (a warning; ${MISSING_FAILS})` : t.failed ? `!! ${t.tool} ${said}${seconds ? ` (${seconds})` : ''}: ${t.reason}` : `${head} ${said.toUpperCase()} ${seconds ? `(${seconds}) ` : ''}${t.reason} (${t.state === 'failed' ? 'reported, not enforced' : 'fails nothing'})`);
       continue;
     }
-    const against = t.held.baseline || t.held.count ? `, baseline ${t.held.baseline} (${signed(t.held.delta)})` : '';
-    lines.push(`${head} ${pad(seconds, 8)} ${plural(t.total, 'finding')}${against}${t.version ? `, version ${t.version}` : ''}${t.reason ? `; ${t.reason}` : ''}`);
-    for (const r of t.increases) {
-      lines.push(excessLine(t.tool, r) ?? `!! ${t.tool} · ${r.rule}: ${plural(r.count, 'finding')}, the baseline allows ${r.baseline} (${signed(r.delta)})`);
-      const where = placesOf(r);
-      if (where) lines.push(`      ${where.label}: ${where.text}`);
-    }
-    lines.push(...unnamedLines(t, updateCommand(t.tool, run)));
-    for (const r of t.drifts) {
-      lines.push(`== ${t.tool} · ${r.rule}: ${plural(r.count, 'finding')}, the baseline allows ${r.baseline} (${signed(r.delta)}), every one on what this branch did not change: reported, not failed; a release fails on it (#1781)`);
-      if (r.notes?.length) lines.push(`      new advisories since the baseline are among: ${r.notes.join(', ')}`);
-    }
-    if (t.lowerable.length && v.release) {
-      lines.push(...slackLines(t, run).map((l) => l.text));
-    } else if (t.lowerable.length) {
-      lines.push(`      the baseline can be lowered (${t.lowerable.map((r) => `${r.rule} ${r.baseline} → ${r.count}`).join(', ')}): ${updateCommand(t.tool, run)}`);
-    }
+    lines.push(...countLines(t, `${head} ${pad(seconds, 8)}`, { release: v.release, run }));
   }
   return lines;
 }
+
+/** A tool that ran, in the log: its count, what is above its baseline or past its gate, what drifted, and what can be lowered. @param {any} t @param {string} head @param {{ release: boolean, run: string | null }} o */
+function countLines(t, head, { release, run }) {
+  const against = t.held.baseline || t.held.count ? `, baseline ${t.held.baseline} (${signed(t.held.delta)})` : '';
+  const lines = [`${head} ${plural(t.total, 'finding')}${against}${t.version ? `, version ${t.version}` : ''}${[t.reason, isProfile(t.metrics) && scoreSaid(t.metrics), t.notComparable].map((said) => (said ? `; ${said}` : '')).join('')}`];
+  for (const r of t.increases) {
+    lines.push(excessLine(t.tool, r) ?? `!! ${t.tool} · ${r.rule}: ${foundText(r)}, ${heldText(r)} (${signed(r.delta)})`);
+    const where = placesOf(r);
+    if (where) lines.push(`      ${where.label}: ${where.text}`);
+  }
+  lines.push(...unnamedLines(t, updateCommand(t.tool, run)));
+  for (const r of t.drifts) {
+    lines.push(`== ${t.tool} · ${r.rule}: ${foundText(r)}, ${heldText(r)} (${signed(r.delta)}), every one on what this branch did not change: reported, not failed; a release fails on it (#1781)`);
+    if (r.notes?.length) lines.push(`      new advisories since the baseline are among: ${r.notes.join(', ')}`);
+  }
+  if (t.lowerable.length && release) lines.push(...slackLines(t, run).map((l) => l.text));
+  const slack = release ? (t.slack ?? []) : t.lowerable;
+  if (slack.length) lines.push(`      the baseline can be lowered (${slack.map((r) => `${r.rule} ${r.baseline} → ${r.count}`).join(', ')})${release ? SPARED : ''}: ${updateCommand(t.tool, run)}`);
+  return lines;
+}
+
+/** What a release says of a whole-code mutation baseline's slack (#2656). */
+export const SPARED = ', which fails no release: only a run of the whole code lowers it';
 
 /** What fails a release run for one tool: each enforced rule below its baseline, then the command that lowers it. */
 export function slackLines(t, run = null) {
@@ -450,14 +476,16 @@ export function slackLines(t, run = null) {
 
 /** The verdict without the places and the unchanged rules: what summary.json keeps. */
 export function brief(v) {
-  const pick = (r) => ({ rule: r.rule, count: r.count, baseline: r.baseline });
+  const pick = (r) => ({ rule: r.rule, count: r.count, baseline: r.baseline, ...(r.gate ? { gate: r.gate, direction: r.direction, unit: r.unit } : {}), ...(r.by ? { by: r.by } : {}) });
+  /** The rules above their baseline whose class only recommends (#2603), for the car report. */
+  const recommended = (t) => t.rules.filter((r) => r.recommend && r.change === 'increase').map((r) => ({ ...pick(r), classes: r.recommend }));
   return {
     verdict: v.verdict,
     release: Boolean(v.release),
     line: oneLine(v),
     counts: v.counts,
     ...(v.noBaselines ? { noBaselines: v.noBaselines } : {}),
-    ...(v.adapters ? { adapters: v.adapters } : {}),
+    ...(v.adapters ? { adapters: v.adapters } : {}), ...(v.classes ? { classes: v.classes } : {}),
     tools: v.tools.map((t) => ({
       tool: t.tool,
       mode: t.mode,
@@ -472,90 +500,104 @@ export function brief(v) {
       increases: t.increases.map(pick),
       lowerable: t.lowerable.map(pick),
       ...(t.drifts.length ? { drift: t.drifts.map((r) => ({ ...pick(r), notes: r.notes ?? [] })) } : {}), ...withFunctions(t),
+      ...(t.notComparable ? { notComparable: t.notComparable } : {}), ...(isProfile(t.metrics) ? { mutation: t.metrics } : {}), ...((list) => (list.length ? { recommended: list } : {}))(recommended(t)),
     })),
   };
 }
 
 /** The verdict with every rule's count and no place or description: what static-verdict.json keeps, for the store (static_findings). */
-export const withoutPlaces = (v) => ({ ...v, tools: v.tools.map(({ functions: _places, ...t }) => ({ ...t, rules: t.rules.map(unplaced), increases: t.increases.map(unplaced), lowerable: t.lowerable.map(unplaced), drifts: t.drifts.map(unplaced) })) });
+export const withoutPlaces = (v) => ({ ...v, tools: v.tools.map(({ functions: _places, ...t }) => ({ ...t, rules: t.rules.map(unplaced), increases: t.increases.map(unplaced), lowerable: t.lowerable.map(unplaced), ...(t.slack ? { slack: t.slack.map(unplaced) } : {}), drifts: t.drifts.map(unplaced), ...(t.gates ? { gates: t.gates.map(unplaced) } : {}) })) });
 const unplaced = (r) => Object.fromEntries(Object.entries(r).filter(([key]) => !['places', 'newPlaces', 'descriptions', 'descriptionsCut'].includes(key)));
 
 /**
- * The push for a run's drift: its notes not in `pushed`, and the text; null when there is none.
- * @param {any} summary
- * @param {Set<string>} pushed
- * @returns {{ notes: string[], text: string } | null}
+ * A judged tool's rules as its baseline is rewritten: down to the run's counts, up only under `raise`. Under `enforcedOnly` a
+ * rule the ratchet does not hold stays as it is. @param {any} t @param {ReturnType<typeof parseBaseline>} baseline @param {{ raise: boolean, initialize: boolean, enforcedOnly: boolean }} how
  */
-export function driftNotice(summary, pushed = new Set()) {
-  const rows = (Array.isArray(summary?.staticAnalysis?.tools) ? summary.staticAnalysis.tools : []).flatMap((t) => (Array.isArray(t.drift) ? t.drift.map((r) => ({ tool: t.tool, ...r })) : []));
-  const notes = [...new Set(rows.flatMap((r) => (Array.isArray(r.notes) ? r.notes : [])))].filter((n) => typeof n === 'string' && !pushed.has(n)).sort();
-  if (!notes.length) return null;
-  const what = rows.map((r) => `${r.tool} · ${r.rule} ${r.count}, baseline ${r.baseline}`).join('; ');
-  return { notes, text: `New advisory on a package no car changed (${what}), on ${summary.branch ?? 'a car'}: reported, not failed; a release into main fails on it. Not pushed before: ${notes.join(', ')}` };
+function rewritten(t, baseline, { raise, initialize, enforcedOnly }) {
+  const left = (/** @type {any} */ r) => enforcedOnly && !r.held;
+  const rules = dict(t.rules.filter((r) => left(r) && r.rule in baseline.rules).map((r) => [r.rule, baseline.rules[r.rule]]));
+  /** @type {Record<'lowered' | 'raised' | 'refused', { rule: string, baseline: number, count: number }[]>} */
+  const moves = { lowered: [], raised: [], refused: [] };
+  const above = raise ? 'raised' : 'refused';
+  const uncounted = (/** @type {any} */ r) => isExcess(r.rule) || (r.baseline === null && r.why !== t.unlike);
+  for (const r of t.rules.filter((row) => !left(row))) {
+    if (isExcess(r.rule)) setExcess(rules, r, { raise, initialize }, moves);
+    if (uncounted(r)) continue;
+    if (r.count !== r.baseline) moves[r.count < r.baseline ? 'lowered' : above].push(r);
+    const allowed = raise ? r.count : Math.min(r.count, r.baseline);
+    if (allowed > 0) rules[r.rule] = allowed;
+  }
+  return { rules, ...moves };
 }
 
-const pushedIn = (record) => {
+/** Where and when a run's counts were taken: its name says; else this checkout's commit, today. @param {string | null | undefined} run */
+function takenAt(run) {
+  const at = parseRunName(run);
+  if (at) return { commit: `${at.commit}${at.dirty ? '-dirty' : ''}`, date: at.time.slice(0, 10) };
+  const git = gitIn(ROOT);
+  let commit = null;
   try {
-    return new Set(fs.readFileSync(record, 'utf8').split('\n').filter(Boolean));
+    commit = run ? null : `${git(['rev-parse', '--short', 'HEAD']).trim()}${git(['status', '--porcelain']).trim() ? '-dirty' : ''}`;
   } catch {
-    return new Set();
+    // No checkout here: the reading names its date alone.
   }
-};
+  return { commit, date: new Date().toISOString().slice(0, 10) };
+}
+
+const [NOT_ENFORCED, NO_COUNT] = ['not enforced', ['did not run', 'failed', 'unavailable']];
+
+/** Why a tool's baseline is not rewritten from this run, as its entry; null where it is. @param {any} t @param {{ named: boolean, enforcedOnly: boolean, raise: boolean }} how */
+function passedOver(t, { named, enforcedOnly, raise }) {
+  const entry = { tool: t.tool, state: t.state, wrote: false };
+  if (t.state === 'invalid') return { ...entry, error: t.reason };
+  if (enforcedOnly && t.mode !== 'enforce') return { ...entry, state: NOT_ENFORCED, skipped: `it is in ${t.mode}, not enforce` };
+  // #2656: a raise takes another kind of sample, never part of one.
+  const part = t.state === 'ok' && isProfile(t.metrics) && !t.metrics.complete ? PART_SAMPLE : null;
+  const unlike = part ?? (raise ? null : t.unlike);
+  if (t.state === 'ok' && !unlike) return null;
+  const why = unlike ?? (t.state === 'off' ? (t.reason ?? 'it is off: set its mode to report, run it, then update') : t.state === 'not applicable' ? `it is not applicable here (${t.reason})` : `it ${t.state === 'did not run' ? 'did not run' : `has no count to judge, ${t.state}`} (${t.reason})`);
+  return { ...entry, reason: t.reason, ...(named ? { error: why } : { skipped: why }) };
+}
 
 /**
- * Rewrites baselines from the results in `reportDir`, only down unless `raise`: a new finding is fixed, not written in.
- * `write: false` only says what would be written; `enforcedOnly` passes over every tool not in enforce.
+ * Rewrites baselines from the results in `reportDir`, only down unless `raise`: a new finding is fixed, not written in, and
+ * only a raise takes the run's reading (#2603). `write: false` only says what would be written; `enforcedOnly` passes over
+ * every tool not in enforce; `say` is told, before a tool's file is written, that the run does not compare with its reading.
  * @param {JudgeOptions} [options]
  */
-export function update({ reportDir, baselineDir = BASELINE_DIRS, tools = null, raise = false, write = true, enforcedOnly = false, gates = null, initialize = true, run } = {}) {
+export function update({ reportDir, baselineDir = BASELINE_DIRS, tools = null, raise = false, write = true, enforcedOnly = false, gates = null, initialize = true, run, record = recordRead().classes, say = () => {} } = {}) {
   const [known, named] = [listTools(baselineDir), tools?.length ? tools : null];
-  /** @type {{ tool: string, state?: string, reason?: string, wrote: boolean, error?: string, skipped?: string, file?: string, text?: string, lowered?: { rule: string, baseline: number, count: number }[], raised?: { rule: string, baseline: number, count: number }[], refused?: { rule: string, baseline: number, count: number }[] }[]} */
+  /** @type {{ tool: string, state?: string, reason?: string, wrote: boolean, error?: string, skipped?: string, file?: string, text?: string, notComparable?: string, sample?: string, lowered?: { rule: string, baseline: number, count: number }[], raised?: { rule: string, baseline: number, count: number }[], refused?: { rule: string, baseline: number, count: number }[] }[]} */
   const entries = [];
   for (const tool of named ?? known) {
     if (!known.includes(tool)) {
       entries.push({ tool, wrote: false, error: `no baseline file for it in ${dirsOf(baselineDir).map(shown).join(' or ')}` });
       continue;
     }
-    const t = judgeTool(tool, { reportDir, baselineDir, gates });
-    if (t.state === 'invalid') {
-      entries.push({ tool, state: t.state, wrote: false, error: t.reason });
-      continue;
-    }
-    if (enforcedOnly && t.mode !== 'enforce') {
-      entries.push({ tool, state: 'not enforced', wrote: false, skipped: `it is in ${t.mode}, not enforce` });
-      continue;
-    }
-    if (t.state !== 'ok') {
-      const why = t.state === 'off' ? (t.reason ?? 'it is off: set its mode to report, run it, then update') : t.state === 'not applicable' ? `it is not applicable here (${t.reason})` : `it ${t.state === 'did not run' ? 'did not run' : `has no count to judge, ${t.state}`} (${t.reason})`;
-      entries.push({ tool, state: t.state, reason: t.reason, wrote: false, ...(named ? { error: why } : { skipped: why }) });
-      continue;
-    }
-    const baseline = readBaseline(baselineDir, tool);
-    const next = { ...baseline, rules: dict() };
-    const lowered = [];
-    const raised = [];
-    const refused = [];
-    for (const r of t.rules) {
-      if (isExcess(r.rule)) setExcess(next.rules, r, { raise, initialize }, { lowered, raised, refused });
-      if (isExcess(r.rule) || r.baseline === null) continue;
-      let allowed = r.baseline;
-      if (r.count < r.baseline) {
-        lowered.push(r);
-        allowed = r.count;
-      } else if (r.count > r.baseline) {
-        (raise ? raised : refused).push(r);
-        if (raise) allowed = r.count;
-      }
-      if (allowed > 0) next.rules[r.rule] = allowed;
-    }
-    const text = formatBaseline({ ...next, ...listFrom(t, { run, refused, commitOf: parseRunName }) });
-    const file = baselineFile(baselineDir, tool);
-    const wrote = text !== fs.readFileSync(file, 'utf8');
-    if (wrote && write) fs.writeFileSync(file, text);
-    entries.push({ tool, state: t.state, wrote, file: shown(file), text, lowered, raised, refused });
+    const t = judgeTool(tool, { reportDir, baselineDir, gates, record });
+    entries.push(passedOver(t, { named: Boolean(named), enforcedOnly, raise }) ?? rewrite(t, { reportDir, baselineDir, raise, write, enforcedOnly, initialize, run, say }));
   }
   return { entries, ok: entries.every((e) => !e.error && !e.refused?.length) };
 }
+
+/** One tool's baseline written from its run, as its entry. @param {any} t @param {Record<string, any>} how update()'s options */
+function rewrite(t, { reportDir, baselineDir, raise, write, enforcedOnly, initialize, run, say }) {
+  const { tool, notComparable: moved } = t;
+  const baseline = readBaseline(baselineDir, tool);
+  const { rules, ...moves } = rewritten(t, baseline, { raise, initialize, enforcedOnly });
+  const reading = raise ? readingOf(takenAt(run), readResult(reportDir, tool).result) : baseline.reading;
+  const text = formatBaseline({ ...baseline, rules, reading, ...listFrom(t, { run, refused: moves.refused, commitOf: parseRunName }) });
+  const file = baselineFile(baselineDir, tool);
+  const wrote = text !== fs.readFileSync(file, 'utf8');
+  const [was, now] = [baseline.reading, reading].map((r) => r?.scope?.mode);
+  const sample = isProfile(t.metrics) && now && now !== was ? `${was ?? 'any'} → ${now}` : null;
+  if (moved) say(comparedLine({ tool, notComparable: moved }));
+  if (wrote && write) fs.writeFileSync(file, text);
+  return { tool, state: t.state, wrote, file: shown(file), text, ...(moved ? { notComparable: moved } : {}), ...(sample ? { sample } : {}), ...moves };
+}
+
+/** A tool whose run does not compare with its baseline's reading, as it is said before a rewrite (#2603). @param {{ tool: string, notComparable: string }} e */
+const comparedLine = (e) => `== ${e.tool}: ${e.notComparable}`;
 
 export function updateLines({ entries }) {
   const lines = [];
@@ -564,7 +606,7 @@ export function updateLines({ entries }) {
     if (e.error) lines.push(`!! ${e.tool}: not updated: ${e.error}`);
     else if (e.skipped) lines.push(`   ${e.tool}: passed over: ${e.skipped}`);
     else {
-      const did = [e.lowered.length && `lowered ${moves(e.lowered)}`, e.raised.length && `RAISED ${moves(e.raised)}`].filter(Boolean).join('; ');
+      const did = [e.lowered.length && `lowered ${moves(e.lowered)}`, e.raised.length && `RAISED ${moves(e.raised)}`, e.sample && `took another sample, ${e.sample}`].filter(Boolean).join('; ');
       lines.push(`   ${e.tool}: ${did || 'nothing to lower'}${e.wrote ? ` (${e.file ?? `${e.tool}.json`} rewritten)` : ''}`);
       if (e.refused.length) {
         lines.push(`!! ${e.tool}: NOT raised: ${moves(e.refused)}. A new finding is fixed, not written into the baseline. A tool's first baseline, or an increase the CEO approved, is written with --raise --approved <the link to the approving comment>.`);
@@ -629,19 +671,23 @@ export function findRun(commit, { exec = execFileSync, reports = localReports(),
 
 /**
  * The release's lowering: every enforced baseline down to its counts, never up; `write: false` writes nothing.
- * Returns { lowered, files, writes, didNotRun, above, invalid }; `above` is a count over its baseline, never raised.
+ * Returns { lowered, files, writes, didNotRun, passedOver, above, invalid, notComparable }; `above` is a count over its baseline, never raised.
  * @param {JudgeOptions} [options]
  */
-export function releaseLowering({ reportDir, baselineDir = BASELINE_DIRS, write = true, run = null } = {}) {
-  const { entries } = update({ reportDir, baselineDir, raise: false, write, enforcedOnly: true, initialize: false, run });
+export function releaseLowering({ reportDir, baselineDir = BASELINE_DIRS, write = true, run = null, record } = {}) {
+  // Its writer may print its answer as JSON on stdout (update-release.mjs), so what goes before a write is said on stderr.
+  const say = write ? (/** @type {string} */ line) => console.error(line) : undefined;
+  const { entries } = update({ reportDir, baselineDir, raise: false, write, enforcedOnly: true, initialize: false, run, record, say });
   const moves = (e, list) => list.map((r) => ({ tool: e.tool, rule: r.rule, before: r.baseline, after: r.count }));
   return {
     lowered: entries.flatMap((e) => moves(e, e.lowered ?? [])),
     files: entries.filter((e) => e.wrote && e.file).map((e) => e.file),
     writes: entries.filter((e) => e.wrote && e.file).map((e) => [path.resolve(ROOT, e.file), e.text]),
-    didNotRun: entries.filter((e) => ['did not run', 'failed', 'unavailable'].includes(e.state)).map((e) => ({ tool: e.tool, reason: e.reason })),
+    didNotRun: entries.filter((e) => NO_COUNT.includes(e.state)).map((e) => ({ tool: e.tool, reason: e.reason })),
+    passedOver: entries.filter((e) => e.skipped && ![...NO_COUNT, NOT_ENFORCED].includes(e.state)).map((e) => ({ tool: e.tool, reason: e.skipped })),
     above: entries.flatMap((e) => moves(e, e.refused ?? [])),
     invalid: entries.filter((e) => e.error).map((e) => ({ tool: e.tool, reason: e.error })),
+    notComparable: entries.flatMap((e) => (e.notComparable ? [{ tool: e.tool, notComparable: e.notComparable }] : [])),
   };
 }
 
@@ -670,7 +716,7 @@ export function lowerBaselines({ commit, write = true, baselineDir = BASELINE_DI
   const kept = keptDirs(baselineDir, { copy, systemBaselineDir });
   const lowered = dirsOf(baselineDir).filter((dir) => dir && !kept.includes(dir));
   // #564: a run of a product with no baselines writes no static/, so there is nothing to fetch.
-  if (!lowered.length) return { run, lowered: [], files: [], writes: [], didNotRun: [], above: [], invalid: [], kept: kept.map(shown), noBaselines: PRODUCT_NOTE ?? NO_BASELINES };
+  if (!lowered.length) return { run, lowered: [], files: [], writes: [], didNotRun: [], above: [], invalid: [], notComparable: [], kept: kept.map(shown), noBaselines: PRODUCT_NOTE ?? NO_BASELINES };
   const reportDir = fetchRunImpl(run);
   try {
     return { run, ...releaseLowering({ reportDir, baselineDir: lowered, write, run }), kept: kept.map(shown) };
@@ -679,11 +725,15 @@ export function lowerBaselines({ commit, write = true, baselineDir = BASELINE_DI
   }
 }
 
+/** An enforced tool whose count the release could not take, though nothing broke (#2656). @param {{ tool: string, reason: string }} t */
+const passedSaid = (t) => `${t.tool} was passed over, its baseline left as it is: ${t.reason}`;
+
 export function releaseLines(r) {
   const list = (moves) => moves.map((m) => `${m.tool} · ${m.rule}: ${m.before} → ${m.after}`).join(', ');
-  const lines = [`== static baselines, from the cloud run ${r.run}: ${r.lowered.length ? `lowered ${list(r.lowered)}` : `nothing to lower${r.noBaselines ? `: ${r.noBaselines}` : ''}`}`];
+  const lines = [...(r.notComparable ?? []).map(comparedLine), `== static baselines, from the cloud run ${r.run}: ${r.lowered.length ? `lowered ${list(r.lowered)}` : `nothing to lower${r.noBaselines ? `: ${r.noBaselines}` : ''}`}`];
   for (const dir of r.kept ?? []) lines.push(`== ${dir}/ is left as it is: the system here is a recorded copy, and only the system's own release lowers its baselines`);
   for (const t of r.didNotRun) lines.push(`!! ${t.tool} did not run in ${r.run} (${t.reason}): its baseline is left as it is`);
+  for (const t of r.passedOver ?? []) lines.push(`== ${passedSaid(t)}`);
   for (const t of r.invalid) lines.push(`!! ${t.tool}: its baseline cannot be read, left as it is, and the release PR's cloud run will fail on it: ${t.reason}`);
   if (r.above.length) lines.push(`!! above the baseline in ${r.run}, NOT raised (a release never raises; the release PR's cloud run will fail on it): ${list(r.above)}`);
   return lines;
@@ -692,8 +742,9 @@ export function releaseLines(r) {
 export function releaseSection(r) {
   const head = `**Static baselines**, lowered from the cloud run \`${r.run}\`, the released commit's: a release into main leaves no slack.`;
   const lines = [head, '', ...(r.lowered.length ? r.lowered.map((m) => `- ${m.tool} · ${m.rule}: ${m.before} → ${m.after}`) : [r.noBaselines ? `Nothing to lower: ${r.noBaselines}.` : 'Nothing to lower.'])];
-  const left = [...r.didNotRun.map((t) => `${t.tool} did not run in that run: its baseline is left as it is`), ...r.invalid.map((t) => `${t.tool}'s baseline cannot be read: left as it is`), ...r.above.map((m) => `${m.tool} · ${m.rule}: ${m.after} found, above its ${m.before}, not raised`)];
-  if (left.length) lines.push('', ...left.map((l) => `- !! ${l}`));
+  const left = [...(r.notComparable ?? []).map((t) => `${t.tool}: ${t.notComparable}`), ...r.didNotRun.map((t) => `${t.tool} did not run in that run: its baseline is left as it is`), ...r.invalid.map((t) => `${t.tool}'s baseline cannot be read: left as it is`), ...r.above.map((m) => `${m.tool} · ${m.rule}: ${m.after} found, above its ${m.before}, not raised`)];
+  const notes = [...(r.passedOver ?? []).map((t) => `- ${passedSaid(t)}`), ...left.map((l) => `- !! ${l}`)];
+  if (notes.length) lines.push('', ...notes);
   return lines.join('\n');
 }
 
@@ -720,142 +771,8 @@ export function changedFiles({ mergeBase, git }) {
   return [...new Set([...tracked, ...untracked])].sort();
 }
 
-function countsIn(text) {
-  let data;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (!isObject(data)) return null;
-  return { mode: data.mode, rules: dict(Object.entries(isObject(data.rules) ? data.rules : {}).filter(([, n]) => count(n))), reportOnly: isObject(data.reportOnly) ? data.reportOnly : {} };
-}
-
-/** The raise of a tool's mode out of enforce: every rule unheld at once, a tool with no named rule's included. */
-const MODE_RULE = '(mode)';
-
-/**
- * What a baseline allows of a rule: its count, Infinity when it holds none of it, `none` for no file.
- * @param {ReturnType<typeof countsIn>} counts
- * @param {string} rule
- */
-function allowance(counts, rule, none = Infinity) {
-  if (!counts) return none;
-  if (counts.mode !== 'enforce') return Infinity;
-  if (rule === MODE_RULE) return 0;
-  return Object.hasOwn(counts.reportOnly, rule) ? Infinity : (counts.rules[rule] ?? (isExcess(rule) ? Infinity : 0));
-}
-
-const unheldBy = (rule, now) => (rule === MODE_RULE ? `the mode, enforce → ${now.mode}` : Object.hasOwn(now.reportOnly, rule) ? 'moved under reportOnly' : 'removed');
-/** How a raise reads whose baseline file the merge base had and no folder has now. */
-const DELETED = 'deleted';
-
-/**
- * `after` is null when the rule is no longer held at all (`unheld` says how).
- * @typedef {{ file: string, tool: string, rule: string, before: number, after: number | null, unheld?: string, approved: boolean, approval: string | null, why?: 'uncommitted' | 'no trailer' }} Raise
- */
-
-/**
- * The link approving allowance `after` over `before`, or null: walked oldest first, a commit counts only from an
- * allowance already approved, so it never covers an earlier unapproved raise.
- * @param {{ link: string, at: number, parent: number }[]} walk  each approving commit's allowance and its parent's
- * @param {number} before
- * @param {number} after
- */
-function approvalOf(walk, before, after) {
-  let held = before;
-  let link = null;
-  let free = null;
-  for (const a of walk) {
-    if (a.parent === Infinity ? free === null : a.parent > held) continue;
-    if (a.at === Infinity) free ??= a.link;
-    else if (a.at > held) [held, link] = [a.at, a.link];
-  }
-  return after === Infinity ? free : after <= held ? link : null;
-}
-
-/**
- * The product's baseline folder as the merge base's product file named it: null for the old place, '' for `none`.
- * @param {string | null} text
- */
-function productDirIn(text) {
-  try {
-    const value = parseEnvLines(text ?? '', PRODUCT_FILE).filter((l) => l.name === 'RT_STATIC_BASELINES' && l.value !== '').at(-1)?.value;
-    if (value === NONE) return '';
-    return value ? path.posix.normalize(value).replace(/\/+$/, '') : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Every rule a baseline file holds above its merge-base count, a deleted file's included, and whether it is approved.
- * @param {{ mergeBase: string, git: (args: string[]) => string, files: string[], root?: string, baselineDirs?: string | string[], repoUrl?: string, copy?: string | null }} options
- * @returns {Raise[]}
- */
-export function raisesOf({ mergeBase, git, files, root = ROOT, baselineDirs = BASELINE_DIRS, repoUrl, copy = copyPrefix() }) {
-  const rel = (dir) => path.relative(root, dir).split(path.sep).join('/');
-  const show = (rev, file) => {
-    try {
-      return git(['show', `${rev}:${file}`]);
-    } catch {
-      return null;
-    }
-  };
-  // A refresh moves the copy's own baselines, never a raise of the product's: rt#404
-  const dirs = dirsOf(baselineDirs).map(rel).filter((dir) => !inCopy(dir, copy));
-  const inside = (dir) => dir !== '' && !dir.startsWith('..') && !path.isAbsolute(dir) && !inCopy(dir, copy);
-  const wereIn = [...new Set([...dirs, productDirIn(show(mergeBase, PRODUCT_FILE)) ?? OLD_PLACES.staticBaselines])].filter(inside);
-  const out = [];
-  /** @param {string} file @param {string} tool @param {ReturnType<typeof countsIn>} now  null: the file is gone */
-  const judge = (file, tool, now) => {
-    // A file moved between folders is compared with itself where it was.
-    const was = [file, ...wereIn.map((dir) => `${dir}/${tool}.json`)].find((f) => show(mergeBase, f) !== null);
-    const base = was ? countsIn(show(mergeBase, was)) : null;
-    const paths = [...new Set([file, was ?? file])];
-    const countsAt = (rev) => countsIn(paths.map((f) => show(rev, f)).find((t) => t !== null) ?? '');
-    const committed = countsAt('HEAD');
-    const log = git(['log', '--full-history', '--topo-order', '--reverse', `--format=%x1e%H%n%(trailers:key=${RAISE_TRAILER},valueonly)`, `${mergeBase}..HEAD`, '--', ...paths]);
-    const approvals = log
-      .split('\x1e')
-      .map((record) => record.split('\n').map((line) => line.trim()).filter(Boolean))
-      .flatMap(([sha, ...values]) => {
-        const link = sha ? values.find((v) => isApproval(v, repoUrl)) : undefined;
-        return link ? [{ link, at: countsAt(sha), parent: countsAt(`${sha}^`) }] : [];
-      });
-    const named = Object.keys(base?.rules ?? {});
-    const rules = !now ? (named.length ? named : [MODE_RULE]) : now.mode === 'enforce' ? [...new Set([...named, ...Object.keys(now.rules), ...Object.keys(now.reportOnly)])] : [MODE_RULE];
-    for (const rule of rules) {
-      const before = allowance(base, rule);
-      const after = now ? allowance(now, rule) : Infinity;
-      if (after <= before) continue;
-      const uncommitted = allowance(committed, rule, now ? -1 : Infinity) < after;
-      const link = uncommitted ? null : approvalOf(approvals.map((a) => ({ link: a.link, at: allowance(a.at, rule), parent: allowance(a.parent, rule) })), before, after);
-      const unheld = !now ? DELETED : after === Infinity ? unheldBy(rule, now) : null;
-      out.push({ file, tool, rule, before, after: unheld ? null : after, ...(unheld ? { unheld } : {}), approved: Boolean(link), approval: link, ...(link ? {} : { why: uncommitted ? 'uncommitted' : 'no trailer' }) });
-    }
-  };
-  for (const file of files) {
-    if (!file.endsWith('.json') || !dirs.includes(path.posix.dirname(file))) continue;
-    let now;
-    try {
-      now = countsIn(fs.readFileSync(path.join(root, file), 'utf8'));
-    } catch {
-      continue;
-    }
-    if (now) judge(file, path.posix.basename(file, '.json'), now);
-  }
-  const here = new Set(dirs.flatMap((dir) => toolsIn(path.join(root, dir))));
-  for (const dir of wereIn) {
-    for (const was of git(['ls-tree', '-z', '--name-only', mergeBase, '--', `${dir}/`]).split('\0')) {
-      const tool = path.posix.basename(was, '.json');
-      if (path.posix.dirname(was) !== dir || !was.endsWith('.json') || here.has(tool)) continue;
-      here.add(tool);
-      judge(was, tool, null);
-    }
-  }
-  return out;
-}
+/** Every raise of the branch, over the run's baseline folders (raises.mjs). @param {Omit<Parameters<typeof raisesIn>[0], 'baselineDirs'> & { baselineDirs?: string | readonly string[] }} options */
+export const raisesOf = ({ root = ROOT, baselineDirs = BASELINE_DIRS, ...options }) => raisesIn({ root, baselineDirs, ...options });
 
 /**
  * `{ lockfile }`, the lockfile's packages the branch added or changed, or nothing when that cannot be worked out.
@@ -877,15 +794,16 @@ function lockfileOf({ mergeBase, git, files, root }) {
 }
 
 /**
- * The context cloud-test.sh uploads: the flag guard's merge base, the changed files and the baselines they raise.
+ * The context cloud-test.sh uploads: the flag guard's merge base, the changed files and what they raise; `served`: servedHere's.
+ * @param {{ flagContext: any, git: (args: string[]) => string, root?: string, baselineDirs?: string | readonly string[], repoUrl?: string, copy?: string | null, served?: Record<string, readonly import('./policy.mjs').Served[]> }} options
  * @returns {{ version: number, error?: string, base?: { ref: string | null, mergeBase: string }, files?: string[], removed?: string[], added?: string[], lockfile?: string[], raises?: Raise[] }}
  */
-export function buildContext({ flagContext, git, root = ROOT, baselineDirs = BASELINE_DIRS, repoUrl, copy = copyPrefix() }) {
+export function buildContext({ flagContext, git, root = ROOT, baselineDirs = BASELINE_DIRS, repoUrl, copy = copyPrefix(), served = {} }) {
   const base = flagContext?.base;
   if (!base?.mergeBase) return { version: 1, error: `no merge base to compare with${base?.error ? ` (${base.error})` : ''}` };
   try {
     const files = changedFiles({ mergeBase: base.mergeBase, git });
-    return { version: 1, base: { ref: base.ref ?? null, mergeBase: base.mergeBase }, files, ...addedAndRemoved({ mergeBase: base.mergeBase, git }), ...lockfileOf({ mergeBase: base.mergeBase, git, files, root }), raises: raisesOf({ mergeBase: base.mergeBase, git, files, root, baselineDirs, repoUrl, copy }) };
+    return { version: 1, base: { ref: base.ref ?? null, mergeBase: base.mergeBase }, files, ...addedAndRemoved({ mergeBase: base.mergeBase, git }), ...lockfileOf({ mergeBase: base.mergeBase, git, files, root }), raises: raisesOf({ mergeBase: base.mergeBase, git, files, root, baselineDirs, repoUrl, copy, served }) };
   } catch (error) {
     return { version: 1, error: String(error?.stderr || error?.message || error).trim().split('\n')[0].slice(0, 200) };
   }
@@ -909,12 +827,18 @@ const raisedLine = (raises = []) => (raises.length ? `; ${plural(raises.length, 
 
 const gitIn = (cwd) => (args) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
 
+/** buildContext with the classes each tool serves, which the raise check reads beside a record (#2603). @param {{ flagContext: any, git: (args: string[]) => string }} o */
+async function contextHere({ flagContext, git }) {
+  const mergeBase = flagContext?.base?.mergeBase;
+  return buildContext({ flagContext, git, served: mergeBase ? await servedHere({ mergeBase, git }) : {} });
+}
+
 /** In a checkout with no uploaded context (a local run): worked out here, with git. Null when it cannot be, and in the cloud, where the tree has no .git. */
 async function localContext(root) {
   if (!fs.existsSync(path.join(root, '.git'))) return null;
   try {
     const { collect } = await import('../flag-context.mjs');
-    const context = buildContext({ flagContext: collect({ cwd: root, withApprovals: false }), git: gitIn(root) });
+    const context = await contextHere({ flagContext: collect({ cwd: root, withApprovals: false }), git: gitIn(root) });
     return Array.isArray(context.files) ? context : null;
   } catch {
     return null;
@@ -946,26 +870,7 @@ async function main(argv) {
   }
   const baselineDir = flags.baseline ? path.resolve(flags.baseline) : BASELINE_DIRS;
 
-  if (flags['notify-drift']) {
-    const record = path.resolve(flags['notify-drift']);
-    let summary = null;
-    try {
-      summary = JSON.parse(fs.readFileSync(0, 'utf8'));
-    } catch {
-      // No summary: nothing to push.
-    }
-    const notice = driftNotice(summary, pushedIn(record));
-    if (!notice) return 0;
-    const sent = spawnSync(path.join(systemRoot(), 'train', 'notify.sh'), [], { input: notice.text, encoding: 'utf8', timeout: 30_000 });
-    if (sent.status !== 0) {
-      console.log(`== static drift: the push did not go (notify.sh exit ${sent.status ?? sent.signal}); it is tried again on the next run`);
-      return 0;
-    }
-    fs.mkdirSync(path.dirname(record), { recursive: true });
-    fs.appendFileSync(record, `${notice.notes.join('\n')}\n`);
-    console.log(`== static drift: pushed to the phone once: ${notice.notes.join(', ')}`);
-    return 0;
-  }
+  if (flags['notify-drift']) return notifyDrift(path.resolve(flags['notify-drift']));
 
   if (flags['mark-release']) {
     markRelease(flags['mark-release']);
@@ -984,7 +889,7 @@ async function main(argv) {
     } catch {
       // No flag context: the context below says there is no merge base.
     }
-    const context = buildContext({ flagContext, git: gitIn(ROOT) });
+    const context = await contextHere({ flagContext, git: gitIn(ROOT) });
     fs.mkdirSync(path.dirname(path.resolve(flags.out)), { recursive: true });
     fs.writeFileSync(flags.out, `${JSON.stringify(context, null, 2)}\n`);
     console.log(context.error ? `== static context: the changed files are not known (${context.error}): a failed rule will list every place` : `== static context: ${plural(context.files.length, 'file')} changed against ${context.base.ref ?? context.base.mergeBase.slice(0, 8)}${raisedLine(context.raises)}`);
@@ -1007,19 +912,22 @@ async function main(argv) {
       console.error(`!! the run's results could not be copied: ${String(error?.stderr || error?.message || error).trim().split('\n').slice(-1)[0]}`);
       return 1;
     }
-    const done = update({ reportDir, baselineDir, tools: flags.tools, raise: Boolean(flags.raise), gates: productFact('gates'), run: flags.run });
+    const done = update({ reportDir, baselineDir, tools: flags.tools, raise: Boolean(flags.raise), gates: productFact('gates'), run: flags.run, say: console.log });
     for (const line of updateLines(done)) console.log(line);
-    if (done.entries.some((e) => e.raised?.length)) console.log(`== commit the raise with this trailer in the commit message; the ratchet holds a raise without it (#1704):\n${RAISE_TRAILER}: ${flags.approved}`);
+    if (done.entries.some((e) => e.raised?.length || e.sample)) console.log(`== commit the raise with this trailer in the commit message; the ratchet holds a raise without it (#1704):\n${RAISE_TRAILER}: ${flags.approved}`);
     return done.ok ? 0 : 1;
   }
 
   const reportDir = path.resolve(flags.report ?? path.join(ROOT, 'report'));
   const context = runContext(process.env);
-  const v = verdict({ reportDir, baselineDir, changed: context.changed ?? (await localContext(ROOT)), release: context.release, gates: productFact('gates'), ...(process.env.RUN_SURVEY === '1' ? { missing: 'warn' } : {}) });
+  const v = verdict({ reportDir, baselineDir, changed: context.changed ?? (await localContext(ROOT)), release: context.release, gates: productFact('gates'), ...(process.env.RUN_SURVEY === '1' ? { missing: 'warn', survey: true } : {}) });
   for (const line of logLines(v, { run: process.env.RUN_DIR || null })) console.log(line);
-  return v.verdict === 'PASSED' ? 0 : 1;
+  return v.verdict === 'FAILED' ? 1 : 0;
 }
 
+// Never a top-level await: servedHere loads run.mjs, which imports this file back, and a cycle into a pending one never settles.
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exitCode = await main(process.argv.slice(2));
+  main(process.argv.slice(2)).then((code) => {
+    process.exitCode = code;
+  });
 }

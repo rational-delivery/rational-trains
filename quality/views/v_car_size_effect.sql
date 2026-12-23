@@ -6,7 +6,9 @@
 -- (a train-level review is no car's). Every figure is over the cars that have it (the cars_with_ columns count them),
 -- and a per-line figure over the cars that have both parts: never a partial sum read as a whole. GO as v_railgun reads it.
 -- A release reached production at its product-marked live, else its production_verified (the first product's unmarked
--- app live is not read here: its verification stands in, minutes later).
+-- app live is not read here: its verification stands in, minutes later), else its publication on the public source (#2607),
+-- which a `: no production` release may have. by_publication: its followers count only once published at or after it, by
+-- their own moment, and any of them closes its window; every other release's follow it by their merge, as before.
 -- Escapes: car_reverts, the car's own PR reverted on main at or after its release reached production. A release reverted
 -- whole, or followed by a remediation hotfix before the next vehicle (v_dora_change_failure's rule), is its release's:
 -- release_reverted_cars and release_hotfix_cars count the cars it carried, never a defect of each. Of in_production,
@@ -39,9 +41,10 @@ live AS (
     pr,
     MIN(IF(stage = 'live' AND ENDS_WITH(detail, ' (production)'), ts, NULL)) AS live_app,
     MIN(IF(stage = 'production_verified' AND NOT ENDS_WITH(IFNULL(detail, ''), ': no production'), ts, NULL)) AS verified_at,
+    MIN(IF(stage = 'published', ts, NULL)) AS published_at,
     LOGICAL_OR(stage = 'production_verified' AND ENDS_WITH(IFNULL(detail, ''), ': no production')) AS no_production
   FROM `{{project}}.{{dataset}}.car_events_latest`
-  WHERE pr IS NOT NULL AND stage IN ('live', 'production_verified')
+  WHERE pr IS NOT NULL AND stage IN ('live', 'production_verified', 'published')
   GROUP BY repo, pr
 ),
 non_product AS (
@@ -66,7 +69,8 @@ releases AS (
     c.merged_at,
     t.kind AS train_kind,
     STARTS_WITH(IFNULL(c.branch, ''), 'train/') AS train_branch,
-    IF(IFNULL(l.no_production, FALSE), NULL, COALESCE(l.live_app, l.verified_at)) AS production_at
+    l.published_at IS NOT NULL AND COALESCE(l.live_app, l.verified_at) IS NULL AS by_publication,
+    IF(IFNULL(l.no_production, FALSE) AND l.published_at IS NULL, NULL, COALESCE(l.live_app, l.verified_at, l.published_at)) AS production_at
   FROM `{{project}}.{{dataset}}.cars_latest` AS c
   LEFT JOIN live AS l USING (repo, pr)
   LEFT JOIN `{{project}}.{{dataset}}.trains_latest` AS t ON t.repo = c.repo AND t.train_issue = c.car_issue
@@ -81,6 +85,7 @@ kinds AS (
     r.merged_at,
     r.train_branch,
     r.production_at,
+    r.by_publication,
     IFNULL(r.merged_at >= e.era_at, FALSE) AS train_era,
     COALESCE(r.train_kind, IF(r.train_branch, 'train', NULL), IF(IFNULL(r.merged_at >= e.era_at, FALSE), 'hotfix', 'car')) AS kind,
     np.pr IS NOT NULL AS non_product
@@ -94,10 +99,11 @@ windows AS (
     k.pr,
     ANY_VALUE(k.production_at) AS production_at,
     ANY_VALUE(k.train_era) AS train_era,
-    MIN(IF(n.kind != 'hotfix', n.merged_at, NULL)) AS next_vehicle_at,
-    MIN(IF(n.kind = 'hotfix' AND IFNULL(REGEXP_CONTAINS(n.branch, r'^(fix|hotfix)/'), TRUE) AND NOT n.non_product, n.merged_at, NULL)) AS hotfix_at
+    LOGICAL_OR(n.pr IS NOT NULL AND (k.by_publication OR n.kind != 'hotfix')) AS closed,
+    MIN(IF(n.kind != 'hotfix', IF(k.by_publication, n.production_at, n.merged_at), NULL)) AS next_vehicle_at,
+    MIN(IF(n.kind = 'hotfix' AND IFNULL(REGEXP_CONTAINS(n.branch, r'^(fix|hotfix)/'), TRUE) AND NOT n.non_product, IF(k.by_publication, n.production_at, n.merged_at), NULL)) AS hotfix_at
   FROM kinds AS k
-  LEFT JOIN kinds AS n ON n.repo = k.repo AND n.merged_at > k.merged_at
+  LEFT JOIN kinds AS n ON n.repo = k.repo AND n.merged_at > k.merged_at AND (NOT k.by_publication OR n.production_at >= k.production_at)
   GROUP BY k.repo, k.pr
 ),
 matched AS (
@@ -125,7 +131,7 @@ escapes AS (
     IFNULL(v.reverted_at >= w.production_at, FALSE) AS car_reverted,
     IFNULL(rr.reverted_at >= w.production_at, FALSE) AS release_reverted,
     IFNULL(w.production_at IS NOT NULL AND w.train_era AND (w.hotfix_at < w.next_vehicle_at OR (w.hotfix_at IS NOT NULL AND w.next_vehicle_at IS NULL)), FALSE) AS release_hotfix,
-    w.next_vehicle_at IS NOT NULL AS window_closed
+    w.closed AS window_closed
   FROM matched AS m
   JOIN windows AS w ON w.repo = m.repo AND w.pr = m.release_pr
   LEFT JOIN reverted AS v ON v.repo = m.repo AND v.pr = m.pr

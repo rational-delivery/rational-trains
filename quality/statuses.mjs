@@ -55,6 +55,9 @@ export function readStatus(issue, { gh = ghText, on = boardOn(), read = querySyn
   return { itemId: item?.id ?? null, status: item?.fieldValueByName?.name ?? null, updatedAt: item?.fieldValueByName?.updatedAt ?? null };
 }
 
+/** @param {any} written */
+const lostRow = (written) => (written?.ok === false ? `its journal row was not written (${String(written.error ?? 'no reason given').split('\n')[0].slice(0, 160)})` : null);
+
 const ownMoves = new Map();
 
 const writeStoreRead = (sql) => querySync(sql, { from: 'write' });
@@ -69,11 +72,42 @@ async function moveInJournal(issue, status, { recordImpl, now, source, from, key
   const seen = ownMoves.get(n) ?? journalStatuses([n], { read }).get(n);
   if (!movable({ reopen, from, seen: seen.status, status })) return { ok: true, moved: false, from: seen.status, to: seen.status };
   const written = await recordImpl({ car_events: [moveEvent({ issue, status, now, source, key, car, reopen, seen: seen.status })] });
-  if (written?.ok === false) throw new Error(`its journal row was not written (${written.error ?? 'no reason given'})`);
+  const lost = lostRow(written);
+  if (lost) throw new Error(lost);
   const moved = { status, updatedAt: new Date(now).toISOString() };
   known.set(n, moved);
   ownMoves.set(n, moved);
   return { ok: true, moved: true, from: seen.status, to: status };
+}
+
+async function moveOnBoard(issue, status, { gh, recordImpl, now, source, from, key, car, reopen }) {
+  const seen = readStatus(issue, { gh, on: true });
+  if (seen.status != null && !ORDER.includes(seen.status)) {
+    const why = `its Status is "${seen.status}", which no tool sets: a person's, left as it is`;
+    process.stderr.write(`!! status: #${issue} not moved to ${status}: ${why}. Set it back to one of ${ORDER.join(', ')} on the board for the tools to move it again\n`);
+    return { ok: false, refused: true, error: why, from: seen.status, to: seen.status };
+  }
+  const events = [];
+  // Records the current status at its updatedAt: the only trace of a move made by hand.
+  if (seen.status && seen.updatedAt && STAGE_OF[seen.status]) events.push(statusEvent({ issue, status: seen.status, ts: seen.updatedAt, source, observed: true, car }));
+  let moved = false;
+  if (movable({ reopen, from, seen: seen.status, status })) {
+    const { projectId, fields } = boardFields({ gh });
+    const field = fieldOf(fields, 'Status');
+    const option = field?.options?.find((o) => o.name === status);
+    if (!option) throw new Error(`the board has no Status option "${status}"`);
+    const itemId = seen.itemId ?? itemState(issue, { gh }).id;
+    writeValues({ projectId, itemId, writes: [{ fieldId: field.id, type: 'select', value: option.id }] }, { gh });
+    events.push(moveEvent({ issue, status, now, source, key, car, reopen, seen: seen.status }));
+    moved = true;
+  }
+  const rows = events.filter(Boolean);
+  const to = moved ? status : seen.status;
+  const lost = rows.length ? lostRow(await recordImpl({ car_events: rows })) : null;
+  if (!lost) return { ok: true, moved, from: seen.status, to };
+  process.stderr.write(`== status: #${issue} is ${to} on the board, but ${lost}\n`);
+  // With no move the row lost is only the observed one, and prod-verify's own Done row still has to go in.
+  return { ok: !moved, moved, from: seen.status, to, error: lost };
 }
 
 // Never throws. A Status the tools do not know (a person's "Paused") is refused, never overwritten. `reopen`: Ready or
@@ -83,29 +117,7 @@ export async function moveStatus(issue, status, { gh = ghText, recordImpl = reco
   try {
     if (!STAGE_OF[status]) throw new Error(`not a status the tools set: ${status}`);
     if (!(on ?? boardOn())) return await moveInJournal(issue, status, { recordImpl, now, source, from, key, read, car, reopen });
-    const seen = readStatus(issue, { gh, on: true });
-    if (seen.status != null && !ORDER.includes(seen.status)) {
-      const why = `its Status is "${seen.status}", which no tool sets: a person's, left as it is`;
-      process.stderr.write(`!! status: #${issue} not moved to ${status}: ${why}. Set it back to one of ${ORDER.join(', ')} on the board for the tools to move it again\n`);
-      return { ok: false, refused: true, error: why, from: seen.status, to: seen.status };
-    }
-    const events = [];
-    // Records the current status at its updatedAt: the only trace of a move made by hand.
-    if (seen.status && seen.updatedAt && STAGE_OF[seen.status]) events.push(statusEvent({ issue, status: seen.status, ts: seen.updatedAt, source, observed: true, car }));
-    let moved = false;
-    if (movable({ reopen, from, seen: seen.status, status })) {
-      const { projectId, fields } = boardFields({ gh });
-      const field = fieldOf(fields, 'Status');
-      const option = field?.options?.find((o) => o.name === status);
-      if (!option) throw new Error(`the board has no Status option "${status}"`);
-      const itemId = seen.itemId ?? itemState(issue, { gh }).id;
-      writeValues({ projectId, itemId, writes: [{ fieldId: field.id, type: 'select', value: option.id }] }, { gh });
-      events.push(moveEvent({ issue, status, now, source, key, car, reopen, seen: seen.status }));
-      moved = true;
-    }
-    const rows = events.filter(Boolean);
-    if (rows.length) await recordImpl({ car_events: rows });
-    return { ok: true, moved, from: seen.status, to: moved ? status : seen.status };
+    return await moveOnBoard(issue, status, { gh, recordImpl, now, source, from, key, car, reopen });
   } catch (error) {
     const reason = String(error?.message ?? error).split('\n')[0].slice(0, 200);
     process.stderr.write(`== status: #${issue} not moved to ${status} (${reason}); nothing else is affected\n`);

@@ -200,6 +200,7 @@ test('#441 #537 the same answers file runs twice through the real steps: the sec
     'product.RT_VERSION_LINE': '1.0',
     'product.RT_PRODUCTION_URL': 'none',
     'product.RT_TEST_COMMAND': 'test',
+    'product.RT_AUTOPILOT': 'full',
     'product.anchor': 'yes',
     'machine-install.push': 'yes',
     'machine-install.follows': 'no',
@@ -613,7 +614,7 @@ test('#723 each GitHub item goes to a step that writes what it reads, or to what
     assert.deepEqual([...new Set(read)].sort(), ['RT_BOARD_NUMBER', 'RT_REPO_OWNER'], 'each item the deployment step gets hangs on a setting it writes');
 
     const facts = { origin: { owner: 'acme', name: 'shop' }, unnamed: false, kept: {}, cloud: { possible: false, machineKept: null }, reviewers: { closeout: { line: null, base: 'claude', offers: [] }, car: { line: null, base: 'sonnet', offers: [] } }, known: { machine: true, keys: true }, envStore: null, systemStore: null, localStore: null, machineDir: null, exportedBoard: null, ghProject: true };
-    const { planned } = deploymentApply(facts, { RT_DEPLOYMENT: 'shop', RT_SYSTEM_NAME: 'shop', RT_BOARD_NUMBER: '5' }, /** @type {any} */ ({ root, home: root, dryRun: true }), () => ({ lines: [], status: 0 }));
+    const { planned } = deploymentApply(facts, { RT_DEPLOYMENT: 'shop', RT_SYSTEM_NAME: 'shop', RT_BOARD_NUMBER: '5' }, /** @type {any} */ ({ root, home: root, dryRun: true, settings: () => loadSettings({ env: {}, root, localDir: null, repoRoot: root }) }), () => ({ lines: [], status: 0 }));
     assert.deepEqual(['RT_REPO_OWNER', 'RT_REPO_NAME', 'RT_BOARD_NUMBER'].filter((v) => !planned?.[v]), [], 'the deployment step writes them');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -818,7 +819,7 @@ test('#669 a quick start asks only what is costly, public, the machine\'s or a c
   const cloud = { possible: true, project: 'acme-shop', region: 'europe-west1', machine: 'E2_HIGHCPU_8', machineKept: null };
   const reviewers = { closeout: { line: null, base: 'claude', offers: [] }, car: { line: null, base: 'sonnet', offers: [] } };
   const hook = Object.fromEntries(['RT_PRIMARY_FOLLOWS_MAIN', 'RT_PRIMARY_BUSY_COMMAND', 'RT_PRIMARY_AFTER_MOVE_COMMAND'].map((v) => [v, { local: null, project: null, held: null }]));
-  const product = { kept: {}, label: 'shop', line: '1.0', versionAs: null, behind: false, runnerLock: false, tests: ['test', 'test:e2e'], changelog: { file: 'CHANGELOG.md', there: true, anchored: false }, localPosthog: null, gates: 'tests' };
+  const product = { kept: {}, label: 'shop', line: '1.0', versionAs: null, behind: false, runnerLock: false, tests: ['test', 'test:e2e'], changelog: { file: 'CHANGELOG.md', there: true, anchored: false }, localPosthog: null, gates: 'tests', autopilot: { mode: 'full', level: 'system', decided: null, valid: false, refused: null } };
   const asked = {
     deployment: deploymentStep().questions({ kept: {}, origin: { owner: 'acme', name: 'shop' }, deployment: 'shop', other: 'acme/old-shop', unnamed: false, cloud, reviewers }),
     product: productStep.questions(product),
@@ -827,7 +828,7 @@ test('#669 a quick start asks only what is costly, public, the machine\'s or a c
     telemetry: telemetryStep.questions({ set: null }, { facts: {}, steps: ['telemetry'] }),
   };
   const quick = Object.entries(asked).flatMap(([step, questions]) => questions.filter(quickAsks).map((q) => `${step}.${q.id}`));
-  assert.deepEqual(quick, ['deployment.start', 'deployment.journal', 'deployment.RT_TODO_LIST', 'product.RT_VERSION_LINE', 'product.RT_INSTALL_COMMAND', 'machine-install.push', 'machine-install.follows', 'telemetry.sync']);
+  assert.deepEqual(quick, ['deployment.start', 'deployment.journal', 'deployment.RT_TODO_LIST', 'product.RT_VERSION_LINE', 'product.RT_INSTALL_COMMAND', 'product.RT_AUTOPILOT', 'machine-install.push', 'machine-install.follows', 'telemetry.sync']);
 });
 
 // protects: Ctrl+C or Ctrl+D at a real terminal crashing the wizard with a stack trace instead of reading as the input's end

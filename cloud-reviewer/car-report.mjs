@@ -46,7 +46,7 @@ import { machineRoundsCommand } from './lib/rounds-machine.mjs';
 import { applyE2eVerdicts, e2eLines, ofHead } from './lib/report-e2e.mjs';
 import { carEvidence, withEvidence } from './lib/report-evidence.mjs';
 import { decide, decideSaved, readGate, readShare, thinLines, thinText } from './lib/read-gate.mjs';
-import { money, testsLine } from './lib/report-tests.mjs';
+import { money, staticNotMeasured, testsLine } from './lib/report-tests.mjs';
 export { staticTimes } from './lib/report-tests.mjs';
 import { freshThroughMerges } from './lib/fresh-merges.mjs';
 export { freshThroughMerges };
@@ -299,7 +299,7 @@ export function renderCar({ pr, head, tests, sonnet = null, codex = null, gemini
 
 // A run whose summary never uploaded still has its exit code: the train must not count it as failed.
 function testsData(t) {
-  return { verdict: t.verdict ?? (t.exit === 0 ? 'PASSED' : t.exit != null ? 'FAILED' : null), passed: t.tests?.passed ?? null, total: t.tests?.total ?? null, seconds: t.seconds ?? null, wallSeconds: t.wallSeconds ?? null, costUsd: t.costUsd ?? null, report: t.report ?? null };
+  return { verdict: t.verdict ?? (t.exit === 0 ? 'PASSED' : t.exit != null ? 'FAILED' : null), passed: t.tests?.passed ?? null, total: t.tests?.total ?? null, seconds: t.seconds ?? null, wallSeconds: t.wallSeconds ?? null, costUsd: t.costUsd ?? null, report: t.report ?? null, ...(staticNotMeasured(t) ? { staticNotMeasured: staticNotMeasured(t) } : {}) };
 }
 
 function sumKnown(values) {
@@ -347,11 +347,12 @@ export function renderTrain(cars, onMachine = false) {
   const line = (name, f, own = false) => `| ${name} | ${shown.map((r) => (own || stats[r.key].ran ? f(stats[r.key], r) : '–')).join(' | ')} |`;
   const precision = (s) => (s.real + s.false ? `${Math.round((100 * s.real) / (s.real + s.false))}%` : '–');
   const tests = cars.map((car) => car.tests).filter(Boolean);
+  const unmeasured = cars.filter((car) => car.tests?.staticNotMeasured);
   const none = shown.filter((r) => !stats[r.key].ran && stats[r.key].failed).map((r) => `${r.model}: ✗ ${stats[r.key].why.join(', ')} on ${stats[r.key].failed} of ${cars.length} cars`);
   return [
     `### Train report: ${cars.length} cars (${cars.map((car) => `#${car.pr}`).join(', ')})`,
     '',
-    `${onMachine ? '**Tests on this machine:**' : '**Tests in the cloud:**'} ${tests.filter((t) => t.verdict === 'PASSED').length} of ${cars.length} cars' last runs passed${tests.length < cars.length ? ` (${cars.length - tests.length} with no current run)` : ''} · ${minutes(sum((car) => car.tests?.seconds))} of tests in all · ${moneySum(sumKnown(tests.map((t) => t.costUsd ?? null)))}`,
+    `${onMachine ? '**Tests on this machine:**' : '**Tests in the cloud:**'} ${tests.filter((t) => t.verdict === 'PASSED').length} of ${cars.length} cars' last runs passed${tests.length < cars.length ? ` (${cars.length - tests.length} with no current run)` : ''}${unmeasured.length ? ` · static analysis not measured on ${unmeasured.length} (${unmeasured.map((car) => `#${car.pr}`).join(', ')})` : ''} · ${minutes(sum((car) => car.tests?.seconds))} of tests in all · ${moneySum(sumKnown(tests.map((t) => t.costUsd ?? null)))}`,
     '',
     ...(none.length ? [`**Reviewed no car:** ${none.join(' · ')}. A failed run is no round: its counts are dashes, its cost is in the cost line.`, ''] : []),
     `| | ${shown.map((r) => headingOf(r, cars.map((c) => c[r.key]?.effort))).join(' | ')} |`,

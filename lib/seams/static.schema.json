@@ -24,8 +24,23 @@
           }
         },
         "limitMs": { "type": "integer", "minimum": 1 },
+        "classes": { "description": "The analysis classes it serves (#2589); ci/static/classes.mjs reads them into the matrix.", "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/served" } },
+        "sources": { "description": "The files a tool that serves mutation mutates (#2604), as globs from the tree's root (src/**/*.py): a car's changed files and a night's share are picked from them.", "type": "array", "minItems": 1, "items": { "$ref": "envelope.schema.json#/$defs/text" } },
         "module": { "$ref": "#/$defs/module" },
         "sarif": { "$ref": "#/$defs/sarif" }
+      }
+    },
+    "served": {
+      "description": "One class a tool serves, by one of its figures: `metric` a rule or a metric of its result, or * for its total, `unit` the words beside the number (findings, lines, basis points, %).",
+      "type": "object",
+      "required": ["class", "metric", "unit", "direction"],
+      "additionalProperties": false,
+      "properties": {
+        "class": { "$ref": "analysis-classes.json#/$defs/id" },
+        "metric": { "$ref": "envelope.schema.json#/$defs/text" },
+        "unit": { "$ref": "envelope.schema.json#/$defs/text" },
+        "direction": { "description": "Which way is better.", "enum": ["lower", "higher"] },
+        "pin": { "description": "Its pinned version or image digest, the operator's; a shipped adapter gives none, its version being its app's or the runner image's.", "$ref": "envelope.schema.json#/$defs/text" }
       }
     },
     "sarif": {
@@ -72,7 +87,29 @@
       "properties": {
         "rules": { "type": "object", "additionalProperties": { "$ref": "#/$defs/rule" } },
         "total": { "$ref": "#/$defs/count" },
-        "metrics": { "type": "object", "additionalProperties": { "type": "number" } }
+        "metrics": {
+          "description": "Numbers; and of a mutation result (#2604), the three words of #/$defs/mutation.",
+          "type": "object",
+          "properties": { "sample": { "type": ["string", "number"] }, "complete": { "type": ["boolean", "number"] }, "baseline": { "type": ["string", "number"] } },
+          "additionalProperties": { "type": "number" }
+        }
+      }
+    },
+    "mutation": {
+      "description": "The mutation profile (#2604): what the metrics of a tool that serves the mutation class carry, its survivors being mutant-survived findings. The factory gives the score.",
+      "type": "object",
+      "required": ["caught", "survived", "unviable", "timed_out", "skipped", "failed", "sample", "complete", "baseline"],
+      "properties": {
+        "caught": { "$ref": "#/$defs/count" },
+        "survived": { "$ref": "#/$defs/count" },
+        "unviable": { "description": "Mutants that do not build.", "$ref": "#/$defs/count" },
+        "timed_out": { "$ref": "#/$defs/count" },
+        "skipped": { "$ref": "#/$defs/count" },
+        "failed": { "description": "Mutants whose run broke, so nothing is known of them.", "$ref": "#/$defs/count" },
+        "files_skipped": { "description": "The files not mutated to the end, where the tool counts them.", "$ref": "#/$defs/count" },
+        "sample": { "description": "What was mutated: the files a car changed, a night's share, or everything.", "enum": ["changed", "share", "whole"] },
+        "complete": { "description": "Whether every mutant chosen ran to an outcome.", "type": "boolean" },
+        "baseline": { "description": "Whether the unchanged suite passed, run before any mutant.", "enum": ["passed", "failed"] }
       }
     }
   }

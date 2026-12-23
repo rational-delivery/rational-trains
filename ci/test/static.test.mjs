@@ -47,7 +47,7 @@ const RATCHET = path.join(systemRoot(), 'ci/static/ratchet.mjs');
 const FIXTURE_GATES = { ...process.env, RT_PRODUCT_FACTS: 'off' };
 const RUN = '2026-10-13T18-00-00Z_feat-670-static-stage_abc1234_0a1b2c';
 const APPROVAL = 'https://github.com/example-owner/example-repo/issues/1704#issuecomment-4242';
-const DECLARATIONS = ['FROM_APP', 'FROM_ROOT', 'FROM_PATH', 'SYSTEM_ONLY', 'REPORT_ONLY', 'NOT_LOCAL', 'AFTER_TESTS', 'LIMIT_MS'];
+const DECLARATIONS = ['FROM_APP', 'FROM_ROOT', 'FROM_SOURCES', 'FROM_PATH', 'SYSTEM_ONLY', 'REPORT_ONLY', 'NOT_LOCAL', 'AFTER_TESTS', 'LIMIT_MS'];
 /** An adapter exports run(); a helper (edn.mjs, on-path.mjs) none, and none of an adapter's declarations either. */
 const kindOf = (name, exported) => {
   if (typeof exported.run === 'function') return 'adapter';
@@ -145,8 +145,8 @@ test('the stage runs each tool that is not off through its adapter and writes it
   assert.deepEqual([loaded('standin'), loaded('sleeper')], [true, false]);
 
   const result = s.result('standin');
-  assert.deepEqual(Object.keys(result), ['tool', 'mode', 'status', 'reason', 'version', 'seconds', 'total', 'rules', 'metrics']);
-  assert.deepEqual([result.tool, result.mode, result.status, result.reason, result.version, result.total], ['standin', 'report', 'ok', null, '9.9.9', 43]);
+  assert.deepEqual(Object.keys(result), ['tool', 'mode', 'status', 'reason', 'version', 'seconds', 'total', 'rules', 'metrics', 'classes', 'config', 'scope']);
+  assert.deepEqual([result.tool, result.mode, result.status, result.reason, result.version, result.total, result.classes, result.config, result.scope], ['standin', 'report', 'ok', null, '9.9.9', 43, [], null, { mode: 'full' }]);
   assert.ok(typeof result.seconds === 'number' && result.seconds >= 0);
   assert.deepEqual(result.rules, {
     complexity: { count: 2, severity: 'warning', places: ['src/a.js:10', 'src/b.js:3'] },
@@ -258,11 +258,11 @@ test('a tool that broke is "did not run", with the reason, and fails nothing', a
   for (const tool of ['thrower', 'exiter', 'shapeless', 'nothing', 'orphan', 'nocmd']) assert.deepEqual([s.result(tool).total, s.result(tool).rules], [null, {}], tool);
 
   const v = s.judge();
-  assert.equal(v.verdict, 'PASSED');
+  assert.equal(v.verdict, 'NOT MEASURED');
   assert.deepEqual([v.counts.didNotRun, v.counts.ok, v.counts.increases], [6, 0, 0]);
   assert.ok(v.tools.every((t) => t.state === 'did not run' && t.failed === false && t.total === null));
   const lines = logLines(v).join('\n');
-  assert.match(lines, /^== static analysis: PASSED: 6 did not run \(enforced: exiter, nocmd, nothing, orphan, shapeless, thrower\)$/m);
+  assert.match(lines, /^== static analysis: NOT MEASURED: 6 did not run \(enforced: exiter, nocmd, nothing, orphan, shapeless, thrower\)$/m);
   assert.match(lines, /^ {3}thrower {4}enforce {2}DID NOT RUN \(\d+\.\d s\) the OSV database could not be reached \(fails nothing\)$/m);
 
   const env = greenReport(s.reportDir);
@@ -270,14 +270,14 @@ test('a tool that broke is "did not run", with the reason, and fails nothing', a
   assert.equal(summary.verdict, 'PASSED');
   const html = renderReport(summary);
   assert.match(html, /<td class="bad">did not run: the OSV database could not be reached<\/td>/);
-  assert.match(html, /<div class="tile bad"><div class="v">6 did not run<\/div><div class="l">static analysis<\/div>/);
+  assert.match(html, /<div class="tile warn"><div class="v">not measured: 6 did not run [^<]*<\/div><div class="l">static analysis<\/div>/);
 
   const none = stage({ standin: { baseline: enforced } });
   const empty = none.judge();
-  assert.deepEqual([empty.verdict, empty.tools[0].state, empty.tools[0].reason], ['PASSED', 'did not run', 'the stage left no result for it']);
+  assert.deepEqual([empty.verdict, empty.tools[0].state, empty.tools[0].reason], ['NOT MEASURED', 'did not run', 'the stage left no result for it']);
   fs.mkdirSync(path.join(none.reportDir, 'static'));
   fs.writeFileSync(path.join(none.reportDir, 'static', 'standin.json'), '{ "status": "ok", "rules": { "x": { "count": "many" } } }');
-  assert.deepEqual([none.judge().verdict, none.judge().tools[0].reason], ['PASSED', 'its result has no whole count for rule "x"']);
+  assert.deepEqual([none.judge().verdict, none.judge().tools[0].reason], ['NOT MEASURED', 'its result has no whole count for rule "x"']);
   fs.writeFileSync(path.join(none.reportDir, 'static', 'standin.json'), 'not json');
   assert.match(none.judge().tools[0].reason, /^its result cannot be read/);
 });
@@ -287,7 +287,7 @@ test('an enforced tool with no result fails a release run, and only a release ru
   await s.run();
   const judge = (release) => verdict({ reportDir: s.reportDir, baselineDir: s.baselineDir, release });
   const car = judge(false);
-  assert.deepEqual([car.verdict, car.tools[0].state, car.tools[0].failed, car.tools[0].reason, car.counts.missing], ['PASSED', 'did not run', false, 'the OSV database could not be reached', undefined]);
+  assert.deepEqual([car.verdict, car.tools[0].state, car.tools[0].failed, car.tools[0].reason, car.counts.missing], ['NOT MEASURED', 'did not run', false, 'the OSV database could not be reached', undefined]);
   assert.match(logLines(car).join('\n'), /^ {3}standin {4}enforce {2}DID NOT RUN \(\d+\.\d s\) the OSV database could not be reached \(fails nothing\)$/m);
 
   const release = judge(true);
@@ -315,12 +315,12 @@ test('an enforced tool with no result fails a release run, and only a release ru
   assert.ok(summaryLines({ ...carRun, staticAnalysis: brief(carRun.staticAnalysis) }).includes('   STATIC standin did not run (fails nothing): the OSV database could not be reached'));
 
   s.setBaseline('standin', { mode: 'report' });
-  assert.deepEqual([judge(true).verdict, judge(true).tools[0].failed, judge(true).tools[0].reason], ['PASSED', false, 'the OSV database could not be reached']);
+  assert.deepEqual([judge(true).verdict, judge(true).tools[0].failed, judge(true).tools[0].reason], ['NOT MEASURED', false, 'the OSV database could not be reached']);
   s.setBaseline('standin', { mode: 'off' });
-  assert.equal(judge(true).verdict, 'PASSED');
+  assert.equal(judge(true).verdict, 'NOT MEASURED');
   s.setBaseline('standin', { mode: 'enforce' });
   fs.writeFileSync(path.join(s.reportDir, 'static', 'standin.json'), JSON.stringify({ status: 'not applicable', reason: 'the app does not install it' }));
-  assert.deepEqual([judge(true).verdict, judge(true).tools[0].state, judge(true).tools[0].failed], ['PASSED', 'not applicable', false]);
+  assert.deepEqual([judge(true).verdict, judge(true).tools[0].state, judge(true).tools[0].failed], ['NOT MEASURED', 'not applicable', false]);
 });
 
 test('a tool that runs out of time is killed with what it started, and is "did not run"', async () => {
@@ -357,7 +357,7 @@ test('a tool that runs out of time is killed with what it started, and is "did n
     assert.deepEqual([result.status, result.reason, result.total], ['did not run', 'timed out after 120 s', null]);
     await until(() => !alive(pid), 'the process the tool started is gone');
     const v = s.judge();
-    assert.deepEqual([v.verdict, v.tools[0].state, v.tools[0].failed], ['PASSED', 'did not run', false]);
+    assert.deepEqual([v.verdict, v.tools[0].state, v.tools[0].failed], ['NOT MEASURED', 'did not run', false]);
     assert.match(logLine(result), /^== static: hanger {5}DID NOT RUN \(\d+\.\d s\) timed out after 120 s$/);
   } finally {
     for (const kill of running) kill();
@@ -418,6 +418,7 @@ test("a tool's own LIMIT_MS is its limit alone, and one the stage cannot use is 
   assert.ok(stageSeconds >= MAX_LIMIT_MS / 1000 + 20, `the stage's timeout (${stageSeconds} s) is not above the largest tool limit (${MAX_LIMIT_MS / 1000} s) with room`);
 });
 
+// protects: [2603-7421ef] a mode judged otherwise where the record names no policy: this file's fixtures name none, and read as before
 test('a tool in report never fails', async () => {
   const s = stage({ standin: { baseline: { mode: 'report' } } });
   await s.run();
@@ -437,8 +438,8 @@ test('a tool in report never fails', async () => {
   s.setBaseline('standin', { mode: 'enforce', rules: { complexity: 1 } });
   assert.equal(s.judge().verdict, 'FAILED');
   s.setBaseline('standin', { mode: 'off', rules: { complexity: 1 } });
-  assert.deepEqual([s.judge().verdict, s.judge().tools[0].state, s.judge().tools[0].total], ['PASSED', 'off', null]);
-  assert.deepEqual(logLines(s.judge()), ['== static analysis: PASSED: every tool is off', '   standin    off']);
+  assert.deepEqual([s.judge().verdict, s.judge().tools[0].state, s.judge().tools[0].total], ['NOT MEASURED', 'off', null]);
+  assert.deepEqual(logLines(s.judge()), ['== static analysis: NOT MEASURED: every tool is off', '   standin    off']);
 });
 
 test("--update rewrites the tool's file, and lowers only", async () => {
@@ -645,7 +646,7 @@ test('the report page has a Static analysis section, and the summary a short ent
   execFileSync(process.execPath, [path.join(systemRoot(), 'ci/report.mjs'), real], { env: { ...process.env, ...greenReport(real) }, stdio: 'ignore' });
   assert.equal(fs.readFileSync(path.join(real, 'status'), 'utf8').trim(), '0');
   const written = JSON.parse(fs.readFileSync(path.join(real, 'summary.json'), 'utf8'));
-  assert.equal(written.staticAnalysis.verdict, 'PASSED');
+  assert.equal(written.staticAnalysis.verdict, 'NOT MEASURED', 'no result was left for any listed tool');
   assert.deepEqual(written.staticAnalysis.tools.map((t) => t.tool), listTools());
   const stored = JSON.parse(fs.readFileSync(path.join(real, 'static-verdict.json'), 'utf8'));
   assert.deepEqual(stored.tools.map((t) => t.tool), listTools());
@@ -857,7 +858,7 @@ test('#1588 a baseline folder that cannot be read fails the run, named', () => {
   assert.ok(logLines(v).some((l) => l.startsWith(`!! ${gone}: its baseline cannot be read, which fails the run: the baseline folder`)));
   fs.writeFileSync(gone, 'not a folder\n');
   assert.match(verdict({ reportDir, baselineDir: [gone, system] }).tools[0].reason, /cannot be read \(ENOTDIR\)/);
-  assert.equal(verdict({ reportDir, baselineDir: [scratch('rt-1588-empty-'), system] }).verdict, 'PASSED');
+  assert.equal(verdict({ reportDir, baselineDir: [scratch('rt-1588-empty-'), system] }).verdict, 'NOT MEASURED');
 
   const ratchet = (env) => spawnSync(process.execPath, [RATCHET, '--report', reportDir], { cwd: root, encoding: 'utf8', env: { ...process.env, HOME: dir, RT_PRODUCT_FACTS: 'on', STATIC_CONTEXT: '', ...env } });
   const typo = ratchet({ RT_STATIC_BASELINES: '.rational/baselines' });

@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { signedIn } from '../../lib/claude-login.mjs';
 import { claudeCli, desktopCliDir } from '../../lib/config.mjs';
+import { managedFiles } from '../../lib/managed-settings.mjs';
 import { runtimeVerdict } from '../../lib/runtime.mjs';
 import { API_KEY, claudeAccess, ENV_FILE, overridesOf, PRODUCT_FILE } from '../../lib/settings.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
@@ -134,15 +135,6 @@ function loginCheck(io) {
   if (subscribed.length) return ok(`the subscription${accounts.length > 1 ? `: ${subscribed.join(', ')} of ${accounts.map((a) => a.name).join(', ')}` : ''}`);
   return fail(stored.length ? 'not signed in to the subscription' : 'no saved sign-in the trains can read', 'claude auth login (or run claude and type /login in it)');
 }
-
-const MANAGED = Object.freeze({ darwin: '/Library/Application Support/ClaudeCode', linux: '/etc/claude-code' });
-
-/** managed-settings.json, then managed-settings.d/*.json in name order, as Claude Code merges them. @param {Io} io */
-const managedFiles = (io) => {
-  const dir = MANAGED[io.platform ?? 'linux'];
-  const drops = io.list(path.join(dir, 'managed-settings.d')).filter((f) => f.endsWith('.json') && !f.startsWith('.')).sort();
-  return [path.join(dir, 'managed-settings.json'), ...drops.map((f) => path.join(dir, 'managed-settings.d', f))];
-};
 
 /** @param {any} s */
 const autoOff = (s) => s?.disableAutoMode === 'disable' || s?.permissions?.disableAutoMode === 'disable';

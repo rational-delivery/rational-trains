@@ -242,6 +242,99 @@ The reference declarations are in `ci/test/fixtures/doctor-product/`
 present**, the two assumptions the core list never makes, both run by one
 small script, `present.mjs`, which a product copies to its own folder.
 
+## The deployment check's analysis classes (#2589)
+
+What a repository does not measure of itself is an installed deployment's
+question, so it is an item of the deployment check, which the wizard's last
+step runs after the doctor: **the analysis classes (RT_ANALYSIS_CLASSES)**. It
+reads the files alone (the declarations, the baselines, the operator's record;
+`classesVerdict` in `ci/static/class-files.mjs`) and runs no tool:
+
+- ✅ when every [class](static-analysis.md#analysis-by-class-2589) is mapped to
+  a tool with a baseline, or inapplicable by the record;
+- ⚠️ naming each unmapped class and each awaiting its first reading, with `node
+  rational-trains/ci/survey.mjs` as the fix; where the runs are on this
+  machine (`RT_TEST_EXECUTOR=local`), also each whose tool is not installed
+  here; and any product declaration that is refused, with why;
+- ❌ only for a record that cannot be read, which fails every run.
+
+## The deployment check's checks off (#2602)
+
+A check that is off neither passes nor fails a train's cars, so a train does
+not start on one the owner has not decided about. The deployment check says
+so before a train is formed, in its item **the checks off
+(RT_CHECK_DECISIONS)**: ✅ `none`, or with only decided ones; ⚠️ while any has
+no owner decision, naming each with why. The setup's last word says the same.
+
+**What is off** (`checksOff`, `lib/seams/checks.mjs`), read from the files, no
+run asked:
+
+- `lint`, `format`, `typecheck`: the
+  [checks seam](product-seams.md#the-checks-seam-lint-format-and-types-as-declared-commands-460) runs
+  none, or `RT_GATES` leaves its gate out. `lint` and `typecheck` are on where
+  a tool with a baseline serves their analysis class, and none of the three is
+  asked for where the record of the classes says the class does not apply;
+- `test count`: the suite is read from no report (`RT_TEST_REPORT=none`) and
+  its command prints no `node --test` summary, which only the `spec` reporter
+  writes, or `RT_GATES` leaves `tests` out; with no suite, no lane counts a
+  test either. A package script the command calls with `npm`, `pnpm` or `yarn`
+  is followed to what it runs, in the folder it runs in; one picked by a
+  workspace flag (`-w`, `--filter`) is not (#2659);
+- `test lanes`: `RT_TEST_LANES` names lanes and `RT_GATES` leaves `lanes` out;
+- `class:<id>`: an [analysis class](static-analysis.md#analysis-by-class-2589)
+  that is unmapped, awaits its first reading or whose tool is not installed
+  where the runs are: its tool's baseline is `off`, its policy is `off`,
+  `RT_GATES` leaves its tool out, or no tool serves it. One inapplicable by
+  the record, with its reason, is not off, nor is one whose tool only reports:
+  its reading is shown.
+
+**The owner's decision** ([check decision](../glossary.md#check-decision)) is
+an entry of the JSON list in the file `RT_CHECK_DECISIONS` names
+(`lib/seams/check-decisions.mjs`):
+
+```json
+[
+  {
+    "checks": ["format"],
+    "reason": "no formatter is chosen for this code",
+    "decided": "2026-12-22",
+    "until": "2027-03-22",
+    "approved": "https://github.com/<owner>/<repo>/issues/<n>#issuecomment-<id>",
+    "stack": ["package.json"]
+  }
+]
+```
+
+`node rational-trains/lib/seams/check-decisions.mjs --draft format` prints one
+with the day and the stack filled and the owner's words empty. The owner
+writes a comment on an issue, a pull request or a Discussion of the repository
+that names each check, the reason and the review date (`YYYY-MM-DD`); the
+entry copies them and links it. An entry covers its checks while all of these
+hold, and the readers say which one does not:
+
+- today is on or before `until`;
+- no manifest of a new kind or in a new folder has joined the repository
+  since (`lib/stack.mjs`: `package.json`, `Cargo.toml`, `pyproject.toml` and
+  the like as git tracks them, and `RT_INSTALL_INPUTS`' files; a test
+  fixture's and the system's copy are left out). One that went away asks
+  nothing;
+- the comment is there, is by one of `RT_OWNERS` (the repository's own owner
+  where that is unset), and says the entry's checks, reason and date in its
+  own words: a quoted line or a hidden comment says nothing. The
+  [code host](code-host-port.md#a-recorded-approval-2602) is asked at each
+  reading, and no answer is no yes.
+
+**Who reads it.** The make-up lint: a check with no decision is a ❌, which
+holds `--set-state ready` and a start by hand; a decided one is an ℹ️ with its
+date and link. Three trains start with checks off, each said as an ℹ️: the
+proof train, a train whose first car is a
+[break-in car](../../skills/train-groom/SKILL.md), and any in a rehearsal's
+repository. The signal prints the held ones as `!! checks off with no owner
+decision …` and the decided ones as `== checks off by the owner's decision:
+…`. The tripwire holds a car that changes the key, or the file as the car's
+base names it, as a security change
+([Train dispatcher](train-dispatcher.md#the-tripwire-a-risky-change-waits-for-the-owner-1980)).
+
 ## The wizard's check step (#1506)
 
 `train/setup/steps/90-check.mjs` runs the doctor (its `--json` rows, in the

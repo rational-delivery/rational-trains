@@ -16,7 +16,7 @@ const root = productRoot();
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 const CLI = path.join(systemRoot(), 'lib/skills.mjs');
 const asProduct = (file) => `${SYSTEM_FOLDER}/${file.slice(systemPrefix().length)}`;
-const SKILLS = ['engineering-principles', 'factory', 'market-evaluation', 'report-pdf', 'rt-setup', 'train-depot', 'train-grill', 'train-groom', 'train-polish', 'train-review', 'train-weekly-report'];
+const SKILLS = ['engineering-principles', 'factory', 'market-evaluation', 'report-pdf', 'rt-setup', 'train-depot', 'train-grill', 'train-groom', 'train-polish', 'train-review', 'train-weekly-report', 'writing-tests'];
 
 function scratch(tree) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-1423-'));
@@ -104,6 +104,7 @@ const WHEN_NOT = {
   'train-polish': 'It never stops, holds or delays a train.',
   'train-review': "Sonnet's review gates the release queue; the others' do not.",
   'train-weekly-report': 'It never starts, holds or changes a train.',
+  'writing-tests': 'Advice for the author; the reviewers check its two hard rules.',
 };
 
 // protects: [2159-069e02] a description over RT_SKILL_DESCRIPTION_BYTES listed at every start, a source with no room for the pointer's label, or a trimmed one losing the sentence that says when not to use it

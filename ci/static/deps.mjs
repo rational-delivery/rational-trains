@@ -12,6 +12,8 @@ import { LOCKFILES } from './osv.mjs';
 
 /** A product with no lockfile has no packages to count: not applicable. */
 export const FROM_ROOT = [Object.values(LOCKFILES)];
+/** @public the analysis classes it serves (#2589): run.mjs and declare.mjs read it through import(), which knip cannot follow */
+export const CLASSES = Object.freeze([{ class: 'dependency-hygiene', metric: 'outdated-major', unit: 'packages', direction: 'lower' }]);
 
 /** Why no baseline may enforce it: run.mjs refuses to run it under enforce, and the ratchet fails that baseline. */
 export const REPORT_ONLY = 'deps is telemetry, never a gate (#1756): an old version is not a defect, and OSV already gates the vulnerabilities';
@@ -54,13 +56,13 @@ export function nextPage(link) {
 }
 
 /**
- * Dependabot's open alerts as findings, one per alert (its package as the place) and a 0 for each severity and unrated.
- * @returns {Promise<{ findings?: object[], skipped?: string }>}
+ * Dependabot's open alerts over every page, the system's copy left out, or why they were not read.
+ * @returns {Promise<{ alerts?: Record<string, any>[], skipped?: string }>}
  */
-export async function dependabot(ctx, { env = process.env, fetch = globalThis.fetch, repo = `${config().repoOwner}/${config().repoName}`, copy = copyPrefix() } = {}) {
+async function openAlerts(ctx, { env = process.env, fetch = globalThis.fetch, repo = `${config().repoOwner}/${config().repoName}`, copy = copyPrefix() } = {}) {
   const token = await tokenOf(ctx, env);
   if (!token) return { skipped: 'not applicable: no token (RT_GITHUB_ALERTS_TOKEN, or `gh auth token` on a developer machine)' };
-  const findings = [...SEVERITIES.map((s) => ({ rule: `dependabot-${s}`, severity: s, count: 0 })), { rule: UNRATED, count: 0 }];
+  const alerts = [];
   let url = `${API}/repos/${repo}/dependabot/alerts?state=open&per_page=100`;
   for (let page = 0; url; page += 1) {
     if (page === MAX_PAGES) return { skipped: `did not run: more than ${MAX_PAGES} pages of alerts` };
@@ -74,15 +76,47 @@ export async function dependabot(ctx, { env = process.env, fetch = globalThis.fe
     if (!res.ok) return { skipped: `did not run: GitHub answered ${res.status}` };
     const list = await res.json().catch(() => null);
     if (!Array.isArray(list)) return { skipped: 'did not run: GitHub answered with no list of alerts' };
-    for (const alert of list) {
-      if (inCopy(String(alert?.dependency?.manifest_path ?? ''), copy)) continue;
-      const severity = String(alert?.security_advisory?.severity ?? '').toLowerCase();
-      const name = alert?.dependency?.package?.name;
-      findings.push({ rule: SEVERITIES.includes(severity) ? `dependabot-${severity}` : UNRATED, severity: severity || null, ...(typeof name === 'string' && name ? { file: name } : {}) });
-    }
+    alerts.push(...list.filter((alert) => !inCopy(String(alert?.dependency?.manifest_path ?? ''), copy)));
     url = nextPage(res.headers.get('link'));
   }
-  return { findings };
+  return { alerts };
+}
+
+const severityOf = (alert) => String(alert?.security_advisory?.severity ?? '').toLowerCase();
+const text = (value) => (typeof value === 'string' && value ? value : null);
+
+/**
+ * Dependabot's open alerts as findings, one per alert (its package as the place) and a 0 for each severity and unrated.
+ * @returns {Promise<{ findings?: object[], skipped?: string }>}
+ */
+export async function dependabot(ctx, options = {}) {
+  const { alerts, skipped } = await openAlerts(ctx, options);
+  if (!alerts) return { skipped };
+  /** @type {object[]} */
+  const found = alerts.map((alert) => {
+    const [severity, name] = [severityOf(alert), text(alert?.dependency?.package?.name)];
+    return { rule: SEVERITIES.includes(severity) ? `dependabot-${severity}` : UNRATED, severity: severity || null, ...(name ? { file: name } : {}) };
+  });
+  return { findings: [...SEVERITIES.map((s) => ({ rule: `dependabot-${s}`, severity: s, count: 0 })), { rule: UNRATED, count: 0 }, ...found] };
+}
+
+/**
+ * The open critical and high alerts, each package and advisory once: its vulnerable range and first patched version, null
+ * where GitHub names none (#2608).
+ * @returns {Promise<{ advisories?: { package: string, severity: string, id: string, range: string | null, fixed: string | null }[], skipped?: string }>}
+ */
+export async function urgentAdvisories(ctx, options = {}) {
+  const { alerts, skipped } = await openAlerts(ctx, options);
+  if (!alerts) return { skipped };
+  const urgent = alerts.filter((alert) => ['critical', 'high'].includes(severityOf(alert)));
+  const advisories = urgent.map((alert) => ({
+    package: text(alert.dependency?.package?.name) ?? 'a package GitHub does not name',
+    severity: severityOf(alert),
+    id: text(alert.security_advisory?.ghsa_id) ?? 'no advisory id',
+    range: text(alert.security_vulnerability?.vulnerable_version_range),
+    fixed: text(alert.security_vulnerability?.first_patched_version?.identifier),
+  }));
+  return { advisories: [...new Map(advisories.map((a) => [`${a.package}\n${a.id}\n${a.range}`, a])).values()] };
 }
 
 /**

@@ -389,16 +389,17 @@ export function tailOf(got, steps) {
 
 /**
  * The row dispatch.mjs writes at each start it makes; a car's own Developer effort line still wins over the developers' for that car.
- * @param {number} train @param {{ conductorModel: string, conductorEffort: string, subagentModel: string, developerEffort: string }} r @param {string} at
+ * @param {number} train @param {{ conductorModel: string, conductorEffort: string, subagentModel: string, developerEffort: string, developerExecutor?: string, developerModel?: string }} r @param {string} at
  */
-export const rolesRow = (train, r, at) => trainEventRow({ train, stage: ROLES_ASKED, key: at, ts: at, detail: ['conductor', r.conductorModel, r.conductorEffort, 'developers', r.subagentModel, r.developerEffort].join(' '), source: 'dispatcher', recordedAt: at });
+export const rolesRow = (train, r, at) => trainEventRow({ train, stage: ROLES_ASKED, key: at, ts: at, detail: ['conductor', r.conductorModel, r.conductorEffort, 'developers', r.developerModel ?? r.subagentModel, r.developerEffort, 'executor', r.developerExecutor ?? 'claude', 'helpers', r.subagentModel].join(' '), source: 'dispatcher', recordedAt: at });
 
-/** A train's newest start's asked-for roles; null with none, or a detail not in rolesRow's six words. @param {Row[] | undefined} rows */
+/** A train's newest start's asked-for roles; null with none, or a detail not in rolesRow's ten words or the six from before #2600, which name no executor. @param {Row[] | undefined} rows */
 export function rolesOf(rows) {
   const newest = [...(rows ?? [])].sort((a, b) => String(bqIso(a.ts) ?? '').localeCompare(String(bqIso(b.ts) ?? ''))).at(-1);
   const w = String(newest?.detail ?? '').trim().split(/\s+/);
-  if (w.length !== 6 || w[0] !== 'conductor' || w[3] !== 'developers') return null;
-  return { at: bqIso(newest?.ts), conductor: { model: w[1], effort: w[2] }, developers: { model: w[4], effort: w[5] } };
+  const named = w.length === 10 && w[6] === 'executor' && w[8] === 'helpers';
+  if ((w.length !== 6 && !named) || w[0] !== 'conductor' || w[3] !== 'developers') return null;
+  return { at: bqIso(newest?.ts), conductor: { model: w[1], effort: w[2] }, developers: { model: w[4], effort: w[5] }, executor: named ? w[7] : null, helpers: named ? w[9] : null };
 }
 
 /** @param {string | null} said */
@@ -679,6 +680,7 @@ function carStatus(ctx, { train, value, roster, lanes, prs: ofTrain, closed }, c
     moments: ctx.events.filter((e) => MOMENTS.includes(String(e.stage)) && ofCar(e)).map((e) => ({ stage: String(e.stage), at: bqIso(e.ts) })).sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? ''))),
     workflow: workflowOf(statusesOf(ctx.events.filter((e) => MOVES.includes(String(e.stage)) && ofCar(e)), [car]).get(car)),
     size: { said: value(`car:${car}:size`), max_code_lines: num(prs.at(-1)?.set_max_code_lines) },
+    effort_set: value(`effective:${car}:developer_effort`),
     hand_back: hand,
     diff: diffFromInputs(value, pr),
   };
@@ -726,7 +728,8 @@ const readOf = (rows, state) => (rows ? (state.status?.rows ?? null) : null);
 function statusViews(rows, state, one) {
   const prev = state.previous?.status ?? null;
   const read = readOf(rows, state);
-  return { state, one, prev, read, sources: sourcesOf(state, read, prev), telemetry: telemetryOf(Boolean(read), state, prev), ledger: ledgerOf(state.ledger), machine: machineOf(state.machine, one.lanes.length), asked: state.question ? [state.question] : [] };
+  const rolesAt = (/** @type {number} */ n) => (read ? rolesOf((read.roles ?? []).filter((r) => Number(r.train_issue) === n)) : prev?.trains?.find((/** @type {any} */ t) => t.train === n)?.roles);
+  return { state, one, prev, read, sources: sourcesOf(state, read, prev), telemetry: telemetryOf(Boolean(read), state, prev), ledger: ledgerOf(state.ledger), machine: machineOf(state.machine, one.lanes.map((/** @type {any} */ l) => rolesAt(l.train)?.executor ?? null)), asked: state.question ? [state.question] : [] };
 }
 
 /** @param {State} state @param {Record<string, any>} one */

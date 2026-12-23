@@ -126,12 +126,17 @@ test('[2220-e29ead] at the most stretch the first pass fits the build, and the p
   const runner = read('ci/run-tests.sh').split('\n');
   const from = runner.indexOf('after_seconds=$static_seconds');
   const lines = runner.slice(from, runner.indexOf('fi', from) + 1);
-  assert.deepEqual([build, lines.length, lines[2].trim()], [1800, 6, 'after_seconds=$((1800 - 240 - SECONDS))']);
-  assert.ok((STAGE_MS * MAX_SCALE) / 1000 + 240 <= build, 'the first pass at its most, and the report, inside the build');
+  assert.deepEqual([build, lines.length, lines[2].trim()], [2400, 7, 'after_seconds=$((2400 - 240 - SECONDS))']);
+  const request = read('ci/nightly-train-build.json');
+  const nightly = Number(JSON.parse(request).timeout.slice(0, -1));
+  const labels = [request, read('ci/coverage-daily-build.json')].map((text) => /RUN_LABEL=[\w-]+/.exec(text)?.[0]);
+  assert.deepEqual(labels, ['RUN_LABEL=nightly-train', 'RUN_LABEL=coverage-daily']);
+  assert.ok((STAGE_MS * MAX_SCALE) / 1000 + 240 <= nightly, 'the first pass at its most, and the report, inside the shortest build');
   const most = (STAGE_MS * MAX_SCALE) / 1000;
-  const left = (elapsed, localRun = 0) => Number(spawnSync('bash', ['-c', `local_run=${localRun}\nstatic_seconds=${most}\nSECONDS=${elapsed}\n${lines.join('\n')}\necho "$after_seconds"`], { encoding: 'utf8' }).stdout.trim());
-  assert.deepEqual([left(100), left(1000), left(1700)], [most, 560, 30]);
-  for (const elapsed of [100, 600, 1000, 1500]) assert.ok(elapsed + left(elapsed) <= build - 240, `${elapsed} s in`);
+  const left = (elapsed, localRun = 0, given = 'RUN_LABEL=car-1') => Number(spawnSync('bash', ['-c', `${given}\nlocal_run=${localRun}\nstatic_seconds=${most}\nSECONDS=${elapsed}\n${lines.join('\n')}\necho "$after_seconds"`], { encoding: 'utf8' }).stdout.trim());
+  assert.deepEqual([left(100), left(1000), left(1700), left(2200)], [most, 1160, 460, 30]);
+  for (const elapsed of [100, 600, 1000, 1500, 2100]) assert.ok(elapsed + left(elapsed) <= build - 240, `${elapsed} s in`);
+  for (const label of labels) assert.deepEqual([left(1000, 0, label), left(1700, 0, label)], [nightly - 240 - 1000, 30], `#2628: ${label}: a scheduled build keeps its shorter budget`);
   assert.deepEqual([left(1000, 1), left(1700, 1)], [most, most], 'R2 S1: a local run has no build limit, and its pass keeps the whole budget');
 });
 
@@ -227,7 +232,7 @@ test('[2220-f770b4] the worker reads RT_STATIC_MISSING as the build hands it: wa
   const s = stage({ hanger: { behaviour: { hang: path.join(scratch('rt-2220-pid-'), 'pid') } } });
   await s.run({ limitMs: 1500 });
   const [warned, failed] = ['warn', 'fail'].map((value) => withEnv({ RT_STATIC_MISSING: value }, () => s.judge()));
-  assert.deepEqual([warned.verdict, warned.tools[0].failed, failed.verdict, failed.tools[0].failed], ['PASSED', false, 'FAILED', true]);
+  assert.deepEqual([warned.verdict, warned.tools[0].failed, failed.verdict, failed.tools[0].failed], ['NOT MEASURED', false, 'FAILED', true]);
   const [warnedRun, failedRun] = ['warn', 'fail'].map((value) => withEnv({ RT_STATIC_MISSING: value }, () => s.summary()));
   assert.deepEqual([warnedRun.verdict, failedRun.verdict, failedRun.failedGates], ['PASSED', 'FAILED', ['static']]);
 });

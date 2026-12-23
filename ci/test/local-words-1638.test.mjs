@@ -23,9 +23,9 @@ test('[1638-064f7b] the page reads the deployment from the write store the MCP n
 test("[1638-064f7b] the page's test words follow on_machine: the Trains column, the Cost per car legend, the Tests by day heading", () => {
   assert.match(PAGE, /const testsWord = \(\) => \(V\.on_machine \? 'tests' : 'cloud tests'\);/);
   assert.equal(PAGE.match(/'cloud tests'/g)?.length, 1, 'cloud tests is said only through testsWord');
-  assert.match(PAGE, /<th class="num">\$\{testsWord\(\)\}<\/th><th>cost<\/th>/);
+  assert.match(PAGE, /<th class="num">\$\{testsWord\(\)\}<\/th><th title="reviews and tests, at API prices">reviews and tests<\/th>/);
   assert.match(PAGE, /\['test_usd', testsWord\(\), 'var\(--amber\)'\]/);
-  assert.match(PAGE, /\$\{d\.costs \? ` · \$\{testsWord\(\)\} \$\$\{/);
+  assert.match(PAGE, /\$\{d\.costs \? ` · \$\{testsWord\(\)\} \$\{sumOf\(d\.costs\.test, /);
   assert.match(PAGE, /\$\{V\.on_machine \? 'Tests' : 'Tests in the cloud'\}, by day/);
 });
 

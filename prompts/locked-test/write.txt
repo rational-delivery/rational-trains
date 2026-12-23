@@ -6,6 +6,7 @@ The car's issue and its comments follow, each part fenced, a non-collaborator's 
 
 What you do:
 - Read the code the issue names, and the product's own tests beside it, for their conventions.
+- Read {{rt}}skills/writing-tests/SKILL.md before you write and follow it (#2606): where a test beside yours waits on time or writes into the tree, the skill wins.
 - Write one or more NEW test files that fail on this tree because of the bug, and will pass once it is fixed. A new file only, under a test path (a test, tests, spec, __tests__ or e2e folder, or a *.test.*, *.spec.*, *_test.* or test_*.* file). Never edit, move or delete an existing file, and never touch code.
 - Cite the Done-when ID that names the bug, `[{{car}}-<key>]`, opening the failing test's quoted name or on its `// protects:` line.
 - Run each new file alone with this command, {file} its path: {{testOne}}. It must fail in a test case that ran: a file that does not load, a syntax error, a failing hook or a missing import reproduces nothing.

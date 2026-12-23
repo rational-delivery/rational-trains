@@ -55,9 +55,9 @@ const WRITE = { from: 'write' };
 /** In the order the views read each other, so the first view not made stops the rest. */
 export const VIEWS = Object.freeze([
   'sweep_runs_latest', 'e2e_runs_latest', 'cars_latest', 'car_identity', 'car_proofs_latest', 'test_runs_latest', 'test_files_latest', 'test_files_flaky', 'coverage_dirs_latest', 'static_findings_latest', 'review_runs_latest', 'review_rounds_latest', 'findings_latest', 'finding_status_latest', 'car_events_latest',
-  'car_diffs_latest', 'car_commits_latest', 'main_commits_latest', 'railgun_lines', 'v_railgun', 'v_railgun_trains', 'v_railgun_weeks', 'v_pr_size', 'v_hot_paths', 'v_cochange',
+  'car_diffs_latest', 'car_commits_latest', 'main_commits_latest', 'car_costs_latest', 'turn_usage_latest', 'railgun_lines', 'v_railgun', 'v_railgun_trains', 'v_railgun_weeks', 'v_pr_size', 'v_hot_paths', 'v_cochange',
   'trains_latest', 'train_events_latest', 'manual_steps_latest', 'v_manual_steps_by_kind', 'gate_runs_latest', 'usage_reads_latest', 'probe_runs_latest', 'notifications_latest', 'owner_messages_latest', 'v_incidents', 'v_availability',
-  'car_costs_latest', 'turn_usage_latest', 'locked_tests_latest', 'gemini_runs_latest', 'test_runs_cars', 'reviewer_discounts', 'review_runs_facts', 'policy_moments_latest', 'v_cars', 'v_trains', 'v_compute_costs', 'v_car_stages', 'v_reviewer_stats', 'v_reviewer_daily', 'v_train_scorecard', 'v_tests_trend', 'v_slowest_files', 'v_flaky_files', 'v_coverage_trend', 'v_costs', 'v_gemini_reconcile', 'v_benchmark', 'v_locked_tests',
+  'locked_tests_latest', 'gemini_runs_latest', 'test_runs_cars', 'reviewer_discounts', 'review_runs_facts', 'policy_moments_latest', 'v_cars', 'v_trains', 'v_compute_costs', 'v_car_stages', 'v_reviewer_stats', 'v_reviewer_daily', 'v_train_scorecard', 'v_tests_trend', 'v_slowest_files', 'v_flaky_files', 'v_coverage_trend', 'v_costs', 'v_gemini_reconcile', 'v_benchmark', 'v_locked_tests',
   'v_dora_deploys', 'v_dora_lead_time', 'v_dora_change_failure', 'v_review_latency', 'v_cost_per_car', 'v_car_size_effect', 'v_rt_versions',
 ]);
 const OWNER = 'rt_version';

@@ -44,6 +44,7 @@ const CASE = {
     car(9805, 9704, { set_locked_test: 'locked', merged_at: null }),
     car(9806, 9709, { set_bug_fix: false }),
     car(9807, 9706, { set_locked_test: 'locked' }),
+    car(9808, 9708, { set_locked_test: 'locked' }),
     car(9810, 9790, { branch: 'train/0.9.1', version: '0.9.1', merged_at: T(20, '12:00'), set_bug_fix: null }),
     car(9811, 9791, { branch: 'train/0.9.2', version: '0.9.2', merged_at: T(22, '12:00'), set_bug_fix: null }),
   ],
@@ -73,6 +74,7 @@ const CASE = {
     lock(2, 'ci/test/x.test.mjs', 'locked', '0.300'),
     lock(3, 'ci/test/x.test.mjs', 'kept', '0.300'),
     { car_issue: 9706, revision: 1, path: null, state: 'none', recorded_at: T(20, '07:00'), source: 'locked-test', billing: 'none' },
+    { car_issue: 9708, revision: 1, path: null, state: 'none', reason: 'RT_TEST_ONE=none in /p/rational-trains.product.conf:9: no locked test can be run', recorded_at: T(20, '07:00'), source: 'locked-test', billing: 'none' },
   ],
   car_events: [
     event('9702:test_flagged:1:1', 'test_flagged', T(20, '09:00'), { pr: 9801, detail: 'flag 1: the fixture is wrong' }),
@@ -102,7 +104,7 @@ const RAILGUN = [
   { repo: REPO, car_issue: 9702, release_pr: false, go_to_ready_min: 120 },
   { repo: REPO, car_issue: 9703, release_pr: false, go_to_ready_min: 60 },
 ];
-const COLUMNS = ['car_issue', 'arm', 'blocked', 'author_none', 'test_lines_added', 'test_lines_deleted', 'flags', 'revisions', 'keeps', 'rounds', 'real_findings', 'code_lines', 'real_per_100_lines', 'in_production', 'settled', 'escaped', 'api_price_usd', 'test_author_cost_usd', 'go_to_ready_min'];
+const COLUMNS = ['car_issue', 'arm', 'blocked', 'author_none', 'arm_off', 'test_lines_added', 'test_lines_deleted', 'flags', 'revisions', 'keeps', 'rounds', 'real_findings', 'code_lines', 'real_per_100_lines', 'in_production', 'settled', 'escaped', 'api_price_usd', 'test_author_cost_usd', 'go_to_ready_min'];
 const cell = (v) => (v === 'true' || v === 'false' ? v === 'true' : v != null && /^-?\d+(\.\d+)?$/.test(String(v)) ? Number(v) : v);
 
 // protects: the comparison made before what it reads, missing from the default activation, or a measure counted from the wrong rows (an author's or merge commit as the developer's edit, a finding twice, a release PR as a car)
@@ -118,12 +120,13 @@ test('[1743-a31cc0] v_locked_tests in both stores: one row per bug-fix car with 
   try {
     const got = db.query(`SELECT ${COLUMNS.join(', ')} FROM ${VIEW} ORDER BY car_issue`).map((r) => COLUMNS.map((c) => cell(r[c])));
     assert.deepEqual(got, [
-      [9702, 'locked', false, false, 6, 2, 2, 1, 1, 2, 1, 100, 1, true, true, false, 5, 1.4, 120],
-      [9703, 'control', false, false, 3, 10, 0, 0, 0, 1, 1, 50, 2, true, true, true, 3, 0, 60],
-      [9704, 'locked', true, false, null, null, 1, 0, 0, null, null, null, null, false, false, false, null, null, null],
-      [9705, 'none: a configuration change', false, false, 0, 0, 0, 0, 0, null, 0, 0, null, true, true, false, null, null, null],
-      [9706, 'locked', false, true, null, null, 0, 0, 0, null, 0, null, null, true, true, false, null, null, null],
-      [9707, 'late', false, false, null, null, 0, 0, 0, null, 0, null, null, true, true, false, null, null, null],
+      [9702, 'locked', false, false, false, 6, 2, 2, 1, 1, 2, 1, 100, 1, true, true, false, 5, 1.4, 120],
+      [9703, 'control', false, false, false, 3, 10, 0, 0, 0, 1, 1, 50, 2, true, true, true, 3, 0, 60],
+      [9704, 'locked', true, false, false, null, null, 1, 0, 0, null, null, null, null, false, false, false, null, null, null],
+      [9705, 'none: a configuration change', false, false, false, 0, 0, 0, 0, 0, null, 0, 0, null, true, true, false, null, null, null],
+      [9706, 'locked', false, true, false, null, null, 0, 0, 0, null, 0, null, null, true, true, false, null, null, null],
+      [9707, 'late', false, false, false, null, null, 0, 0, 0, null, 0, null, null, true, true, false, null, null, null],
+      [9708, 'locked', false, false, true, null, null, 0, 0, 0, null, 0, null, null, true, true, false, null, null, null],
     ]);
     const retried = db.query(`SELECT author_none FROM ${VIEW} WHERE car_issue = 9702`);
     assert.equal(cell(retried[0].author_none), false, 'a locked write after a none is the answer in force');
@@ -208,7 +211,7 @@ test('[1743-4977ea] the Quality history shows the two arms side by side with the
   ];
   const section = lockedSection(rows, { now: T(28, '12:00') });
   assert.match(section, /^## Locked tests, the A\/B\n/);
-  assert.match(section, /Out of the comparison, read first: 1 `none:`, 1 `late`, 1 with no arm read, 1 `locked` with no test \(the author's `none`\)\. Read it at 30 settled cars in each arm \(locked 1, control 1\) or 2027-01-15, eight weeks after the first car, whichever comes first\./);
+  assert.match(section, /Out of the comparison, read first: 1 `none:`, 1 `late`, 1 with no arm read, 1 `locked` with no test \(the author's `none`\), not measured with the locked arm off: RT_TEST_ONE unset or none\. Read it at 30 settled cars in each arm \(locked 1, control 1\) or 2027-01-15, eight weeks after the first car, whichever comes first\./);
   assert.deepEqual(section.split('\n').filter((l) => l.startsWith('|')), [
     '| measure | locked (even) | control (odd) |',
     '|---|---|---|',
@@ -229,6 +232,13 @@ test('[1743-4977ea] the Quality history shows the two arms side by side with the
   assert.match(lockedSection(null), /could not be read/);
   assert.equal(lockedSection([]), '');
   assert.ok(lockedSection([ROW('locked')]).includes(`| review rounds a car | ${NOT_MEASURED} | ${NOT_MEASURED} |`));
+  const streak = (/** @type {object[]} */ ...cars) => lockedSection(cars.map((o, i) => ROW('locked', { opened_at: T(20 + i, '08:00'), ...o })), { now: T(28, '12:00') });
+  assert.match(streak({ arm_off: true }, {}, { arm_off: true }, { arm_off: true }), /The locked arm is empty: 2 cars in a row\*\* since 2026-11-22:/, 'a car with a test ends the run, whatever came before it');
+  assert.doesNotMatch(streak({ arm_off: true }, { arm_off: true }, {}), /The locked arm is empty/, 'a newer car with a test: the arm is not empty now');
+  const off = (/** @type {object} */ o) => lockedSection([ROW('locked', { arm_off: true, settled: true, ...o })], { now: T(28, '12:00') });
+  assert.match(off({ none_cause: 'disabled', none_reason: 'RT_TEST_ONE=none in /home/someone/shop/rational-trains.product.conf:9: no locked test can be run' }), /\n\n\*\*The locked arm is empty: 1 car in a row\*\* since 2026-11-20: RT_TEST_ONE is none in rational-trains\.product\.conf:9\.\n/, "the file's name, never the machine's path");
+  assert.match(off({ none_cause: null, none_reason: 'RT_TEST_ONE is unset: no locked test can be run' }), /RT_TEST_ONE is unset or none \(its record is from before the two were told apart\)\./);
+  assert.match(off({}), /, 0 `locked` with no test \(the author's `none`\), 1 with the locked arm off: RT_TEST_ONE unset or none\. .*\n\n\| measure \|.*\n.*\n\| bug-fix cars \| 0 \| 0 \|\n/);
   const { value: r } = await quiet(() => updateHistory({ queryImpl: async (sql) => (sql === lockedSql() ? rows : []), syncImpl: async () => ({ ok: true }), on: () => true, token: 't', writes: () => 'sqlite', now: T(28, '12:00') }));
   assert.ok(r.ok && r.body.includes('## Locked tests, the A/B'), 'the refresh renders the section');
   const { value: gap, said } = await quiet(() => updateHistory({ queryImpl: async (sql) => (sql === lockedSql() ? Promise.reject(new Error(`Not found: Table p:d.${VIEW}`)) : []), syncImpl: async () => ({ ok: true }), on: () => true, token: 't', writes: () => 'sqlite' }));

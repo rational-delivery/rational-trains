@@ -42,6 +42,12 @@ test('moves forward only, records each move, and catches a move made by hand', a
   assert.equal((await moveStatus(616, 'In Progress', { gh: none.gh, recordImpl, now, source: 't', from: ['Todo'] })).moved, true, 'no Status at all is Todo');
 });
 
+// protects: a release's own Done row skipped by moveDone because an observed row was lost
+test('#2574 with no move to make, a lost observed row is said and the answer stays ok', async () => {
+  const r = await moveStatus(613, 'Done', { gh: board('Done').gh, recordImpl: async () => ({ ok: false, error: 'HTTP 503' }), source: 't' });
+  assert.deepEqual(r, { ok: true, moved: false, from: 'Done', to: 'Done', error: 'its journal row was not written (HTTP 503)' });
+});
+
 test('a Status option the board lacks is never made, and nothing throws', async () => {
   const b = board('Todo');
   const gh = (args) => (args[1] === 'field-list' ? JSON.stringify({ fields: [{ id: 'S', name: 'Status', options: [{ id: 'todo', name: 'Todo' }] }] }) : b.gh(args));

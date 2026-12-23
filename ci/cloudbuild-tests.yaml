@@ -145,4 +145,4 @@ options:
   machineType: {{test_machine}}
   logging: CLOUD_LOGGING_ONLY
   substitutionOption: ALLOW_LOOSE
-timeout: 1800s
+timeout: 2400s

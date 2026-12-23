@@ -94,7 +94,7 @@ test('claudeAuthor starts a fresh restricted claude -p session on the author\'s 
     calls.push([text, o]);
     return { code: 0, stdout: JSON.stringify({ result: '{"answer":"keep","why":"it holds"}', usage: { input_tokens: 5, output_tokens: 2 }, total_cost_usd: 0.01 }) };
   };
-  const got = await claudeAuthor({ author: 'claude-other', harness: 'claude-code', model: 'claude-sonnet-5-5' }, 'the prompt', { worktree: '/tmp/wt-1797', env: { PATH: process.env.PATH }, command: null, timeoutMs: 1234, rates: null }, run);
+  const got = await claudeAuthor({ author: 'claude-other', harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' }, 'the prompt', { worktree: '/tmp/wt-1797', env: { PATH: process.env.PATH }, command: null, timeoutMs: 1234, rates: null }, run);
   const [[text, o]] = calls;
   assert.deepEqual([text, o.reviewer, o.cwd, o.timeoutMs], ['the prompt', 'sonnet', '/tmp/wt-1797', 1234]);
   const flag = (name) => o.args[o.args.indexOf(name) + 1];

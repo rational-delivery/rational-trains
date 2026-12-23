@@ -136,7 +136,7 @@ terms:
 | | the test author |
 |---|---|
 | **is** | one fresh session per write or revision, started by `train/locked-test.mjs`, never the car's developer session, never a reviewer's or a verifier's |
-| **reads** | the car's issue as GitHub serves it (its Why, its bug report, its Done when with the IDs), the repository at the train branch's commit the car was cut from, and the product's test conventions (its facts, `RT_TEST_COMMAND`) |
+| **reads** | the car's issue as GitHub serves it (its Why, its bug report, its Done when with the IDs), the repository at the train branch's commit the car was cut from, the product's test conventions (its facts, `RT_TEST_COMMAND`), and the `writing-tests` skill (#2606), which wins over a neighbouring test that waits on time or writes into the tree |
 | **never reads** | anything the developer wrote: no diff, no comment, no message from the lane (at a revision, the developer's flag alone, §4) |
 | **writes** | new test files only, under a test path (`isTestPath` in `train/queue-done-ids.mjs`: a `test`, `tests`, `spec`, `__tests__` or `e2e` folder, or a `*.test.*`, `*.spec.*`, `*_test.*`, `test_*.*` file). It never edits an existing file and never touches code |
 | **cites** | the car's Done-when ID for the bug on the test's `// protects:` line or opening its quoted name (#1510), so `done-ids.mjs` counts it held |
@@ -154,12 +154,13 @@ one is available, otherwise the same model in a separate session"):
    runs `codex exec` in the car's worktree, in a sandbox that can write there
    and run the test.
 2. **Claude on another model**: a fresh `claude -p` session on a model that
-   is not the developer's (Sonnet 5.5 when the developer runs on Opus 5.5,
-   and the other way round), at high effort.
-3. **Claude on the developer's model**, in a fresh session, at high effort.
+   is not the developer's: the first other one in `RT_TEST_AUTHOR_MODELS`
+   (by default a Sonnet when the developer runs on an Opus, and the other
+   way round).
+3. **Claude on the developer's model**, in a fresh session.
 
 The order is a setting, `RT_TEST_AUTHORS` (`codex,claude-other,claude-same`
-by default). A product may put Gemini or DeepSeek in it once their harness
+by default), and so are the authors' models and effort (#2596, below). A product may put Gemini or DeepSeek in it once their harness
 can write a file and run a test. For now they only read.
 
 A Claude session runs with `--no-session-persistence`, as the verifier's
@@ -210,8 +211,9 @@ The tool, and not the model, then:
    prints the files to the lane. From then on the developer works as on any
    car, and the brief says that these files are not its to edit.
 
-**When no author runs** (each attempt failed, or every one answered `none:`),
-the car goes on unlocked. The journal holds `none: <the attempts' reasons>`,
+**When no test is locked** (no author ran, each attempt failed, or an author
+answered `none:`), the car goes on unlocked. The journal holds
+`none: <the attempts' reasons>` with its cause (`none_cause`, §3),
 the car report says so, and the A/B leaves the car out (§6). A tool hiccup
 does not block the car. The count of such cars is a figure of the trial.
 
@@ -230,12 +232,26 @@ The record half of §2 and §3 is built; the run that fills it
 - **The order, `RT_TEST_AUTHORS`** (`codex,claude-other,claude-same` by
   default; a machine or a product may shorten or reorder it, each name
   once). `testAuthors(<developer's model>)` (`lib/execution-identity.mjs`)
-  gives each as a run: `codex` on Codex's own model, `claude-other` on
-  `claude-opus-5-5` for a developer on a Sonnet model and
-  `claude-sonnet-5-5` for any other, `claude-same` on the developer's.
+  gives each as a run, its model and effort from the three settings below
+  (`claude-same` on the developer's own model).
   With no developer's model it refuses the order's Claude authors rather
   than guess one that may be the developer's own: the caller passes the
   car's developer model (its train's `**Developer model:**`).
+- **The authors' models and effort** (#2596):
+  - `RT_TEST_AUTHOR_MODELS`, the Claude models `claude-other` may run on,
+    each id once: it takes the first that is not the developer's, a date
+    suffix or a `[1m]` set aside. A name that is no exact id (`sonnet`,
+    `sonnet-5-6`) may be any model of its family, so another family's is
+    taken; `write` refuses one that is no model name (`Sonnet 5.6`, #2655).
+    With none other the author is skipped and named, and the next one is tried.
+  - `RT_TEST_AUTHOR_EFFORT`, every author's effort. Codex takes no `max`:
+    its author is then skipped and named, never run at `xhigh` instead.
+  - `RT_TEST_AUTHOR_CODEX_MODEL`, Codex's model, never a Claude name; unset,
+    the driver's own (`CODEX_MODEL`, `cloud-reviewer/codex-train.mjs`).
+
+  A revision's author (§4) is started at the same effort: Codex on this
+  setting's model, Claude on the model the lock recorded. A refused value
+  stops the write or the flag, naming its key, before anything is recorded.
 - **One file's run, `RT_TEST_ONE`**: the report the command writes, a
   space, then the command, `{file}` and `{report}` once each; run with no
   shell in `RT_APP_DIR`, `{file}` the file's absolute path. Here it is
@@ -286,14 +302,16 @@ The record half of §2 and §3 is built; the run that fills it
   to pass. The lane's own `node_modules/.lane/` is outside every check and
   every reset.
 - **The authors:** `testAuthors(--model)` in `RT_TEST_AUTHORS`' order. Codex
-  runs `codex exec -s workspace-write` in the worktree with high effort, on a
+  runs `codex exec -s workspace-write` in the worktree at `RT_TEST_AUTHOR_EFFORT`, on a
   `planLogin` alone, and given no credential (`executorEnv`, as a developer
-  turn). A Claude author is a fresh `claude -p` session at high effort with
+  turn). A Claude author is a fresh `claude -p` session at the same effort with
   `--safe-mode --restricted`, the tools Read, Grep, Glob, Write and Bash,
   `--permission-mode acceptEdits` and `--no-session-persistence`; one whose
   model is not a Claude model (the developer on Codex, as `claude-same`) is
   skipped and named. The prompt is `prompts/locked-test/write.txt`, the issue
-  fenced as `lib/issue-guard.mjs` fences it. Every run has 15 minutes, and
+  fenced as `lib/issue-guard.mjs` fences it; it sends the author to
+  `skills/writing-tests/SKILL.md` in its own tree before it writes, and so
+  does the revise prompt (#2606). Every run has 15 minutes, and
   all of them 40, so the none row is written before the step's ceiling.
 - **The checks on an answer:** HEAD unmoved; only new files (untracked or
   added), each under a test path (`isTestPath`); every one is locked, and
@@ -309,7 +327,9 @@ The record half of §2 and §3 is built; the run that fills it
   back to its author once with the runner's last lines, a second one is
   `none: the test did not run`. A refused answer is reset out of the tree
   and the next author tried. `RT_TEST_ONE` unset or `none` writes the none
-  row and tries no author.
+  row and tries no author; the reason says which, a `none` with its file and
+  line (`armState` in `train/one-test-run.mjs`, #2598), and so do a flag's
+  and a ruling's refusals.
 - **A locked test:** the files committed as `test(#<car>): reproduce <title>`
   with the trailers `Locked-Test-Author` and `Locked-Test-Model`, hooks off,
   and pushed (a failed push is said, and the lane's first push carries the
@@ -382,6 +402,7 @@ revision per car is the one in force:
 | `path`, `blob` | one row per locked file: its path and its git blob id at `commit` |
 | `author`, `author_model`, `harness` | the session's identity, the model its run reports, `codex` or `claude-code` |
 | `reason` | `none:`'s why, or the flag this revision answers |
+| `none_cause` | a `none`'s cause (#2598): `unset` (`RT_TEST_ONE` at no level), `disabled` (`RT_TEST_ONE=none`), `not_reproduced` (no author's test failed at the base, a skipped author's reason beside the others) or `author_none` (an author answered none, whatever the others tried); null on every other state and on a `none` from before the column |
 | `seconds`, `tokens_input`, `tokens_cached`, `tokens_output`, `cost_usd`, `billing` | the run, as `review_runs` keeps a review's |
 | the stamps | `recorded_at`, `repo`, `rt_version`, `plugin_version`, `node_version`, `settings_digest` |
 
@@ -455,9 +476,9 @@ train/locked-test.mjs flag --car <car> --why "<what is wrong, in its words>" [--
 1. The flag goes into `car_events` as `test_flagged`, with the why, and as
    a comment on the car's PR (or its issue before the PR exists), so the
    reviewers see it.
-2. The tool starts the test's author again: **the same harness and model
-   that wrote the revision in force**, in a new session (the old one is
-   gone). It gets the test, the flag's words, the car's issue and a tree of
+2. The tool starts the test's author again: **the harness that wrote the
+   revision in force, on its model** (Codex on its setting's, §2), in a new
+   session (the old one is gone). It gets the test, the flag's words, the car's issue and a tree of
    its own: the car's base with the locked files in force laid over it,
    never the car's head. The independence rule holds at a revision as at
    the write: the author judges the test against the bug and the issue,
@@ -507,7 +528,7 @@ next round reads it, and nothing outside the ladder starts a round.
   `--pr`, both before any author runs.
 - **The author again:** the harness and model of the revision in force
   (`harness`, `author_model` in `locked_tests_latest`): Codex on a
-  `planLogin` alone, or a fresh `claude -p` on that model, as at the write,
+  `planLogin` alone and on `RT_TEST_AUTHOR_CODEX_MODEL` (#2596), or a fresh `claude -p` on that model, as at the write,
   in a new session. One whose harness or model cannot be read, or Codex
   without its login, is no answer. The prompt is
   `prompts/locked-test/revise.txt`: the locked files' paths, the flag fenced
@@ -648,10 +669,11 @@ developer writes its own test. The arm is a pure function of the number. It
 is recorded beside the car's settings as `cars.set_locked_test`: `locked`,
 `control`, `none: <why>` (opted out) or `late` (a fix by the newest
 `**Bug fix:**` row but not by its GO row, §1). Only
-`locked` and `control` are compared, and a `locked` car whose author never
-ran is left out too (§2, "When no author runs"): `cars.set_locked_test` is
+`locked` and `control` are compared, and a `locked` car that got no test is
+left out too (§2, "When no test is locked"): `cars.set_locked_test` is
 fixed at the GO, before anyone knows, so the view derives it from the car's
-`locked_tests` rows (`author_none`, "The measure as built" below).
+`locked_tests` rows (`arm_off` where no author could run, `author_none` for
+the rest, "The measure as built" below).
 
 A comparison with past fix cars would lock every fix car at once, but the
 models and the rules have moved since then. The concurrent split is the
@@ -665,7 +687,7 @@ recommendation, and the owner chose it at approval (2026-11-26, #1734).
 | **flags, revisions, keeps** | `locked_tests` and `car_events` | the `locked` arm's own figures: how often the test was wrong, and how often the developer was |
 | **review rounds** | `review_runs`: the car's highest `round` | a fix that holds needs fewer rounds |
 | **verified real findings per 100 code lines** | `findings` (`verdict = 'real'`) over `v_pr_size.code_lines` | the reviewers' view of the fix |
-| **escapes after the merge** | today `car_reverts`, by `v_car_size_effect`'s rule (the car's own PR reverted on `main` after its release reached production), read over settled cars only; once Discussion #1118's per-car escapes view exists (a revert, a hotfix, a later bug linked by file and line), that view | the question the trial is for: does the fix stay fixed |
+| **escapes after the merge** | today `car_reverts`, by `v_car_size_effect`'s rule (the car's own PR reverted on `main` after its release reached production), and, where a publication is production, its release's revert or hotfix ("The measure as built" below), read over settled cars only; once Discussion #1118's per-car escapes view exists (a revert, a hotfix, a later bug linked by file and line), that view | the question the trial is for: does the fix stay fixed |
 | **cost and time** | `car_costs.api_price_usd` (the author's run included); GO to Ready for Deployment from `v_car_stages` | what the gain costs |
 
 **One view reads them, `v_locked_tests`**, in both stores, one row per
@@ -697,19 +719,63 @@ same lock and the same author order) is designed only after a gain.
   own), and each `unanswered:<author>` row once; on the car issue's newest PR, 0 on the others. An author that ran
   unpriced makes the price unknown, never short.
 - **The view:** `v_locked_tests`, in both stores, one row per bug-fix car
-  with its `arm` and the measures of the table above. Two readings are
-  this page's own: a car is **settled** once it is in production and either
-  reverted or its release followed by a later train's, and **blocked** when
-  it is not merged and has a third flag or a hand-back that reads blocked.
-  A `locked` car whose newest revision-1 write is a `none` is `author_none`,
-  and the section counts it outside the arms, as §2 says.
+  with its `arm` and the measures of the table above. Three readings are
+  this page's own: what **production** is and when a car is **settled** or
+  **escaped** by it (below), and **blocked**: not merged, with a third flag
+  or a hand-back that reads blocked.
+  A `locked` car whose newest revision-1 write is a `none` is `arm_off` by
+  the causes `unset` and `disabled`, else `author_none`, never both, and the
+  section counts each apart, outside the arms, as §2 says. A `none` from
+  before `none_cause` is `arm_off` where its reason starts `RT_TEST_ONE is
+  unset`, the words both causes had then.
   Review rounds are the car's highest, real findings each finding key once,
   over `v_pr_size.code_lines`.
+- **Production, settled, escaped:**
+  - **a deployment with a production URL**: a release is in production at its
+    `live` marked ` (production)`, else at its `production_verified`. A car is
+    settled once it is in production and either its own PR was reverted or a
+    later train's release merged, and escaped when that PR was reverted at or
+    after production.
+  - **a deployment with no production** (#2607), as Rational Trains itself,
+    whose every release verifies as `: no production`: a release is in
+    production when it is **published on the public source**
+    (`rational-delivery/rational-trains`), its `published` event at the
+    release's own date
+    ([who writes it](quality-metrics.md#a-publication-is-production-2607)).
+    The rule is the owner's (2026-12-13): **settled** is published, and
+    either escaped or with a later release, a train's, a cart's or a hotfix,
+    published after it; **escaped** is a rollback or a hotfix after the publication, that is, the
+    car's own PR or its release reverted on `main`, or a remediation hotfix
+    published before the next vehicle was (`v_car_size_effect`'s
+    `release_hotfix` rule). A release only merged settles nothing and
+    escapes nothing. Before this rule no car of the factory could settle, so
+    the bar of 30 in each arm could never be met on its data.
 - **The section:** "Locked tests, the A/B" in the Quality history: the cars
   outside the comparison counted first, when to read it (**Due now** at 30
   settled cars in each arm or eight weeks after the first), the two arms side
   by side, and the bars above as written
   ([Quality metrics](quality-metrics.md#the-locked-tests-ab-v_locked_tests-1743)).
+
+### An empty arm speaks (#2598)
+
+`RT_TEST_AUTHORS` always names an author, so only `RT_TEST_ONE` can empty the
+`locked` arm. Two deployments ran the trial that way and nobody was told: one
+with the setting unset for 31 cars, one with `none` on purpose, journalled as
+unset. An empty arm is now said in five places, and holds nothing in any:
+
+- **The deployment check**, which setup's last step runs: ⚠️ while
+  `RT_TEST_ONE` is unset; ✅ for `none`, a choice, with the file and line that
+  say it; ✅ for a command.
+- **An update**, under "What is left for you", while it is unset. Its trial
+  shows the check's ❌ lines alone.
+- **The make-up lint**, before the go: ⚠️ naming the train's open bug-fix cars
+  of the arm and the setting's source, unset or `none`.
+- **The Quality history**, whose section opens with "The locked arm is empty:
+  N cars in a row", the newest cars of the arm that no author could run for,
+  since the first of them, with what the newest one's record says of
+  `RT_TEST_ONE`.
+- **The weekly report** (query 30): the arm's bug-fix cars of the week by
+  outcome, "not measured" for a week with none.
 
 ### The whole path, one smoke (#1749)
 

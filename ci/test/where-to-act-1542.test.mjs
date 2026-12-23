@@ -45,10 +45,12 @@ test('a tool is over if any rule is, else below, else held when enforced, else r
     tool('jscpd', { mode: 'report' }), free('jscpd', 'j', 900, null),
     tool('depcruise'), rule('depcruise', 'i', 5, 4), rule('depcruise', 'f', 1, 3),
     tool('gitleaks', { count: 0 }),
+    { tool: 'lint', kind: 'class', rule: '(class)', status: 'measured', reason: 'eslint: 40 findings' },
+    { tool: 'complexity', kind: 'class', rule: '(class)', status: 'measured', reason: 'crapper: 20 functions over CRAP 30; eslint: 10 findings' },
   ]);
   assert.deepEqual(a.tools.map((t) => [t.tool, t.state]), [['depcruise', 'over'], ['eslint', 'below'], ['crapper', 'held'], ['jscpd', 'report'], ['knip', 'report'], ['gitleaks', 'clean']]);
   assert.deepEqual([of(a, 'depcruise').over, of(a, 'depcruise').below, of(a, 'eslint').below], [1, 1, 1]);
-  assert.deepEqual([a.run, a.branch, of(a, 'eslint').says, of(a, 'jscpd').total], ['r1', 'main', 'lint rules, complexity among them', 900]);
+  assert.deepEqual([a.run, a.branch, of(a, 'eslint').says, of(a, 'jscpd').says, of(a, 'jscpd').total], ['r1', 'main', 'lint; complexity', '', 900]);
 });
 
 // protects: a tool that found nothing drawn as a card, or one with work drawn as nothing found

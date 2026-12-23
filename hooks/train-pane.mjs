@@ -73,8 +73,10 @@ export function badgeOf(t, d, waits) {
 
 /** @param {any} r */
 const roleOf = (r) => [r?.model, r?.effort].filter(Boolean).join(' ');
+/** @param {any} r the train's roles */
+const byOf = (r) => (r.executor && r.executor !== 'claude' ? `${r.executor} ` : '');
 /** @param {any} t @param {any} d */
-const subOf = (t, d) => [t.version ? `v${t.version}` : 'no version yet', d?.roles?.conductor && `conductor ${roleOf(d.roles.conductor)}`, d?.roles?.developers && `developers ${roleOf(d.roles.developers)}`].filter(Boolean).join(' · ');
+const subOf = (t, d) => [t.version ? `v${t.version}` : 'no version yet', d?.roles?.conductor && `conductor ${roleOf(d.roles.conductor)}`, d?.roles?.developers && `developers ${byOf(d.roles)}${roleOf(d.roles.developers)}`].filter(Boolean).join(' · ');
 
 /** @param {any} lv */
 function aliveOf(lv) {

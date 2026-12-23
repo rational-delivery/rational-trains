@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { autopilotSaid, autopilotState } from './autopilot.mjs';
 import { makeUpOf } from './dispatch.mjs';
 import { GRILL_HEADING, grillOf } from './grill.mjs';
 import { gitRepo, meet, patternOf } from './plan-check.mjs';
@@ -15,6 +16,8 @@ import { tailItems } from './manual-tail.mjs';
 import { readJournal } from './render.mjs';
 import { inTouch, issueOfBranch, issueOfTitle, RELEASE_FILES } from './release-queue.mjs';
 import { scan } from './night-hazards.mjs';
+import { readAtMain } from './make-up-main.mjs';
+import { armRead, settingsNamed } from './one-test-run.mjs';
 import { docsPages } from './queue-order.mjs';
 import { upsertComment } from './signal-post.mjs';
 import { compare, full, next, NO_LINE, parse, SYSTEM_LINE, trainLine } from './versions.mjs';
@@ -33,13 +36,15 @@ import { DONE_INPUT, tokenOr } from './done-ids.mjs';
 import { boardOn } from '../quality/board.mjs';
 import { primeStatuses, readStatus } from '../quality/statuses.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
-import { checksOff } from '../lib/seams/checks.mjs';
-import { carLines } from './settings.mjs';
-import { holdsSettings, keysChanged, KINDS, predictTrips, scopeValue, uncovered } from './tripwire-scope.mjs';
+import { checksHere, decidedSaid, heldSaid, LIFT } from '../lib/seams/check-decisions.mjs';
+import { REHEARSAL } from '../lib/plugin-refresh.mjs';
+import { armOf, carLines, resolve } from './settings.mjs';
+import { holdsSettings, keysChanged, KINDS, predictTrips, recordHeld, scopeValue, uncovered } from './tripwire-scope.mjs';
 import { expectedOf } from './tripwire.mjs';
 import { CARS, GO_EDIT, GRANT, ownersNow, PLAN } from './plan-digest.mjs';
 import { trainInputs } from './lease.mjs';
-import { loadSettings, PRODUCT_FILE } from '../lib/settings.mjs';
+import { ConfigError, loadSettings, PRODUCT_FILE } from '../lib/settings.mjs';
+import { trainRates } from './rates-verdict.mjs';
 
 const RT = systemPrefix();
 
@@ -276,7 +281,7 @@ function nightItems(f, open) {
 
 /** train-groom, step 1: the break-in car's title opens with the words. */
 const BREAK_IN = /^\s*break-in\b/i;
-const SECURITY = 'a gate dropped from RT_GATES, RT_OWNERS, RT_AUTOPILOT or RT_TRIPWIRE_PATHS changed, a workflow widened or cut';
+const SECURITY = 'a gate dropped from RT_GATES, RT_OWNERS, RT_AUTOPILOT, RT_AUTOPILOT_DECIDED, RT_TRIPWIRE_PATHS, RT_CHECK_DECISIONS or the file it names changed, a workflow widened or cut';
 
 /** #2304: a break-in car always changes the product file, so its touches must hold it for the go's scope to. */
 function lacksProductFile(f, c, touches, where) {
@@ -333,12 +338,14 @@ export function tripwireItems(f, open, where = {}) {
     const add = breakIn
       ? `; it is a break-in car, which always changes \`${PRODUCT_FILE}\` (its checks, \`RT_INSTALL_INPUTS\`, \`RT_STATIC_BASELINES\`): add it to its touches, the scope the go approves`
       : said ? `; its issue says it changes ${named}, a setting of \`${PRODUCT_FILE}\` or the system's defaults, which its touches leave out: add the file to its touches, the scope the go approves` : '';
-    const security = keys.length && f.autopilot === 'full' ? `; under RT_AUTOPILOT=full it is a security change (${named}), which the queue holds for the owner unless the go expected it` : '';
+    const record = recordHeld(touches, where);
+    const risks = [...(named ? [named] : []), ...(record ? [`\`${record}\``] : [])].join(', ');
+    const security = risks && f.autopilot === 'full' ? `; under RT_AUTOPILOT=full it is a security change (${risks}), which the queue holds for the owner unless the go expected it` : '';
     const own = carLines(body, c).set.tripwire === 'expected';
-    const routine = f.autopilot === 'full' && !lacks && !keys.length && !holdsSettings(touches, where) && !trips.some((t) => t.kind === 'workflow');
+    const routine = f.autopilot === 'full' && !lacks && !risks && !holdsSettings(touches, where) && !trips.some((t) => t.kind === 'workflow');
     return [firstItem({ c, own, covered: own && !lacks, routine, full: f.autopilot === 'full', scope, kinds, add, security }), ...approvalItems(f, c, trips, scope)];
   });
-  return items.length && f.go?.unread ? [...items, item('info', `the go's grant could not be read (${clip(f.go.unread, 120)}): whether it approves each predicted trip is not checked`)] : items;
+  return items.length && f.go?.unread ? [...items, item('info', `the go's grant could not be read (${clip(settingsNamed(f.go.unread), 120)}): whether it approves each predicted trip is not checked`)] : items;
 }
 
 /** Whether a vehicle's number has a fourth digit: in the system's own repository a cart may name it or keep three parts (#2548). */
@@ -403,6 +410,63 @@ function goItems(f) {
   return out;
 }
 
+/** The train's rates; a settings file the loader refuses leaves them unread, never the lint. @param {Parameters<typeof trainRates>[0]} f @param {() => import('../lib/settings.mjs').Settings} [load] */
+export function ratesRead(f, load = loadSettings) {
+  try {
+    return trainRates(f, { settings: load() });
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    return { unread: error.message.split('\n')[0] };
+  }
+}
+
+/**
+ * #2598: the open bug-fix cars of the locked arm that would get no locked test; said, never a hold. `arm` undefined: a stand-in that read none.
+ * @param {Record<string, any>} f @param {number[]} open @param {ReturnType<typeof armRead> | undefined} arm
+ */
+function armItems(f, open, arm) {
+  const cars = open.filter((c) => armOf(c, resolve({ car: c, carBody: f.cars?.[c]?.body ?? '' }).marks) === 'locked').map((c) => `#${c}`).join(', ');
+  if (!arm || !cars) return [];
+  if ('unread' in arm) return [item('warn', `whether a locked test would be run for ${cars} could not be read (${clip(settingsNamed(arm.unread), 160)})`)];
+  if (!arm.cause) return [];
+  const source = arm.cause === 'unset' ? `${arm.said}: neither ${PRODUCT_FILE} nor the environment sets it` : settingsNamed(arm.said);
+  return [item('warn', `no locked test would be run for ${cars} (**Bug fix:** yes, an even number): ${source}`)];
+}
+
+/** #2594: a priced run is no condition of a run, so a model with no rate is said, never a hold. `rates` undefined: a stand-in that read none. @param {ReturnType<typeof ratesRead> | undefined} rates */
+function rateItems(rates) {
+  if (!rates) return [];
+  if ('unread' in rates) return [item('warn', `the models' rates could not be read (${clip(settingsNamed(rates.unread), 160)})`)];
+  const none = rates.filter((r) => r.state === 'unknown');
+  const aliases = rates.filter((r) => r.state === 'alias').map((r) => item('info', `\`${r.model}\` (${r.roles.join(', ')}) is an alias: ${r.why}`));
+  const priced = rates.filter((r) => !['alias', 'unknown'].includes(r.state)).map((r) => `\`${r.model}\``);
+  if (!none.length) return [item('ok', `each model id this train names has a rate (${priced.join(', ')})`), ...aliases];
+  return [...aliases, ...none.map((r) => item('warn', `\`${r.model}\` (${r.roles.join(', ')}) has no rate (${r.why}): its runs record their tokens and no cost`))];
+}
+
+/** #2599: how far the train runs on its own; a question to the owner, never a hold, while no choice of it is recorded. */
+const modeItem = (s) => (s ? [item(s.valid ? 'info' : 'warn', settingsNamed(autopilotSaid(s)))] : []);
+
+/** #2659: what the checkout reads otherwise than main. @param {string | null | undefined} said */
+const elsewhereItem = (said) => (said ? [item('info', settingsNamed(said))] : []);
+
+/** #2602: why a train starts with checks off and no decision: it proves the installation, or its first car switches them on. */
+function offByDesign(f) {
+  if (shortOf(f.head) === PROOF_SHORT) return 'a proof train proves the installation before any check is chosen';
+  if (f.rehearsal) return "a rehearsal's repository is made to be deleted";
+  const first = f.plan.order[0];
+  return BREAK_IN.test(f.cars?.[first]?.title ?? '') ? `its first car, #${first}, is the break-in car that switches them on` : null;
+}
+
+/** #2602: a check off holds the start until the owner's decision covers it. */
+function checkItems(f) {
+  const off = f.checksOff ?? [];
+  const design = off.length ? offByDesign(f) : null;
+  if (design) return [item('info', `checks off: ${off.map((o) => o.check).join(', ')}; ${design}`)];
+  const [held, decided] = [heldSaid(off), decidedSaid(off)];
+  return [...(held ? [item('error', `checks off with no owner decision: ${held}; ${LIFT}`)] : []), ...(decided ? [item('info', `checks off by the owner's decision: ${decided}`)] : [])];
+}
+
 function trainItems(f) {
   const h = f.head;
   const out = [h.kindRefusal ? item('error', h.kindRefusal) : item('ok', `**Kind:** ${h.kind}`)];
@@ -425,7 +489,7 @@ function trainItems(f) {
   }
   if (!f.whatsNew?.found) out.push(item('error', "no `## What's new` section: the template's, as written"));
   else out.push(f.whatsNew.text ? item('ok', "`## What's new` written") : item('warn', WHATS_NEW_PENDING));
-  if (f.checksOff?.length) out.push(item('warn', `checks off: ${f.checksOff.join(', ')}. A product's first train puts a break-in car first (train-groom, step 1), or the owner keeps them off on purpose.`));
+  out.push(...checkItems(f), ...modeItem(f.autopilotState), ...elsewhereItem(f.notOnMain));
   return out;
 }
 
@@ -616,6 +680,8 @@ export function lintMakeUp(f, { now = new Date(), board = boardOn(), cap = carMa
     { name: 'Lanes', items: laneItems(f, open, reach, named, lanes) },
     { name: 'Night hazards', items: nightItems(f, open) },
     { name: 'Tripwire', items: tripwireItems(f, open) },
+    { name: 'Rates', items: rateItems(f.rates) },
+    { name: 'Locked tests', items: armItems(f, open, f.lockedArm) },
     { name: 'Before the go', items: goItems(f) },
     { name: 'The manual tail', items: tailItems({ manual: placeholder(f.head.manual) ? null : f.head.manual, steps: f.manualSteps, unread: f.manualStepsUnread }) },
   ];
@@ -757,8 +823,15 @@ if (isMain(import.meta.url)) {
       facts.doneIds = ids.doneIds;
       facts.doneIdsUnread = ids.doneIdsUnread;
     }
-    if ((standIn == null || a.journal) && facts.go === undefined) takeGo(facts, await journalGo(facts.train ?? Number(a.train)));
-    facts.checksOff ??= checksOff();
+    // The dispatcher's stand-in names a commit of this repository; one with no --journal is a fixture's, read from the checkout.
+    const main = (standIn == null || a.journal) && facts.checksOff === undefined ? await readAtMain({ head: facts.check.head, files: facts.files }) : null;
+    if ((standIn == null || a.journal) && facts.go === undefined) takeGo(facts, await journalGo(facts.train ?? Number(a.train), main ? { get: main.settings.get } : {}));
+    if (main) ({ checksOff: facts.checksOff, autopilotState: facts.autopilotState, notOnMain: facts.notOnMain } = main);
+    facts.checksOff ??= await checksHere();
+    facts.rehearsal ??= REHEARSAL.test(config().repoName);
+    facts.autopilotState ??= autopilotState(loadSettings());
+    facts.rates ??= ratesRead(facts);
+    facts.lockedArm ??= armRead();
     if (standIn == null) facts.labels = trainLabels(Number(a.train));
     if (standIn == null) facts.grill = grillOf(ghText, config().repo, Number(a.train));
     if (standIn == null && !boardOn()) {
@@ -767,7 +840,7 @@ if (isMain(import.meta.url)) {
     }
     r = lintMakeUp(facts);
   } catch (error) {
-    const line = `make-up unreadable: ${String(error?.message ?? error).split('\n')[0].slice(0, 200)}`;
+    const line = `make-up unreadable: ${settingsNamed(String(error?.message ?? error).split('\n')[0]).slice(0, 200)}`;
     console.log(a.json ? JSON.stringify({ train: a.train == null ? null : Number(a.train), ready: false, unreadable: true, line }) : line);
     process.exit(EXIT.unreadable);
   }

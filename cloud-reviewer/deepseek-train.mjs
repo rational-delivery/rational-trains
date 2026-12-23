@@ -10,7 +10,8 @@ import { closeoutOff, finishTrain, runTrain } from './lib/train-run.mjs';
 import { trainArgs, trainStart } from './lib/train-args.mjs';
 import { reviewTrainPr } from './lib/claude-train-pr.mjs';
 import { childEnv, deepseekModel, DEEPSEEK_TIMEOUT_SECONDS, HARNESS, PATHS, priceAgentic } from './claude-pr.mjs';
-import { cleanWith, effortDefault, readKey, readRates } from './lib/deepseek.mjs';
+import { cleanWith, effortDefault, ratesShown, readKey, readRates } from './lib/deepseek.mjs';
+import { rateWarning } from '../quality/rates/index.mjs';
 import { LETTER as LETTERS } from '../lib/reviewers.mjs';
 
 export const REVIEWER = PATHS.deepseek.key;
@@ -45,7 +46,8 @@ async function main() {
   const out = a.out ?? fs.mkdtempSync(path.join(os.tmpdir(), 'deepseek-train-'));
   fs.mkdirSync(out, { recursive: true });
   const rates = readRates();
-  if (!rates?.models?.[served]) process.stderr.write(`== no rate for ${served} in ~/.config/deepseek-rates.json: this review's tokens are recorded, its cost is not\n`);
+  const unpriced = rateWarning(served, rates, ratesShown());
+  if (unpriced) process.stderr.write(`${unpriced}\n`);
   const started = Date.now();
   const results = await runTrain({ repo, to, train, out, parallel: a.parallel, review: (t, ctx) => reviewPr(t, ctx), extra: { key, alias: a.model, served, effort: a.effort, timeoutMs, rates, clean: cleanWith(key) } });
   const done = await finishTrain({

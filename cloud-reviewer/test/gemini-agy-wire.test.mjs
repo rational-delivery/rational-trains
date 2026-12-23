@@ -148,10 +148,10 @@ async function until(seen, ms, what) {
 // protects: a Gemini review in agy priced at null or at another model's rate, which misstates every car's money
 test('[2096-4f1796] Neon at $3.00 / $0.15 / $15.00 and Hydrogen at $1.50 / $0.075 / $7.50 per 1M, flat, with their SKUs, no discount; #2690 run 1 is $1.846 on Neon', () => {
   const { 'gemini-4-neon': neon, 'gemini-4-hydrogen': hydrogen } = GEMINI_RATES.models;
-  assert.deepEqual([neon.input, neon.cached, neon.output, neon.long, neon.read], [3, 0.15, 15, undefined, '2026-12-04']);
-  assert.deepEqual([hydrogen.input, hydrogen.cached, hydrogen.output, hydrogen.long, hydrogen.read], [1.5, 0.075, 7.5, undefined, '2026-12-04']);
-  for (const sku of ['BD37-A5DA-7EB1', 'FEAF-9EAF-DE2D', '6C09-0CBD-7C87']) assert.ok(neon.source.includes(sku), sku);
-  for (const sku of ['F4D7-3BA1-107D', '5B21-AB3A-5B24', 'E576-C50D-41EF']) assert.ok(hydrogen.source.includes(sku), sku);
+  assert.deepEqual([neon.input, neon.cache_read, neon.output, neon.long], [3, 0.15, 15, undefined]);
+  assert.deepEqual([hydrogen.input, hydrogen.cache_read, hydrogen.output, hydrogen.long], [1.5, 0.075, 7.5, undefined]);
+  for (const sku of ['BD37-A5DA-7EB1', 'FEAF-9EAF-DE2D', '6C09-0CBD-7C87']) assert.ok(neon.skus.includes(sku), sku);
+  for (const sku of ['F4D7-3BA1-107D', '5B21-AB3A-5B24', 'E576-C50D-41EF']) assert.ok(hydrogen.skus.includes(sku), sku);
   assert.equal(GEMINI_RATES.discounts.some((d) => ['gemini-4-neon', 'gemini-4-hydrogen'].includes(d.model)), false, 'the bill of 2026-12-04 showed none');
   assert.deepEqual(costOf(RUN_1, 'gemini-4-neon', '2026-12-04T12:00:00Z'), { costUsd: 1.846, costEffectiveUsd: 1.846, discount: null, tier: 'flat' });
   assert.deepEqual(costOf(RUN_1, 'gemini-4-hydrogen', '2026-12-04T12:00:00Z'), { costUsd: 0.923, costEffectiveUsd: 0.923, discount: null, tier: 'flat' });
@@ -193,7 +193,7 @@ test("[2096-887d52] the recorded stream through gemini-agy.mjs: the marker while
   assert.match(r.comments, /A second tap on Next finishes the setup twice/);
 
   const body = r.seen.report.body;
-  assert.match(body, /^\| \| Sonnet 5\.5 \| Gemini \|$/m);
+  assert.match(body, /^\| \| Sonnet 5\.6 \| Gemini \|$/m);
   assert.match(body, /^\| model \| – \| ` gemini-4-neon ` \|$/m);
   assert.match(body, /^\| cost \| – \| \$1\.85 \(credits\) \|$/m);
   assert.match(body, /^\| G1 \| Gemini \| P2 \| ` A second tap on Next finishes the setup twice ` \|/m);
@@ -205,7 +205,7 @@ test('[2096-887d52] a model with no price, no bubblewrap or no RT_AGY_BIN: a FAI
   const s = standIn();
   const enoent = Object.assign(new Error('spawnSync bwrap ENOENT'), { code: 'ENOENT' });
   const cases = [
-    ['no price', ['--model', 'gemini-9-nowhere'], {}, {}, 'FAIL (gemini-9-nowhere has no price in lib/gemini-rates.mjs: agy was not started)'],
+    ['no price', ['--model', 'gemini-9-nowhere'], {}, {}, 'FAIL (gemini-9-nowhere has no price in quality/rates/catalog.json: agy was not started)'],
     ['no bubblewrap', [], { status: null, error: enoent }, {}, 'FAIL (no isolation: bubblewrap (bwrap) is not installed)'],
     ['no RT_AGY_BIN', [], undefined, { bin: null }, 'FAIL (RT_AGY_BIN is not set: this machine has no Antigravity install)'],
   ];

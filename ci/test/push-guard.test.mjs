@@ -258,6 +258,21 @@ test('#1503 the hook script: /bin/sh, and a guard gone missing', () => {
   assert.throws(() => hookScript({ node: "/it's", installed: '/i', relative: 'a' }), /has a quote in it/);
 });
 
+// protects: the update's push where the hook names the installing checkout's guard, outside the root the push runs as
+test('#2546 the guard judges a push whose RT_PRODUCT_ROOT does not hold it, by its added line and by the hook of an older copy', () => {
+  for (const line of [`#!/bin/sh\n${callLine(process.execPath, GUARD)}\n`, hookScript({ node: process.execPath, installed: GUARD, relative: 'rational-trains/train/push-guard.mjs' })]) {
+    const { work, remoteSha } = checkout({ install: false });
+    write(path.join(work, 'hooks', 'pre-push'), line);
+    g(work, 'config', 'core.hooksPath', 'hooks');
+    g(work, 'commit', '-q', '--allow-empty', '-m', 'two');
+    const pushAs = (ref) => spawnSync('git', ['push', 'origin', `HEAD:${ref}`], { cwd: work, encoding: 'utf8', env: { ...ENV, RT_PRODUCT_ROOT: work } });
+    const passed = pushAs('refs/heads/rational-trains/v9.9.9');
+    assert.equal(passed.status, 0, passed.stderr);
+    assert.equal(remoteSha('refs/heads/rational-trains/v9.9.9'), g(work, 'rev-parse', 'HEAD'));
+    refusedWith(pushAs('refs/heads/main'), /main changes through a pull request/);
+  }
+});
+
 // protects: the hook's entry, in process: a refusal stops before the kept hook, a rewrite goes on to it, and it gets git's input and its exit counts
 test('#1672 pre-push in process: refused, rewritten, another repository, and the kept hook run or skipped', () => {
   const { work, bare } = checkout({ install: false });

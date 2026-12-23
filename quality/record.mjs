@@ -44,6 +44,7 @@ export const LATE_COLUMNS = Object.freeze({
   review_runs: Object.freeze(['plan_limit_hit', 'fallback', 'plan_cost_usd', 'methodology_version']),
   findings: Object.freeze(['methodology_version', 'finding_key']),
   car_costs: Object.freeze(['session_input_tokens', 'session_cache_write_tokens', 'session_cache_read_tokens', 'session_output_tokens', 'test_author_cost_usd']),
+  locked_tests: Object.freeze(['none_cause']),
 });
 
 const without = (columns, row) => (row ? Object.fromEntries(Object.entries(row).filter(([c]) => !columns.includes(c))) : row);

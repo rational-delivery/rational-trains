@@ -17,6 +17,8 @@ export const CONFIG_FILE = '.gitleaks.toml';
 export const FROM_ROOT = [CONFIG_FILE];
 /** Its one binary, in the runner image: a machine without it surveys gitleaks as not applicable. */
 export const FROM_PATH = ['gitleaks'];
+/** @public the analysis classes it serves (#2589): run.mjs and declare.mjs read it through import(), which knip cannot follow */
+export const CLASSES = Object.freeze([{ class: 'secrets', metric: '*', unit: 'findings', direction: 'lower' }]);
 export const IGNORE_FILE = '.gitleaksignore';
 /** Where rational-trains/ci/cloud-test.sh puts a branch's commits in the uploaded tree; gitignored. */
 export const COMMITS_FILE = `${systemPrefix()}ci/gitleaks-commits.json`;

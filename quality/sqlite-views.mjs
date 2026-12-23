@@ -390,6 +390,7 @@ const MATERIALISED = Object.freeze({
   review_runs_facts: ['repo', 'pr'],
   v_reviewer_stats: ['repo'],
   railgun_lines: ['repo', 'pr'],
+  turn_usage_latest: ['repo', 'car_issue'],
   v_railgun: ['repo', 'train_issue'],
 });
 

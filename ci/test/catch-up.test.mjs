@@ -273,12 +273,12 @@ const HOP = { source: 'example-owner/example-system', from: '0.8.1', to: '0.8.5'
 const R = (/** @type {string} */ name, /** @type {string} */ version) => ({ name, label: `the ${name}`, version, applies: true });
 
 // protects: the one way to bring this machine up to date missing from the upgrade screen, or offered beside the checkout's own pull
-test("the upgrade screen offers Bring this machine to <version> as one button and its command, after the hop's steps, for a release out or a part it moves behind", () => {
+test("the upgrade screen offers Finish update as one button and its command, after the hop's steps, for a release out or a part it moves behind", () => {
   const step = catchUpStep('cd /p && node /p/rational-trains/train/catch-up.mjs --to 0.8.5', '0.8.5');
-  assert.deepEqual([step.id, step.command, step.label, step.button], [CATCH_UP, 'cd /p && node /p/rational-trains/train/catch-up.mjs --to 0.8.5', 'Bring this machine to 0.8.5', true]);
-  assert.equal(catchUpStep('', null).label, "Bring this machine to main's release");
+  assert.deepEqual([step.id, step.command, step.label, step.button], [CATCH_UP, 'cd /p && node /p/rational-trains/train/catch-up.mjs --to 0.8.5', 'Finish update', true]);
+  assert.match(catchUpStep('', null).text, /^Press Finish update: it brings this checkout and the plugin to main's release and /);
   const out = upgradeOf({ hop: HOP, catchUp: step, runs: { [CATCH_UP]: { to: '0.8.5', state: 'done', why: 'moved', at: 'x' } } });
-  assert.deepEqual(out?.you.map((s) => [s.id, s.state, s.label]), [['update', 'waiting', undefined], [CATCH_UP, 'done', 'Bring this machine to 0.8.5']]);
+  assert.deepEqual(out?.you.map((s) => [s.id, s.state, s.label]), [['update', 'waiting', undefined], [CATCH_UP, 'done', 'Finish update']]);
   const current = { ...HOP, from: '0.8.5', current: true, you: [] };
   const parts = partsBehind(components([R('copy', '0.8.5'), R('checkout', '0.8.1'), R('plugin', '0.8.1')]).list);
   assert.deepEqual(upgradeOf({ hop: current, parts, catchUp: catchUpStep('', '0.8.5') })?.you.map((s) => s.id), [CATCH_UP, 'part:plugin:0.8.1'], "the checkout's row is the catch-up's");
@@ -300,9 +300,9 @@ test("the upgrade screen offers Bring this machine to <version> as one button an
 test("the strip and the part's move for a status MCP behind point at the catch-up and its list of sessions", () => {
   const C = components([R('copy', '0.8.5'), { ...R('mcp', '0.8.4'), label: 'the status MCP of 1 open session' }]);
   const s = stripOf({ gap: null, since: null, now: 0, hub: true, list: C.list, reference: C.reference, seen: () => false });
-  assert.deepEqual([s?.text, s?.upgrade], ['The status MCP of 1 open session runs 0.8.4, the copy is 0.8.5: Bring this machine to 0.8.5, on the upgrade screen, lists each session behind and what it needs, a reconnect that keeps the conversation.', true]);
+  assert.deepEqual([s?.text, s?.upgrade], ['The status MCP of 1 open session runs 0.8.4, the copy is 0.8.5: Finish update, on the upgrade screen, lists each session behind and what it needs, a reconnect that keeps the conversation.', true]);
   assert.doesNotMatch(MOVES.mcp.text, /new session|Rewind/);
-  assert.match(MOVES.mcp.text, /Bring this machine/);
+  assert.match(MOVES.mcp.text, /Finish update/);
   assert.match(PAGE, /\$\{s\.upgrade \? ' <a class="upl" href="#upgrade">Open the upgrade screen<\/a>' : ''\}/);
 });
 

@@ -211,7 +211,7 @@ test('[1973-1fe016] the checks name no service path; a declared release set reac
     assert.deepEqual(size.query(`SELECT ${PR_SIZE_COLUMNS.join(', ')} FROM v_pr_size ORDER BY pr`).map(prSizeRow), PR_SIZE_WANT, `v_pr_size, ${label}`);
     size.close();
     const r = railgunCase(files);
-    const rail = fixtureJournal({ rows: { car_events: stamped(r.events), car_diffs: stamped(r.diffs), car_commits: stamped(r.commits) }, asRows: { cars_latest: r.cars.map((x) => ({ ...x, repo })) }, twins: twins(files) });
+    const rail = fixtureJournal({ rows: { car_events: stamped(r.events), car_diffs: stamped(r.diffs), car_commits: stamped(r.commits), turn_usage: stamped(r.turns) }, asRows: { cars_latest: r.cars.map((x) => ({ ...x, repo })) }, twins: twins(files) });
     assert.deepEqual(rail.query(`SELECT ${RAILGUN_COLUMNS.join(', ')} FROM v_railgun ORDER BY first_pr`).map((x) => railgunRow(x, RAILGUN_COLUMNS)), RAILGUN_WANT, `v_railgun, ${label}`);
     rail.close();
     const weeks = fixtureJournal({ rows: { main_commits: stamped(weeksCase(files)) }, twins: twins(files) });

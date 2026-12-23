@@ -307,6 +307,26 @@ test('the release lowers every enforced baseline, never raises, and refuses with
   assert.match(releaseSection(again), /\n\nNothing to lower\./);
 });
 
+// protects: a release silent on a tool it could not lower, and a page that fails what the run passed (integration)
+test('[2656-554fdc] the release names a tool not applicable, and the page says a whole-code mutation slack without failing it', () => {
+  const s = stage({ baselines: { mut: { mode: 'enforce', rules: { survived: 9 } }, osv: { mode: 'enforce', rules: {} }, knip: { mode: 'report', rules: {} } }, results: { knip: { x: 1 } } });
+  const put = (tool, data) => fs.writeFileSync(path.join(s.reportDir, 'static', `${tool}.json`), JSON.stringify(data));
+  put('osv', { status: 'not applicable', reason: 'no lockfile' });
+  const metrics = { caught: 8, survived: 2, unviable: 0, timed_out: 0, skipped: 0, failed: 0, sample: 'changed', complete: false, baseline: 'passed' };
+  put('mut', { status: 'ok', rules: { survived: { count: 2 } }, metrics });
+  const low = { run: RUN, ...releaseLowering({ reportDir: s.reportDir, baselineDir: s.baselineDir, write: false, record: {} }) };
+  const said = ['mut was passed over, its baseline left as it is: its sample is incomplete: no baseline is lowered from it', 'osv was passed over, its baseline left as it is: it is not applicable here (no lockfile)'];
+  assert.deepEqual(releaseLines(low).slice(1), said.map((l) => `== ${l}`), 'knip is in report, and is not named');
+  assert.ok(releaseSection(low).endsWith(`Nothing to lower.\n\n${said.map((l) => `- ${l}`).join('\n')}`));
+
+  put('mut', { status: 'ok', rules: { survived: { count: 2 } }, metrics: { ...metrics, sample: 'whole', complete: true } });
+  const run = summarise(s.reportDir, greenReport(s.reportDir), { baselineDir: s.baselineDir, changed: null, release: true });
+  assert.equal(run.verdict, 'PASSED');
+  assert.match(renderReport(run), /<p><code>mut<\/code>: the baseline can be lowered \(survived 9 → 2\), which fails no release: only a run of the whole code lowers it: <code>node [^<]*--update mut --run /);
+  put('mut', { status: 'ok', rules: { survived: { count: 10 } }, metrics: { ...metrics, sample: 'whole', complete: true } });
+  assert.equal(verdict({ reportDir: s.reportDir, baselineDir: s.baselineDir, release: true }).verdict, 'FAILED', 'a rise fails it as ever');
+});
+
 function fixture(branch) {
   const dir = scratch('r1381-release-');
   execFileSync('git', ['init', '-q', '--bare', 'origin.git'], { cwd: dir });

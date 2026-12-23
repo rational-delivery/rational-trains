@@ -45,7 +45,7 @@ test('DeepSeek is a column of its own, with D rows and D verdicts', () => {
   assert.deepEqual(known.map((k) => [k.id, k.where]), [['DK1', 'tools/y.mjs:9']]);
   applyVerdicts(rows, {}, [parseVerdict('S1=real:fixed'), parseVerdict('D1=false:the guard is at line 12'), parseVerdict('D2=real:fixed'), parseVerdict('DD1=unchecked:judged from the diff')]);
   const body = renderCar({ pr: 900, head: HEAD, tests, sonnet, gemini, deepseek, rows, known, version: null });
-  assert.match(body, /^\| \| Sonnet 5\.5 \| Gemini \| DeepSeek V4 Pro \(high\) \|$/m);
+  assert.match(body, /^\| \| Sonnet 5\.6 \| Gemini \| DeepSeek V4 Pro \(high\) \|$/m);
   assert.match(body, /\| cost \| \$0\.40 \(subscription\) \| \$0\.90 \(credits\) \| \$0\.18 \(platform key\) \|/);
   assert.match(body, /\| verified real \| \*\*1\*\* \| \*\*0\*\* \| \*\*1\*\* \|/);
   assert.match(body, /\| D1 = S1 \| DeepSeek \| P1 \|/);

@@ -119,7 +119,7 @@ test('costOf prices cache hits apart, peak by the start in UTC, unknown when the
   assert.deepEqual(costOf(usage, 'deepseek-v4-pro', rates, '2026-10-12T02:30:00Z'), { usd: Math.round((100_000 * 0.044 + 25_000 * 1.32 + 50_000 * 3.96) / 1e3) / 1e3, window: 'peak' });
   assert.deepEqual(costOf(usage, 'deepseek-v4-pro', rates, '2026-10-12T12:00:00Z'), { usd: Math.round((100_000 * 0.022 + 25_000 * 0.66 + 50_000 * 1.98) / 1e3) / 1e3, window: 'off-peak' });
   assert.equal(costOf(usage, 'deepseek-v4-pro', { models: rates.models }, '2026-10-12T12:00:00Z'), null);
-  assert.equal(costOf(usage, 'deepseek-flash', rates, '2026-10-12T12:00:00Z'), null);
+  assert.equal(costOf(usage, 'deepseek-v9', rates, '2026-10-12T12:00:00Z'), null);
   assert.equal(costOf(null, 'deepseek-v4-pro', rates, '2026-10-12T12:00:00Z'), null);
 });
 

@@ -317,7 +317,7 @@ test('[2214-6a69e5] the notice, the upgrade screen and the updater agree on one 
   assert.deepEqual(hop.you.map((/** @type {any} */ s) => [s.id, s.command]), [['update', `node rational-trains/train/update.mjs --to v${OUT}`], ['fixture-column', null]]);
   assert.ok(!JSON.stringify(hop).includes('fixture-flag'), `a step ${SKIPPED} adds and ${OUT} removes is left out`);
   assert.ok(hop.new.some((/** @type {any} */ n) => /never published/.test(n.text)), "the skipped release's changes count");
-  assert.equal(served.catch_up.label, `Bring this machine to ${OUT}`);
+  assert.deepEqual([served.catch_up.label, served.catch_up.to], ['Finish update', OUT]);
   const offered = await notice(new Date('2026-12-13T08:00:00Z'));
   assert.deepEqual(offered.pushed.map(([m]) => m), [`Rational Trains ${OUT} is out; EXAMPLE is on ${FROM}: 5 changes, 3 breaking. To update: node rational-trains/train/update.mjs --to v${OUT}`]);
   assert.match((await updater({ check: true })).text, new RegExp(`target ${OUT} \\(${PUBLIC_SOURCE}\\)`));

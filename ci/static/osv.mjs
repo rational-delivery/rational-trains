@@ -27,8 +27,12 @@ export function lockfilesNamed(root, adapter = declared()) {
 }
 /** No lockfile, no packages to check: not applicable. */
 export const FROM_ROOT = [lockfilesNamed(productRoot())];
+/** @public FROM_ROOT of another tree (#2659): run.mjs reads it through import(), which knip cannot follow @param {{ root: string, fact: (key: string) => string | null }} tree */
+export const fromRootOf = ({ root, fact }) => [lockfilesNamed(root, fact('productAdapter'))];
 /** Its one binary, in the runner image: a machine without it surveys osv as not applicable. */
 export const FROM_PATH = ['osv-scanner'];
+/** @public the analysis classes it serves (#2589): run.mjs and declare.mjs read it through import(), which knip cannot follow */
+export const CLASSES = Object.freeze([{ class: 'vulnerabilities', metric: '*', unit: 'findings', direction: 'lower' }]);
 /** @param {string} root @returns {(file: string) => boolean} */
 const inRoot = (root) => (file) => fs.existsSync(path.join(root, file));
 

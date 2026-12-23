@@ -4,16 +4,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { appChecks, declaredStage, plain, readText, status } from './app-checks.mjs';
 import { cpuText, readCpu } from './cpu-sample.mjs';
 import { coverageByDir, coverageOf, readCoverage } from './coverage.mjs';
 import { coverageSection, escape } from './report-html.mjs';
 import { measuredSources } from './static/crapper.mjs';
-import { brief, MISSING_FAILS, NOT_INSTALLED, placesOf, ROOT, runContext, slackLines, SURVEY_BASELINES, updateCommand, verdict as staticVerdict, withoutPlaces } from './static/ratchet.mjs';
+import { classesLine, stateSaid } from './static/classes.mjs';
+import { entrySaid, foundText, heldText } from './static/policy.mjs';
+import { brief, MISSING_FAILS, NOT_INSTALLED, NOT_MEASURED, oneLine, placesOf, ROOT, runContext, slackLines, SPARED, SURVEY_BASELINES, updateCommand, verdict as staticVerdict, withoutPlaces } from './static/ratchet.mjs';
 import { productAdapters } from './static/registry.mjs';
 import { brief as typingBrief, judge as judgeTyping, readAllowlist, readContext as readTypingContext, remedy, sourceFiles, shareOf, typeCheckedShare, typeCheckedText, typingLines, ALLOWLIST_FILE } from './typing.mjs';
 import { config } from '../lib/config.mjs';
 import { GATE_NAMES, gateOn, isDeployment, namesOf, shownName, SYSTEM_NAME } from '../lib/settings.mjs';
 import { appRelative, CMD, NONE, productFact } from '../lib/product.mjs';
+import { CLASS_STATE } from '../lib/seams/classes.mjs';
+import { isProfile, OUTCOMES, SAMPLES, scoreOf } from '../lib/seams/mutation.mjs';
 import { lanesOf } from '../lib/seams/lanes.mjs';
 import { NOT_RUN } from '../lib/test-executor/port.mjs';
 import { readJson } from '../lib/files.mjs';
@@ -28,15 +33,7 @@ const MAX_MESSAGE = 3000;
 const MAX_FAILURES = 50;
 const MAX_FORMAT_FILES = 50;
 
-const plain = (s) => String(s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 const clip = (s, max) => (s.length > max ? s.slice(0, max) + '\n… (cut; the full text is in vitest.txt)' : s);
-const readText = (file) => {
-  try {
-    return fs.readFileSync(file, 'utf8');
-  } catch {
-    return '';
-  }
-};
 
 export { checkDirective, isTypeChecked, typeCheckedShare, typeCheckedText } from './typing.mjs';
 export { changedSection } from './report-html.mjs';
@@ -107,17 +104,6 @@ function declaredText(c) {
   return `${c.status === 0 ? 'passed' : `failed (exit ${c.status})`}, ${errors}`;
 }
 
-/** A declared check's stage (#460): its files one a line where it names them, else unknown (null). */
-function declaredStage(statusText, text, c) {
-  const raw = plain(text).split(/\r?\n/);
-  const lines = raw.map((l) => l.trim()).filter(Boolean);
-  const count = c.count ? new RegExp(c.count) : null; // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp -- the product's own declared pattern over its own check's output
-  const counted = count ? raw.filter((l) => l.trim() && count.test(l)).length : null;
-  const stage = stageOf(statusText);
-  // A failed check whose pattern matched nothing counted nothing: its errors are unknown, never 0 (#1256).
-  return { present: true, ...stage, declared: true, errors: counted === 0 && stage.status !== 0 ? null : counted, files: c.files === 'lines' ? [...new Set(lines)] : null, unparsed: [] };
-}
-
 export function formatText(f) {
   if (!f) return 'not checked';
   if (!f.present) return 'not on this branch';
@@ -145,8 +131,6 @@ export function suiteOf(env) {
 /** Whether the suite's result is read from no report: RT_TEST_REPORT=none, or no suite at all (RT_TEST_COMMAND=none). */
 const unread = (suite) => suite?.report === NONE || suite?.ran === false;
 
-/** An app stage's status, `absent` when the app has no such script: neither pass nor fail. */
-const stageOf = (statusText) => (String(statusText ?? '').trim() === 'absent' ? { present: false, status: null } : { status: status(statusText) });
 const stageGreen = (s) => s.present === false || s.status === 0;
 
 /** The RT_GATES name of each verdict gate a product chooses (#73); the system's own checks hold under any value. */
@@ -165,8 +149,8 @@ export function enforced(gates, gate, productTools = []) {
   return name === undefined || gateOn(gates, name);
 }
 
-/** An unapproved raise or an unreadable baseline fails static under any RT_GATES, as judgeTool fails it before the gates: #910 @param {{ verdict: string, tools?: { state: string }[] }} v */
-const heldByAny = (v) => Array.isArray(v.tools) && v.tools.some((t) => t.state === 'invalid');
+/** An unapproved raise or an unreadable baseline fails static under any RT_GATES, as judgeTool fails it before the gates (#910), and so does a required class (#2589). @param {{ verdict: string, tools?: { state: string }[], classes?: { failed: boolean }[] }} v */
+const heldByAny = (v) => (Array.isArray(v.tools) && v.tools.some((t) => t.state === 'invalid')) || v.classes?.some((c) => c.failed) === true;
 
 /** What a run enforces and runs under RT_GATES's value, every gate and tool where it is unset (the blank smoke prints it). @param {string | null} [value] */
 export const gatesInEffect = (value = productFact('gates'), productTools = productAdapters().names) => ({ value, gates: GATE_NAMES.gates.filter((n) => gateOn(value, n)), tools: [...STATIC_TOOLS, ...productTools.filter((n) => !STATIC_TOOLS.includes(n))].filter((n) => gateOn(value, n)), always: SYSTEM_CHECKS });
@@ -190,7 +174,7 @@ export function failedGatesOf({ suite, vitestStatus, wroteReport, failedInReport
     systemSmoke && systemSmoke.status !== 0 && 'system-smoke',
     copyIntegrity && !copyGreen(copyIntegrity) && 'copy-integrity',
     ...(productLanes ?? []).filter(laneFailed).map((l) => `product:${l.name}`),
-    staticAnalysis.verdict !== 'PASSED' && 'static',
+    staticAnalysis.verdict === 'FAILED' && 'static',
   ].filter((gate) => typeof gate === 'string' && (enforced(gates, gate, staticTools(staticAnalysis)) || (gate === 'static' && heldByAny(staticAnalysis))));
 }
 
@@ -208,10 +192,12 @@ function suiteGateOf(suite, vitestStatus, wroteReport, failedInReport) {
 /** A lane fails on its exit, and a JUnit lane too on a report it could not read or a failed test in it (#459). @param {{ status: number | null, fail?: number | null, junit?: { state: string } }} l */
 const laneFailed = (l) => l.status !== 0 || (!!l.junit && (l.junit.state !== 'read' || Number(l.fail) > 0));
 
-/** The main suite in words when no report is read: its node --test summary's count where it printed one (#1635), else none. */
+const COUNT_UNKNOWN = 'count unknown';
+
+/** The main suite in words when no report is read: its node --test summary's count where it printed one (#1635), else unknown. */
 function suiteText(suite, statusValue, tests = null) {
   if (!suite?.ran) return 'no tests ran';
-  const read = tests?.from === 'suite' ? `${tests.passed}/${tests.total} passed, ${tests.failed} failed, from its node --test summary` : 'no tests read';
+  const read = tests?.from === 'suite' ? `${tests.passed}/${tests.total} passed, ${tests.failed} failed, from its node --test summary` : COUNT_UNKNOWN;
   const what = `${read} (${suite.command.startsWith(CMD) ? 'its exit is the verdict' : 'RT_TEST_REPORT=none'}): \`${suite.command}\``;
   return statusValue == null ? `${what} reported no status` : `${what} exited ${statusValue}`;
 }
@@ -299,18 +285,26 @@ export function summaryLines(s) {
     ...suiteLines(s),
     ...retriedLines(s),
     ...formatLines(s),
+    ...(s.staticAnalysis?.classes ? [`   STATIC ${classesLine(s.staticAnalysis.classes)}`] : []),
     ...(s.staticAnalysis?.tools ?? []).flatMap((t) => staticLines(t, s)),
     ...typingLines(s.typing).map((line) => `   ${line.replace(/^(==|!!) /, 'TYPING ')}`),
   ];
 }
 
+/** The run's tests in its head line; a count nobody took is unknown, never 0. */
+function testsText(s) {
+  if (s.tests?.from === 'lanes') return `tests ${s.tests.passed}/${s.tests.total} passed, ${s.tests.failed} failed, from the node --test lanes (no main suite)`;
+  if (unread(s.suite)) return `tests: ${suiteText(s.suite, s.vitest?.status, s.tests)}`;
+  if (s.tests.counted === false) return `tests: ${COUNT_UNKNOWN} (no ${s.suite?.report ?? 'vitest-json'} report was read)`;
+  return `tests ${s.tests.passed}/${s.tests.total} passed, ${s.tests.failed} failed, ${s.files.failed} files failed`;
+}
+
 function headLine(s) {
   const lane = (l) => (l?.skipped ? SYSTEM_SKIPPED : l?.present ? `${l.pass} pass, ${l.fail} fail${l.selected != null ? ` (affected, ${l.selected} file${l.selected === 1 ? '' : 's'})` : ''}` : 'not on this branch');
   const system = s.systemSmoke ? `; system smoke ${smokeText(s.systemSmoke)}; copy integrity ${copyText(s.copyIntegrity)}` : '';
-  const tests = s.tests?.from === 'lanes' ? `tests ${s.tests.passed}/${s.tests.total} passed, ${s.tests.failed} failed, from the node --test lanes (no main suite)` : unread(s.suite) ? `tests: ${suiteText(s.suite, s.vitest?.status, s.tests)}` : `tests ${s.tests.passed}/${s.tests.total} passed, ${s.tests.failed} failed, ${s.files.failed} files failed`;
   const lint = s.lint.present === false ? 'absent' : s.lint.declared ? declaredText(s.lint) : `${s.lint.errors} errors, ${s.lint.warnings} warnings`;
   const productLanes = (s.productLanes ?? []).map((l) => `; product lane ${l.name} ${productLaneText(l)}`).join('');
-  return `\n== ${s.verdict}: ${tests}; lint ${lint}; format ${formatText(s.format)}; types ${typesText(s.typecheck)}; reviewer lane ${lane(s.reviewer)}; runner lane ${lane(s.ci)}${system}; static analysis ${s.staticAnalysis ? `${s.staticAnalysis.verdict} (${s.staticAnalysis.line})` : 'not on this branch'}${productLanes}; ${s.seconds}s`;
+  return `\n== ${s.verdict}: ${testsText(s)}; lint ${lint}; format ${formatText(s.format)}; types ${typesText(s.typecheck)}; reviewer lane ${lane(s.reviewer)}; runner lane ${lane(s.ci)}${system}; static analysis ${s.staticAnalysis ? `${s.staticAnalysis.verdict} (${s.staticAnalysis.line})` : 'not on this branch'}${productLanes}; ${s.seconds}s`;
 }
 
 function gateLines(s) {
@@ -386,7 +380,8 @@ function formatLines(s) {
 }
 
 function staticLines(t, s) {
-  const out = (t.increases ?? []).map((r) => `   STATIC ${t.tool} · ${r.rule}: ${r.count} found, the baseline allows ${r.baseline}`);
+  const out = (t.increases ?? []).map((r) => `   STATIC ${t.tool} · ${r.rule}: ${countSaid(r)}, ${heldText(r)}`);
+  if (t.notComparable) out.push(`   STATIC ${t.tool} ${t.notComparable}`);
   if (s.staticAnalysis.release && t.lowerable?.length) out.push(...slackLines(t, s.run).map((l) => `   STATIC ${l.text.replace(/^(!!)? +/, '')}`));
   if (t.state === 'invalid') out.push(`   STATIC ${t.tool}: its baseline cannot be read: ${t.reason}`);
   if (t.state === 'did not run') out.push(`   STATIC ${t.tool} ${didNotRunText(t)}`);
@@ -395,14 +390,21 @@ function staticLines(t, s) {
   return out;
 }
 
+/** A failed row's figure: a gate's with its unit. */
+const countSaid = (r) => (r.gate ? foundText(r) : `${r.count} found`);
+
+/** Why a tool that ran fails the run. */
+const overText = (t) => {
+  const over = [t.increases.some((r) => !r.gate) && 'above its baseline', t.increases.some((r) => r.gate) && "past its class's gate"].filter(Boolean);
+  return over.join(', ') || 'below its baseline at a release, which fails it';
+};
+
 const stateText = (t) => `${t.state === 'failed' ? 'failed its run' : 'unavailable'} (${t.failed ? 'which fails the run' : 'reported, not enforced'})`;
 
 const didNotRunText = (t) => {
   if (!t.notInstalled) return `did not run (${t.failed ? 'which fails the run' : 'fails nothing'}): ${t.reason}`;
   return t.failed ? t.reason : `${NOT_INSTALLED}: ${t.notInstalled} (a warning; ${MISSING_FAILS})`;
 };
-
-const status = (v) => (v === undefined || v === null || !/^\d+$/.test(String(v).trim()) ? null : Number(v));
 
 /**
  * The summary of a run, from its files and metadata. `options` is for the tests: `baselineDir`, `changed`, `release`,
@@ -424,7 +426,7 @@ export function summarise(dir, env = process.env, options = {}) {
   const survey = env.RUN_SURVEY === '1';
   // RT_GATES as run-tests.sh hands it in, one value for the ratchet and the gates; a survey measures every tool.
   const gates = survey ? null : options.gates ?? null;
-  const staticAnalysis = staticOf(dir, env, options, { survey, gates });
+  const staticAnalysis = staticOf(dir, env, options, { survey, gates, checks: { lint, typecheck } });
   const parts = partsOf(dir);
   const run = { suite, vitestStatus, wroteReport, failedInReport, lint, format, typecheck, typing, reviewer, ci, productLanes, staticAnalysis, ...system };
   const { failedGates, verdict } = judged(run, gates, parts);
@@ -566,31 +568,14 @@ function vitestSecondsOf(vitest, files) {
   return vitest?.startTime && ends.length ? Math.round((Math.max(...ends) - vitest.startTime) / 1000) : null;
 }
 
-/** @returns {{ name: string, declared: boolean, fix?: string, files?: string, count?: string }[]} */
-function readChecks(file) {
-  try {
-    const list = JSON.parse(readText(file) || '[]');
-    return Array.isArray(list) ? list : [];
-  } catch {
-    return [];
-  }
-}
-
 function appStagesOf(dir, env) {
-  // The checks run-tests.sh resolved (#460); one not declared, or a run from before them, is read as ESLint, Prettier and tsc.
-  const checks = readChecks(path.join(dir, 'checks.json'));
-  const declared = Object.fromEntries(checks.filter((c) => c.declared).map((c) => [c.name, c]));
+  const { checks, declared, ...read } = appChecks(dir, { lint: env.LINT_STATUS, typecheck: env.TYPECHECK_STATUS });
+  // Prettier's where none is declared, as appChecks reads ESLint and tsc.
   const fix = checks.find((c) => c.name === 'format')?.fix;
-  const lintText = readText(path.join(dir, 'lint.txt'));
-  const lintCounts = lintText.match(/(\d+) problems? \((\d+) errors?, (\d+) warnings?\)/);
-  const lint = declared.lint ? declaredStage(env.LINT_STATUS, lintText, declared.lint) : { ...stageOf(env.LINT_STATUS), errors: Number(lintCounts?.[2] ?? 0), warnings: Number(lintCounts?.[3] ?? 0) };
   const formatOutput = readText(path.join(dir, 'format.txt'));
   const formatRead = declared.format ? declaredStage(env.FORMAT_STATUS, formatOutput, declared.format) : formatLane(formatOutput, env.FORMAT_STATUS);
   const format = { ...formatRead, ...(fix ? { fix } : {}), tail: formatOutput.trim().split('\n').slice(-40).join('\n') };
-  // An error in a `// @ts-check` file (or any .ts file) fails the run, as a lint error does.
-  const typecheckText = readText(path.join(dir, 'typecheck.txt'));
-  const typecheck = declared.typecheck ? declaredStage(env.TYPECHECK_STATUS, typecheckText, declared.typecheck) : { ...stageOf(env.TYPECHECK_STATUS), errors: (typecheckText.match(/error TS\d+/g) ?? []).length };
-  return { lint, format, typecheck, lintText, typecheckText };
+  return { ...read, format };
 }
 
 /** The typing ratchet, against the base TYPING_CONTEXT names: a run given none is not judged. */
@@ -621,11 +606,11 @@ function systemLanesOf(dir, env, lanes) {
  * The ratchet's verdict over <dir>/static. Its context comes only from the file env.STATIC_CONTEXT names,
  * never found at the root, where the CI lane's fixtures run too.
  */
-function staticOf(dir, env, options, { survey, gates }) {
+function staticOf(dir, env, options, { survey, gates, checks }) {
   const context = runContext(env);
   // RT_STATIC_MISSING as the run handed it in, which a merge's own process may lack (#2225); unset, the settings' value.
   const missing = survey ? 'warn' : ['warn', 'fail'].find((v) => v === env.RT_STATIC_MISSING);
-  return staticVerdict({ reportDir: dir, baselineDir: options.baselineDir ?? (survey ? path.join(dir, SURVEY_BASELINES) : undefined), noBaselines: survey ? false : undefined, missing, changed: options.changed === undefined ? context.changed : options.changed, release: options.release === undefined ? context.release : options.release, gates, adapters: options.adapters });
+  return staticVerdict({ reportDir: dir, baselineDir: options.baselineDir ?? (survey ? path.join(dir, SURVEY_BASELINES) : undefined), noBaselines: survey ? false : undefined, missing, changed: options.changed === undefined ? context.changed : options.changed, release: options.release === undefined ? context.release : options.release, gates, adapters: options.adapters, record: options.record, checks, survey });
 }
 
 const runIdsOf = (env) => ({
@@ -651,15 +636,10 @@ function executionOf(env) {
 
 function testsOf(dir, { suite, vitest, lanes: { reviewer, ci }, productLanes }, junit = null) {
   const fromSummaries = suite?.ran === false ? laneTests(dir, [{ file: 'reviewer.txt', lane: reviewer }, { file: 'ci.txt', lane: ci }, ...(productLanes ?? []).map((l) => ({ file: `lane-${l.name}.txt`, lane: l }))]) : suiteTests(dir, suite);
-  return (
-    fromSummaries ??
-    junit?.totals ?? {
-      total: vitest?.numTotalTests ?? 0,
-      passed: vitest?.numPassedTests ?? 0,
-      failed: vitest?.numFailedTests ?? 0,
-      skipped: (vitest?.numPendingTests ?? 0) + (vitest?.numTodoTests ?? 0),
-    }
-  );
+  const read = fromSummaries ?? junit?.totals;
+  if (read) return read;
+  if (!vitest) return { total: null, passed: null, failed: null, skipped: null, counted: false };
+  return { total: vitest.numTotalTests ?? 0, passed: vitest.numPassedTests ?? 0, failed: vitest.numFailedTests ?? 0, skipped: (vitest.numPendingTests ?? 0) + (vitest.numTodoTests ?? 0) };
 }
 
 /** run-scope.mjs's selection as this run took it, its system lanes' counts in place of their files; null for none. */
@@ -715,14 +695,15 @@ function suiteSection(s) {
   return `<h2>The main suite failed</h2><p class="bad">${command} ${s.vitest.status == null ? 'reported no status' : `exited ${escape(s.vitest.status)}`}, which fails the run. Its result is read from no report (RT_TEST_REPORT=none), so no test is named here: see <code>vitest.txt</code>.</p>`;
 }
 
-const tile = (label, value, bad = false) => `<div class="tile${bad ? ' bad' : ''}"><div class="v">${escape(value)}</div><div class="l">${escape(label)}</div></div>`;
+const tile = (label, value, tone = /** @type {boolean | 'warn'} */ (false)) => `<div class="tile${tone === 'warn' ? ' warn' : tone ? ' bad' : ''}"><div class="v">${escape(value)}</div><div class="l">${escape(label)}</div></div>`;
 
 function testTiles(s) {
-  return `${tile('tests passed', `${s.tests.passed} / ${s.tests.total}`)}
-${tile('tests failed', s.tests.failed, s.tests.failed > 0)}
-${tile('test files failed', `${s.files.failed} / ${s.files.total}`, s.files.failed > 0)}
-${tile('skipped', s.tests.skipped)}
-${tile('vitest', minSec(s.vitest.seconds), !s.vitest.wroteReport)}${s.junit?.unsupported ? `\n${tile('tests with no file identity', s.junit.unsupported, true)}` : ''}`;
+  const files = tile('test files failed', `${s.files.failed} / ${s.files.total}`, s.files.failed > 0);
+  return [
+    ...(s.tests.counted === false ? [tile('tests', COUNT_UNKNOWN, 'warn'), files] : [tile('tests passed', `${s.tests.passed} / ${s.tests.total}`), tile('tests failed', s.tests.failed, s.tests.failed > 0), files, tile('skipped', s.tests.skipped)]),
+    tile('vitest', minSec(s.vitest.seconds), !s.vitest.wroteReport),
+    ...(s.junit?.unsupported ? [tile('tests with no file identity', s.junit.unsupported, true)] : []),
+  ].join('\n');
 }
 
 const laneTiles = (t) => `${tile('tests passed, the lanes summed', `${t.passed} / ${t.total}`)}
@@ -767,21 +748,44 @@ function systemSection(s) {
 const atRelease = (v) => (v.release ? ' at a release' : '');
 
 function staticTile(v) {
+  if (v.verdict === NOT_MEASURED) return [`not measured: ${oneLine(v)}`, 'warn'];
   const c = v.counts;
-  if (c.increases || c.invalid) return [c.increases ? `${c.increases} above baseline` : `${c.invalid} baseline unreadable`, true];
+  const over = [[c.increases, 'above baseline'], [c.gated, 'past a gate']].filter(([n]) => n).map(([n, words]) => `${n} ${words}`).join(', ');
+  if (over || c.invalid) return [over || `${c.invalid} baseline unreadable`, true];
+  const lost = (v.classes ?? []).filter((k) => k.failed).map((k) => k.class);
+  if (lost.length) return [`${lost.join(', ')}: not held, or not measured`, true];
   if (v.release && c.lowerable) return [`${c.lowerable} below baseline at a release`, true];
   if (c.missing) return [`${c.missing} enforced did not run${atRelease(v)}`, true];
   if (c.notInstalled) return [`${c.notInstalled} ${NOT_INSTALLED}`, true];
   if (c.didNotRun) return [`${c.didNotRun} did not run`, true];
   const states = [[c.runFailed, 'failed its run'], [c.unavailable, 'unavailable']].filter(([n]) => n).map(([n, words]) => `${n} ${words}`);
-  if (states.length) return [states.join(', '), v.verdict !== 'PASSED'];
+  if (states.length) return [states.join(', '), v.verdict === 'FAILED'];
   const notApplicable = c.notApplicable ? `${c.notApplicable} not applicable` : '';
-  if (c.ok) return [`${c.ok} ran, nothing new${notApplicable && `, ${notApplicable}`}`, false];
-  if (notApplicable) return [notApplicable, false];
-  return [c.tools ? 'every tool off' : 'no tool', false];
+  return [`${c.ok} ran, nothing new${notApplicable && `, ${notApplicable}`}`, false];
 }
 
 const MAX_RULES = 200;
+
+/** The class matrix at the head of the static section (#2589); a class nothing measured is never drawn as the measured are. @param {Record<string, any>} v */
+function classTable(v) {
+  if (!v.classes) return '<p class="sub">By class: not read, the static stage left no record of its tools.</p>\n';
+  const quiet = [CLASS_STATE.measured, CLASS_STATE.inapplicable, CLASS_STATE.mapped];
+  const cell = (/** @type {string} */ html, bad = false) => (bad ? '<td class="bad">' : '<td>') + html + '</td>';
+  const said = (t) => '<code>' + escape(t.tool) + '</code>' + escape(`${t.pin ? ` (pinned ${t.pin})` : ''}: ${t.said}`);
+  const rows = v.classes.map((c) => [cell(escape(`${c.class}${entrySaid(c) ? ` (${entrySaid(c)})` : ''}`)), cell(escape(`${stateSaid(c)}${c.idle ? `, and its ${c.policy} holds nothing: ${c.idle}` : ''}${c.failed ? ', which fails the run' : ''}`), c.failed || !quiet.includes(c.state)), cell(c.tools.map(said).join('<br>') || escape(c.reason))].join(''));
+  const head = ['class', 'state', 'measured by, or why not'].map((h) => cell('<b>' + h + '</b>')).join('');
+  return '<h3>By class</h3>\n<table><tr>' + [head, ...rows].join('</tr><tr>') + '</tr></table>\n';
+}
+
+/** Each mutation result (#2604), its score only beside its own sample, its outcomes apart. @param {Record<string, any>} v */
+function mutationTable(v) {
+  const read = v.tools.filter((/** @type {any} */ t) => isProfile(t.metrics));
+  if (!read.length) return '';
+  const row = (/** @type {unknown[]} */ cells, tag = 'td') => '<tr>' + cells.map((c) => '<' + tag + '>' + escape(c) + '</' + tag + '>').join('') + '</tr>';
+  const rows = read.map((/** @type {any} */ { tool, metrics: m }) => row([tool, SAMPLES[m.sample], scoreOf(m).why ?? `${scoreOf(m).score}%`, ...OUTCOMES.map((k) => m[k]), m.uncovered ?? '–']));
+  const head = row(['tool', 'sample', 'score', ...OUTCOMES.map((k) => k.replace('_', ' ')), 'uncovered'], 'th');
+  return '<h3>Mutation</h3>\n<table>' + [head, ...rows].join('') + '</table>\n<p class="sub">A score is caught / (caught + survived) of its own sample: one of the changed files, one of a night\'s share and one of the whole code are never compared.</p>\n';
+}
 
 function staticSection(s) {
   const v = s.staticAnalysis;
@@ -794,13 +798,21 @@ function staticSection(s) {
     if (t.state === 'did not run') return `<td class="bad">did not run${t.failed ? ', which fails the run' : ''}: ${escape(t.reason)}</td>`;
     if (t.state === 'not applicable') return `<td>not applicable: ${escape(t.reason)}</td>`;
     const own = t.state === 'failed' || t.state === 'unavailable';
-    if (t.failed && !own) return t.increases.length ? '<td class="bad">above its baseline</td>' : '<td class="bad">below its baseline at a release, which fails it</td>';
-    return `<td${t.failed ? ' class="bad"' : ''}>${escape(own ? stateText(t) : t.state)}${t.reason ? `: ${escape(t.reason)}` : ''}</td>`;
+    const moved = t.notComparable ? `; ${escape(t.notComparable)}` : '';
+    if (t.failed && !own) return '<td class="bad">' + overText(t) + moved + '</td>';
+    return `<td${t.failed ? ' class="bad"' : ''}>${escape(own ? stateText(t) : t.state)}${t.reason ? `: ${escape(t.reason)}` : ''}${moved}</td>`;
   };
   const described = (r) => {
     const lines = (r.descriptions ?? []).map((d) => (d.place ? `${d.place}: ${d.text}` : d.text));
     if (r.descriptionsCut) lines.push(`and ${r.descriptionsCut} more description${r.descriptionsCut === 1 ? '' : 's'}, past the tool's cap`);
     return lines.length ? `<pre>${escape(lines.join('\n'))}</pre>` : '';
+  };
+  /** A rule nobody holds is on no list of increases: its places no description names are said here (#2649). */
+  const alsoAt = (r) => {
+    if (r.held || !r.places) return '';
+    const named = new Set((r.descriptions ?? []).map((d) => d.place));
+    const where = placesOf({ places: r.places.filter((p) => !named.has(p)), newPlaces: [] });
+    return where ? '<pre>' + escape(where.text) + '</pre>' : '';
   };
   const rows = v.tools
     .map(
@@ -812,13 +824,14 @@ function staticSection(s) {
     .flatMap((t) =>
       t.increases.map((r) => {
         const where = placesOf(r);
-        return `<details open><summary><code>${escape(t.tool)} · ${escape(r.rule)}</code> ${escape(r.count)} found, the baseline allows ${escape(r.baseline)} (${escape(signed(r.delta))})</summary>${where ? `<pre>${escape(where.label)}:\n${escape(where.text)}</pre>` : ''}${described(r)}</details>`;
+        return `<details open><summary><code>${escape(t.tool)} · ${escape(r.rule)}</code> ${escape(countSaid(r))}, ${escape(heldText(r))} (${escape(signed(r.delta))})</summary>${where ? `<pre>${escape(where.label)}:\n${escape(where.text)}</pre>` : ''}${described(r)}</details>`;
       })
     )
     .join('\n');
   const lowerable = v.tools
-    .filter((t) => t.lowerable.length)
-    .map((t) => `<p${v.release ? ' class="bad"' : ''}><code>${escape(t.tool)}</code>: ${v.release ? 'a release into main leaves no slack, and ' : ''}the baseline can be lowered (${escape(t.lowerable.map((r) => `${r.rule} ${r.baseline} → ${r.count}`).join(', '))}): <code>${escape(updateCommand(t.tool, s.run))}</code></p>`)
+    .map((t) => ({ tool: t.tool, slack: t.slack ?? t.lowerable, fails: v.release && !t.slack, spared: t.slack ? SPARED : '' }))
+    .filter((t) => t.slack.length)
+    .map((t) => `<p${t.fails ? ' class="bad"' : ''}><code>${escape(t.tool)}</code>: ${t.fails ? 'a release into main leaves no slack, and ' : ''}the baseline can be lowered (${escape(t.slack.map((r) => `${r.rule} ${r.baseline} → ${r.count}`).join(', '))})${t.spared}: <code>${escape(updateCommand(t.tool, s.run))}</code></p>`)
     .join('\n');
   const perRule = v.tools
     .filter((t) => t.state === 'ok' && (t.rules.length || Object.keys(t.metrics).length))
@@ -835,15 +848,16 @@ function staticSection(s) {
         .join('');
       const ruleNotes = t.rules
         .slice(0, MAX_RULES)
-        .filter((r) => described(r))
-        .map((r) => `<p><code>${escape(r.rule)}</code>, where:</p>${described(r)}`)
+        .map((r) => ({ rule: r.rule, where: described(r) + alsoAt(r) }))
+        .filter((r) => r.where)
+        .map((r) => `<p><code>${escape(r.rule)}</code>, where:</p>${r.where}`)
         .join('');
       return `<details><summary><code>${escape(t.tool)}</code>: ${escape(t.rules.length)} rules${t.rules.length > MAX_RULES ? `, first ${MAX_RULES}` : ''}${metrics ? ` · ${metrics}` : ''}</summary><table><tr><td><b>rule</b></td><td><b>severity</b></td><td class="n"><b>found</b></td><td class="n"><b>baseline</b></td><td class="n"><b>change</b></td></tr>${ruleRows}</table>${ruleNotes}</details>`;
     })
     .join('\n');
   return `<h2>Static analysis</h2>
-${v.noBaselines ? `<p>${escape(v.noBaselines)}: the product's tools are not run, and nothing of the product's is held.</p>\n` : ''}${v.tools.length ? `<table><tr><td><b>tool</b></td><td><b>mode</b></td><td><b>status</b></td><td class="n"><b>time</b></td><td class="n"><b>findings</b></td><td class="n"><b>baseline</b></td><td class="n"><b>change</b></td><td><b>version</b></td></tr>${rows}</table>` : '<p class="sub">No tool on this branch.</p>'}
-${increases ? `<p><b>Above the baseline, which fails the run:</b></p>\n${increases}` : ''}
+${classTable(v)}${mutationTable(v)}${v.noBaselines ? `<p>${escape(v.noBaselines)}: the product's tools are not run, and nothing of the product's is held.</p>\n` : ''}${v.tools.length ? `<table><tr><td><b>tool</b></td><td><b>mode</b></td><td><b>status</b></td><td class="n"><b>time</b></td><td class="n"><b>findings</b></td><td class="n"><b>baseline</b></td><td class="n"><b>change</b></td><td><b>version</b></td></tr>${rows}</table>` : '<p class="sub">No tool on this branch.</p>'}
+${increases ? `${v.counts.gated ? '<p><b>Above the baseline or past a gate, which fails the run:</b></p>' : '<p><b>Above the baseline, which fails the run:</b></p>'}\n${increases}` : ''}
 ${lowerable}
 ${perRule}
 <p class="sub">A tool in <code>enforce</code> fails the run when a rule's count is above its baseline in <code>rational-trains/ci/static/baseline/</code> (the product's code) or <code>rational-trains/ci/static/system-baseline/</code> (the system's own, the <code>rt-</code> tools). A tool that is off, in <code>report</code>, or not applicable fails nothing. One that did not run fails nothing in a car's run, and an enforced one fails a release into main, which does not open without every enforced tool's result. One not installed on the machine that ran it, and an enforced one that ran out of time or left no result, is a warning named on the first line, or fails the run under <code>RT_STATIC_MISSING=fail</code>.</p>`;
@@ -918,17 +932,17 @@ export function renderReport(s) {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escape(title)} ${escape(s.verdict.toLowerCase())}</title>
 <style>
-:root { --bg:#fbfaf7; --fg:#1d1b18; --muted:#6b665e; --line:#e4e0d8; --ok:#1f7a4d; --bad:#b3261e; --card:#fff; }
-@media (prefers-color-scheme: dark) { :root { --bg:#141311; --fg:#ece8e1; --muted:#a39d93; --line:#2e2b27; --ok:#5cc38f; --bad:#f2867d; --card:#1c1a17; } }
+:root { --bg:#fbfaf7; --fg:#1d1b18; --muted:#6b665e; --line:#e4e0d8; --ok:#1f7a4d; --warn:#8a5a00; --bad:#b3261e; --card:#fff; }
+@media (prefers-color-scheme: dark) { :root { --bg:#141311; --fg:#ece8e1; --muted:#a39d93; --line:#2e2b27; --ok:#5cc38f; --warn:#e0b04f; --bad:#f2867d; --card:#1c1a17; } }
 * { box-sizing: border-box; }
 body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; }
 main { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
 h1 { font-size: 22px; margin: 0 0 4px; } h1 .verdict { color: var(${ok ? '--ok' : '--bad'}); }
-h2 { font-size: 16px; margin: 28px 0 8px; }
+h2 { font-size: 16px; margin: 28px 0 8px; } h3 { font-size: 14px; margin: 12px 0 4px; }
 .sub, .l { color: var(--muted); font-size: 13px; }
 .tiles { display:grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 16px; }
 .tile { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
-.tile .v { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; } .tile.bad .v { color: var(--bad); }
+.tile .v { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; } .tile.bad .v { color: var(--bad); } .tile.warn .v { color: var(--warn); }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 td { border-bottom: 1px solid var(--line); padding: 4px 8px 4px 0; vertical-align: top; } td.n { text-align: right; white-space: nowrap; } td.bad, p.bad { color: var(--bad); }
 code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }

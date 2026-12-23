@@ -34,7 +34,7 @@ const railgunTwins = ({ files = unsetRelease(), format = FORMAT_CASE } = {}) =>
   );
 
 const stamped = (list) => list.map((r) => ({ recorded_at: T('08:00'), source: 'fixture', ...r }));
-const caseRows = (c = RAILGUN_CASE) => ({ rows: { car_events: stamped(c.events), car_diffs: stamped(c.diffs), car_commits: stamped(c.commits) }, asRows: { cars_latest: c.cars.map((r) => ({ ...r, repo: REPO })) } });
+const caseRows = (c = RAILGUN_CASE) => ({ rows: { car_events: stamped(c.events), car_diffs: stamped(c.diffs), car_commits: stamped(c.commits), turn_usage: stamped(c.turns) }, asRows: { cars_latest: c.cars.map((r) => ({ ...r, repo: REPO })) } });
 const reader = (db) => async (sql) => db.query(sql);
 
 // protects: the twin's classifier drifting from railgun.mjs's PATH_CLASSES, for the first product's release files or a product's own

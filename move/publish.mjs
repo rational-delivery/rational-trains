@@ -5,8 +5,9 @@
 // The tag's tree as the public repository gets it (#1782 step 2): every path published or left out with its reason,
 // then gitleaks and the taboo patterns over the exported tree. Without --dry-run, once that is green: one commit of the
 // tree on the target's main, by --author, tagged v<x.y.z> and pushed without force, then the release's artifact from it
-// (#1971); the target is the public source (#1969), or a local bare repository. Exit 0 green, published or there
-// already; 1 red, or a step failed; 2 usage or refused. The dry run writes only inside a temporary folder.
+// (#1971); the target is the public source (#1969), whose releases the journal then records (#2607), or a local bare
+// repository. Exit 0 green, published or there already; 1 red, or a step failed; 2 usage or refused. The dry run writes
+// only inside a temporary folder.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -420,6 +421,20 @@ function publishTree({ repo, r, author, target, gh, log }) {
   }
 }
 
+/** @typedef {(cmd: string, args: string[], o: { encoding: 'utf8', timeout: number, killSignal: 'SIGKILL' }) => { status: number | null, stdout: string, stderr: string, error?: Error }} Child */
+
+/** Far inside the queue's limit on the whole publish (CALL_LIMIT_MS.other), which a recorder that waits would spend: the queue would then stop a release that is out. */
+export const RECORDER_LIMIT_MS = 60_000;
+
+/** The public source's releases put in the journal by a child: its failure is one line, never the publish's. @param {Child} child @param {(line: string) => void} log */
+function recordPublications(child, log) {
+  const recorder = path.join(systemRoot(), 'quality/published.mjs');
+  const r = child(process.execPath, [recorder, '--post'], { encoding: 'utf8', timeout: RECORDER_LIMIT_MS, killSignal: 'SIGKILL' });
+  for (const line of String(r.stdout ?? '').split('\n').filter(Boolean)) log(line);
+  const said = String(r.stderr ?? '').trim().split('\n').at(-1)?.replace(/^!! /, '');
+  if (r.status !== 0) log(`!! the publication is not in the journal (${r.error?.message ?? (said || `exit ${r.status}`)}); the publish stands: node ${recorder} --post`);
+}
+
 /** @param {string[]} argv */
 function parsed(argv) {
   /** @type {{ 'dry-run'?: boolean, tag?: string, repo?: string, exclude?: string, author?: string, target?: string }} */
@@ -431,10 +446,10 @@ function parsed(argv) {
 
 /**
  * @param {string[]} argv
- * @param {{ log?: (line: string) => void, error?: (line: string) => void, gitleaks?: Gitleaks, gh?: Gh, taboo?: Taboo }} [io] `taboo`: a fence in place of the factory's
+ * @param {{ log?: (line: string) => void, error?: (line: string) => void, gitleaks?: Gitleaks, gh?: Gh, taboo?: Taboo, child?: Child }} [io] `taboo`: a fence in place of the factory's
  * @returns {number}
  */
-export function main(argv, { log = console.log, error = console.error, gitleaks, gh = ghOnce, taboo } = {}) {
+export function main(argv, { log = console.log, error = console.error, gitleaks, gh = ghOnce, taboo, child = spawnSync } = {}) {
   let a;
   try {
     a = parsed(argv);
@@ -452,7 +467,10 @@ export function main(argv, { log = console.log, error = console.error, gitleaks,
     const r = dryRun({ repo, tag: a.tag, exclude, taboo: fence, gitleaks, binary });
     for (const line of report(r)) log(line);
     if (r.missing.length || r.findings.length) return 1;
-    if (a.author && target) publishTree({ repo, r, author: a.author, target, gh, log });
+    if (a.author && target) {
+      publishTree({ repo, r, author: a.author, target, gh, log });
+      if (target.name === PUBLIC_SOURCE) recordPublications(child, log);
+    }
     return 0;
   } catch (e) {
     error(`!! publish: ${/** @type {Error} */ (e).message}`);

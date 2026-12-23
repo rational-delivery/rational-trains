@@ -95,7 +95,9 @@ test('#178 a copy two releases behind lists both releases, breaking first', () =
   assert.deepEqual(stand.changes.releases, ['0.1.1', '0.2.0']);
   assert.deepEqual(standLines(stand), [
     `installed 0.1.0; latest 0.2.0; target 0.2.0 (${SYSTEM})`,
-    'Needs your action first: breaking, oldest first',
+    'Needs your action first',
+    '  none',
+    'What changed: breaking, oldest first',
     '  0.2.0 - **A setting renamed** (#3): run `setup.sh --tables` by hand.',
     'The rest, oldest first (2 releases)',
     '  0.1.1: 1 change',
@@ -168,7 +170,7 @@ test('#178 the CLI reads through gh and changes no file', () => {
   const before = tree(root);
   const r = spawnSync(process.execPath, [TOOL, '--root', root, '--to', 'v0.2.0', '--all'], { encoding: 'utf8', env: env({ PATH: `${bin}${path.delimiter}${process.env.PATH}`, RT_SYSTEM_REPO: SYSTEM }) });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /^installed before the system's releases \(recorded from example-owner\/example-product\); latest 0\.2\.0; target 0\.2\.0 \(example-owner\/example-system\)\nNeeds your action first: breaking, oldest first\n {2}0\.2\.0 - \*\*A setting renamed\*\*/);
+  assert.match(r.stdout, /^installed before the system's releases \(recorded from example-owner\/example-product\); latest 0\.2\.0; target 0\.2\.0 \(example-owner\/example-system\)\nNeeds your action first\n {2}none\nWhat changed: breaking, oldest first\n {2}0\.2\.0 - \*\*A setting renamed\*\*/);
   assert.match(r.stdout, /The rest, oldest first \(3 releases\)\n {2}0\.1\.0 - \*\*First\*\* \(#1\)\.\n/);
   assert.deepEqual(tree(root), before);
   const gone = spawnSync(process.execPath, [TOOL, '--root', product({ version: '0.1.0', source: 'example-owner/elsewhere' })], { encoding: 'utf8', env: env({ PATH: `${bin}${path.delimiter}${process.env.PATH}` }) });
@@ -181,7 +183,7 @@ test('#178 the CLI reads through gh and changes no file', () => {
 test('#178 the Markdown for a PR body keeps to its cap with a count of the rest', () => {
   const stand = whereItStands({ root: product({ version: '0.1.0' }), gh: github().gh });
   const full = changesMarkdown(stand);
-  assert.match(full, /^\*\*Installed:\*\* 0\.1\.0 · \*\*Latest:\*\* 0\.2\.0 · \*\*Target:\*\* 0\.2\.0 \(`example-owner\/example-system`\)\n\n### Needs your action first: breaking, oldest first\n\n- \*\*0\.2\.0\*\* \*\*A setting renamed\*\*/);
+  assert.match(full, /^\*\*Installed:\*\* 0\.1\.0 · \*\*Latest:\*\* 0\.2\.0 · \*\*Target:\*\* 0\.2\.0 \(`example-owner\/example-system`\)\n\n### Needs your action first\n\nNone\.\n\n### What changed: breaking, oldest first\n\n- \*\*0\.2\.0\*\* \*\*A setting renamed\*\*/);
   const cut = changesMarkdown(stand, 260);
   assert.ok(cut.length <= 260, cut);
   assert.match(cut, /\n… and [1-9]\d* more\n$/);

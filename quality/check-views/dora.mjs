@@ -23,7 +23,8 @@ const TABLES = {
     [9201, 9200, null, '0.9.5.0', 'train/0.9.5', '11-23T11:00'], [9211, 9210, null, '0.9.5.1', null, '11-23T13:00'],
     [9221, 9220, null, '0.9.6.0', 'train/0.9.6', '11-24T11:00'], [9231, 9230, null, '0.9.6.1', 'fix/9230-primary-follows-main', '11-24T13:00'],
     [9241, 9240, null, '0.9.7.0', 'train/0.9.7', '11-25T11:00'], [9251, 9250, null, '0.9.7.1', 'fix/9250-mixed', '11-25T13:00'],
-    [9261, 9260, null, '0.9.8.0', 'train/0.9.8', '11-26T11:00'], [9271, 9270, null, '0.9.8.1', 'fix/9270-unrecorded', '11-26T13:00']]],
+    [9261, 9260, null, '0.9.8.0', 'train/0.9.8', '11-26T11:00'], [9271, 9270, null, '0.9.8.1', 'fix/9270-unrecorded', '11-26T13:00'],
+    [9281, 9280, null, '0.9.9.0', 'train/0.9.9', '12-01T22:00']]],
   trains_latest: ['train_issue kind', 'INT64 STRING', [[9100, 'standard'], [9130, 'cart'], [9140, 'standard'], [9160, 'standard']]],
   car_events_latest: [EV.join(' '), 'INT64 STRING TIMESTAMP STRING STRING STRING STRING', [
     ev(9091, 'live', '10-26T11:05', APP), ev(9091, 'issue_opened', '10-25T11:05', '#9090'),
@@ -33,6 +34,8 @@ const TABLES = {
     ev(9132, 'issue_opened', '11-04T08:03', '#9133'), ev(9141, 'production_verified', '11-10T11:01', '0.9.2.0: no production'), ev(9151, 'live', '11-11T11:02', SITE),
     ev(9161, 'live', '11-17T11:05', APP), ev(9171, 'live', '11-17T12:16', APP),
     ...[9201, 9221, 9241, 9261].flatMap((pr, i) => [ev(pr, 'live', `11-${23 + i}T11:05`, APP), ev(pr + 10, 'live', `11-${23 + i}T13:05`, APP)]),
+    // #2607: no production, and published the day after its merge.
+    ev(9281, 'production_verified', '12-01T22:01', '0.9.9.0: no production'), ev(9281, 'published', '12-02T09:00', '0.9.9.0: published on fx-owner/public'),
     ev(9104, 'review_start', '11-01T14:40', null, 'sonnet', 'h1', 'k1'), ev(9104, 'review_landed', '11-01T14:42', null, 'sonnet', 'h1', 'k1'),
     ev(9104, 'review_start', '11-01T14:41', null, 'kimi_agentic', 'h1', 'k2'), ev(9104, 'review_landed', '11-01T15:11', null, 'kimi_agentic', 'h1', 'k2'),
     ev(9104, 'review_start', '11-01T14:45', null, 'gemini', 'h1', 'k3'), ev(9104, 'fix_pushed', '11-01T15:20', null, null, 'h2'),
@@ -59,6 +62,8 @@ const TABLES = {
   car_costs_latest: ['pr session_cost_usd', 'INT64 NUMERIC', [[9102, '2.00'], [9103, '3.00']]],
 };
 const MINE = ['v_dora_deploys', 'v_dora_lead_time'];
+/** The case's rows by view, as doraSql writes them. @returns {Record<string, Record<string, unknown>[]>} */
+export const doraRows = () => Object.fromEntries(Object.entries(TABLES).map(([name, [keys, , rows]]) => [name, of(keys.split(' '), rows)]));
 const swap = (text) => body(text).replace(/`\{\{project\}\}\.\{\{dataset\}\}\.([A-Za-z0-9_]+)`/g, (whole, name) => (name in TABLES || MINE.includes(name) ? `dx_${name}` : whole));
 export const DORA_COLUMNS = {
   v_dora_deploys: ['pr version kind train_era no_production production_at day week deploys_day deploys_week', 'merged_at'],
@@ -107,6 +112,7 @@ export const DORA_WANT = {
     [9161, '0.9.4.0', 'standard', true, false, T('11-17T11:05'), '2026-11-17', '2026-11-16', 2, 2],
     [9171, '0.9.4.1', 'hotfix', true, false, T('11-17T12:16'), '2026-11-17', '2026-11-16', 2, 2],
     ...[9201, 9211, 9221, 9231, 9241, 9251, 9261, 9271].map((pr, i) => [pr, `0.9.${5 + (i >> 1)}.${i % 2}`, i % 2 ? 'hotfix' : 'train', true, false, T(`11-${23 + (i >> 1)}T${i % 2 ? 13 : 11}:05`), `2026-11-${23 + (i >> 1)}`, '2026-11-23', 2, 8]),
+    [9281, '0.9.9.0', 'train', true, true, T('12-02T09:00'), '2026-12-02', '2026-11-30', 1, 1],
   ],
   v_dora_lead_time: [
     [9090, 9091, '9091', N, H('10-25T11:05', '10-26T11:05'), N, H('10-25T11:05', '10-26T11:05'), N, H('10-25T11:05', '10-26T11:05')],
@@ -137,7 +143,8 @@ export const DORA_WANT = {
     [9241, 'train', true, true, 9251, N, true, 8, 2, 0.25],
     [9251, 'hotfix', true, false, N, N, true, 8, 2, 0.25],
     [9261, 'train', true, true, 9271, N, true, 8, 2, 0.25],
-    [9271, 'hotfix', true, false, N, N, false, 8, 2, 0.25],
+    [9271, 'hotfix', true, false, N, N, true, 8, 2, 0.25],
+    [9281, 'train', true, false, N, N, false, 1, 0, 0],
   ],
   v_review_latency: [
     ['sonnet', 'h1', 1, N, 10, 2, '2026-10-26', 10, 2.5],

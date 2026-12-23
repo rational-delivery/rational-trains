@@ -26,6 +26,8 @@ export const STAND_IN = Object.freeze({ old: 'RT_STAND_IN_OLD', renamed: 'RT_STA
 const REGISTERED = "{ key: 'repoCodes',";
 /** @param {string} key @param {string} variable @param {string} [was] */
 const standIn = (key, variable, was) => `{ key: '${key}', variable: '${variable}',${was ? ` was: '${was}',` : ''} levels: PROJECT, valid: /^\\S+$/, invalid: 'is not one word', what: 'a stand-in (#2073)', readers: [...PRODUCT] }, `;
+/** #2599: the owner's choice of the mode, already made, so an update leaves nothing. */
+const DECIDED = 'RT_AUTOPILOT_DECIDED=full 2026-12-01\nRT_TEST_ONE=none\n';
 const next = (/** @type {string} */ v) => v.replace(/\d+$/, (d) => String(Number(d) + 1));
 
 /**
@@ -35,6 +37,7 @@ const next = (/** @type {string} */ v) => v.replace(/\d+$/, (d) => String(Number
 function system(at, git, { versions, standIns }) {
   copySystem(at, { tests: false });
   fs.copyFileSync(path.join(BLANK, 'rational-trains.product.conf'), path.join(at, 'rational-trains.product.conf'));
+  fs.appendFileSync(path.join(at, 'rational-trains.product.conf'), DECIDED);
   git(at, 'init', '-q', '-b', 'main');
   const [n, n1] = versions;
   const stood = { renamed: standIns ? [[STAND_IN.old, STAND_IN.renamed]] : [], ...(standIns ? { kept: [[STAND_IN.added, STAND_IN.value]] } : {}) };
@@ -93,7 +96,7 @@ export function world({ versions = [N, N1], standIns = false } = {}) {
   const product = (name, { named = false, synced = false } = {}) => {
     const seed = path.join(dir, name, 'seed');
     fs.cpSync(BLANK, seed, { recursive: true });
-    if (standIns) fs.appendFileSync(path.join(seed, 'rational-trains.product.conf'), `${STAND_IN.old}=${STAND_IN.value}\n`);
+    fs.appendFileSync(path.join(seed, 'rational-trains.product.conf'), `${DECIDED}${standIns ? `${STAND_IN.old}=${STAND_IN.value}\n` : ''}`);
     git(seed, 'init', '-q', '-b', 'main');
     execFileSync(process.execPath, [path.join(systemRoot(), 'ci/copy-refresh.mjs'), '--root', seed, '--to', `v${n}`, '--source', SOURCE], { env: base, stdio: 'pipe' });
     fs.mkdirSync(path.join(seed, '.claude'));

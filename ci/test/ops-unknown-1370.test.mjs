@@ -17,9 +17,9 @@ const carsOf = (/** @type {any} */ r) => r.calls.board.data.trains.find((/** @ty
 test('an unknown price stays unknown: the API total over the cars that have one, cost per real finding over priced rows', () => {
   const r = structuredClone(raw);
   carsOf(r).cars = [{ car: 1, values: { 'Cost (USD)': 2, 'API price (USD)': null } }];
-  assert.deepEqual(trainDetail(r, ARRIVED).cost, { usd: 2, usd_unknown: 0, api: null, api_unknown: 1, priced: 1, of: 1 });
+  assert.deepEqual(trainDetail(r, ARRIVED).cost, { to_pay: { usd: null, known: 0, unknown: 1 }, reviews_tests: { usd: 2, known: 1, unknown: 0 }, api: { usd: null, known: 0, unknown: 1 }, missing: [], priced: 0, of: 1 });
   carsOf(r).cars.push({ car: 2, values: { 'Cost (USD)': 1, 'API price (USD)': 3 } });
-  assert.deepEqual([trainDetail(r, ARRIVED).cost.api, trainDetail(r, ARRIVED).cost.api_unknown], [3, 1]);
+  assert.deepEqual(trainDetail(r, ARRIVED).cost.api, { usd: 3, known: 1, unknown: 1 });
   r.calls.review_yield.data.reviewers = [
     { train_issue: 1, reviewer: 'sonnet', reviews: 1, verified_real: 1, verified_false: 0, cost_usd: 2, cost_unknown: 0 },
     { train_issue: 2, reviewer: 'sonnet', reviews: 3, verified_real: 4, verified_false: 0, cost_usd: null, cost_unknown: 3 },

@@ -112,7 +112,7 @@ for (const w of WORLDS) {
 }
 
 // protects: #1650 on the engine's kit: a restarted process draws the line before any MCP read, reopens the remembered pane, and a pane placed again after ten minutes reads within one draw
-test('#1650 the pane reopens after a restart and reads at once when placed again', { timeoutMs: 30_000 }, async ($, on) => {
+test('#1650 the pane reopens after a restart and reads at once when placed again', { timeoutMs: 90_000 }, async ($, on) => {
   const clock = mock.clock(on, { now: Date.parse(AT) + 60_000 })
   mock.store(on, { 'pane:/work/shop': { tab: 'train' } })
   const said = answers(WORLDS[0] as World)

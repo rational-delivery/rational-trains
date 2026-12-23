@@ -1,4 +1,4 @@
--- twin of quality/views/v_car_size_effect.sql 11246d8ca393
+-- twin of quality/views/v_car_size_effect.sql bba28d281107
 CREATE VIEW v_car_size_effect AS
 WITH prs AS (
   SELECT c.repo, c.pr, IFNULL(c.car_issue, -c.pr) AS car_key, c.car_issue, c.train_issue, c.version, c.opened_at, c.merged_at, s.bare_code_lines, s.max_code_lines
@@ -26,9 +26,10 @@ live AS (
     pr,
     MIN(if(stage = 'live' AND ends_with(detail, '{{production_mark}}'), ts, NULL)) AS live_app,
     MIN(if(stage = 'production_verified' AND NOT ends_with(IFNULL(detail, ''), ': no production'), ts, NULL)) AS verified_at,
+    MIN(if(stage = 'published', ts, NULL)) AS published_at,
     logical_or(stage = 'production_verified' AND ends_with(IFNULL(detail, ''), ': no production')) AS no_production
   FROM car_events_latest
-  WHERE pr IS NOT NULL AND stage IN ('live', 'production_verified')
+  WHERE pr IS NOT NULL AND stage IN ('live', 'production_verified', 'published')
   GROUP BY repo, pr
 ),
 non_product AS (
@@ -53,7 +54,8 @@ releases AS (
     c.merged_at,
     t.kind AS train_kind,
     starts_with(IFNULL(c.branch, ''), 'train/') AS train_branch,
-    if(IFNULL(l.no_production, FALSE), NULL, COALESCE(l.live_app, l.verified_at)) AS production_at
+    l.published_at IS NOT NULL AND COALESCE(l.live_app, l.verified_at) IS NULL AS by_publication,
+    if(IFNULL(l.no_production, FALSE) AND l.published_at IS NULL, NULL, COALESCE(l.live_app, l.verified_at, l.published_at)) AS production_at
   FROM cars_latest AS c
   LEFT JOIN live AS l ON l.repo = c.repo AND l.pr = c.pr
   LEFT JOIN trains_latest AS t ON t.repo = c.repo AND t.train_issue = c.car_issue
@@ -68,6 +70,7 @@ kinds AS (
     r.merged_at,
     r.train_branch,
     r.production_at,
+    r.by_publication,
     IFNULL(r.merged_at >= e.era_at, FALSE) AS train_era,
     COALESCE(r.train_kind, if(r.train_branch, 'train', NULL), if(IFNULL(r.merged_at >= e.era_at, FALSE), 'hotfix', 'car')) AS kind,
     np.pr IS NOT NULL AS non_product
@@ -81,10 +84,11 @@ windows AS (
     k.pr,
     any_value(k.production_at) AS production_at,
     any_value(k.train_era) AS train_era,
-    MIN(if(n.kind != 'hotfix', n.merged_at, NULL)) AS next_vehicle_at,
-    MIN(if(n.kind = 'hotfix' AND IFNULL(regexp_contains(n.branch, '^(fix|hotfix)/'), TRUE) AND NOT n.non_product, n.merged_at, NULL)) AS hotfix_at
+    logical_or(n.pr IS NOT NULL AND (k.by_publication OR n.kind != 'hotfix')) AS closed,
+    MIN(if(n.kind != 'hotfix', if(k.by_publication, n.production_at, n.merged_at), NULL)) AS next_vehicle_at,
+    MIN(if(n.kind = 'hotfix' AND IFNULL(regexp_contains(n.branch, '^(fix|hotfix)/'), TRUE) AND NOT n.non_product, if(k.by_publication, n.production_at, n.merged_at), NULL)) AS hotfix_at
   FROM kinds AS k
-  LEFT JOIN kinds AS n ON n.repo = k.repo AND n.merged_at > k.merged_at
+  LEFT JOIN kinds AS n ON n.repo = k.repo AND n.merged_at > k.merged_at AND (NOT k.by_publication OR n.production_at >= k.production_at)
   GROUP BY k.repo, k.pr
 ),
 matched AS (
@@ -112,7 +116,7 @@ escapes AS (
     IFNULL(v.reverted_at >= w.production_at, FALSE) AS car_reverted,
     IFNULL(rr.reverted_at >= w.production_at, FALSE) AS release_reverted,
     IFNULL(w.production_at IS NOT NULL AND w.train_era AND (w.hotfix_at < w.next_vehicle_at OR (w.hotfix_at IS NOT NULL AND w.next_vehicle_at IS NULL)), FALSE) AS release_hotfix,
-    w.next_vehicle_at IS NOT NULL AS window_closed
+    w.closed AS window_closed
   FROM matched AS m
   JOIN windows AS w ON w.repo = m.repo AND w.pr = m.release_pr
   LEFT JOIN reverted AS v ON v.repo = m.repo AND v.pr = m.pr

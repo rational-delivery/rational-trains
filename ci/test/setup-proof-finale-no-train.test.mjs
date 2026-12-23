@@ -5,12 +5,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { ANALYSIS_CLASSES } from '../../lib/seams/validate.mjs';
 import { loadSettings } from '../../lib/settings.mjs';
 import { main } from '../../train/setup/wizard.mjs';
 import { proofStep } from '../../train/setup/steps/95-proof.mjs';
 
 const OFF = { RT_APP_DIR: '.', RT_LINT: 'none', RT_FORMAT_CHECK: 'none', RT_TYPECHECK: 'none', RT_STATIC_BASELINES: 'none' };
-const ON = { RT_LINT: 'cmd:true', RT_FORMAT_CHECK: 'cmd:true', RT_TYPECHECK: 'cmd:true', RT_STATIC_BASELINES: 'baselines' };
+const ON = { RT_LINT: 'cmd:true', RT_FORMAT_CHECK: 'cmd:true', RT_TYPECHECK: 'cmd:true', RT_ANALYSIS_CLASSES: 'classes.json' };
 const TOPIC = 'fixture-finale-private-topic';
 
 async function finale(t, { train = false, checks = false, command = null, topic = false, green = true } = {}) {
@@ -22,6 +23,7 @@ async function finale(t, { train = false, checks = false, command = null, topic 
   const env = { ...process.env, ...OFF, ...(checks ? ON : {}), HOME: home, NTFY_TOPIC: TOPIC };
   delete env.WATCHDOG_NOTIFY_CMD;
   if (command) env.WATCHDOG_NOTIFY_CMD = command;
+  fs.writeFileSync(path.join(root, 'classes.json'), JSON.stringify(Object.fromEntries(ANALYSIS_CLASSES.map((c) => [c.id, { inapplicable: 'a fixture' }]))));
   const settings = loadSettings({ env, root, repoRoot: root, localDir: null });
   const said = [];
   const io = {
@@ -46,7 +48,7 @@ test('[2104-c81c74] --only proof with a green check and no proof car still print
   assert.match(text, /Rational Trains is installed and checked/);
   assert.doesNotMatch(text, /Train (?:null|42)|version .*released|proved: the train has arrived/);
   assert.match(text, /Off, so the trains neither pass nor fail them:/);
-  for (const variable of ['RT_LINT', 'RT_FORMAT_CHECK', 'RT_TYPECHECK', 'RT_STATIC_BASELINES']) assert.ok(text.includes(`${variable}=none`), text);
+  assert.match(text, /: lint, format, typecheck, class:mutation, .*class:types \(`node \S*train\/deployment\.mjs --check` says why\)\./);
   assert.match(text, /Your first train puts a break-in car first that switches them on \(train-groom\)/);
   assert.match(text, /How to work from here:/);
   assert.match(text, /Enjoy building!/);

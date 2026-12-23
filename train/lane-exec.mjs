@@ -17,7 +17,7 @@ import { parseArgs } from 'node:util';
 
 import { isCopy } from '../ci/static/ratchet.mjs';
 import { isRunning, reviewFiles } from '../cloud-reviewer/car-report.mjs';
-import { CODEX_MODEL, limitOf, planLogin, pricedOrNull, readEvents, readRates, SHELL_POLICY } from '../cloud-reviewer/codex-train.mjs';
+import { CODEX_MODEL, costSaid, limitOf, planLogin, readEvents, readRates, SHELL_POLICY } from '../cloud-reviewer/codex-train.mjs';
 import { sandboxVerdict } from '../cloud-reviewer/lib/codex-sandbox.mjs';
 import { blockersOf, countsOnLadder, DEFAULT_ROUNDS, earnsNext, fixesToVerify, fixPushes, loopLine, loopPast } from '../cloud-reviewer/lib/ladder.mjs';
 import { isMain, runMain } from '../cloud-reviewer/lib/main.mjs';
@@ -90,7 +90,7 @@ const tool = (rel) => path.join(HERE, '..', rel);
 const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
 const MAX_TURNS = 8;
 const EXECUTORS = Object.freeze(['codex', 'command']);
-export const RULES = Object.freeze(['instructions/trains.md', 'instructions/reviews.md', 'instructions/cloud-tests.md']);
+export const RULES = Object.freeze(['instructions/trains.md', 'instructions/reviews.md', 'instructions/cloud-tests.md', 'skills/writing-tests/SKILL.md']);
 const EXIT = Object.freeze({ done: 0, ready: 0, blocked: 2, usage: 64 });
 const PASSED = ['PATH', 'HOME', 'CODEX_HOME', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR'];
 const SECRET_NAME = /KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL/i;
@@ -179,13 +179,13 @@ export function outcomeOf({ code, stdout, file, last }) {
   return { outcome: 'unreadable', detail: read.error, answer: null };
 }
 
-/** One turn_usage row (#1752): usage unknown is NULL, never 0. @param {{ car: number, execution: string, turn: number, executor: string, outcome: string, detail: string | null, pr: number | null, train: number | null, model: string | null, effort: string | null, startedAt: string, seconds: number, usage: Usage, billing: string, rates: object | null }} o */
-function usageRow({ car, execution, turn, executor, outcome, detail, pr, train, model, effort, startedAt, seconds, usage, billing, rates }) {
+/** One turn_usage row (#1752): usage unknown is NULL, never 0. @param {{ car: number, execution: string, turn: number, executor: string, outcome: string, detail: string | null, pr: number | null, train: number | null, model: string | null, effort: string | null, startedAt: string, seconds: number, usage: Usage, billing: string, costUsd: number | null }} o */
+function usageRow({ car, execution, turn, executor, outcome, detail, pr, train, model, effort, startedAt, seconds, usage, billing, costUsd }) {
   const known = Boolean(usage.input || usage.output);
   return {
     car_issue: car, execution, turn, recorded_at: new Date().toISOString(), source: 'lane-exec', executor, outcome, pr, train_issue: train, model, effort, started_at: startedAt, seconds,
     tokens_input: known ? usage.input : null, tokens_cached: known ? usage.cached : null, tokens_output: known ? usage.output : null,
-    cost_usd: model ? pricedOrNull(usage, { model, rates }) : null, billing, detail: detail ? scrub(detail).slice(0, 300) : null,
+    cost_usd: costUsd, billing, detail: detail ? scrub(detail).slice(0, 300) : null,
   };
 }
 
@@ -231,7 +231,8 @@ async function oneTurn(t, { write = record, rates = readRates() } = {}) {
   fs.writeFileSync(laneFile(t.worktree, t.turn, 'events.jsonl'), scrub(run.stdout));
   const events = readEvents(run.stdout);
   const ended = outcomeOf({ code: run.code, stdout: run.stdout, file: readOr(answer), last: events.last });
-  const row = usageRow({ ...t, ...ended, startedAt: new Date(started).toISOString(), seconds: Math.round((Date.now() - started) / 1000), usage: events.usage, rates });
+  const costUsd = t.model ? costSaid(`turn ${t.turn} of #${t.car}`, run.stdout, { model: t.model, rates, env: t.env }) : null;
+  const row = usageRow({ ...t, ...ended, startedAt: new Date(started).toISOString(), seconds: Math.round((Date.now() - started) / 1000), usage: events.usage, costUsd });
   await write({ turn_usage: [row] });
   return { turn: t.turn, ...ended, row };
 }

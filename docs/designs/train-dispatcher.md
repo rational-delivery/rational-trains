@@ -350,7 +350,14 @@ not ready**:
   refuses is a ❌ (#989), because it stops every car at its start. The What's
   new placeholder is a ⚠️: it is expected before the go, because the conductor
   writes the section before the release. A State line that is missing or holds
-  no known word is also only a ⚠️, because `--set-state` writes it.
+  no known word is also only a ⚠️, because `--set-state` writes it. **A check
+  that is off** with no owner decision is a ❌, and one the owner decided an ℹ️
+  ([The checks off](doctor.md#the-deployment-checks-checks-off-2602)). These
+  and the autopilot mode are main's (#2659, `readAtMain` in
+  `train/make-up-main.mjs`): they are read from the fetched commit's own files,
+  in a worktree made for the reading. A checkout that reads otherwise is one
+  ℹ️, "not on main yet, so not counted", and settings of main's that this
+  checkout cannot read, a name newer than it among them, exit 2.
 - **The version:** the right shape for its kind (a train number for a standard
   train or an Ambulance, a fourth digit for a cart), past main's `VERSION`, and
   not held by another `draft`, `ready` or `running` vehicle. Those are ❌. If
@@ -838,6 +845,9 @@ the car for the owner when it:
   file, `rational-trains.product.conf`, at the product's root in either
   layout: the queue reads `RT_TRIPWIRE_PATHS`, `RT_MIGRATIONS_DIR` and
   `RT_OWNERS` from the car's own copy of it (#2060);
+- changes the owner's [check decisions](../glossary.md#check-decision), the
+  file `RT_CHECK_DECISIONS` names in the product file at the car's base, so a
+  car that points the key elsewhere still trips on the key (#2602);
 - changes one of the product's own paths, the globs `RT_TRIPWIRE_PATHS` names
   from the product's root, matched as the publish matches its exclusions
   (`lib/glob.mjs`): `*` and `**` reach dot names too, so `infra/**` holds
@@ -878,7 +888,7 @@ The paths a car's plan predicts are the same classifier's
 such a path, or a folder or glob holding one (`infra/**` holds a file the car
 has yet to write), and a skip in a test touch where the car's issue says its
 tests will skip. A car whose issue says it changes `RT_GATES`, `RT_OWNERS`,
-`RT_AUTOPILOT` or `RT_TRIPWIRE_PATHS` (#2373) is predicted to change the
+`RT_AUTOPILOT`, `RT_AUTOPILOT_DECIDED`, `RT_TRIPWIRE_PATHS` or `RT_CHECK_DECISIONS` (#2373) is predicted to change the
 product file even where its touches name neither settings file: the lint
 proposes its `**Tripwire:** expected` line and says to add the file to its
 touches, and under `full` it names the car as a security change that waits
@@ -887,10 +897,11 @@ for the owner unless the go expected it.
 **The mode, `full` by default** (#2193, #2373). `RT_AUTOPILOT=full`, the
 system's default since #2373, journals a trip with no security change as
 done and holds only a security change: a gate dropped from `RT_GATES`,
-`RT_OWNERS`, `RT_AUTOPILOT` or `RT_TRIPWIRE_PATHS` changed, a workflow that
-widens its permissions or loses a job, a step or a check. `soft` is for a
-team that wants every trip held unless the go expected it:
-`RT_AUTOPILOT=soft` in `rational-trains.product.conf` keeps it, and no update
+`RT_OWNERS`, `RT_AUTOPILOT`, `RT_AUTOPILOT_DECIDED`, `RT_TRIPWIRE_PATHS` or
+`RT_CHECK_DECISIONS` changed, the file that last one names at the car's base
+changed (#2602), a workflow that widens its permissions or loses a job, a step or a
+check. `soft` is for a team that wants every trip held unless the go expected
+it: `RT_AUTOPILOT=soft` in `rational-trains.product.conf` keeps it, and no update
 writes or removes that line. The queue reads the mode at the car's base, the
 product file's line over the system's defaults (this copy's where the base
 has none), so no car changes its own; a base, a file or this copy's defaults
@@ -898,6 +909,26 @@ it cannot read, and a settings file it cannot parse, read `soft`, never this
 copy's `full`. The lane brief names the same value, read at the train branch
 (`origin/train/<version>`), and where that branch cannot be read it says the
 value is this checkout's.
+
+**The owner's choice of the mode is recorded beside it** (#2599), in the
+product's file: `RT_AUTOPILOT_DECIDED=<soft|full> <day>`. Setup's question
+writes it with `RT_AUTOPILOT`
+([the product step](setup-wizard.md#the-product-step)), or the owner does by
+hand; a car that adds or changes it is a security change, so an agent never
+records the consent for them. It counts only while it names the mode in
+effect. One line (`train/autopilot.mjs`) says the mode, its level, file and
+line, the factory's default, the recorded choice and what the mode does with
+a fix car added after the go:
+- setup's product step ends with it, ✅ or ⚠️;
+- the deployment check has it as an item of its own, ⚠️ and never ❌ without a
+  recorded choice, since the mode still runs;
+- a finished update's summary says it under "What it did", or, without a
+  recorded choice, under "What is left for you";
+- the make-up lint says it in **The train**, ℹ️ or ⚠️, a question and never a
+  hold, and `train-groom` puts it in the go question.
+
+Without a recorded choice each of them names the command that asks the owner,
+`node rational-trains/train/setup/wizard.mjs --only product`.
 
 **The hold is a manual step** in the [journal](../glossary.md#journal)'s
 `manual_steps` (`<train>:m<k>`, kind `decision`, source `tripwire`), one of
@@ -1366,8 +1397,8 @@ check off for every train. The switch is the train's own head line (section 1):
     turns a check off;
   - an issue the gate could not read (GitHub down, a rate limit). **The switch
     only ever turns the check off on a line that was read.**
-- **The 5-hour reserve is untouched**, lanes included: 10% + 5% for each lane
-  already running.
+- **The 5-hour reserve is untouched**, lanes included: 10% + the share of each
+  lane already running.
 - **The line wins over an explicit `GATE_WEEKLY_RESERVE_PCT`.** Without the
   line the variable keeps its meaning.
 - **It is read at every run.** Take the line out, and the next gate run and
@@ -1880,7 +1911,7 @@ Train Guard until the owner noticed. Every tick with `--post` now makes it true.
 - **What it says:** `== #700 (Types & Shape 0.5.15): it had no Train on the
   board, so Train Guard did not show it; this tick put it there, with its 7
   cars (…)`, or `…, and this tick could not put it there (<why>); the next
-  tick tries again`. Without `--post` it writes nothing and says which trains
+  tick tries again`, a full Train field among the whys (#2574). Without `--post` it writes nothing and says which trains
   `--post` would put there.
 - **The date in its label** is the day it is posted, in `RT_TIME_ZONE`, and it stays
   that over midnight: [Quality metrics](quality-metrics.md#the-date-in-the-label-904).
@@ -2194,10 +2225,10 @@ As claude-rc starts sessions (`~/.config/systemd/user/claude-rc.service`):
 
 ```
 tmux -L rt-trains new-session -d -s train-<N> -x 200 -y 50 -c <the primary checkout> \
-  bash -lc 'exec "$0" "$@"' env -u ANTHROPIC_API_KEY CLAUDE_CODE_SUBAGENT_MODEL=claude-opus-5-5 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false GH_REPO=<owner/name> ~/.local/bin/claude \
-  --model claude-sonnet-5-5 --effort high \
+  bash -lc 'exec "$0" "$@"' env -u ANTHROPIC_API_KEY CLAUDE_CODE_SUBAGENT_MODEL=claude-opus-5-6 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false GH_REPO=<owner/name> ~/.local/bin/claude \
+  --model claude-sonnet-5-6 --effort high \
   --remote-control "🚅 #<N>" -n "🚅 #<N> conductor" --permission-mode auto \
-  'стартуй #<N>. Started by the dispatcher on 🟢 (rational-trains/train/dispatch.sh, #706): first send the owner a push notification "#<N> started on green", then read #<N>. The roles (#832): you are the conductor, on claude-sonnet-5-5 at high effort, and you write the code of no car. The developer of each car is a subagent (the Agent tool, isolation: "worktree"), which runs on claude-opus-5-5; pass effort: "high" on every such call, because the effort of a subagent is not forced; the **Developer effort:** line on the car issue, which the gate prints at the start of each car, wins over this default (#989). The rules (#1443): CLAUDE.md does not load them; before the first gate, read rational-trains/instructions/trains.md, rational-trains/instructions/reviews.md, rational-trains/instructions/release.md, rational-trains/instructions/roadmap.md, rational-trains/instructions/cloud-tests.md, rational-trains/instructions/migrations.md, as origin/main has them (git show origin/main:rational-trains/instructions/trains.md and so on), never from the checkout you start in, which is stale on purpose. The sandbox rule (#1534): the brief of each lane makes its first act, run in its Agent sandbox with no cd to the primary checkout, git fetch -q origin && git worktree add -b <its branch> <the worktree of the car, as an absolute path beside the primary checkout> origin/train/<version>, and forbids every other mutating git command in the sandbox; a lane whose command is refused does not retry it in another shape and reports it to you, and you re-route or block the car, never asking the owner. A refusal (#1569): a classifier refusal that states no reason, of a step this train grants (the release, the queue, a merge, a gate), is not a block: run the identical command again at every heartbeat or sooner, with one line on #<N> per attempt, and after 3 failed attempts send the owner one push (rational-trains/train/notify.sh, the message on stdin) and keep retrying; a refusal that states a reason (Auto-Mode Bypass, Interfere With Workloads) stays a block, and a variant or a wrapper of the command is never a retry. The heartbeat (#1569): its timer stays armed until #<N> reads arrived, with a beat right after every merge, the last car and the close-out fix cars included. The plan (#1070): the dispatcher checked it against origin/main at <the full commit>, and its start comment on #<N> says what went stale; cut the train branch from exactly that commit, and resolve what the comment lists before the first car.'
+  'стартуй #<N>. Started by the dispatcher on 🟢 (rational-trains/train/dispatch.sh, #706): first send the owner a push notification "#<N> started on green", then read #<N>. The roles (#832): you are the conductor, on claude-sonnet-5-6 at high effort, and you write the code of no car. The developer of each car is a subagent (the Agent tool, isolation: "worktree"), which runs on claude-opus-5-6; pass effort: "high" on every such call, because the effort of a subagent is not forced; the **Developer effort:** line on the car issue, which the gate prints at the start of each car, wins over this default (#989). The rules (#1443): CLAUDE.md does not load them; before the first gate, read rational-trains/instructions/trains.md, rational-trains/instructions/reviews.md, rational-trains/instructions/release.md, rational-trains/instructions/roadmap.md, rational-trains/instructions/cloud-tests.md, rational-trains/instructions/migrations.md, as origin/main has them (git show origin/main:rational-trains/instructions/trains.md and so on), never from the checkout you start in, which is stale on purpose. The sandbox rule (#1534): the brief of each lane makes its first act, run in its Agent sandbox with no cd to the primary checkout, git fetch -q origin && git worktree add -b <its branch> <the worktree of the car, as an absolute path beside the primary checkout> origin/train/<version>, and forbids every other mutating git command in the sandbox; a lane whose command is refused does not retry it in another shape and reports it to you, and you re-route or block the car, never asking the owner. A refusal (#1569): a classifier refusal that states no reason, of a step this train grants (the release, the queue, a merge, a gate), is not a block: run the identical command again at every heartbeat or sooner, with one line on #<N> per attempt, and after 3 failed attempts send the owner one push (rational-trains/train/notify.sh, the message on stdin) and keep retrying; a refusal that states a reason (Auto-Mode Bypass, Interfere With Workloads) stays a block, and a variant or a wrapper of the command is never a retry. The heartbeat (#1569): its timer stays armed until #<N> reads arrived, with a beat right after every merge, the last car and the close-out fix cars included. The plan (#1070): the dispatcher checked it against origin/main at <the full commit>, and its start comment on #<N> says what went stale; cut the train branch from exactly that commit, and resolve what the comment lists before the first car.'
 ```
 
 **The access is the person's own choice, `RT_CLAUDE_ACCESS`** (#206): Claude
@@ -2723,9 +2754,9 @@ The roles are written **once**, `ROLES` in `rational-trains/train/settings.mjs` 
 
 | role | what sets it | default | changed in `dispatch.env` by |
 |---|---|---|---|
-| the conductor's model | `--model` on the start command | `claude-sonnet-5-5` | `DISPATCH_CONDUCTOR_MODEL` |
+| the conductor's model | `--model` on the start command | `claude-sonnet-5-6` | `DISPATCH_CONDUCTOR_MODEL` |
 | the conductor's effort | `--effort` on the start command | `high` | `DISPATCH_CONDUCTOR_EFFORT` |
-| every subagent's model | `CLAUDE_CODE_SUBAGENT_MODEL` in the conductor's environment | `claude-opus-5-5` | `DISPATCH_SUBAGENT_MODEL` |
+| every subagent's model | `CLAUDE_CODE_SUBAGENT_MODEL` in the conductor's environment | `claude-opus-5-6` | `DISPATCH_SUBAGENT_MODEL` |
 | a developer's effort | `effort` on each Agent call, asked for in the start prompt | `high` | `DISPATCH_DEVELOPER_EFFORT` |
 
 These are the system's defaults. The owner's `dispatch.env` has changed three of them
@@ -2806,8 +2837,8 @@ that types a model or an effort level back into it.
   value, naming the variable and where it was set, and starts no conductor
   until it is corrected. An empty variable is unset.
 - **The start comment says what the conductor runs on** ("By role: the
-  conductor on `claude-sonnet-5-5` at `high` effort, its subagents on
-  `claude-opus-5-5`, developers asked for `high`"), and the conductor's
+  conductor on `claude-sonnet-5-6` at `high` effort, its subagents on
+  `claude-opus-5-6`, developers asked for `high`"), and the conductor's
   session log shows it: each turn line of
   `~/.claude/projects/<the checkout's slug>/<session>.jsonl` carries `model`
   and `perTurnEffort`, and a developer's log is under
@@ -4676,6 +4707,7 @@ stops the read with the file, the line and the nearest known name.
 | `DISPATCH_KICK_WAIT_SECONDS` | 900 | `dispatch.mjs` (`kickEnv`) | `settings.mjs --show` |
 | `DISPATCH_REFUSAL_PUSH_AFTER` | 3 | `doorbell.mjs` (`ringForRetry`) | `settings.mjs --show` |
 | `DISPATCH_BUSY_PUSH_AFTER` | 3 | `status/health-view.mjs` (`machineReads`, the `activation_lock` signal's streak, #1163) | `settings.mjs --show` |
+| `GATE_LANE_RESERVE_PCT`, `GATE_CODEX_LANE_RESERVE_PCT` | 5, 2 | `gate.sh` (`train/settings.mjs --reserves`), the snapshot (`status/local-facts.mjs`), the signal's line | the gate's `reserves from:` line, the signal's `== settings:` line |
 | `GATE_RESERVE_PCT`, `GATE_WEEKLY_RESERVE_PCT` | 10, 10 | `gate.sh` (`train/settings.mjs --reserves`), `usage.mjs` (a run without the gate), the signal's line | the gate's `reserves from:` line, the signal's `== settings:` line |
 | `GATE_LEASE_TTL_MIN` | 60 | `lease.mjs` (`ttlMsOf`) | `settings.mjs --show` |
 | `RT_DEPLOYMENT` | none: the first deployment (only the environment or `rational-trains.env` may set it) | `lease.mjs` (`deploymentOf`), `config.mjs`; the machine's state (#1636): `lib/files.mjs` (`deploymentOf`, `stateDir`, `named`), `dispatch.mjs` (`config`), `dispatch.sh` (through `files.mjs --deployment`), the watchdog from its unit's `Environment=` | `config.mjs --show`, `settings.mjs --show`, `node rational-trains/lib/files.mjs --deployment` |
@@ -5050,6 +5082,7 @@ the session waits at a prompt Claude shows at start, attach to it
 | `rational-trains/cloud-reviewer/test/arrival-stall-1013.test.mjs` | #1013: the two signals in one place, with the red line's words; the stall rules (within a tick, a live conductor, unknown, once, tried again, the memory gone on arrival, no board time); a conductor alive by its session or its beat; the planted state through the real `notify.sh` with `curl` stood in, once across ticks; the notify command run in the environment that named it; `--kick`'s refusals and its environment; the pages |
 | `rational-trains/train/dispatch.sh` | what cron runs: its environment, the move to `origin/main` in its own worktree, one tick at a time (#706); a kicked tick waits for a running one and notes the kick on its log line (#1013); `--start` and `--resume-train` under the tick's lock (#1873, #2376) |
 | `rational-trains/train/plan-check.mjs` | the plan check (#1070), reading no issue body: `checkPlan` (the one function: the plan against a repository), `gitRepo` (git in the dispatcher's worktree, fetching first on a dry run), and the words: `planSummary` for the log line, `planComment` for the start comment; `makeUpRefusal`, the make-up lint run in a child process for `--set-state N ready` (#1422); what changed under each car since the baseline (`changedComment`, `names`, `bookkeeping`, `commitsOf`, gitRepo's `touched` and `prOf`), and the make-up read again at the start (`makeUpAtStart`, the facts handed in, the lint in a child process) with its paragraph of the start comment (`makeUpStartComment`, #1651) |
+| `rational-trains/train/make-up-main.mjs` | what the make-up is judged by in main's own files (#2659): the checks off, the owner's decisions and the autopilot mode at the judged commit (`readAtMain`), and the line for a checkout that reads otherwise |
 | `rational-trains/train/plan-lint.mjs` | the make-up lint (#1422), reading no issue body: `lintMakeUp` over the facts `dispatch.mjs`'s `makeUpOf` reads (the train, its cars, the vehicles, the open PRs, main), the conflicts by main's files (`filesNamed`, `touchesShare`), the `depends on` graph (`reachOf`, `cyclesOf`, `widest`), and the words: `makeUpLine` for a refusal, `makeUpComment` and `postMakeUp` for the checklist on the train issue |
 | `rational-trains/cloud-reviewer/test/make-up-1422.test.mjs` | #1422: #1420 before the inspection (a fixture) naming its three cars without an effort line and its three shared files, and green once chained; each make-up rule; a shared path with and without a chain, a cycle; the lanes; the comment on a stand-in issue; `--set-state ready` refused and `--force` passing; the child process read; the command line; `makeUpOf`; the skill and the pages; #1451: new paths under a new glob, the State line written on the body the lint accepted, a make-up read only against a freshly fetched main |
 | `rational-trains/cloud-reviewer/test/plan-check-1070.test.mjs` | #1070, against a stand-in repository and its origin: a folder moved (and to where), a file deleted, a car with nothing left on main, a new file and the tables' shorthand never stale; a clean plan one line; a Version line that disagrees (a train, a cart, a new phase); no baseline, the moves from main's own history; a stale train started all the same, with its clause, its comment and its branch's base in the prompt; the dry run fetched first, a red train and a draft by number; a plan that cannot be checked holding nothing |

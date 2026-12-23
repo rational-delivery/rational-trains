@@ -71,7 +71,7 @@ with `contract: 1` and its `kind`:
 | `enforcement` | ✓ | | | `enforce`, or `report`: what a failed result does to the gate |
 | `spec` | ✓ | | | the seam's own part, its table's `declaration` |
 | `source` | | ✓ | ✓ | the `commit` and its `tree`, git object ids |
-| `scope` | | ✓ | ✓ | `full`, or `affected` with its `paths` |
+| `scope` | | ✓ | ✓ | `full`, or `affected` with its `paths`: only [a mutation tool](#the-mutation-profile-2604) is asked for `affected` |
 | `component`, `target`, `environment`, `channel` | | ✓ | ✓ | each a name, or `null` where the product names none |
 | `dry` | | ✓ | | the validator's run: the factory records nothing of it |
 | `report` | | ✓ | | the absolute folder the adapter keeps its raw artifact in |
@@ -125,7 +125,7 @@ them.
 | `runner` | the `image` profile: a `dockerfile`, the `install` command (or `none`), the `inputs` that are its cache identity, a pnpm install's `filters` | the image's `tag`, its `digest`, `os` and `arch` | #457 (the host profile later, C9) |
 | `prepare` | a `command` run in the tree, the `outputs` it makes | its `exit`, each output `made` or not, its `seconds` | #456 |
 | `tests` | the `command`, its `report` (`junit-xml`, `vitest-json` or `none`), an optional `select` and `inventory`, structured `lanes`, an optional `ci` source | its `exit`, the `format`, the `selection` (`full` with its reason when none was made), the `totals` where the format counts them | #458, #459, #1193 |
-| `static` | the `tool`, its `format` (`findings` or `sarif`), where it is `applicable`, its `limitMs`, and for a factory adapter its `module` ([below](#the-module-profile-todays-static-adapters-455)) | the `rules` with counts and places, as `ci/static/run.mjs` tallies them, the `total`, the `metrics` | #455, #461, #463 |
+| `static` | the `tool`, its `format` (`findings` or `sarif`), where it is `applicable`, its `limitMs`, the `classes` it serves ([analysis by class](static-analysis.md#analysis-by-class-2589), #2589), the `sources` a mutation tool mutates ([below](#the-mutation-profile-2604)), and for a factory adapter its `module` ([below](#the-module-profile-todays-static-adapters-455)) | the `rules` with counts and places, as `ci/static/run.mjs` tallies them, the `total`, the `metrics` | #455, #461, #463 |
 | `checks` | the `check` (`lint`, `format` or `types`), its `command`, the `fix` a report prints, whether it names `files`, a `count` pattern | its `exit`, the `files` where it names them, the `errors` where they are counted | #460 |
 | `doctor` | the `label` of its line, whether it is `required`, the `fix` it prints, optionally its `platforms` (`linux`, `wsl`, `darwin`) ([below](#the-doctor-seam-1506)) | what it `found`: one line, never a value | #1506 |
 
@@ -676,6 +676,7 @@ prints the static declaration of that adapter, its exports mapped:
 | `FROM_DIRS(env)` | `spec.applicable.dirs`, read in the environment it ran in; the variables it read, `invoke.env`, so a run through `validate.mjs` is handed them (#1258) |
 | `SYSTEM_ONLY` | `spec.applicable.systemOnly` |
 | `LIMIT_MS` | `spec.limitMs` |
+| `CLASSES` (#2589) | `spec.classes`, as written |
 | `REPORT_ONLY` | `enforcement: report`, and its reason in `spec.module.reportOnly` |
 | `NOT_LOCAL`, `AFTER_TESTS` | their reasons in `spec.module` |
 
@@ -765,6 +766,7 @@ then the product's.
   static tool, the product's included: a product that names only its own
   analyser fails when that analyser is above its enforced baseline.
 - **How the stage reads a declaration**: `spec.limitMs` as `LIMIT_MS`,
+  `spec.classes` as `CLASSES`,
   `enforcement: report` as `REPORT_ONLY`, `spec.applicable`'s `files`,
   `packages`, `onPath` and `dirs` as `FROM_ROOT`, `FROM_APP`, `FROM_PATH` and
   `FROM_DIRS`. Its command runs by the command profile, in its own process
@@ -775,6 +777,49 @@ then the product's.
   result that breaks the contract, is a tool that did not run.
 - The command sees only what its declaration grants (below); the
   system's own adapters see the stage's whole environment, as before.
+
+## The mutation profile (#2604)
+
+One result for any mutation tool (cargo-mutants, mutmut, Stryker, the
+system's mutator). A tool whose `spec.classes` name `mutation` answers, in its
+payload's `metrics`:
+
+| metric | what |
+|---|---|
+| `caught`, `survived`, `unviable`, `timed_out`, `skipped`, `failed` | the mutants by outcome, whole numbers, none folded into another: `unviable` did not build, `failed` broke, so nothing is known of it |
+| `sample` | what was mutated: `changed` (a car's files), `share` (a night's), `whole` |
+| `complete` | `true` when every mutant chosen ran to an outcome. A run in partitions checks its expected mutants against the reported ones before it says so |
+| `baseline` | `passed`, or `failed`: the unchanged suite, run before any mutant, did not pass |
+| `files_skipped` (optional) | the files not mutated to the end, named in the reason for no score |
+
+and each surviving mutant as a `mutant-survived` finding at its file and line.
+Its table is `static.schema.json#/$defs/mutation`. A result that lacks a part, or whose sample is
+not what it was asked for, is **unavailable**, naming it. `baseline: failed`
+reads **failed to run**, "the unchanged suite failed before any mutant".
+
+- **The score is the factory's**, `score_pct`: caught / (caught + survived),
+  one decimal, given only where the sample is complete and one of the two is
+  above 0. Otherwise there is none, and the reason is said (`no mutant ran`,
+  `incomplete: 2 files not finished`). A tool's own `score` or `score_pct` is
+  replaced by it.
+- **What it is asked.** `spec.sources` names the files it mutates, as globs from
+  the root (`["src/**/*.py"]`); a declaration without it is refused, but for a factory adapter's own (`spec.module`), which picks its files itself. A car's run
+  asks `scope: { mode: "affected", paths }`, the changed files among them
+  (`ci/static-context.json`), within `spec.limitMs`; where none changed it is
+  not run, and no reading is due. Where the changed files are not known it did
+  not run. A release run and the survey ask `full`. The night asks `affected`
+  with [tonight's share](static-analysis/mutator.md#the-nightly-ledger-2233).
+  A module reads the scope as `ctx.scope`.
+- **Nothing to mutate** in the paths asked for: `not-applicable`, or a complete
+  result of zeros. Either is no reading due. A tool that could not run is
+  `unavailable`.
+- **Like with like.** Two kinds of sample are never compared: a baseline whose
+  [reading](static-analysis.md#where-the-counts-came-from-2603) was `full` holds
+  nothing on a car's run, and an incomplete sample lowers no baseline.
+- **In the journal**, as in every `metric` row, the values are numbers: a word is
+  a row named by it (`sample:changed`, `baseline:passed`, each 1), `complete`
+  1 or 0. No column is added, and an earlier release's rows read as they did.
+- SARIF has no place for the metrics, so a mutation tool answers in `findings`.
 
 ## A product adapter's environment, and its module (#462)
 

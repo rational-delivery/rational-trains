@@ -177,7 +177,7 @@ test('#833 the builder fills cars, waiting and costs from the journal, the same 
   assert.deepEqual(running.cars[2].moments, [{ stage: 'status_in_progress', at: AT }], '#907 C10: GO of a car with no PR');
   assert.deepEqual(running.cars[3].size, { said: 'large', max_code_lines: null });
   assert.deepEqual(running.gate, { verdict: 'WAIT', reason: 'the 5-hour window has 8% left', car: 904, at: LATER });
-  assert.deepEqual(running.roles, { at: AT, conductor: { model: 'claude-opus-5-5', effort: 'xhigh' }, developers: { model: 'claude-sonnet-5-5', effort: 'high' } }, '#1106: the newest start, its stage alone');
+  assert.deepEqual(running.roles, { at: AT, conductor: { model: 'claude-opus-5-5', effort: 'xhigh' }, developers: { model: 'claude-sonnet-5-5', effort: 'high' }, executor: null, helpers: null }, '#1106: the newest start, its stage alone');
   const unstarted = s.trains[1];
   assert.deepEqual(unstarted.cars.map((/** @type {any} */ c) => [c.car, c.state, c.title, c.depends]), [[911, 'planned', 'Car 911', []], [912, 'planned', 'Car 912', []], [913, 'planned', 'Car 913', [912]]]);
   assert.deepEqual([unstarted.critical_path, unstarted.manual, unstarted.closeout, unstarted.roles], [[912, 913], null, null, null]);

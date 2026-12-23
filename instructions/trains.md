@@ -16,8 +16,9 @@ the owner or on their direct instruction alone (below, "Who ticks the go boxes")
 The train skills are named `train-<name>` (`train-review`, `train-polish`,
 `train-groom`; #1040), so they stand apart from gstack's in the list; the
 pointer skills `factory`, `rt-setup`, `market-evaluation`, `report-pdf`,
-`engineering-principles` are not (#2326: that one is advice an agent reads,
-never a train step).
+`engineering-principles`, `writing-tests` are not (#2326, #2606: those two are
+advice an agent reads, never a train step; a developer and a locked test's
+author read [`writing-tests`](../skills/writing-tests/SKILL.md) before a test).
 
 A train's car (#605) starts from `origin/train/0.5.<x>` instead of
 `origin/main`, which its PR targets: the worktree recipe is
@@ -53,8 +54,9 @@ owner's go asked for, ticked by the owner or on their direct instruction alone
   conductor, #601; an owner who keeps the merges leaves it unticked, below), the recommended option at a fork, a block stops the car and not the
   train, a refusal that states no reason retried (below);
 - **the gate before every car**, `rational-trains/train/gate.sh --train <train> --car
-  <car> [--lanes-running K]` (#613): under 10% of the 5-hour window (plus 5%
-  per running lane) or of the weekly window (#705, `GATE_WEEKLY_RESERVE_PCT`;
+  <car> [--lanes-running K]` (#613): under 10% of the 5-hour window (plus each
+  running lane's share: 5% on Claude, `GATE_LANE_RESERVE_PCT`, 2% on Codex,
+  `GATE_CODEX_LANE_RESERVE_PCT`, #2597) or of the weekly window (#705, `GATE_WEEKLY_RESERVE_PCT`;
   not for a train whose head line says `Weekly window: ignored`, the owner's
   decision for that one train, #738), or with a 1- or 5-minute load above
   three quarters of the cores (#964), the car waits and the gate runs again
@@ -78,6 +80,14 @@ for a fresh go: untick a box and tick it again. Unticking revokes the grant
 ([Train dispatcher](/docs/designs/train-dispatcher.md#the-go-as-a-grant-checked-twice-1592)).
 A re-tick counts only where the train's edits show it (#2303); where they
 cannot, the signal says so and asks for the `Plan digest:` line alone.
+
+**A check that is off holds a train's start** (#2602) until it is switched on
+or the owner's [check decision](/docs/glossary.md#check-decision) covers it:
+the make-up lint's ❌. The proof train, and a train whose first car is a
+break-in car, start without one. A decision past its date, or made before a
+new manifest joined the repository, is asked again; one that stands never is.
+A session asks the owner for it and never words it, its reason or its date for
+them ([The checks off](/docs/designs/doctor.md#the-deployment-checks-checks-off-2602)).
 
 **Who ticks the go boxes** (#2141, the owner's ruling of 2026-12-06): the
 owner, on the issue, by default. A session ticks them only on the owner's
@@ -493,7 +503,7 @@ worked in order:
    train> --to <its last merge> --post <close-out issue>`; DeepSeek beside
    it, `deepseek-train.mjs --train <train issue>` over the same range (with
    tools, never gating, #987), and Claude, `claude-train.mjs --train <train
-   issue>` (Opus 5.5 at xhigh on the operator's own login, #184). Each runs
+   issue>` (Opus 5.6 at xhigh on the operator's own login, #184). Each runs
    only if `RT_CLOSEOUT_REVIEWERS` lists it (#1705): one it leaves out exits 0
    and says it is off.
 2. Triage: verify, then fix in separate PRs. The fix cars of steps 0, 0b

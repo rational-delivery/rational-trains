@@ -34,9 +34,9 @@ const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
 // The Dockerfile origin/main (7636ff13) rendered for the first product's shape before #1936. The tag, by the system's
 // prefix, is this shape's under the neutral names (#2084): the same code gave 7636ff13's tag for the first product's
-// names until then, so a tag that moves here is one that would move there. Moved on purpose by #2205's grammar step, #2227's oras and #2231's pins per architecture.
-const GOLDEN_DOCKERFILE_SHA256 = '9ae378350461749102ba6fb1241892174a393dc48db16f523320f917b6c92bea';
-const GOLDEN_TAG = Object.freeze({ '': '1d422e50fb554c39', 'rational-trains/': '3e9b688ace6373bb' });
+// names until then, so a tag that moves here is one that would move there. Moved on purpose by #2205's grammar step, #2227's oras, #2231's pins per architecture and #2534's browsers folder.
+const GOLDEN_DOCKERFILE_SHA256 = 'bae4eaf3339cfab42f057f0788fb95f94a22b25d1858f644bec5880b533b3996';
+const GOLDEN_TAG = Object.freeze({ '': 'ca6fb23a43fb9d4e', 'rational-trains/': 'b07f5f9ef4cbdcee' });
 
 /** The first product's shape: a pnpm workspace pinning pnpm 10.33.0, its app and agent selected by the old filters, a site and a shared package. */
 function firstShaped() {
@@ -89,7 +89,7 @@ test("[1936-cc963c] the first product's shape: its selectors (any order) or the 
   }
   const lines = tagOf(dir, { RT_INSTALL_FILTERS: OLD_FILTERS }).dockerfile.split('\n');
   assert.ok(lines.includes('RUN npm install -g pnpm@10.33.0 && npm cache clean --force'), 'pnpm at the version package.json pins');
-  assert.equal(lines.at(-2), `RUN pnpm install --frozen-lockfile --filter "${APP}..." --filter "${AGENT}..." && pnpm store prune`);
+  assert.equal(lines.at(-3), `RUN pnpm install --frozen-lockfile --filter "${APP}..." --filter "${AGENT}..." && pnpm store prune`);
 });
 
 test("#1546 other filters: a different tag, and the Dockerfile installs them alone, with no note of the first product's", () => {

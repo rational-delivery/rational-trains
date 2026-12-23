@@ -127,7 +127,7 @@ const OFF_PEAK = '2026-10-15T00:35:00Z';
 const PEAK = '2026-10-15T02:30:00Z';
 const ALIAS = 'claude-opus-5-5';
 
-test('a DeepSeek run is priced from the rates file, never from the CLI', () => {
+test("a DeepSeek run is priced from the operator's rates file or the catalog, never from the CLI", () => {
   const ev = readClaudeEvents(JSON.stringify(SPIKE), '/tmp/checkout');
   assert.equal(ev.costUsd, 0.883, "the CLI's own figure, as it reads");
   assert.deepEqual(ev.byModel, [{ alias: ALIAS, input: 401_902, cached: 293_888, cacheWrite: 0, output: 19_609 }]);
@@ -141,10 +141,11 @@ test('a DeepSeek run is priced from the rates file, never from the CLI', () => {
   const side = { 'claude-haiku-4-5': { inputTokens: 1_000_000, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } };
   const two = readClaudeEvents(JSON.stringify({ ...SPIKE, modelUsage: { ...SPIKE.modelUsage, ...side } }), '/tmp/checkout');
   assert.equal(priceAgentic(two, { rates: RATES, at: OFF_PEAK, alias: ALIAS }).costUsd, 0.267, '$0.117 + 1M flash input at $0.15');
-  const noFlash = { ...RATES, models: { 'deepseek-v4-pro': RATES.models['deepseek-v4-pro'] } };
-  assert.deepEqual(priceAgentic(two, { rates: noFlash, at: OFF_PEAK, alias: ALIAS }), { costUsd: null, pricedAt: null, costNote: 'no rate for deepseek-flash in ~/.config/deepseek-rates.json', rates: { read: '2026-10-13', source: 'test' } });
-  assert.equal(priceAgentic(ev, { rates: null, at: OFF_PEAK, alias: ALIAS }).costUsd, null);
-  assert.equal(priceAgentic(ev, { rates: { models: RATES.models }, at: OFF_PEAK, alias: ALIAS }).costNote, 'the rates file cannot price this run', 'peak and off-peak prices with no window');
+  const unlisted = (/** @type {string} */ alias) => (alias === ALIAS ? 'deepseek-v4-pro' : 'deepseek-v9');
+  assert.deepEqual(priceAgentic(two, { rates: RATES, at: OFF_PEAK, alias: ALIAS, served: unlisted }), { costUsd: null, pricedAt: null, costNote: 'no rate for deepseek-v9 (no entry in quality/rates/catalog.json; ~/.config/deepseek-rates.json does not name it)', rates: { read: '2026-10-13', source: 'test' } });
+  const shipped = priceAgentic(ev, { rates: null, at: OFF_PEAK, alias: ALIAS });
+  assert.deepEqual([shipped.costUsd, shipped.rates?.source], [0.117, 'https://api-docs.deepseek.com/quick_start/pricing'], 'with no file of the operator, the catalog');
+  assert.equal(priceAgentic(ev, { rates: { models: RATES.models }, at: OFF_PEAK, alias: ALIAS }).costNote, 'the rates cannot price this run', 'peak and off-peak prices with no window');
   assert.equal(priceAgentic(readClaudeEvents('', '/tmp/checkout'), { rates: RATES, at: OFF_PEAK, alias: ALIAS }).costNote, 'no usage reported');
   const bare = { ...SPIKE };
   delete bare.modelUsage;
@@ -158,7 +159,7 @@ test('the model DeepSeek serves is the one the record names', () => {
   assert.equal(servedBy('something-else'), 'deepseek-flash');
   assert.equal(deepseekModel('claude-opus-5-5'), 'deepseek-v4-pro');
   for (const bad of ['deepseek-v4-pro', 'gpt-6-sol', '', null, 'claude-opus 5']) assert.throws(() => deepseekModel(bad), /a Claude name its endpoint maps/);
-  assert.deepEqual(PATHS.sonnet, { key: 'sonnet', model: 'claude-sonnet-5-5', billing: 'subscription' });
+  assert.deepEqual(PATHS.sonnet, { key: 'sonnet', model: 'claude-sonnet-5-6', billing: 'subscription' });
   assert.deepEqual(PATHS.deepseek, { key: 'deepseek_agentic', model: 'claude-opus-5-5', billing: 'platform key' });
   // Sonnet's timeout as before; DeepSeek's an hour: its first car run was killed at 30 minutes, still reading.
   assert.deepEqual([SONNET_TIMEOUT_SECONDS, DEEPSEEK_TIMEOUT_SECONDS], [1800, 3600]);
@@ -226,7 +227,7 @@ test('the agentic DeepSeek review is a column of its own, saying its harness and
   assert.deepEqual(known.map((k) => k.id), ['AK1']);
   applyVerdicts(rows, {}, [parseVerdict('S1=real:fixed'), parseVerdict('D1=real:fixed'), parseVerdict('A1=real:fixed'), parseVerdict('A2=real:fixed'), parseVerdict('AD1=unchecked:from the diff')]);
   const body = renderCar({ pr: 1020, head: HEAD, tests: TESTS, ...results, rows, known, version: null });
-  assert.match(body, /^\| \| Sonnet 5\.5 \| Gemini \| DeepSeek V4 Pro \(high\) \| DeepSeek V4 Pro, agentic \(high\) \|$/m);
+  assert.match(body, /^\| \| Sonnet 5\.6 \| Gemini \| DeepSeek V4 Pro \(high\) \| DeepSeek V4 Pro, agentic \(high\) \|$/m);
   assert.match(body, /^\| model \| ` claude-sonnet-5-5 ` \| – \| ` deepseek-v4-pro ` \| ` deepseek-v4-pro ` \(sent as ` claude-opus-5-5 `\) \|$/m);
   assert.match(body, /\| cost \| \$0\.40 \(subscription\) \| \$0\.90 \(credits\) \| \$0\.14 \(platform key\) \| \$0\.12 \(platform key\) \|/);
   assert.doesNotMatch(body, /0\.88/, "the CLI's list price is nowhere in the report");

@@ -40,7 +40,7 @@ test('#802 a request streamed over several lines and files is counted once, at i
   const usage = (await sessionUsage({ deployment: null, root, cacheFile: path.join(root, 'cache.json'), describe: () => null })).get(802);
   assert.deepEqual([usage.requests, usage.tokens, usage.unpriced], [3, [9, 200, 100, 1500, 317], 0]);
   const card = RATES.models['claude-opus-5-5'];
-  const want = (9 * card.input + 200 * card.cache_write_5m + 100 * card.cache_write_1h + 1500 * card.cache_read + 317 * card.output) / 1e6;
+  const want = (9 * card.input + 200 * card.cache_write['5m'] + 100 * card.cache_write['1h'] + 1500 * card.cache_read + 317 * card.output) / 1e6;
   assert.equal(usage.costUsd.toFixed(9), want.toFixed(9));
   const again = (await sessionUsage({ deployment: null, root, cacheFile: path.join(root, 'cache.json'), describe: () => null })).get(802);
   assert.deepEqual(again.tokens, usage.tokens, 'read from the cache, the same');

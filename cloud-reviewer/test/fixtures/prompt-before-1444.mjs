@@ -29,6 +29,7 @@
 //     P1 and none survived verification (two were the documented replay
 //     policy, three were P2 on admin-only or diagnostic code), and one more
 //     on the two fix PRs. The step names the context they kept missing.
+//   - a test that waits a fixed time or writes into the tree is a [P2] (changed on purpose by #2606).
 // Temperature and thinking level stay at Gemini 3's defaults (1.0, high):
 // Google warns that lowering the temperature can make Gemini 3 loop.
 
@@ -55,8 +56,9 @@ Based on the preceding pull request and diff, review the code as it stands now i
 4. If you cannot settle a suspicion from the code you read, list it under "Needs a test" with what would settle it. Never tell the author to check, verify or confirm anything.
 5. Every finding names the file and the line, as path:line, and carries a verbatim quote: 1 to 5 consecutive lines copied exactly from that file at that line. A finding without both is discarded automatically, and so is a quote that is not in the file.
 6. Report [P1] and [P2] only: [P1] a wrong money figure, a crash or a data leak in a realistic case; [P2] wrong in a realistic edge case. Anything smaller is not a finding. Under "Known issues" put only a smaller defect that fails SILENTLY: a wrong figure, state or decision with no error, on an input that really occurs. One line each, with no severity tag and no quote; the author records it and does not fix it in this change. Leave everything else below [P2] out of the report entirely: cosmetic or wording issues, inputs that cannot occur, a failure that is already loud (an error, a dash, a refusal), refactoring and duplication, speed.
-7. Calibrate [P1] before you use it: a reader's money or data wrong, or shown to another person; a page or an action a reader uses broken; or a security hole. An admin-only page or log, the diagnostics, and the internal tooling under rational-trains/ and tools/ are [P2] at most, unless the defect puts wrong code or data into production or leaks a secret. A documented rule is not a defect: session replay records a reader's own names and figures unmasked on purpose (only input values and the cash balance are masked, docs/designs/analytics.md), so a disagreement goes under "Disputed design".
-8. Keep the report under 900 words. If you find no [P1] or [P2], write exactly: NO FINDINGS (the optional sections may follow).
+7. A test the change adds or edits breaks a stated rule, and is a [P2], when it waits a fixed time for what another process, a timer or a file does instead of waiting for that event, or when it writes into the repository's own tree instead of a temporary folder: it fails on a slower or busier machine while the code is right. A time limit that only bounds a failure, and a loop that checks for the event until a deadline, wait on the event. A test's level, size and style are never findings.
+8. Calibrate [P1] before you use it: a reader's money or data wrong, or shown to another person; a page or an action a reader uses broken; or a security hole. An admin-only page or log, the diagnostics, and the internal tooling under rational-trains/ and tools/ are [P2] at most, unless the defect puts wrong code or data into production or leaks a secret. A documented rule is not a defect: session replay records a reader's own names and figures unmasked on purpose (only input values and the cash balance are masked, docs/designs/analytics.md), so a disagreement goes under "Disputed design".
+9. Keep the report under 900 words. If you find no [P1] or [P2], write exactly: NO FINDINGS (the optional sections may follow).
 
 Use exactly this format for each finding. The File line always ends in a colon and a line number:
 

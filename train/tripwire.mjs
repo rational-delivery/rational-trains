@@ -16,7 +16,7 @@ import { nextAddedId } from './manual-step.mjs';
 import { GO_EDIT, GRANT, ownersNow, PLAN, refusedAuthor } from './plan-digest.mjs';
 import { isTestPath, TOKEN } from './queue-done-ids.mjs';
 import { readJournal } from './render.mjs';
-import { DEFAULTS, KINDS, pathTrips, SECURITY_KEYS, SKIP, uncovered } from './tripwire-scope.mjs';
+import { decisionRecord, DEFAULTS, KINDS, pathTrips, SECURITY_KEYS, SKIP, uncovered } from './tripwire-scope.mjs';
 
 export { pathTrips, productPaths } from './tripwire-scope.mjs';
 
@@ -238,12 +238,16 @@ export function autopilotAt({ base, sh, prefix = systemPrefix(), systemFile = SY
   }
 }
 
+/** #2602: the owner's check decisions, as the car's base names their file, so no car moves them out of the way first. @param {Sh} sh @param {string} base */
+const decisionsAt = (sh, base) => decisionRecord(valuesOf(shownAt(sh, base, PRODUCT_FILE))?.get('RT_CHECK_DECISIONS') ?? null);
+
 /** #2193: what still holds a trip under RT_AUTOPILOT=full, in words. @param {{ trips: Trip[], base: string, head: string, sh: Sh, ciPolicy: import('../ci/policy/port.mjs').CiPolicy, prefix?: string }} o */
 function securityOf({ trips, base, head, sh, ciPolicy, prefix = systemPrefix() }) {
   const files = [...new Set(trips.map((t) => t.path))];
   const read = (/** @type {'base' | 'head'} */ side, /** @type {string} */ file) => shownAt(sh, side === 'base' ? base : head, file);
   const settings = [PRODUCT_FILE, `${prefix}${DEFAULTS}`].filter((f) => files.includes(f)).flatMap((f) => settingsRisks(read('base', f), read('head', f), f));
-  return [...settings, ...ciRisks({ policy: ciPolicy, files, read }).map(riskText)];
+  const decisions = files.filter((f) => f === decisionsAt(sh, base)).map((f) => `${f} holds the owner's check decisions (RT_CHECK_DECISIONS)`);
+  return [...settings, ...decisions, ...ciRisks({ policy: ciPolicy, files, read }).map(riskText)];
 }
 
 /**
@@ -333,7 +337,8 @@ function newStep({ train, car, pr, key, trips, all, expected, owners, now }) {
  *   autopilot?: 'soft' | 'full' | null, ciPolicy?: import('../ci/policy/port.mjs').CiPolicy, parser?: Parser }} o
  */
 export async function checkTripwire({ car, train, pr, base, head, files, sh, log, dryRun = false, env = process.env, owners = ownersNow(), kindOf = pathTrips(), steps = journalSteps, inputs = trainInputs, write = writeSteps, now = new Date().toISOString(), autopilot, ciPolicy, parser }) {
-  const trips = tripsOf({ files, kindOf, base, head, sh, parser });
+  const decisions = decisionsAt(sh, base);
+  const trips = tripsOf({ files, kindOf: (f) => (f === decisions ? 'policy' : kindOf(f)), base, head, sh, parser });
   if (!trips.length) return log('== tripwire: nothing in the diff trips it');
   const { routine, reasons } = modeOf({ trips, base, head, sh, autopilot, ciPolicy });
   /** @type {Hold} */

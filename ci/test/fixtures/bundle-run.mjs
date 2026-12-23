@@ -34,6 +34,7 @@ const store = http.createServer((req, res) => {
   req.on('data', (c) => body.push(c));
   req.on('end', () => (objects.set(key, Buffer.concat(body)), res.writeHead(200).end()));
 });
+store.keepAliveTimeout = 0; // #2631: an idle connection closed under the caller's next request is its ECONNRESET
 await new Promise((resolve) => store.listen(0, '127.0.0.1', () => resolve(undefined)));
 const base = `http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (store.address()).port}`;
 

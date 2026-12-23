@@ -60,7 +60,8 @@ function rulesOf(run) {
 }
 
 /**
- * A SARIF 2.1.0 log by the profile; throws on one that is not, never a quiet zero.
+ * A SARIF 2.1.0 log by the profile; throws on one that is not, never a quiet zero. No finding carries its message, which can
+ * hold the secret it found (#2656).
  * @param {any} log @param {{ declared?: string[] }} [options]
  * @returns {{ version: string | null, findings: Record<string, any>[], metrics: { suppressed: number }, failed?: string }}
  */
@@ -84,7 +85,7 @@ export function normalize(log, { declared = [] } = {}) {
       if (isSuppressed(result)) suppressed += 1;
       else {
         const rule = ruleOf(result);
-        findings.push({ rule: rule.id, severity: text(result.level) ?? rule.level ?? 'warning', ...placeOf(result, run), description: result.message?.text });
+        findings.push({ rule: rule.id, severity: text(result.level) ?? rule.level ?? 'warning', ...placeOf(result, run) });
       }
     });
   });

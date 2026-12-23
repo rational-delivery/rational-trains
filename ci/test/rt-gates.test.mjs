@@ -106,7 +106,7 @@ test('#73 the static stage and the ratchet: unset, a subset and none, ordinary a
     assert.deepEqual(states(subset.judged).lintish, ['off', false, NOT_GATED], `release ${release}: left out is no missing result`);
     assert.equal(subset.judged.verdict, release ? 'FAILED' : 'PASSED', 'a release still leaves the named tool no slack');
     const none = await s.cloud('none', release);
-    assert.deepEqual([none.judged.verdict, Object.values(states(none.judged)).map((t) => t[0])], ['PASSED', ['off', 'off']]);
+    assert.deepEqual([none.judged.verdict, Object.values(states(none.judged)).map((t) => t[0])], ['NOT MEASURED', ['off', 'off']]);
     assert.equal(s.loaded('knipish') || s.loaded('lintish'), false);
   }
   fs.writeFileSync(path.join(s.staticDir, 'knipish.behaviour.json'), JSON.stringify(findings(2)));
@@ -117,9 +117,9 @@ test('#73 the static stage and the ratchet: unset, a subset and none, ordinary a
 test('#73 the local preflight: unset fails as the cloud would, a subset and none pass with the tool left out named', async () => {
   const s = stage();
   assert.equal((await s.local(null)).verdict, 'FAILED');
-  for (const gates of ['knipish', 'none']) {
+  for (const [gates, word] of [['knipish', 'PASSED'], ['none', 'NOT MEASURED']]) {
     const r = await s.local(gates);
-    assert.equal(r.verdict, 'PASSED', gates);
+    assert.equal(r.verdict, word, gates);
     assert.equal(r.judged.tools.find((t) => t.tool === 'lintish')?.reason, NOT_GATED, gates);
     assert.deepEqual(r.skipped, [], 'left out is not "skipped here": the cloud skips it too');
   }

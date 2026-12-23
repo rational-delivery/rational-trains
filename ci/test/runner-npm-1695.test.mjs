@@ -51,7 +51,7 @@ test('#1695 an npm product: npm ci, a tag from its lockfile, its own image', () 
   assert.equal(r.manager, 'npm');
   assert.equal(managerOf(dir), 'npm');
   assert.deepEqual(r.staged, ['package-lock.json', 'package.json']);
-  assert.deepEqual([r.dockerfile.split('\n').at(-2), pnpmLines(r.dockerfile)], [NPM_INSTALL, []]);
+  assert.deepEqual([r.dockerfile.split('\n').at(-3), pnpmLines(r.dockerfile)], [NPM_INSTALL, []]);
   if (!notHeld('pnpm-lock.yaml')) assert.notEqual(r.tag, tagOf(root).tag, "not the checkout's own pnpm tag");
   assert.equal(tagOf(dir, { RT_INSTALL_FILTERS: 'none' }).tag, r.tag, 'none is the whole package, as unset');
   write(dir, 'package.json', JSON.stringify({ name: 'rd-site', private: true, scripts: { build: 'astro build --verbose' }, dependencies: { astro: '^5.0.0' } }));
@@ -113,7 +113,7 @@ test('#604 RT_INSTALL_COMMAND=none: no lockfile asked for, npm, an image with no
   const r = tagOf(dir, none);
   assert.equal(r.manager, 'npm');
   assert.deepEqual(r.staged, ['package.json']);
-  assert.deepEqual([r.dockerfile.split('\n').at(-2), pnpmLines(r.dockerfile)], [NO_INSTALL, []]);
+  assert.deepEqual([r.dockerfile.split('\n').at(-3), pnpmLines(r.dockerfile)], [NO_INSTALL, []]);
   assert.doesNotMatch(r.dockerfile, /^RUN (?:pnpm install|npm ci)\b/m);
   assert.equal(tagOf(dir, { ...none, RT_INSTALL_FILTERS: 'none' }).tag, r.tag);
   assert.throws(() => tagOf(dir, { ...none, RT_INSTALL_FILTERS: 'colleague...' }), (e) => e instanceof ConfigError && /RT_INSTALL_COMMAND is none/.test(e.message));
@@ -141,7 +141,7 @@ function pnpmProduct(pin = 'pnpm@10.33.0') {
 // protects: an npm product's image carrying pnpm, a product with no JS lockfile built by a lockfile it lacks, or neither one built at all
 test('[1936-a55318] npm renders npm ci with no pnpm; pnpm at the pin package.json names; a declared install by itself; neither is refused naming RT_INSTALL_COMMAND', () => {
   const npm = tagOf(npmProduct());
-  assert.deepEqual([npm.manager, npm.dockerfile.split('\n').at(-2), pnpmLines(npm.dockerfile)], ['npm', 'RUN npm ci && npm cache clean --force', []]);
+  assert.deepEqual([npm.manager, npm.dockerfile.split('\n').at(-3), pnpmLines(npm.dockerfile)], ['npm', 'RUN npm ci && npm cache clean --force', []]);
   assert.match(tagOf(pnpmProduct('pnpm@9.15.4+sha512.abc')).dockerfile, /^RUN npm install -g pnpm@9\.15\.4 && npm cache clean --force$/m, "the product's pin, never the system's");
   for (const pin of [null, 'npm@10.0.0', 'pnpm@^10', 'pnpm@10.33.0 && curl x']) {
     assert.throws(() => tagOf(pnpmProduct(pin)), (e) => e instanceof ConfigError && /packageManager is .*installs pnpm at the version the product pins there/.test(e.message), String(pin));
@@ -150,7 +150,7 @@ test('[1936-a55318] npm renders npm ci with no pnpm; pnpm at the pin package.jso
   write(bare, 'deps.txt', 'left-pad==1.0.0\n');
   git(bare, 'add', '-A');
   const declared = tagOf(bare, { RT_INSTALL_COMMAND: 'make deps', RT_INSTALL_INPUTS: 'deps.txt' });
-  assert.deepEqual([declared.dockerfile.split('\n').at(-2), pnpmLines(declared.dockerfile), declared.staged], ['RUN make deps', [], ['deps.txt']]);
+  assert.deepEqual([declared.dockerfile.split('\n').at(-3), pnpmLines(declared.dockerfile), declared.staged], ['RUN make deps', [], ['deps.txt']]);
   assert.throws(() => tagOf(bare), (e) => e instanceof ConfigError && /root has no product adapter.*Set RT_INSTALL_COMMAND/.test(e.message));
   assert.throws(() => tagOf(bare, { RT_PRODUCT_ADAPTER: 'none' }), (e) => e instanceof ConfigError && /RT_PRODUCT_ADAPTER is none.*Set RT_INSTALL_COMMAND/.test(e.message));
 });

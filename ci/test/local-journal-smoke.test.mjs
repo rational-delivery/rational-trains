@@ -42,7 +42,8 @@ const BODY = ['**Kind:** standard', '**Short name:** Smoke', '**Version:** 0.9.1
 const CAR = '**Developer effort:** medium\n**Size:** about 80 code lines';
 const ISSUES = {
   [TRAIN]: { number: TRAIN, title: 'Autopilot train: Smoke 0.9.1', body: BODY, cars: [ONE, TWO], labels: ['P2', OLD_PRODUCT_LABEL] },
-  [ONE]: { number: ONE, title: 'one', body: CAR, labels: ['P2', 'rational-trains'] },
+  // #2602: the product runs no check yet, so its first train is led by the break-in car.
+  [ONE]: { number: ONE, title: 'Break-in: one', body: CAR, labels: ['P2', 'rational-trains'] },
   [TWO]: { number: TWO, title: 'two', body: CAR, labels: ['P2', 'rational-trains'] },
 };
 

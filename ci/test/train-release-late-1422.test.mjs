@@ -66,6 +66,9 @@ function repo(base, branch, notes) {
   return { dir, work, g, merge, read: (f) => fs.readFileSync(path.join(work, f), 'utf8') };
 }
 
+/** The notes of the made-up releases' breaking lines, which the release asks for (#2541). */
+const HOP = [['0.7.5', 'A renamed setting'], ['0.7.5', 'A late rename'], ['0.1.4', 'A late rename']].map(([version, match]) => ({ version, match, id: match, kind: /** @type {const} */ ('new') }));
+
 /** @param {ReturnType<typeof repo>} r */
 function run(r, { train, body, cars, open = 'https://github.com/o/r/pull/900', ...extra }) {
   const calls = [];
@@ -78,7 +81,7 @@ function run(r, { train, body, cars, open = 'https://github.com/o/r/pull/900', .
   const cwd = process.cwd();
   process.chdir(r.work);
   try {
-    const out = trainRelease({ train, sh, lowerImpl: NO_BASELINES, readTrainImpl: () => ({ title: 'Autopilot train: Late', body, cars }), today: () => '2026-11-01', log: (l) => lines.push(l), ...extra });
+    const out = trainRelease({ hopNotes: HOP, train, sh, lowerImpl: NO_BASELINES, readTrainImpl: () => ({ title: 'Autopilot train: Late', body, cars }), today: () => '2026-11-01', log: (l) => lines.push(l), ...extra });
     return { out, calls, lines, gh: calls.filter((c) => c[0] === 'gh').map((c) => c[2]) };
   } finally {
     process.chdir(cwd);
@@ -88,7 +91,11 @@ function run(r, { train, body, cars, open = 'https://github.com/o/r/pull/900', .
 const plan = (cars) => `| # | car |\n|---|---|\n${cars.map((c, i) => `| ${i + 1} | #${c}: x |`).join('\n')}\n`;
 const ROOT_CHANGELOG = `# Rational Trains changelog\n\n${ANCHOR}\n## 0.7.4 — 2026-10-31\n\n- before\n`;
 const ROOT = { 'VERSION': '0.7.4\n', '.claude-plugin/plugin.json': PLUGIN('0.7.4'), 'CHANGELOG.md': ROOT_CHANGELOG, 'changelog.d/README.md': 'fragments\n' };
-const rootRun = (r, extra = {}) => run(r, { train: 2210, body: `**Short name:** Late\n**Version:** 0.7.5\n\n${plan([613, 614, 615])}`, cars: [613, 614, 615], release: ROOT_RELEASE, prefix: '', ...extra });
+const rootRun = (r, extra = {}) => run(r, { train: 2210, body: `**Short name:** Late\n**Version:** 0.7.5\n**Conductor model:** claude-opus-5-6\n\n${plan([613, 614, 615])}`, cars: [613, 614, 615], release: ROOT_RELEASE, prefix: '', ...extra });
+
+/** @param {ReturnType<typeof repo>} r @param {string} commit */
+const coAuthor = (r, commit) => r.g('log', '-1', '--format=%(trailers:key=Co-Authored-By,valueonly)', commit).trim();
+const OPUS = 'Claude Opus 5.6 <noreply@anthropic.com>';
 
 // protects: #1422 a car merged after the release commit lands in that version's one entry, once, by a second run alone
 test('#1422 at the root: one run, a late car, a second run: one entry with every note; a third run changes nothing', () => {
@@ -98,6 +105,7 @@ test('#1422 at the root: one run, a late car, a second run: one entry with every
     const released = r.g('rev-parse', 'HEAD').trim();
     r.merge(950, 'fix/615-late', { 'changelog.d/615.md': '**Change:** breaking\n\n- **A late rename** (#615).\n- **Statuses** (#613).\n', 'src/late.mjs': 'x\n' });
 
+    assert.throws(() => rootRun(r, { hopNotes: HOP.slice(0, 1) }), /^Error: 1 Breaking line\(s\) of 0\.7\.5 have no entry in HOP_NOTES .*: A late rename \(#615\)\. Add /, '#2541: a late note is held to its hop note too');
     const dry = rootRun(r, { dryRun: true, today: () => '2026-11-02' });
     assert.equal(dry.out.entry, '## 0.7.5 — 2026-11-01\n\nBreaking:\n\n- **A renamed setting** (#614).\n- **A late rename** (#615).\n\n- **Statuses** (#613).\n');
     assert.equal(r.g('status', '--porcelain'), '', 'a dry run writes nothing');
@@ -110,6 +118,7 @@ test('#1422 at the root: one run, a late car, a second run: one entry with every
     assert.deepEqual(fs.readdirSync(path.join(r.work, 'changelog.d')), ['README.md']);
     assert.equal(r.g('rev-list', '--count', `${released}..HEAD`).trim(), '3', 'the car, its merge and one release commit');
     assert.equal(r.g('log', '-1', '--format=%s').trim(), 'v0.7.5 release: train #2210, Late; the notes merged since: #615');
+    assert.deepEqual([released, 'HEAD'].map((c) => coAuthor(r, c)), [OPUS, OPUS], "#2593: both release commits name the train's conductor model");
     assert.equal(r.g('rev-parse', 'HEAD').trim(), r.g('rev-parse', 'origin/train/0.7.5').trim());
     assert.deepEqual(second.gh, ['list'], 'the open PR is reused, never a second one');
     assert.equal(second.out.url, 'https://github.com/o/r/pull/900');
@@ -216,6 +225,7 @@ test('[2116-f1e6b0] a moved head with no new note: the record is made again in a
     const again = rootRun(r, { record: 'make record', recordRun: recordOf('record.txt') });
     assert.ok(again.lines.includes(`== the product's record (RT_RELEASE_RECORD): record.txt, of ${moved}`), again.lines.join('\n'));
     assert.equal(r.g('log', '-1', '--format=%s').trim(), `v0.7.5 release: train #2210, Late; the product's record of ${moved.slice(0, 12)}`);
+    assert.equal(coAuthor(r, 'HEAD'), OPUS, '#2593');
     assert.equal(r.g('show', 'HEAD:record.txt'), `${moved}\n`);
     assert.equal(r.g('rev-parse', 'HEAD').trim(), r.g('rev-parse', 'origin/train/0.7.5').trim());
     const head = r.g('rev-parse', 'HEAD').trim();

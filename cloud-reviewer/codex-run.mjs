@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { execFileSync } from 'node:child_process';
-import { CODEX_MODEL, git, pricedOrNull, rateWarning, readEvents, readNothing, readRates, refusalOf, requireCodexLogin, runCodex, scrub } from './codex-train.mjs';
+import { CODEX_MODEL, costSaid, git, rateWarning, readEvents, readNothing, readRates, refusalOf, requireCodexLogin, runCodex, scrub } from './codex-train.mjs';
 import { sandboxVerdict } from './lib/codex-sandbox.mjs';
 import { isMain, runMain } from './lib/main.mjs';
 import { record, recordLate } from '../quality/record.mjs';
@@ -103,7 +103,7 @@ export async function codexRun({ source, train = null, subject = train == null ?
   const nothing = readNone(run, ev.commands, { cwd, prompt, ...sandbox });
   const ran = [run.error && `could not run codex: ${run.error}`, run.signal ? `killed by ${run.signal}` : run.code ? `exit ${run.code}` : null, answer ? null : 'empty answer', notFound ? 'model_not_found' : null];
   const why = (marks?.planLimitHit && !marks.fallback ? ["the plan's limit is reached, no fallback key", ...ran.slice(2)] : [...ran, nothing]).filter(Boolean).join(', ');
-  const row = runRow({ source, subject, head, runAt, model, effort, gate: why ? `FAIL (${why})` : null, seconds: (Date.now() - started) / 1000, usage: ev.usage, costUsd: pricedOrNull(ev.usage, ctx), billing, marks, methodologyVersion });
+  const row = runRow({ source, subject, head, runAt, model, effort, gate: why ? `FAIL (${why})` : null, seconds: (Date.now() - started) / 1000, usage: ev.usage, costUsd: costSaid(`the ${source}`, run.stdout, ctx), billing, marks, methodologyVersion });
   const written = await recordLate({ review_runs: [row] }, { what: `the ${source}'s row`, recordImpl });
   return { answer, failed: Boolean(why), row, written };
 }

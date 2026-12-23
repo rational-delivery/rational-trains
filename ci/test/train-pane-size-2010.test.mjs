@@ -62,7 +62,7 @@ function product(plan = PLAN, { waited = false } = {}) {
         { reviewer: 'sonnet', round: 2, gate: 'PASS', kept: 0, real: 0, false: 0, failed: null },
         { reviewer: 'codex', round: 1, gate: null, kept: null, real: null, false: null, failed: 'quota' },
       ] },
-      tests: { verdict: 'PASSED', total: 40, passed: 39, skipped: 1 }, size: { said: 'about 210 code lines' },
+      tests: { verdict: 'PASSED', total: 40, passed: 39, skipped: 1 }, size: { said: 'about 210 code lines' }, effort_set: 'xhigh',
       events: [
         ...Array.from({ length: 8 }, (_, j) => event(`old-${n}-${j}`, 'review_landed', '09:00', { reviewer: 'sonnet', detail: `Review evidence ${j}: ${'x'.repeat(800)}` })),
         event(`${n}:tests_start`, 'tests_start', '10:00'), event(`${n}:tests_end`, 'tests_end', '10:10'),
@@ -82,7 +82,7 @@ function product(plan = PLAN, { waited = false } = {}) {
   const trains = plan.map(([n, count, state]) => ({
     train: n, state, kind: 'standard', version: `0.8.${n - 9290}`, short_name: `Product ${n}`, go: 'xxx',
     heartbeat: n === 9300 ? { at: '2026-12-03T11:55:00.000Z', line: 'reviews in progress' } : null,
-    roles: { conductor: { model: 'model-a' }, developers: { model: 'model-b', effort: 'high' } },
+    roles: { conductor: { model: 'model-a' }, developers: { model: 'model-b', effort: 'high' }, executor: 'codex', helpers: 'model-h' },
     cars: Array.from({ length: count }, (_, i) => car(n, i)), critical_path: [],
     progress: { done: 3, of: 10, pct: 30, current: 'cars', stages: [{ name: 'cars', dots: '●◐○' }] },
   }));
@@ -387,6 +387,7 @@ test('[2255-6a883d] a snapshot shaped like 2026-12-09 (an arrived train of 35 ca
   const train = words(await s.render());
   assert.doesNotMatch(train, /UNREAD|too large/);
   assert.match(train, /#930200 Fixture car 930200/, 'Details draws the running train\'s cars');
+  assert.match(train, /developers codex model-b high/, 'a Codex developer is named as Codex (#2600)');
   assert.doesNotMatch(train, /not read in this answer/);
 });
 
@@ -400,6 +401,7 @@ test('[2255-7575cd] a running train of 40 cars, each with its road events and a 
   assert.ok(light.status.trains[0].cars.every((c) => c.events.some((e) => e.stage === 'tests_waiting' && e.detail === QUOTA)), "each car's newest run keeps its wait and reason");
   const views = (status) => allViews(rawOf(full, status)).details[9310];
   assert.deepEqual(views(light.status), views(full.status));
+  assert.deepEqual([views(light.status).cars[0].effort, views(light.status).cars[0].effort_from], ['xhigh', 'set'], "a planned car's effort reaches the pane (#2600)");
   assert.deepEqual(views(light.status).cars.slice(0, 2).map((c) => c.road.steps.find((x) => x.name === 'tests').count), ['not run (waited too long, 8 min)', 'waiting (quota) 9 min']);
 });
 

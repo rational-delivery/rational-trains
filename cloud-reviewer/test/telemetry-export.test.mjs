@@ -106,9 +106,9 @@ test('a car with one event an older copy wrote goes as v 1, its errors stored as
   await append('car_events', [{ recorded_at: at(3), source: 'sync', pr: 9412, event_id: '9412:review_start:sonnet:h9412:t', stage: 'review_start', ts: at(3) }], { token, version: '0.7.25' });
   const out = envelopes((await run(['--print'])).out);
   const [older, newer] = [9312, 9313].map((issue) => out.find((e) => e.car_key === keyOf(issue)));
-  assert.deepEqual([older.v, Object.hasOwn(older, 'errors'), validateTelemetry(older), newer.v], [1, false, [], 2]);
+  assert.deepEqual([older.v, Object.hasOwn(older, 'errors'), validateTelemetry(older), newer.v], [1, false, [], 3]);
   assert.deepEqual(normalizeTelemetry(older).errors, Object.fromEntries(Object.keys(zeros()).map((k) => [k, null])));
-  assert.deepEqual({ ...older, v: 2, car_key: newer.car_key, errors: newer.errors }, newer);
+  assert.deepEqual({ ...older, v: 3, car_key: newer.car_key, errors: newer.errors }, newer);
 });
 
 // protects: [2548-e3ff96] an envelope the deployed receiver refuses for its fourth digit, or a hotfix's errors sent as unmeasured

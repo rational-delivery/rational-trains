@@ -310,6 +310,125 @@ test("#1969 the factory and the public source are one owner: an account follows 
   assert.match(refresh(w, w.product('fork', 'v0.7.26', REPO)).line, new RegExp(`: left on ${FACTORY_REPO}: this product pins ${REPO}@v0\\.7\\.26, `));
 });
 
+const read = (file) => fs.readFileSync(file, 'utf8');
+/** The account's user settings declaring the marketplace, as Claude Code's own add writes it, beside a person's keys. */
+const declares = (w, source, entry = {}) => {
+  const file = path.join(w.account, 'settings.json');
+  fs.writeFileSync(file, JSON.stringify({ extraKnownMarketplaces: { [CAT.marketplace]: { ...entry, source }, theirs: { source: { source: 'github', repo: 'a/b' } } }, theme: 'dark' }, null, 2));
+  return { file, now: () => JSON.parse(fs.readFileSync(file, 'utf8')) };
+};
+
+// protects: [2592-ad85f0] a declaration left on the factory while its product's pin, and the registration, move to the public source
+test('[2592-ad85f0] a declaration on another home of the system follows the pin, repository and ref, its other keys kept; --check says so and writes nothing', () => {
+  const w = world({ installs: [{ scope: 'user', version: '0.7.25' }], source: { source: 'github', repo: FACTORY_REPO, ref: 'v0.7.25' } });
+  const d = declares(w, { source: 'github', repo: FACTORY_REPO }, { autoUpdate: false });
+  const root = w.product('mine', 'v0.7.26', PUBLIC_SOURCE);
+  const before = d.now();
+  const said = [];
+  assert.equal(main(['--check', '--root', root], { env: w.env, say: (l) => said.push(l), tagged }), 0);
+  assert.ok(said[0].includes(`${d.file} to declare ${CAT.marketplace} on ${PUBLIC_SOURCE}@v0.7.26, claude plugin marketplace remove`), said[0]);
+  assert.deepEqual([d.now(), w.mutating()], [before, []]);
+  const r = refresh(w, root);
+  assert.equal(r.code, 0, r.line);
+  assert.ok(r.line.includes(`; ${d.file} now declares ${CAT.marketplace} on ${PUBLIC_SOURCE}@v0.7.26`), r.line);
+  const source = { source: 'github', repo: PUBLIC_SOURCE, ref: 'v0.7.26' };
+  assert.deepEqual(d.now(), { ...before, extraKnownMarketplaces: { ...before.extraKnownMarketplaces, [CAT.marketplace]: { autoUpdate: false, source } } });
+  assert.match(refresh(w, root).line, /: already at v0\.7\.26$/, 'nothing left to mend');
+});
+
+// protects: [2592-684e33] a managed declaration its owner moved to the pin refused for ever, or an older managed file read over the drop-in that wins
+test('[2592-684e33] the last managed file that declares the marketplace decides: at the pin it is followed, elsewhere refused', (t) => {
+  const w = world({ installs: [{ scope: 'user', version: '0.7.25' }] });
+  const root = w.product('mine');
+  const at = process.platform === 'darwin' ? '/Library/Application Support/ClaudeCode' : '/etc/claude-code';
+  const drop = path.join(at, 'managed-settings.d', '20-plugins.json');
+  const [readFile, list] = [fs.readFileSync, fs.readdirSync];
+  let ref = 'v0.7.25';
+  const declared = (/** @type {string} */ r) => JSON.stringify({ extraKnownMarketplaces: { [CAT.marketplace]: { source: { source: 'github', repo: REPO, ref: r } } } });
+  t.mock.method(fs, 'readFileSync', (f, ...o) => (f === drop ? declared(ref) : f === path.join(at, 'managed-settings.json') ? declared('v0.7.20') : readFile(f, ...o)));
+  t.mock.method(fs, 'readdirSync', (d, ...o) => (d === path.dirname(drop) ? [path.basename(drop)] : list(d, ...o)));
+  const refused = refresh(w, root);
+  assert.equal(refused.code, 1, refused.line);
+  assert.ok(refused.line.includes(`${drop} declares extraKnownMarketplaces.${CAT.marketplace} on ${REPO}@v0.7.25, not ${REPO}@v0.7.26`) && refused.line.includes('ask whoever manages this machine'), refused.line);
+  assert.deepEqual(w.mutating(), []);
+  ref = 'v0.7.26';
+  const r = refresh(w, root);
+  assert.equal(r.code, 0, r.line);
+  assert.match(r.line, /: followed v0\.7\.25 → v0\.7\.26, 1 installation/);
+});
+
+// protects: [2592-9dbc47] a settings file the refresh cannot write (a read-only or linked one) throwing, or found out after the removal
+test('[2592-9dbc47] a declaration that cannot be written, or a removal that fails after it was, leaves the account as it was', (t) => {
+  const w = world({ installs: [{ scope: 'user', version: '0.7.25' }] });
+  const root = w.product('mine');
+  const d = declares(w, { source: 'github', repo: REPO });
+  const before = read(d.file);
+  w.failOn('marketplace remove');
+  const failed = refresh(w, root);
+  assert.equal(failed.code, 1, failed.line);
+  assert.ok(failed.line.includes(`: nothing moved; put back as they were: ${d.file}`), failed.line);
+  assert.equal(read(d.file), before);
+  const moved = w.mutating().length;
+  const write = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (f, ...o) => {
+    if (!String(f).startsWith(d.file)) return write(f, ...o);
+    write(f, '{ "theme"');
+    throw new Error('ENOSPC: no space left on device');
+  });
+  const r = refresh(w, root);
+  assert.equal(r.code, 1, r.line);
+  assert.ok(r.line.includes(`${d.file} declares extraKnownMarketplaces.${CAT.marketplace} and cannot be written (ENOSPC: no space left on device): nothing moved`), r.line);
+  assert.equal(w.mutating().length, moved, 'before any removal');
+  assert.equal(read(d.file), before, 'a write that fails midway leaves the file whole');
+  assert.deepEqual(fs.readdirSync(w.account).sort(), ['plugins', 'settings.json'], 'and no partial file');
+});
+
+/** The stand-in claude, with `act` run once the target is added and its first user install then refused where `refuse`. */
+const meanwhile = (w, act, refuse) => {
+  let refused = !refuse;
+  return (args, o) => {
+    if (!refused && args.join(' ').includes('--scope user')) return (refused = true), { status: 1, stdout: '', stderr: 'refused once' };
+    const r = spawnSync(path.join(w.base, 'bin', 'claude'), args, { ...o, encoding: 'utf8' });
+    if (args.join(' ') === `plugin marketplace add ${REPO}@v0.7.26`) act();
+    return { status: r.error ? null : r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', error: r.error?.message };
+  };
+};
+const refreshBy = (w, root, claude) => {
+  const said = [];
+  return { code: main(['--refresh', '--root', root], { env: w.env, say: (l) => said.push(l), waitMs: 5000, tagged, claude }), line: said.join('\n') };
+};
+
+for (const name of ['theirs', 'mine']) {
+  // protects: [2592-9dbc47] a worktree removed while the marketplace downloads ending the put-back, and with it every installation of the account
+  test(`[2592-9dbc47] the folder of ${name === 'mine' ? 'the product' : 'another project'} gone while a refresh runs is left out, and the others are laid or put back`, () => {
+    for (const refuse of [false, true]) {
+      const w = world({ installs: [{ scope: 'project', project: name, version: '0.7.25' }, { scope: 'user', version: '0.7.25' }] });
+      const [root, folder] = [w.product('mine'), path.join(w.base, name)];
+      const r = refreshBy(w, root, meanwhile(w, () => fs.rmSync(folder, { recursive: true }), refuse));
+      assert.equal(r.code, refuse ? 1 : 0, r.line);
+      assert.ok(r.line.includes(refuse ? `; put back at ${REPO}@v0.7.25` : `; not laid again, their folders gone: project in ${folder}`), r.line);
+      assert.deepEqual(versions(w), [refuse ? 'user 0.7.25' : 'user 0.7.26']);
+      assert.equal(fs.existsSync(folder), false, 'a removed folder is not made again');
+    }
+  });
+}
+
+// protects: [2592-9dbc47] a settings file that cannot be put back ending the rollback before the prior marketplace is registered
+test('[2592-9dbc47] a settings file the put-back cannot write is said, and the prior marketplace and the installations come back', (t) => {
+  const w = world({ installs: [{ scope: 'user', version: '0.7.25' }] });
+  const root = w.product('mine');
+  const settings = path.join(root, '.claude', 'settings.json');
+  const write = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (f, ...o) => {
+    if (String(f).startsWith(settings)) throw new Error('ENOSPC: no space left on device');
+    return write(f, ...o);
+  });
+  const r = refreshBy(w, root, meanwhile(w, () => {}, true));
+  assert.equal(r.code, 1, r.line);
+  assert.ok(r.line.endsWith(`; put back at ${REPO}@v0.7.25; NOT put back as they were: ${settings} (ENOSPC: no space left on device)`), r.line);
+  assert.deepEqual(versions(w), ['user 0.7.25']);
+});
+
 // protects: #1047 C17 an account left on a rehearsal's build because its version equals or passes the real pin
 test("#1047 an account on a rehearsal's repository goes back to the pin's at the same version, and from above it without --rollback", () => {
   const same = world({ installs: [{ scope: 'user', version: '0.7.26' }], source: { source: 'github', repo: REHEARSED, ref: 'v0.7.26' } });

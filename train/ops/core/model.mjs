@@ -9,13 +9,30 @@ import { tailsView, triageItems } from './triage.mjs';
 
 const MODEL_VERSION = 1;
 
+const PARTS = Object.freeze([['review_usd', 'reviews'], ['test_usd', 'tests'], ['session_usd', 'developer session']]);
+
+/** The snapshot's cost row names no test author: with every other part known, only it can be missing (project-fields.mjs costRow). */
+function missingOf(row) {
+  if (!row || row.usd != null) return [];
+  const unknown = PARTS.filter(([k]) => row[k] == null).map(([, part]) => part);
+  if (unknown.length === PARTS.length) return [];
+  return unknown.length ? unknown : ['test author'];
+}
+
+/** #2595: three figures, each over the cars it is known for; a car is priced only by its API-equivalent. */
 function costOf(ix, n) {
   const cars = ix.boardOf.get(n)?.cars ?? [];
-  const priced = cars.filter((c) => num(c.values?.['Cost (USD)']) != null || num(c.values?.['API price (USD)']) != null);
-  if (!priced.length) return null;
-  const api = priced.map((c) => num(c.values['API price (USD)']));
-  const usd = priced.map((c) => num(c.values['Cost (USD)']));
-  return { usd: sumKnown(usd), usd_unknown: usd.filter((v) => v == null).length, api: sumKnown(api), api_unknown: api.filter((v) => v == null).length, priced: priced.length, of: cars.length };
+  const valueOf = (c, field) => num(c.values?.[field]);
+  const figure = (field) => {
+    const known = cars.map((c) => valueOf(c, field)).filter((v) => v != null);
+    return { usd: sumKnown(known), known: known.length, unknown: cars.length - known.length };
+  };
+  const [toPay, reviewsTests, api] = ['To Pay (USD)', 'Cost (USD)', 'API price (USD)'].map(figure);
+  if (!toPay.usd && !reviewsTests.known && !api.known) return null;
+  const rows = new Map((ix.S?.costs?.cars ?? []).filter((c) => c.train === n).map((c) => [c.car, c]));
+  const parts = cars.filter((c) => valueOf(c, 'API price (USD)') == null).flatMap((c) => missingOf(rows.get(c.car)));
+  const missing = [...new Set(parts)].map((part) => ({ part, cars: parts.filter((p) => p === part).length }));
+  return { to_pay: toPay, reviews_tests: reviewsTests, api, missing, priced: api.known, of: cars.length };
 }
 
 function rideOf(rc) {
@@ -40,7 +57,7 @@ function closeoutOf(c) {
 }
 
 const heartbeatOf = (h) => (h ? { at: h.at, line: h.line ?? '', load: h.load ?? null } : null);
-const rolesOf = (r) => (r ? { conductor: r.conductor ?? null, developers: r.developers ?? null } : null);
+const rolesOf = (r) => (r ? { conductor: r.conductor ?? null, developers: r.developers ?? null, executor: r.executor ?? null, helpers: r.helpers ?? null } : null);
 /** #1647: the newest gate run, a STOP whose car is past it said nothing now, as the status line reads it (#1644 S2); #2264: with no roster, never shown as past. */
 function gateOf(t) {
   const g = t.gate;
@@ -267,7 +284,7 @@ const CAR_CHARTS =Object.freeze([
   { key: 'release_min', label: 'ready → merged', unit: 'min', title: "minutes from Ready to the merge: the board's Release Time" },
   { key: 'rounds', label: 'Review rounds', unit: '', title: 'review rounds' },
   { key: 'real', label: 'Findings verified real', unit: '', title: 'findings verified real, every reviewer and round' },
-  { key: 'api', label: 'API price', unit: 'USD', title: 'the API price of the car' },
+  { key: 'api', label: 'API-equivalent', unit: 'USD', title: 'the API-equivalent of the car' },
 ]);
 
 export function allViews(raw) {

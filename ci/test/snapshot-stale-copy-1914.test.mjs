@@ -84,7 +84,7 @@ test('[1914-c9e8a7] a dispatcher write that carries the moved train keeps its la
   const dir = tmp();
   fs.writeFileSync(heartbeatFile(1900, dir), JSON.stringify({ train: 1900, at: FRESH, line: '0 of 2 done', done: 0, total: 2, inProgress: [{ car: 1911, status: 'In Progress', since: FRESH }] }));
   fs.writeFileSync(lanesFile(1900, dir), JSON.stringify({ 1: 1911 }));
-  const machine = async (/** @type {any} */ o) => ({ windows: null, windows_why: null, reserves: { five_hour: 10, weekly: 10 }, reserves_why: null, conductors: o.trains.map((/** @type {number} */ train) => ({ train })) });
+  const machine = async (/** @type {any} */ o) => ({ windows: null, windows_why: null, reserves: { five_hour: 10, weekly: 10, lane: { claude: 5, codex: 2 } }, reserves_why: null, conductors: o.trains.map((/** @type {number} */ train) => ({ train })) });
   await write(dir, { by: 'reader', now: FRESH, rows: MOVED, sync: () => WRITE_STORE, machine });
   await write(dir, { by: 'dispatcher', now: at(4), rows: OLD, sync: () => copyAt(COPY), machine });
   const s = read(dir);

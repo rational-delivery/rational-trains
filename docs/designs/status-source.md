@@ -140,11 +140,14 @@ rewrote each other's snapshot whole, and the Factory Center flipped its name, us
 - `go_boxes` (#1263): each go box by its name, `{ name, ticked }`, in name order, from the station's `go:<name>` rows;
   `go` keeps the issue's order as one character per box.
 - `roles` (#1106): the models and efforts the dispatcher's newest start of the train **asked for**, `conductor` and
-  `developers`, each `{ model, effort }`, with the start's moment `at`; null for a train no dispatcher started (a
+  `developers`, each `{ model, effort }`, with the start's moment `at`, the developers' `executor` (`claude` or
+  `codex`) and the `helpers`' model, the conductor's Claude subagents' (#2600; both null for a start recorded before
+  it, read as not recorded); null for a train no dispatcher started (a
   start by hand, `dispatch.sh --start`, records none). It is what was asked, never what a session ran on: that is
   the transcripts', which only the host's adapter reads (`train/watch/train-cost.mjs`). The header names each role
-  `asked for` from here until its own transcript exists, then as read. A snapshot written before the field has no
-  key; the contract does not require it.
+  `asked for` from here until its own transcript exists, then as read; a Codex train's developers leave none, so they
+  stay `asked for` with their executor, and its subagents' transcripts read as `helpers` (#2600). A snapshot written
+  before the field has no key; the contract does not require it.
 - `ride` (#1111): what only the tracker holds of the ride, for the `ride_check` tool: `sub_issues`, `closeout_open`,
   `retrospective` and `release` (`main`, the default branch's version file's version, and `heading`, its changelog's
   heading for the train's version), each as the station last wrote it, and null until it was read. Since #1266 also
@@ -155,6 +158,8 @@ rewrote each other's snapshot whole, and the Factory Center flipped its name, us
   too; `postedOf()` gives `codexOf`'s shape back); null until read.
 - A car's state is `closed` (#1266) when its issue is among `closed_sub_issues` and it is neither merged nor has an
   open PR, whatever a lane still says: `status` shows a car closed by hand as closed.
+- Each car's `effort_set` (#2600): the developer effort set for it, `train_inputs`' `effective:<car>:developer_effort`
+  (`refused` or `unread` where the station read none); never what it ran at.
 - Each car's `diff` (#1266): its newest PR's diff as `diffOf()` in `train/watch/train-railgun.mjs` reads it, the same
   keys (`pr`, `state`, `createdAt`, `mergedAt`, `byClass`, `partial`, `format`), so `tw`'s railgun cells read the same
   from it (`train/status/diff-inputs.mjs` writes and reads it byte for byte); null for a PR the station has not read,
@@ -294,7 +299,8 @@ rewrote each other's snapshot whole, and the Factory Center flipped its name, us
   previous status carried), by `train/status/local-facts.mjs`, whose readers are imported lazily and softly: a fact
   not read is null beside its `*_why`. `windows` are the gate's own cache (`train/usage.mjs`, no network): the
   account, the reading's `read_at`, and each window's `left`, `resets_at` and `none`. `reserves` are the gate's
-  (`reservesOf()`), the 5-hour one plus 5 per running lane of the state folder, as `gate.sh` counts. One entry per
+  (`reservesOf()`), the 5-hour one plus the share of each running lane of the state folder, by the executor its train's
+  `roles` record (#2597), as `gate.sh` counts. One entry per
   running train in `conductors`: the pane's last output as a moment, `active_at` (`silenceOf()`,
   `train/conductor-pane.mjs`), never seconds, since the snapshot is read minutes after; and the conductor's `spend`
   with its lanes' subagents (`requests`, `tokens`, `usd`, `unpriced`), as the watch's cost line counts it
@@ -483,7 +489,7 @@ complete local copy yet the read takes BigQuery and says so (`store: bigquery` a
 | `telemetry` | none | the snapshot's `status.telemetry` (#1111); it never runs a telemetry mode, makes a salt or sends anything |
 | `board` | `train`? | Train Guard as data (#1112), below |
 | `depot` | `train`? | the `train-depot` skill's list (#1113), below, from the snapshot alone |
-| `train_figures` | `train` | one train's figures in one answer (#1267): `board`, `ride_check`, `cost_per_car`, `review_yield` and `railgun` as those tools give them, and `car_facts` (`train/status/car-facts.mjs`): per car its measured size (`v_pr_size`: `bare_code_lines`, `bare_partial`, `large`), its developer's model and effort as set and as got (`cars_latest`), and per reviewer its runs' `review_runs_facts` (`seconds`, `changed_read` of `changed_files`, `kept`, `unique_real`, `unique_real_critical`), with the reviews of no car (the close-out's) by their scope. A part that fails is `{ why }`, and the others still answer; an unknown fact is null |
+| `train_figures` | `train` | one train's figures in one answer (#1267): `board`, `ride_check`, `cost_per_car`, `review_yield` and `railgun` as those tools give them, and `car_facts` (`train/status/car-facts.mjs`): per car its measured size (`v_pr_size`: `bare_code_lines`, `bare_partial`, `large`), its developer's model and effort as set (`cars_latest`) and as got, from its transcript or its driver's turns (`effort_from`: `transcript`, `driver`, `set` or null; `executor`; `turns`, each recorded turn of `turn_usage_latest`, by car and train, so a car with a turn and no PR is listed, #2600; `effort_turns`, the transcript's count), and per reviewer its runs' `review_runs_facts` (`seconds`, `changed_read` of `changed_files`, `kept`, `unique_real`, `unique_real_critical`), with the reviews of no car (the close-out's) by their scope. A part that fails is `{ why }`, and the others still answer; an unknown fact is null |
 | `scorecard` | `train`? | the journal (#1268, `train/status/quality-view.mjs`): chosen columns of `v_train_scorecard`, each figure with its `<figure>_worse` mark, the newest 20 trains when none is named; null is not measured |
 | `findings` | `train` | the journal (#1268): `findings_latest`, less a finding older than its review's newest run (#1767, as `review_runs_facts` drops it; a close-out finding from before #986 meets the run written with it, #1731), with a car's finding joined to its train through `cars_latest` (the close-out's by its own `train_issue`, `car_issue` null): reviewer, round, kind, severity, verdict, place, title, `overlap_ids` as a plain list, and `finding_key`, one defect across reviewers, heads and rounds (#1584), null where the journal's table predates the column (#1648) |
 | `compute_costs` | `train`?, `grain`? | the journal (#1268): `v_compute_costs` at its `train` and `car` grains, the newest 60 rows when no train is named; an unknown cost is null |
@@ -568,6 +574,25 @@ the copy read is (`store`, `synced_at`, `stale`, `why`), a snapshot or none:
 - `nightly_coverage`: the newest `test_runs` labelled `coverage-daily`: FAILED is red since the red streak's first; none
   for 26 hours is red too (a build that dies before its tests writes no row), a day more for each day
   `RT_NIGHTLY_CRON` skips (`30 2 * * 1-5`: 74 hours, so a weekend is no missing build); no such build ever is null.
+- `nightly_vulnerability` (#2608): the newest `coverage-daily` run's rows in `static_findings_latest`, of the tools whose
+  declaration serves the `vulnerabilities` [analysis class](static-analysis.md#analysis-by-class-2589) (`classTools()`,
+  never a tool's name): a held rule above its baseline is red, a drift the build let pass (#1781) included, named by severity, count and tool, under
+  `nightly_vulnerability:<the streak's first run>`, linked to the run's report. A rule is a vulnerability where the
+  declaration's `metric` names it, or, under `*`, where its severity is an advisory's (`critical`, `high`, `moderate`,
+  `medium`, `low`, `unrated`): a tool whose vulnerabilities carry another severity (SARIF's `error`) or that serves
+  other classes too names its rules. Another rule that failed (an invalid suppression) is said in the reason and is no
+  vulnerability; a tool that did not run, or a night with none of their rows, is null, and ends no streak;
+  where the owner's policy gates the class ([#2603](static-analysis.md#the-owners-policy-per-class-2603)), whose rules the
+  journal keeps as not held, its vulnerabilities together are held at the gate's `limit`, diagnostics never among them; no tool due, or a class the record puts at `off` or `inapplicable`, is null with `applies: false`. Both
+  stay `nightly_coverage`'s red.
+  A figure the gate holds by name is read as the gate reads it (#2658): the tool's metric row, else its rule's count, past its
+  limit in the declared direction (`lower`: above it; `higher`: below it). A metric is `unrated` and said by its name, value and
+  unit, never as a count. A figure the run did not give is null, never a pass: no row, or a rule's with no count, which is how the
+  journal keeps a gated rule the tool left out and its baseline names.
+  The streak is each tool's own (#2658): a night the tool ran with nothing past a limit ends it, whatever the others did,
+  and one it did not run does not. Streaks that began the same night share one finding, which ends with the last of them.
+  `entities` names each open streak by its first run: false over now, null where its tools did not read it now; one not
+  named has ended, so a told finding clears while another tool never runs.
 - `usage`: per account the newest `usage_reads_latest` reading with a figure: a window under its gate reserve
   (`GATE_RESERVE_PCT` plus 5 for each lane the snapshot counts running, as the gate holds it, for the 5-hour one, amber, #1330;
   `GATE_WEEKLY_RESERVE_PCT` for the weekly one, red; 0 is off) until it
@@ -598,13 +623,13 @@ reads in a row, each cleared one's revision and time (kept 30 days), and the mom
   `RT_NOTICE_SEVERITY` its caller gives (action where none is given).
 - **Many writers, one view: the evaluator's revision decides, not the release** (#1545). Each signal's check carries
   `revision`, an ordered number of its evaluator (`ride_check` takes `REVISION` of `train/ride-rungs.mjs`, 2 since
-  #1419's ⚪; every other signal 1), raised whenever its verdict on the same facts changes. A read by a revision older
+  #1419's ⚪; `nightly_vulnerability` is at 2 since #2658's metrics; a signal the code names no revision for is at 1), raised whenever its verdict on the same facts changes. A read by a revision older
   than a told finding's, or of none, neither changes it nor clears it, and one older than a cleared finding's never
   tells it again; a newer one takes it over. So two copies on one machine that disagree (the night of 2026-11-21/22:
   0.7.34's ride check saw `telemetry` ❌, 0.7.35's ⚪) settle on the newer one's view, once.
 - **Cleared on its own evidence, twice** (`RT_HEALTH_CLEAR_READS`, 2): a told finding absent from the answer is cleared,
   with one `recovered` notice (`info`), after that many reads in a row that prove it passed: its signal's check `ok:
-  true`, or, for a signal that names its `entities` (`ride_check`: each `running` or `arrived` train by number, true
+  true`, or, for a signal that names its `entities` (`nightly_vulnerability`: each open streak, above; `ride_check`: each `running` or `arrived` train by number, true
   with no ❌, null not read, the trains outside the newest 3 among them), its own entity true or no longer named (the
   train closed). A check not read (`null`), one still failing on another incident, or another train's pass is no
   proof and leaves the count as it is.
@@ -612,6 +637,14 @@ reads in a row, each cleared one's revision and time (kept 30 days), and the mom
   is told again once; seen again once more inside the hours after that retelling, it is taken back quietly.
 - **A level that moved** (#1478): a told finding still present under another severity takes its new level once, as a
   row at that level and no recovery. A tick with nothing new tells nothing.
+- **A vulnerability becomes an issue** (#2608): a `nightly_vulnerability` streak told for the first time, neither told
+  nor cleared in this memory, files one issue (`train/vulnerability-issue.mjs`), after the notices are sent and the
+  memory is written, so a tracker that is down changes neither. It looks first for an open issue with the streak's
+  marker, `<!-- nightly-vulnerability:<first run> -->`, and files nothing over one, nor when the search fails (two
+  machines that tell it in the same moment could both file: the search's index lags a new issue). The outcome is one line on the tick's log, `== health: … filed as <url>`, or `!! health: … no issue filed (why)`,
+  never tried again for that streak. It speaks to the tracker's port
+  ([Code-host port](code-host-port.md#the-issue-tracker-2608)); [OSV](static-analysis/osv.md#what-a-red-night-files-2608)
+  says what the issue holds. `RT_QUALITY_OFF=1` files nothing.
 - **The memory before it** (`health-told.json`, 0.7.33 to 0.7.35): read once, to seed `health-memory.json` with its
   told findings and their delivery fields, and never written. A writer of those releases keeps writing it alone, so
   neither undoes the other's memory while the activation freeze keeps the old copies running (#1546 moves them after

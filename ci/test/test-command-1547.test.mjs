@@ -109,13 +109,13 @@ test('#1547 none: "no tests ran", or the command judged by its exit status', () 
   const env = { SUITE_COMMAND: 'test:jest', SUITE_REPORT: 'none' };
   const ok = judge(runDir(vitest(1)), env);
   assert.equal(ok.verdict, 'PASSED', 'a reported 0 passes; the stale JSON left in the folder is not read');
-  assert.deepEqual([ok.tests.total, ok.failures.length], [0, 0]);
-  assert.match(summaryLines(ok)[0], /tests: no tests read \(RT_TEST_REPORT=none\): `test:jest` exited 0; lint/);
+  assert.deepEqual([ok.tests, ok.failures.length], [{ total: null, passed: null, failed: null, skipped: null, counted: false }, 0]);
+  assert.match(summaryLines(ok)[0], /tests: count unknown \(RT_TEST_REPORT=none\): `test:jest` exited 0; lint/);
   for (const status of ['1', '', 'none', undefined]) {
     const red = judge(runDir(null), { ...env, VITEST_STATUS: status });
     assert.equal(red.verdict, 'FAILED', `status ${status}`);
     assert.match(renderReport(red), /<h2>The main suite failed<\/h2>/);
-    assert.ok(summaryLines(red).some((l) => /^ {3}SUITE no tests read .*, which fails the run/.test(l)));
+    assert.ok(summaryLines(red).some((l) => /^ {3}SUITE count unknown .*, which fails the run/.test(l)));
   }
   assert.equal(judge(runDir(null), { SUITE_COMMAND: 'none', VITEST_STATUS: 'none' }).verdict, 'PASSED');
 });

@@ -11,6 +11,8 @@ import { MANIFEST } from '../../lib/plugin-version.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { readsThreeParts } from '../../lib/update-migrations.mjs';
 import { supportedRange } from '../../lib/version.mjs';
+import { AUTOPILOT } from '../autopilot.mjs';
+import { LOCKED_ARM } from '../one-test-run.mjs';
 import { MARK } from '../deployment.mjs';
 import { assetNames, MANIFEST as ARTIFACT, SUMS, sumsOf } from '../release-artifact.mjs';
 
@@ -69,12 +71,12 @@ export function failedWhole(c, repo, r, what) {
 /** #2073: update.mjs's teammates' steps, apart from this machine's. */
 export const TEAMMATES = 'What your teammates do:';
 
-/** update.mjs's "What is left for you" lines, or `head`'s, its last summary's. @param {string} text @returns {string[]} */
+/** update.mjs's "What is left for you" lines, or `head`'s, its last summary's; never the owner's choices, which no rehearsal makes (#2599, #2598). @param {string} text @returns {string[]} */
 export function leftIn(text, head = 'What is left for you:') {
   const lines = text.split('\n');
   const after = lines.slice(lines.lastIndexOf(head) + 1 || lines.length);
   const end = after.findIndex((l) => !l.startsWith('  '));
-  return after.slice(0, end < 0 ? after.length : end).map((l) => l.trim()).filter((l) => l !== 'nothing');
+  return after.slice(0, end < 0 ? after.length : end).map((l) => l.trim()).filter((l) => l !== 'nothing' && ![AUTOPILOT, LOCKED_ARM].some((own) => l.startsWith(own)));
 }
 
 /** The deployment check's ❌ lines; null once it reads green. @param {Ran} r @returns {string | null} */

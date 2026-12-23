@@ -113,10 +113,25 @@ nobody's plugin until each person moved it by hand, and the gate waited on the c
   `extraKnownMarketplaces` are put back as they were, merged into the file as it is then: a permission a session
   saved, or a file it made, during the refresh stays. Two accounts can share a project, so the window from that
   read to the put-back is one at a time on the machine (`plugin-refresh/project-settings.lock`).
+- **The registration equals its declaration** (#2592). Claude Code ignores a marketplace registered from another source
+  than the `extraKnownMarketplaces` entry that declares it in the account's user settings (`<account>/settings.json`)
+  or in the machine's managed ones, and the plugin then does not load. So where the user settings declare
+  `rational-delivery` on a repository the pin may move, the refresh writes the pin's `repo` and `ref` into that entry
+  before the removal, its other keys kept, and the line says so (`; <file> now declares …`); the put-back keeps it, and
+  a refresh that fails puts the entry back as it was before it registers the prior source. The entry carries the ref,
+  rather than the refresh refusing, because a refusal would make every release a step by hand, and an entry with no
+  ref tracks `main`. A declaration in managed settings at any other source than the pin's, one naming another
+  repository, or one that cannot be written makes it refuse in one line naming the file, nothing removed.
+- **It reads its own result** (#2592). The read-back, made after the put-back, takes each installation's `errors` from
+  `claude plugin list --json` and compares the registration with its declaration: one that does not load, or a source
+  that differs, fails the refresh (exit 1) with its error, and what was there is put back. `already at` is said only of
+  an account whose installations all load: a damaged one at the pin's own version is laid again, or refused with its
+  error.
 - **A log it cannot write stops nothing** (#1047): the line ends `; its log <file> not written (<why>)`.
 - **A removal deletes every installation from the marketplace**, so each one is laid again, and a failure after the
   removal puts the marketplace's source as `known_marketplaces.json` read it, and every installation, back; a
-  project folder that is gone is said and not laid again. A source that cannot be named back stops it before the
+  project folder that is gone, or goes while the refresh runs, is said and not laid again, and a settings file that
+  cannot be put back is said (exit 1) and stops nothing (#2592). A source that cannot be named back stops it before the
   removal.
 - **It refuses** where the installed plugin's manifest or the copy's (`.claude-plugin/plugin.json`) declares
   `userConfig` or `mcpServers`, which the removal would delete with it: that move is a person's, by hand.
@@ -179,7 +194,7 @@ started on.
 ## Node 24 first
 
 From 0.7.14 the system needs **Node 24 LTS** (its `package.json` says `"node": ">=24"`), and an update to it
-lists that under "Needs your action first". From 0.7.14 on, every update and every copy refresh checks the
+lists that among its breaking changes. From 0.7.14 on, every update and every copy refresh checks the
 release's runtime **before it changes a file**: this machine's Node against the release's `engines.node`, then
 the release's own SQLite check (`lib/sqlite.mjs`) in a child of that Node. A release this machine does not run
 stops there, with nothing changed (exit 2):
@@ -218,8 +233,10 @@ It changes nothing. It prints where your copy stands, then tries the update in a
 
 ```text
 installed 0.7.6; latest 0.7.9; target 0.7.9 (<owner>/<repo>)
-Needs your action first: breaking, oldest first
-  0.7.8 - **...** a step you have to do by hand
+Needs your action first
+  Once Finish update has brought the release here, run this to add ...: bash rational-trains/quality/setup.sh --tables
+What changed: breaking, oldest first
+  0.7.8 - **...** what works another way now
 The rest, oldest first (3 releases)
   0.7.7: 4 changes
   ...
@@ -227,7 +244,10 @@ the trial worktree: <folder>/rational-trains-update-<your checkout> (rational-tr
 the settings check: 0 newly ❌, 2 already ❌
 ...
 == Rational Trains update: 0.7.6 → 0.7.9
-What needs your action (breaking, oldest first):
+What needs your action:
+  Once Finish update has brought the release here, run this to add ...: bash rational-trains/quality/setup.sh --tables
+What changed (breaking, oldest first):
+  0.7.8 ... (#N)
 What it did:
   runtime: ok (Node 24.11.0 meets ≥ 24; node:sqlite passes lib/sqlite.mjs's check)
   the trial: passed, then discarded (--check): nothing was changed
@@ -236,7 +256,10 @@ What is left for you:
   to update: node rational-trains/train/update.mjs --to v0.7.9
 ```
 
-Read "Needs your action first": those are the steps a release asks of you by hand.
+Read "Needs your action first": those are the steps the releases ask of you by hand, by the reviewed notes the
+upgrade screen reads (`HOP_NOTES`, below), each with its command; `none` where this deployment has none (a SQLite
+journal makes its own tables and views). Every other breaking line, one with no note among them, is under "What
+changed": it asks nothing of you (#2541).
 
 ### The hop as one list (#2208)
 
@@ -247,14 +270,29 @@ node rational-trains/train/update-changes.mjs --hop [--from v<installed>] [--to 
 The same hop, installed → target, as three lists, whatever releases it skips: **what you need to do** (each
 step with its command, and a button where the hub runs it by a known handler id), **what the system does
 itself** (the activation, the update's settings and machine steps from `lib/update-migrations.mjs`, a copy's
-source move) and **what's new**, 15 lines at most, the rest one line with the full changelog's link.
+source move) and **what's new**, 15 lines at most but for the breaking ones, which are never cut (#2541), the rest one
+line with the full changelog's link.
 
 - **One list for the whole hop**: a step met in several releases is one step; a change a later release in the
   hop removes leaves with its removal, one it replaces gives way, and a step a later release makes automatic
   moves to the system's list. The reviewed notes that say so are `HOP_NOTES` in `train/update-changes.mjs`, each
   naming its release and a part of its changelog line; a test holds each to exactly one line of `CHANGELOG.md`.
-- **A breaking line no note classifies** stays in "what you need to do", whole, with no command and no button.
-  A release that adds a breaking line adds its note, so the list stays short.
+- **A breaking line no note classifies is news** (#2541): it goes to "what's new", marked breaking, never to "what
+  you need to do". Only a note of kind `you` makes a step. The notes read are those of the copy that answers, so a
+  release newer than it shows its breaking lines as news, and its own steps once **Finish update** has laid the copy
+  that carries its notes, while its activation has not run.
+- **What kind a note takes** (#2541): `you` only for a step every deployment of that kind must take, with its
+  `handler` where one exists and `applies` naming the kind (a journal's tables and views: `journal-tables`,
+  `journal-views`, `applies: ['cloud']`); `system` where the update or the activation does it; `new` for the rest, a
+  step only some deployments take among them, its condition in its words. One line may take several notes, each its
+  own id (a table and its view).
+- **The release refuses a breaking line with no note** (#2541): `train/train-release.mjs`, the system's own release
+  (a train's, a late run's and `--system`), stops before it writes anything, `--dry-run` included, and names each
+  breaking line that has no entry for the version it releases. So a car whose fragment is `breaking` adds, in the same
+  PR, one entry per line to `HOP_NOTES` with the version its train releases (`version: '0.8.8.1'`, four parts where it
+  has four) and `match`, a part of the line that no other line of that release holds. A release that takes another
+  number renames them. A product's own release has no hop notes and is not checked. A test holds every breaking line
+  of `CHANGELOG.md` since 0.8.0 to its notes.
 - **Only releases the source published**: the target is one of the source's tags, and a `--to` it never
   published is refused; a release it skipped is never named, while its changes count inside the hop.
 
@@ -362,10 +400,13 @@ This goes to the latest release; `--to v<version>` picks a release. In order, it
    however step 7 ends, a wait for something that runs included (#665). Every `git` command of that cleanup runs
    from your checkout, never from the trial it removes, so `--machine` may run from the trial folder: it then
    says `cd <your checkout>`.
-8. **Pull `main` into your checkout** (#666): your checkout is still on its branch with the old copy, and its
-   `deployment.mjs --check` reads that copy (the dispatcher's schedule and the watchdog's units show ❌ until you
-   pull). "What is left for you" starts with the command, `git -C <your checkout> checkout main && git -C <your
-   checkout> pull --ff-only origin main`, until the checkout's copy reads the release. Where step 7 names
+8. **Finish the update on your checkout** (#666, #2541): your checkout is still on its branch with the old copy, and its
+   `deployment.mjs --check` reads that copy (the dispatcher's schedule and the watchdog's units show ❌ until it
+   moves). "What is left for you" starts with the catch-up, which makes that pull among its steps: **Finish update** on
+   the upgrade screen, or its command, `cd <your checkout> && node rational-trains/train/catch-up.mjs --to <version>`.
+   Where the catch-up does not follow (the machine step did not pass, a rollback, a checkout that is no deployment
+   here or holds no `catch-up.mjs`), it starts with the pull itself, `git -C <your checkout> checkout main && git -C
+   <your checkout> pull --ff-only origin main`. Either stays until the checkout's copy reads the release. Where step 7 names
    `dispatch.sh --install` (the dispatcher's worktree under its old name, or a schedule that runs another
    worktree), that line is in "What is left for you" too. Where the PR moved the plugin's pin, "What it did" says
    `the plugin's pin: v<version> in .claude/settings.json, in PR #<n> with the copy`, and the summary says each
@@ -377,8 +418,11 @@ This goes to the latest release; `--to v<version>` picks a release. In order, it
    account's settings or `.claude/settings.local.json` turn it on, "What is left for you" names that scope and gives
    #2417's `plugin-refresh.mjs --refresh --root <checkout> --to <version>`, which no session hook runs there: once `main` is pulled, or on a rollback (with `--rollback`) before, while the checkout still holds the newer tool.
 
-It ends with one summary: what needs your action, what it did, what your teammates do on their own machines (only
+It ends with one summary: what needs your action, what changed, what it did, what your teammates do on their own machines (only
 where there is such a step, #2073), and what is left for you on this one, each with its command.
+An update that finished also says how far your trains run on their own (`RT_AUTOPILOT`, #2599): under what it did where
+the owner's choice is recorded, else under what is left for you, with the command that asks for it. While `RT_TEST_ONE` is
+unset, what is left for you says that the [locked tests' A/B](locked-tests.md#an-empty-arm-speaks-2598) has an empty arm.
 The commands to run later start with `cd <your checkout> &&`, so each runs as printed from any folder.
 
 ## Which releases an update reaches (#1982)

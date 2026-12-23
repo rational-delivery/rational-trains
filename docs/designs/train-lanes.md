@@ -365,21 +365,44 @@ rational-trains/train/gate.sh --train <T> --car <car> --lane <k> --lanes-running
 the reserve below, and the gate compares it with the leases it counts
 (#1581): `plan: --lanes-running says 0, the leases hold 2 lane(s) of train
 #T: the count decides the cap`. Every lane draws on the **same
-5-hour window**, so the reserve grows with them: **10% + 5% for each lane
-already running**. The first car of a wave needs 10%, the second 15%, the
-third 20%. Under the reserve the gate says WAIT, exit 2, with the lanes in
-the message. A running lane is never stopped by it: the gate is checked
-before a start, never during a car. The weekly limit is checked too (#705):
+5-hour window**, so the reserve grows with them: **10% + the share of each
+lane already running**, which depends on who runs the train's developers, its
+`**Developer executor:**` line (#2597):
+
+| the train's lanes run on | a running lane adds | its setting |
+|---|---|---|
+| Claude, or no line | 5% | `GATE_LANE_RESERVE_PCT` |
+| Codex | 2% | `GATE_CODEX_LANE_RESERVE_PCT` |
+
+A Codex lane spends nothing of the Claude window on development. Its share is
+for the Claude work it still causes: its Sonnet reviews and its part of the
+conductor's turns. The 2 is an estimate, not a measurement: the owner may set
+another. Codex's own usage is not read (#1738).
+
+On Claude the first car of a wave needs 10%, the second 15%, the third 20%; on
+Codex 10%, 12% and 14%. Under the reserve the gate says WAIT, exit 2, with the
+lanes in the message, and on Codex the share too: `<12% of the 5-hour window
+left, with 1 lane(s) running on Codex, 2% each (GATE_CODEX_LANE_RESERVE_PCT)`.
+A running lane is never stopped by it: the gate is checked before a start,
+never during a car. The weekly limit is checked too (#705):
 at least 10% of the seven-day window must be left (`GATE_WEEKLY_RESERVE_PCT`),
 and lanes do not raise it; see [Train dispatcher](train-dispatcher.md#3-the-gates-weekly-window).
 Both reserves, `GATE_RESERVE_PCT` (the 10 before lanes) and
-`GATE_WEEKLY_RESERVE_PCT`, come through the settings loader (#1441): the
-environment, else `~/.config/rt-train/dispatch.env`, else the system's
-defaults in `rational-trains/settings.defaults.conf`. The gate prints each with
-its level, `reserves from: GATE_RESERVE_PCT 10 (system) + 5 for each of 1
-running lane(s), GATE_WEEKLY_RESERVE_PCT 10 (system)`, and a value the loader
-refuses is a `GATE: STOP`, never a 10 in its place
+`GATE_WEEKLY_RESERVE_PCT`, and the two shares come through the settings loader
+(#1441): the environment, else `~/.config/rt-train/dispatch.env`, else the
+product file, else the system's defaults in
+`rational-trains/settings.defaults.conf`. The gate prints each with its level,
+`reserves from: GATE_RESERVE_PCT 10 (system) + 5 for each of 1 running Claude
+lane(s) (GATE_LANE_RESERVE_PCT, system), GATE_WEEKLY_RESERVE_PCT 10 (system)`,
+and a value the loader refuses is a `GATE: STOP`, never a default in its place
 ([Where each value comes from](train-dispatcher.md#where-each-value-comes-from-1441)).
+
+The gate reads the train's line only while lanes run, once, over GitHub's REST.
+A train it cannot read, and `--check`, which names no train, take Claude's share,
+and the line under `reserves from:` says why; an executor the line may not name
+is a `GATE: STOP`. The Factory Center holds the same reserve: the snapshot adds
+each running lane's share by the executor its train's roles record, Claude's for a
+start that recorded none, and the health check's usage signal reads that figure.
 
 **One train may skip the weekly check** (#738): the gate reads the issue of
 its `--train` at every run, and when that issue carries the head line
@@ -388,7 +411,7 @@ that one train; no session writes it), the weekly window is not checked for
 that train's cars, and the gate says so in one line:
 `weekly window: ignored for train #<T> (its issue says so: the owner's business decision)`.
 **The lane reserve is not part of it:** the 5-hour window is checked as
-above, 10% + 5% for each lane already running, with the line or without. No
+above, 10% + the share of each lane already running, with the line or without. No
 line, any other word, or an issue the gate could not read keeps the weekly
 reserve; the rules are in
 [Train dispatcher](train-dispatcher.md#one-train-may-ignore-it-738).
@@ -918,7 +941,12 @@ other way, with the same exits. The prompt carries, in this order:
   `rational-trains/instructions/trains.md` (what a lane does),
   `rational-trains/instructions/reviews.md` and
   `rational-trains/instructions/cloud-tests.md` before its car, as the
-  pasted Rules section names them;
+  pasted Rules section names them. The template sends it to one skill too,
+  `rational-trains/skills/writing-tests/SKILL.md`, before it writes or
+  changes a test (#2606); a Codex developer gets that path with the
+  instruction files in its turn file's `rules`. The reviewers never read the
+  skill: its two hard rules, wait on the event and never write into the
+  shared tree, are a step of their own task (`prompts/review/task.txt`);
 - **the gate and the review rules:** the ladder, P1/P2 only, the known-issues
   issue's number;
 - **the other lanes:** which cars are running and the files they touch, hot
@@ -1662,7 +1690,7 @@ and a train issue:
 
 | line | takes | without it | used by |
 |---|---|---|---|
-| `**Developer model:**` | a model name (`claude-opus-5-5`) | `DISPATCH_SUBAGENT_MODEL`, `ROLES.subagentModel` | the dispatcher's start: `CLAUDE_CODE_SUBAGENT_MODEL` |
+| `**Developer model:**` | a model name (`claude-opus-5-6`) | `DISPATCH_SUBAGENT_MODEL`, `ROLES.subagentModel` | the dispatcher's start: `CLAUDE_CODE_SUBAGENT_MODEL` |
 | `**Conductor model:**` | a model name | `DISPATCH_CONDUCTOR_MODEL`, `ROLES.conductorModel` | the dispatcher's start: `--model` |
 
 **A car that ships a new feature names its flag** (#1843): grooming writes
@@ -1755,6 +1783,20 @@ reads them there; a `developer_effort` other than `set_developer_effort` is
 #827's failure, caught in the data. Each review's own effort and model are its
 row in `review_runs`, as before
 ([Quality metrics](quality-metrics.md#cars-and-their-reviews-live-since-488)).
+
+**A Codex developer has no such transcript** (#2600), so both columns are NULL
+and its effort and model are read from its turns in `turn_usage`, joined by
+car and train, never by PR: its first turn runs before it has one. The one
+value its turns agree on is taken, else none. Each reading says where it is
+from: `transcript`, `driver` (the effort the driver gave `codex exec`; Codex
+reports none of its own, so it is never called confirmed), or `set`, what the
+car's settings said alone, shown faint. `car_facts` keeps every turn, so
+retries at different levels stay visible, and `v_railgun` has the same rule in
+both journals (`effort_from`: `transcript`, `driver` or NULL). Before any turn
+a car shows its own set effort (`effort_set` in the snapshot). The
+`roles_asked` row a start writes names the developers' own model, then their
+executor and the helpers' model (the conductor's Claude subagents); a row from
+before that names no executor, and is shown so, never guessed.
 
 **#940 ("One Journal") replaces the reading, not the rule.** Every setting is
 read through `carLines` and `trainLines` in `rational-trains/train/settings.mjs`, and
@@ -2165,7 +2207,7 @@ the conductor's own transcript:
 
 | piece | file | what it does |
 |---|---|---|
-| the gate's lane reserve | `rational-trains/train/gate.sh --lanes-running K` | 10% + 5% per running lane; `GATE_LEFT_PCT` stands in for the usage endpoint in tests |
+| the gate's lane reserve | `rational-trains/train/gate.sh --lanes-running K` | 10% + each running lane's share by the train's executor (`train/settings.mjs --reserves --train`, #2597); `GATE_LEFT_PCT` stands in for the usage endpoint in tests |
 | the gate's plan | `rational-trains/train/gate-plan.mjs`, `rational-trains/train/lease.mjs` (`admit`, `capOf`), `rational-trains/train/ingest.mjs` (the `lanes` row) | a dependency not Done in the journal, or the train's `Lanes:` cap full counted from the leases, is a WAIT that names it; the cap checked and the lease taken as one admission (#1581); `GATE_PLAN_STAND_IN` stands in for the journal in tests |
 | the gate's load ceiling | `rational-trains/train/gate.sh` | a 1- or 5-minute load above three quarters of the cores is a WAIT before a car, after the old kill-Chromium rule (#964); `GATE_LOADAVG` stands in for `/proc/loadavg` in tests |
 | the test budget | `rational-trains/train/lane-budget.mjs`, `<app>/vite.config.mjs` (`testWorkers`) | cores ÷ the train's lanes, floor 2, never above `'50%'`; the brief's line; `RT_TEST_WORKERS` (or its old name, until #496) narrows the config's pin and never widens it (#964) |

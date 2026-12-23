@@ -103,7 +103,7 @@ test('#924 the dispatcher stand-in path: --journal, and a journal-only step in t
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tail-924-'));
   try {
     const file = path.join(home, 'facts.json');
-    fs.writeFileSync(file, JSON.stringify(facts({ manualSteps: [step('841:m4', M4)] })));
+    fs.writeFileSync(file, JSON.stringify({ ...facts({ manualSteps: [step('841:m4', M4)] }), checksOff: [] }));
     const r = spawnSync(process.execPath, [LINT, '--stand-in', file, '--json', '--journal'], { encoding: 'utf8', timeout: 60_000 });
     assert.equal(r.status, 1, r.stderr);
     const out = JSON.parse(r.stdout.trim().split('\n').at(-1));

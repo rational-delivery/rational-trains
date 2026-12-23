@@ -160,7 +160,7 @@
         "windows_why": { "type": ["string", "null"] },
         "reserves": {
           "type": ["object", "null"],
-          "description": "The gate's reserves in points of each window (train/settings.mjs reservesOf): the 5-hour one plus 5 per running lane of this state folder, as the gate counts.",
+          "description": "The gate's reserves in points of each window (train/settings.mjs reservesOf): the 5-hour one plus the share of each running lane of this state folder, by its train's executor, as the gate counts (#2597).",
           "required": ["five_hour", "weekly", "lanes"],
           "additionalProperties": false,
           "properties": {
@@ -226,7 +226,7 @@
           "additionalProperties": false,
           "properties": { "input": { "type": "integer" }, "cache_write": { "type": "integer" }, "cache_read": { "type": "integer" }, "output": { "type": "integer" } }
         },
-        "usd": { "type": ["number", "null"], "description": "At API list prices (quality/claude-rates.json); null when any request's model has no price, never a part." },
+        "usd": { "type": ["number", "null"], "description": "At API list prices (quality/rates/catalog.json); null when any request's model has no price, never a part." },
         "unpriced": { "type": "integer" }
       }
     },
@@ -481,7 +481,9 @@
           "properties": {
             "at": { "type": ["string", "null"], "description": "When that start was." },
             "conductor": { "$ref": "#/$defs/role", "description": "The conductor's model and effort." },
-            "developers": { "$ref": "#/$defs/role", "description": "The developers' model and the effort asked of them; a car's own effort line wins for that car." }
+            "developers": { "$ref": "#/$defs/role", "description": "The developers' model and the effort asked of them; a car's own effort line wins for that car." },
+            "executor": { "type": ["string", "null"], "description": "Who runs the developers, claude or codex (#2600); null for a start recorded before it. Absent in a snapshot written before it." },
+            "helpers": { "type": ["string", "null"], "description": "The conductor's Claude subagents' model (#2600), the developers' own on claude; null and absent as executor is." }
           }
         },
         "queue_stop": {
@@ -680,6 +682,7 @@
             "max_code_lines": { "type": ["integer", "null"], "description": "cars_latest set_max_code_lines: the cap its car report measured it against; null where the column is not there yet." }
           }
         },
+        "effort_set": { "type": ["string", "null"], "description": "train_inputs effective:<car>:developer_effort (#2600): the developer effort set for the car, its own line or the train's default, `refused` or `unread` where the station read none; never what it ran at. Absent in a snapshot written before it." },
         "hand_back": {
           "type": ["object", "null"],
           "description": "The newest hand-back of its newest PR: car_events handed_back, or the inbox's unclaimed file.",

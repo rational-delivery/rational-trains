@@ -4,9 +4,10 @@ import path from 'node:path';
 
 import { SECRET_FILE_TEXT, scrubPosted } from '../../../cloud-reviewer/lib/scrub.mjs';
 import { loadFacts, loadProduct } from '../../../lib/product.mjs';
-import { ConfigError, ENV_FILE, GATE_NAMES, googleCloudOff, isGates, isProductLabel, isValid, NONE, parseEnvFile, parseRemote, plainPath, PRODUCT_FILE, readIfThere, REGISTRY } from '../../../lib/settings.mjs';
+import { ConfigError, ENV_FILE, GATE_NAMES, googleCloudOff, isGates, isProductLabel, isValid, NONE, parseEnvFile, parseEnvLines, parseRemote, plainPath, PRODUCT_FILE, readIfThere, REGISTRY } from '../../../lib/settings.mjs';
 import { installNamesOf, installsByLockfile, lockfileOf, lockfilesHeld, selection } from '../../../lib/seams/product-adapter.mjs';
 import { systemPrefix } from '../../../lib/system-root.mjs';
+import { autopilotSaid, autopilotState } from '../../autopilot.mjs';
 import { MARK } from '../../deployment.mjs';
 import { CHANGELOG_ANCHOR, loadReleaseFiles } from '../../release-files.mjs';
 import { compare, next, parse, trainLine, written } from '../../versions.mjs';
@@ -76,6 +77,7 @@ export const LEFT_OUT = Object.freeze({
   RT_ESLINT_CONFIG: "the ESLint config your code check reads, ESLint's own unless you name it",
   RT_OWNERS: 'the people whose go a train accepts, where the deployment step named none: any go until you name them',
   RT_WORKTREE_PREFIX: "the name your cars' working folders start with, from your deployment's name",
+  RT_AUTOPILOT_DECIDED: 'your recorded choice of how far your trains run on their own, until you make it',
 });
 
 /** @typedef {{ variable: string, value: string }} Wanted */
@@ -131,6 +133,24 @@ const localPosthog = (io) => {
     return null;
   }
 };
+
+/** #2599: an explicit answer's two lines, the mode and the owner's choice of it today; none while the question is unanswered. @param {unknown} answer @returns {Record<string, string>} */
+const chosenOf = (answer) => (answer == null ? {} : { RT_AUTOPILOT: String(answer), RT_AUTOPILOT_DECIDED: `${answer} ${new Date().toISOString().slice(0, 10)}` });
+
+/** @param {import('../../autopilot.mjs').AutopilotState} s */
+function autopilotWhy(s) {
+  if (s.refused) return `it cannot be read, so soft, the stricter mode, is in effect: ${s.refused}`;
+  const from = s.level === 'project' ? `your product file (${PRODUCT_FILE}) says ${s.mode}` : `${s.mode} is in effect, the factory's default, with no line of your own`;
+  return `${from}, and ${s.decided ? `the recorded choice, ${s.decided}, names another mode` : 'nobody recorded choosing it'}`;
+}
+
+/** The step's last line: the mode as the files give it now, or, in a dry run, as the answer's planned file `after` would. @param {any} f @param {Record<string, string>} chosen @param {string} after @param {import('../wizard.mjs').Io} io */
+function autopilotEnd(f, chosen, after, io) {
+  const line = parseEnvLines(after, PRODUCT_FILE).findLast((l) => l.name === 'RT_AUTOPILOT')?.line ?? null;
+  const planned = { resolve: () => ({ value: chosen.RT_AUTOPILOT, level: /** @type {const} */ ('project'), file: PRODUCT_FILE, line, text: PRODUCT_FILE }), atLevel: (/** @type {string} */ _, /** @type {string} */ level) => (level === 'system' ? f.autopilot.factory : chosen.RT_AUTOPILOT_DECIDED) };
+  const state = autopilotState(io.dryRun && chosen.RT_AUTOPILOT ? planned : io.settings());
+  return { mark: state.valid ? MARK.ok : MARK.warn, text: autopilotSaid(state) };
+}
 
 /**
  * What the product adapter says of the root (#1935), plain values the plan prints: the environment's value over the file's.
@@ -233,6 +253,7 @@ function detect(io) {
     gates: proposedGates({ test: kept.RT_TEST_COMMAND ?? tests[0] ?? NONE, app: scripts.map(([n]) => n), root: Object.keys(json('package.json')?.scripts ?? {}), lanes: Boolean(kept.RT_TEST_LANES) }),
     kept,
     localPosthog: kept.RT_POSTHOG_PROJECT_ID == null ? localPosthog(io) : null,
+    autopilot: autopilotState(io.settings()),
   };
 }
 
@@ -241,6 +262,7 @@ function settled(f) {
   if (f.refused) return {};
   const kept = ['RT_PRODUCT_LABEL', 'RT_VERSION_LINE', 'RT_PRODUCTION_URL', 'RT_TEST_COMMAND', 'RT_POSTHOG_PROJECT_ID', 'RT_COPY_UPDATE_RELEASE', 'RT_INSTALL_COMMAND', 'RT_GATES'].filter((v) => f.kept[v]).map((v) => [v, `${v}=${f.kept[v]}`]);
   if (f.localPosthog != null) kept.push(['RT_POSTHOG_PROJECT_ID', `RT_POSTHOG_PROJECT_ID=${f.localPosthog}, this machine's (${ENV_FILE} or its own folder), so ${PRODUCT_FILE} leaves it out`]);
+  if (f.autopilot.valid) kept.push(['RT_AUTOPILOT', `RT_AUTOPILOT=${f.autopilot.mode}, chosen on ${f.autopilot.decided.split(' ')[1]}`]);
   const notes = f.changelog.anchored ? `${f.changelog.file} holds ${CHANGELOG_ANCHOR.trim()}` : f.kept.RT_NOTES_CHANGELOG && !f.changelog.there ? `RT_NOTES_CHANGELOG=${f.kept.RT_NOTES_CHANGELOG}` : null;
   return Object.fromEntries(notes ? [...kept, ['anchor', notes]] : kept);
 }
@@ -258,6 +280,7 @@ export function questions(f) {
     ...(f.runnerLock ? [] : [{ id: 'RT_INSTALL_COMMAND', text: "The command that installs your product's dependencies, or none", why: `${f.adapter === NONE ? 'RT_PRODUCT_ADAPTER is none, so no lockfile is read' : `your repository has ${lacking(f)} at its root`}, and the system never guesses how your product installs`, valid: (/** @type {string} */ v) => isValid(INSTALL_ENTRY, v), essential: true }]),
     ...(f.tests.length < 2 ? [] : [{ id: 'RT_TEST_COMMAND', text: 'Which package.json script runs your main tests? Its name, or none', default: f.tests[0], why: `found: ${f.tests.join(', ')}`, valid: (/** @type {string} */ v) => v === NONE || f.tests.includes(v) }]),
     { id: 'RT_GATES', text: "Which checks fail your product's cloud test runs? Names separated by spaces (tests, lint, format, typecheck, typing, services, lanes, and the static tools), or none", default: f.gates, why: 'from your scripts, and every static tool, each not applicable where your app lacks it; a gate left out still runs and fails nothing, so add it here once its script comes', valid: isGates },
+    { id: 'RT_AUTOPILOT', text: 'How far do your trains run on their own? full, the default: Rational Trains runs as a full-cycle ADLC, the AI Factory: a trip with no security change is journalled and passes, and a routine fix car added after the go needs no fresh go; soft: every trip and every change to the plan after the go waits for you', default: 'full', why: autopilotWhy(f.autopilot), valid: /^(?:soft|full)$/, consent: true, fresh: true },
     ...(!f.changelog.there ? [] : [{ id: 'anchor', text: `Add the line ${CHANGELOG_ANCHOR.trim()} to ${f.changelog.file}, under its title (yes), or give the path of another notes file`, default: 'yes', why: 'each release writes its notes under that line', valid: (/** @type {string} */ v) => v === 'yes' || plainPath(v) }]),
   ].filter((q) => !Object.hasOwn(done, q.id));
 }
@@ -348,7 +371,10 @@ function apply(f, answers, io) {
   if (f.refused) return { lines: [{ mark: BAD, text: f.refused }], status: 1 };
   const root = /** @type {string} */ (io.root);
   const other = typeof answers.anchor === 'string' && answers.anchor !== 'yes' ? answers.anchor : null;
+  const chosen = chosenOf(answers.RT_AUTOPILOT);
+  const keeps = Object.fromEntries(Object.entries(f.kept).filter(([k]) => !Object.hasOwn(chosen, k)));
   const asked = {
+    ...chosen,
     ...(f.kept.RT_PRODUCT_LABEL ? {} : { RT_PRODUCT_LABEL: String(answers.RT_PRODUCT_LABEL ?? f.label) }),
     RT_VERSION_LINE: String(answers.RT_VERSION_LINE ?? f.line),
     RT_PRODUCTION_URL: String(answers.RT_PRODUCTION_URL ?? NONE),
@@ -359,7 +385,7 @@ function apply(f, answers, io) {
     ...(answers.RT_INSTALL_COMMAND == null ? {} : { RT_INSTALL_COMMAND: String(answers.RT_INSTALL_COMMAND) }),
     ...(answers.RT_GATES == null ? {} : { RT_GATES: String(answers.RT_GATES) }),
   };
-  const { wanted, left, shared } = proposals(f, asked);
+  const { wanted, left, shared } = proposals({ ...f, kept: keeps }, asked);
   const anchor = answers.anchor === 'yes' ? withAnchor(/** @type {string} */ (readIfThere(path.join(root, f.changelog.file)))) : null;
   /** @type {{ mark: string, text: string }[]} */
   const lines = [];
@@ -371,7 +397,7 @@ function apply(f, answers, io) {
     if (!(error instanceof ConfigError)) throw error;
     return { lines: [{ mark: BAD, text: settingsRefused(error) }], status: 1 };
   }
-  const kept = Object.keys(f.kept).length;
+  const kept = Object.keys(keeps).length;
   if (kept) say(`kept as you set them: ${kept} line${kept === 1 ? '' : 's'} of ${PRODUCT_FILE}`);
   lines.push(...appDirSaid(f));
   const unset = [...new Set(left.filter((l) => !l.fix).map((l) => l.what))];
@@ -413,6 +439,7 @@ function apply(f, answers, io) {
     say(settingsRefused(/** @type {Error} */ (error)), BAD);
   }
   if (f.version || f.scripts.length) say(`an existing product: its first train is a survey of its tests and code, before any check holds a change back: \`node ${systemPrefix()}ci/survey.mjs\`, not run here`);
+  lines.push(autopilotEnd(f, chosen, plan.after, io));
   return { lines, status: lines.some((l) => l.mark === BAD) ? 1 : 0, commands: [] };
 }
 

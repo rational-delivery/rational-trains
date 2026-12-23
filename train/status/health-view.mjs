@@ -21,7 +21,9 @@ import { silence } from '../watchdog.mjs';
 import { BUSY, catchUp, readVersions, waitsOf } from '../watch/rt-version.mjs';
 
 /** @typedef {Record<string, any>} Row */
-/** @typedef {{ id: string, signal: string, severity: 'red' | 'amber' | 'info', what: string, since: string | null, link: string | null, source: string }} Finding */
+/** @typedef {{ id: string, signal: string, severity: 'red' | 'amber' | 'info', what: string, since: string | null, link: string | null, source: string, vulnerability?: Vulnerability }} Finding */
+/** #2608: what the newest night of the streak found over what is allowed, the worst first; `first`: the streak's first run. @typedef {{ run: string, first: string, day: string, counts: { tool: string, severity: string, count: number, allowed: number, metric?: Metric }[] }} Vulnerability */
+/** #2658: a measured figure the gate holds, where no count of vulnerabilities says it. @typedef {{ name: string, unit: string, direction: string }} Metric */
 /** @typedef {Finding & { closed_at: string, reason: string | null, by: string, occurrence: string | null, closed_severity: string | null }} Closed */
 /** @typedef {{ signal: string, ok: boolean | null, why: string, applies?: false, revision?: number, entities?: Record<string, boolean | null>, closed?: Closed[] }} Checked */
 /** @typedef {{ from: string, value?: any, why?: string | null, outside?: number[], cut?: boolean }} Read */
@@ -41,13 +43,18 @@ const LAST_CARS = 5;
 const JUMP = 2;
 const BEFORE = 7;
 const NIGHTLY_H = 26;
+const VULNERABILITY_DAYS = 365;
+/** #2608: the severities an advisory carries, the worst first; a tool's own error, warning or info is a diagnostic. */
+const ADVISORY = Object.freeze(['critical', 'high', 'unrated', 'moderate', 'medium', 'low']);
+/** A tool's state in a run that says nothing of its vulnerabilities, though none was due: it read none, and failed nothing. */
+const NOT_DUE = Object.freeze(['off', 'not applicable']);
 const STOPPED_H = 3;
 const RIDES = 3;
 const PROBE_DAYS = 365;
 const NUMBER = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i;
 const RANK = Object.freeze({ red: 0, amber: 1, info: 2 });
 /** @type {Readonly<Record<string, number>>} each signal's evaluator revision (#1545), 1 where it names none */
-const REVISIONS = Object.freeze({ ride_check: RIDE_REVISION, activation_lock: 2, test_cost: 2, usage: 3 });
+const REVISIONS = Object.freeze({ ride_check: RIDE_REVISION, activation_lock: 2, nightly_vulnerability: 2, test_cost: 2, usage: 3 });
 /** Three failed pulls in a row. */
 const PULL_STREAK = 3;
 const RUN_OK = /^OK {4}\d{4}-\d\d-\d\dT/m;
@@ -311,16 +318,125 @@ function nightlyCoverage({ nightly, nightlyH = NIGHTLY_H, now, pull }) {
   return found.length ? broken(S, found) : quiet(S, `the newest nightly coverage build, ${last.run_id}, passed ${hours} h ago`);
 }
 
+/** @typedef {{ tool: string, metrics: string[], limits?: Record<string, number | null>, figures?: Record<string, { unit: string, direction: string }> }} Serving a tool that serves the class, by the rules or metrics it names, or `*` for every rule; `limits`: each one's where the owner's policy gates the class (#2603), its unit and direction in `figures` */
+/** @typedef {{ counts: Vulnerability['counts'], missing: string[], clean: boolean }} Reading one tool's night: `clean`, it ran and gave every figure held, none past its limit */
+/** @typedef {{ run: string, at: string, link: string | null, read: Reading[], measured: boolean, blind: string[], diagnostics: string[] }} Night `read`: by tool, in the tools' order */
+
+/** A failing rule's severity where it is a vulnerability: the tool's declaration names the rule, or under `*` its severity is an advisory's; else null. @param {Row} r @param {Serving[]} tools */
+function advisoryOf(r, tools) {
+  const metrics = tools.find((t) => t.tool === r.tool)?.metrics ?? [];
+  const severity = String(r.severity ?? r.rule).toLowerCase();
+  const rated = ADVISORY.includes(severity);
+  return metrics.includes(String(r.rule)) || (metrics.includes('*') && rated) ? (rated ? severity : 'unrated') : null;
+}
+
+/** A rule the ratchet holds, over its baseline: a drift the build let pass (#1781) too. @param {Row} r */
+const overHeld = (r) => [true, 1, 'true'].includes(r.held) && r.count > (r.baseline ?? 0);
+
+/** Each figure a gate holds by name, with its row as the gate reads it: the metric's, else the rule's. @param {Row[]} mine the tool's rows @param {Serving} t */
+const gatedOf = (mine, { metrics, limits = {}, figures = {} }) =>
+  metrics.filter((name) => name !== '*' && (limits[name] ?? null) !== null).map((name) => {
+    const own = mine.filter((r) => String(r.rule) === name);
+    return { name, limit: Number(limits[name]), row: own.find((r) => r.kind === 'metric') ?? own.find((r) => r.kind === 'rule' && r.count != null), ...(figures[name] ?? { unit: 'findings', direction: 'lower' }) };
+  });
+
+/** A tool's vulnerabilities over what they are allowed: each held rule by its baseline or, under a gate, whose rules read as not held, the class's figures by their limits. @param {Row[]} mine the tool's rows @param {Serving} t @returns {Vulnerability['counts']} */
+function overOf(mine, t) {
+  const rated = mine.filter((r) => r.kind === 'rule').flatMap((r) => ((severity) => (severity ? [{ r, severity }] : []))(advisoryOf(r, [t])));
+  const countOf = (/** @type {{ r: Row, severity: string }} */ { r, severity }, /** @type {number} */ allowed) => ({ tool: t.tool, severity, count: Number(r.count), allowed });
+  if (!t.limits) return rated.filter(({ r }) => overHeld(r)).map((x) => countOf(x, Number(x.r.baseline ?? 0)));
+  const rest = rated.filter(({ r }) => !t.metrics.includes(String(r.rule)));
+  const limit = t.limits['*'] ?? null;
+  const together = limit !== null && rest.reduce((n, { r }) => n + Number(r.count), 0) > limit ? rest.map((x) => countOf(x, limit)) : [];
+  return [...together, ...gatedOf(mine, t).flatMap(({ name, limit: allowed, row, unit, direction }) => {
+    const count = Number(row?.kind === 'metric' ? row.value : row?.count);
+    if (!row || !(direction === 'higher' ? count < allowed : count > allowed)) return [];
+    if (row.kind === 'rule' && direction !== 'higher') return [countOf({ r: row, severity: String(advisoryOf(row, [t])) }, allowed)];
+    return [{ tool: t.tool, severity: 'unrated', count, allowed, metric: { name, unit, direction } }];
+  })];
+}
+
+/** @param {Row[]} rows a night's of one tool @param {Serving} t @returns {Reading} */
+function readingOf(rows, t) {
+  const counts = overOf(rows, t);
+  const ran = rows.some((r) => r.kind === 'tool' && r.status === 'ok');
+  const missing = ran ? gatedOf(rows, t).filter((g) => !g.row).map((g) => g.name) : [];
+  return { counts, missing, clean: ran && !counts.length && !missing.length };
+}
+
+/** @param {Row[]} rows @param {Serving[]} tools @returns {Night} */
+function nightOf(rows, tools) {
+  const [own, rules] = [rows.filter((r) => r.kind === 'tool'), rows.filter((r) => r.kind === 'rule')];
+  const read = tools.map((t) => readingOf(rows.filter((r) => r.tool === t.tool), t));
+  const unread = own.filter((r) => r.status !== 'ok' && !NOT_DUE.includes(r.status)).map((r) => `${r.tool} ${r.status}${r.reason ? `: ${r.reason}` : ''}`);
+  const ungiven = read.flatMap(({ missing }, i) => (missing.length ? [`${tools[i].tool} gave no ${missing.join(', ')}, which its gate holds`] : []));
+  return {
+    run: String(rows[0].run_id), at: String(rows[0].started_at), link: rows[0].report_url ?? null, read,
+    measured: own.some((r) => r.status === 'ok'),
+    blind: own.length ? [...unread, ...ungiven] : [`it left no row of ${tools.map((t) => t.tool).join(', ')}`],
+    diagnostics: rules.filter((r) => overHeld(r) && !advisoryOf(r, tools)).map((r) => `${r.tool}'s ${r.rule}`),
+  };
+}
+
+/** #2658: a tool's own streak, by its first night: its clean night alone ends it, one it did not read never does; null with none. @param {Night[]} nights newest first @param {number} i the tool's place */
+function toolStreak(nights, i) {
+  /** @type {Night | null} */
+  let first = null;
+  for (const n of nights) {
+    if (n.read[i].counts.length) first = n;
+    else if (n.read[i].clean) break;
+  }
+  return first;
+}
+
+/** @param {Vulnerability['counts'][number]} c */
+const overSaid = ({ tool, severity, count, allowed, metric: m }) =>
+  m ? `${m.name} at ${count} ${m.unit} (${tool}, ${m.direction === 'higher' ? `at least ${allowed} asked for` : `at most ${allowed} allowed`})` : `${count} ${severity} ${count === 1 ? 'vulnerability' : 'vulnerabilities'} (${tool}, ${allowed} allowed)`;
+
 /**
- * The 5-hour window resets within hours (amber), the weekly one in days (red); the 5-hour reserve is the gate's, 5 more per running lane.
- * @param {{ usage: Read, reserves: { fiveHour: number, weekly: number } | null, lanes?: number | null, now: Date }} o @returns {Signal}
+ * #2608: the vulnerabilities over what is allowed in the newest nightly, by the tools that declare the class; what else failed in
+ * those tools is `nightly_coverage`'s. #2658: one finding per first night of a tool's own streak, so streaks begun the same night share
+ * it; `entities` names each open one by that night, null where its tools did not read it now, so a tool not read holds no other's. @param {{ vulnerabilities?: Read, pull?: Read }} o @returns {Signal}
  */
-function usageWindows({ usage, reserves: base, lanes, now }) {
+function nightlyVulnerability({ vulnerabilities, pull }) {
+  const S = 'nightly_vulnerability';
+  if (!vulnerabilities) return unread(S, "the nightly's vulnerabilities were not read");
+  if (vulnerabilities.why) return unread(S, vulnerabilities.why);
+  /** @type {{ rows: Row[], tools: Serving[] }} */
+  const { rows, tools } = vulnerabilities.value;
+  if (!tools.length) return { checked: { signal: S, ok: null, why: 'no tool here is asked to read vulnerabilities', applies: false }, findings: [] };
+  const nights = [...groupBy(rows, (r) => String(r.run_id)).values()].map((night) => nightOf(night, tools));
+  const [last] = nights;
+  if (!last) return absent(S, `no coverage-daily build in ${vulnerabilities.from} is there to read`, { pull });
+  const streaks = groupBy(last.read.flatMap(({ counts }, i) => ((first) => (first ? [{ first, counts }] : []))(toolStreak(nights, i))), ({ first }) => first.run);
+  const open = [...streaks.values()].map((of) => ({ first: of[0].first, counts: of.flatMap((x) => x.counts).sort((a, b) => ADVISORY.indexOf(a.severity) - ADVISORY.indexOf(b.severity)) }));
+  const entities = Object.fromEntries(open.map(({ first, counts }) => [first.run, counts.length ? false : null]));
+  const found = open.filter(({ counts }) => counts.length).map(({ first, counts }) => ({
+    id: `${S}:${first.run}`, severity: /** @type {const} */ ('red'), what: `the nightly build ${last.run} found ${counts.map(overSaid).join(', ')}${first === last ? '' : `, since ${first.run}`}`, since: first.at, link: last.link, source: vulnerabilities.from,
+    vulnerability: { run: last.run, first: first.run, day: last.at.slice(0, 10), counts },
+  }));
+  const { checked, findings } = found.length ? broken(S, found) : unfound(S, last);
+  return { checked: { ...checked, entities }, findings };
+}
+
+/** The newest night with no vulnerability over what is allowed. @param {string} S @param {Night} last @returns {Signal} */
+function unfound(S, last) {
+  if (last.blind.length) return unread(S, `${last.run} did not read its vulnerabilities: ${last.blind.join('; ')}`);
+  if (!last.measured) return { checked: { signal: S, ok: null, why: `no tool of ${last.run} was due to read vulnerabilities`, applies: false }, findings: [] };
+  return quiet(S, `${last.run} found no vulnerability over what is allowed${last.diagnostics.length ? `; ${last.diagnostics.join(', ')} failed, which is no vulnerability` : ''}`);
+}
+
+/**
+ * The 5-hour window resets within hours (amber), the weekly one in days (red); the 5-hour reserve is the gate's, `gateReserve` with the
+ * running lanes' shares on it (#2597), the settings' own where the snapshot has none.
+ * @param {{ usage: Read, reserves: { fiveHour: number, weekly: number } | null, gateReserve?: number | null, lanes?: number | null, now: Date }} o @returns {Signal}
+ */
+function usageWindows({ usage, reserves: base, gateReserve, lanes, now }) {
   const S = 'usage';
   if (usage.why) return unread(S, usage.why);
   if (!base) return unread(S, "the gate's reserves could not be read from the settings");
   if (!usage.value.length) return unread(S, `no usage read in ${usage.from} over the last 8 days`);
-  const reserves = { ...base, fiveHour: base.fiveHour + 5 * (lanes ?? 0) };
+  const reserves = { ...base, fiveHour: gateReserve ?? base.fiveHour };
   const windows = /** @type {const} */ ([['five_hour', '5-hour', reserves.fiveHour, 'amber'], ['weekly', 'weekly', reserves.weekly, 'red']]);
   const accounts = groupBy(usage.value, (r) => String(r.account ?? 'main'));
   const blind = [...accounts].filter(([, reads]) => reads[0].usage_from === 'unreadable').map(([account]) => account);
@@ -580,14 +696,14 @@ function githubLimit({ limits, now }) {
 /** @param {Finding} f */
 const timeOf = (f) => (f.since && Number.isFinite(Date.parse(f.since)) ? Date.parse(f.since) : Infinity);
 
-/** @typedef {{ reviewers: Read, costs: Read, nightly: Read, usage: Read, trains: Read, newest: Read, probes: Read, rides: Read, reserves: { fiveHour: number, weekly: number } | null, nightlyH?: number, repo: string | null, freshness?: Row | null }} JournalReads */
+/** @typedef {{ reviewers: Read, costs: Read, nightly: Read, usage: Read, trains: Read, newest: Read, probes: Read, rides: Read, reserves: { fiveHour: number, weekly: number } | null, nightlyH?: number, vulnerabilities?: Read, repo: string | null, freshness?: Row | null }} JournalReads */
 
 /**
  * Pure: a source not read is `ok: null` with its reason, never a pass.
- * @param {{ now: Date, clock: Row | null, health: Read, versions: Read, lastTick: Row | null, activation?: Row | null, beats: Read, log: Read, paused: Read, journal: Read, pull: Read, lastGood: string | null, busyTicks?: number | null, lanes?: number | null, ready?: number | null, upgrade?: Row | null, schedule?: Read, limits?: Read, closures?: Read, memory?: Read, remote?: Read, train?: number | null } & JournalReads} o
+ * @param {{ now: Date, clock: Row | null, health: Read, versions: Read, lastTick: Row | null, activation?: Row | null, beats: Read, log: Read, paused: Read, journal: Read, pull: Read, lastGood: string | null, busyTicks?: number | null, gateReserve?: number | null, lanes?: number | null, ready?: number | null, upgrade?: Row | null, schedule?: Read, limits?: Read, closures?: Read, memory?: Read, remote?: Read, train?: number | null } & JournalReads} o
  */
 export function healthOf(o) {
-  const signals = [deploymentHealth(o), versionBehind(o), conductor(o), activationLock(o), pause(o), journalSignal(o), journalPull(o), reviewerFailures(o), testCost(o), nightlyCoverage(o), usageWindows(o), journalRows(o), probeDown(o), rideChecks(o), dispatcherSchedule(o), upgradeWindow(o), githubLimit(o)];
+  const signals = [deploymentHealth(o), versionBehind(o), conductor(o), activationLock(o), pause(o), journalSignal(o), journalPull(o), reviewerFailures(o), testCost(o), nightlyCoverage(o), nightlyVulnerability(o), usageWindows(o), journalRows(o), probeDown(o), rideChecks(o), dispatcherSchedule(o), upgradeWindow(o), githubLimit(o)];
   const { open, closed } = closedOut(signals.flatMap((s) => s.findings), o);
   const findings = open.sort((a, b) => RANK[a.severity] - RANK[b.severity] || timeOf(a) - timeOf(b));
   return { findings, checked: signals.map((s) => withClosed({ ...s.checked, revision: REVISIONS[s.checked.signal] ?? 1 }, closed.get(s.checked.signal))) };
@@ -629,12 +745,14 @@ const remoteRead = (status, file) => (Array.isArray(status?.machine?.conductors)
 /** @param {Row | null} raw @param {string} file @param {string | null} why */
 export function snapshotReads(raw, file, why) {
   const status = raw?.status;
+  const { five_hour: gateReserve, lanes } = status?.machine?.reserves ?? {};
   return {
     versions: status ? { from: `${file} (status.deployment.versions)`, value: status.deployment?.versions ?? null } : { from: file, why: why ?? `${file} cannot be read` },
     lastTick: raw?.last_tick ?? null,
     activation: status?.deployment?.activation ?? null,
     lastGood: status?.sources?.journal?.read_at ?? null,
-    lanes: Number.isInteger(status?.machine?.reserves?.lanes) ? status.machine.reserves.lanes : null,
+    gateReserve: Number.isFinite(gateReserve) ? gateReserve : null,
+    lanes: Number.isInteger(lanes) ? lanes : null,
     remote: remoteRead(status, file),
     ...upgradeReads(raw),
   };
@@ -749,8 +867,9 @@ const TIMES = ['landed_at', 'started_at', 'state_at', 'recorded_at', 'reading_at
 /** BigQuery's REST strings and the SQLite twin's values alike: a moment as ISO, a number's text a number. @param {Row} row */
 const plainRow = (row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, TIMES.includes(k) ? bqIso(v) : typeof v === 'string' && NUMBER.test(v) ? Number(v) : v]));
 
-/** Each journal read as [view, SQL], scoped to this repository. @param {string} zone an IANA name */
-export function journalSql(zone) {
+/** Each journal read as [view, SQL], scoped to this repository. @param {string} zone an IANA name @param {string[]} [tools] the tools that serve the vulnerabilities class @param {string[]} [gated] those a gate holds by a figure's name, whose zeros and metrics are read too */
+export function journalSql(zone, tools = [], gated = []) {
+  const listed = (/** @type {string[]} */ names) => ['', ...names].map((t) => `'${t}'`).join(', ');
   const mine = ofRepo('v', { raw: true });
   const day = { bigquery: `DATE(v.started_at, '${zone}')`, sqlite: `date_tz(v.started_at, '${zone}')` };
   const newest = (/** @type {string} */ table) => `SELECT '${table}' AS name, MAX(v.recorded_at) AS newest FROM ${T(table)} AS v WHERE ${mine}`;
@@ -758,6 +877,7 @@ export function journalSql(zone) {
     reviewers: ['review_runs_facts', pair((s) => `SELECT v.reviewer_key, v.pr, v.landed_at, v.failed FROM ${T('review_runs_facts')} AS v WHERE ${mine} AND v.scope = 'car' AND v.landed_at >= ${ago(30, s)} ORDER BY v.landed_at DESC, v.pr DESC`)],
     costs: ['test_runs_latest', pair((s) => `SELECT ${day[s]} AS day, SUM(v.cost_usd) AS cost_usd, SUM(CASE WHEN v.cost_usd IS NULL AND v.build_id IS NOT NULL AND NOT IFNULL(v.coverage_build, FALSE) AND NOT IFNULL(v.dirty, FALSE) THEN 1 ELSE 0 END) AS unpriced FROM ${T('test_runs_latest')} AS v WHERE ${mine} AND v.started_at >= ${ago(30, s)} GROUP BY day ORDER BY day`)],
     nightly: ['test_runs_latest', `SELECT v.run_id, v.started_at, v.verdict, v.report_url FROM ${T('test_runs_latest')} AS v WHERE ${mine} AND v.label = 'coverage-daily' ORDER BY v.started_at DESC LIMIT 30`],
+    vulnerabilities: ['static_findings_latest', pair((s) => `SELECT n.run_id, n.started_at, n.report_url, v.tool, v.kind, v.rule, v.status, v.reason, v.severity, v.count, v.value, v.baseline, v.held FROM ${T('test_runs_latest')} AS n LEFT JOIN ${T('static_findings_latest')} AS v ON v.repo = n.repo AND v.run_id = n.run_id AND v.tool IN (${listed(tools)}) AND (v.kind = 'tool' OR (v.kind = 'rule' AND v.count > 0) OR (v.kind IN ('rule', 'metric') AND v.tool IN (${listed(gated)}))) WHERE ${ofRepo('n', { raw: true })} AND n.label = 'coverage-daily' AND n.started_at >= ${ago(VULNERABILITY_DAYS, s)} ORDER BY n.started_at DESC, n.run_id, v.tool, v.kind, v.rule`)],
     usage: ['usage_reads_latest', pair((s) => `SELECT v.account, v.usage_from, v.reading_at, v.recorded_at, v.five_hour_left_pct, v.five_hour_resets_at, v.weekly_left_pct, v.weekly_resets_at FROM ${T('usage_reads_latest')} AS v WHERE ${mine} AND v.recorded_at >= ${ago(8, s)} ORDER BY v.recorded_at DESC LIMIT 500`)],
     trains: ['trains_latest', `SELECT v.train_issue, v.state, v.state_at FROM ${T('trains_latest')} AS v WHERE ${mine} AND v.state IN ('running', 'arrived') ORDER BY v.state_at DESC`],
     newest: ['car_events', ['car_events', 'gate_runs', 'train_events'].map(newest).join(' UNION ALL ')],
@@ -777,16 +897,34 @@ const orNull = (read) => {
 /** Every journal read not read, for a journal that gave no answer in time (#1487). @param {string} why @returns {JournalReads} */
 export function journalUnread(why) {
   const not = { from: 'the journal', why };
-  return { reviewers: not, costs: not, nightly: not, usage: not, trains: not, newest: not, probes: not, rides: not, reserves: null, repo: null, freshness: null };
+  return { reviewers: not, costs: not, nightly: not, vulnerabilities: not, usage: not, trains: not, newest: not, probes: not, rides: not, reserves: null, repo: null, freshness: null };
 }
+
+/** The tools whose declarations serve the vulnerabilities class (#2589), with the owner's gate on it (#2603), from this checkout's files; none where the class is off or inapplicable. @returns {Promise<Serving[]>} */
+async function vulnerabilityTools() {
+  const [{ classTools }, { classRecord }, { limitFor }, { productFact }] = await Promise.all([import('../../ci/static/run.mjs'), import('../../ci/static/classes.mjs'), import('../../ci/static/policy.mjs'), import('../../lib/product.mjs')]);
+  const own = classRecord(productRoot(), productFact('analysisClasses')).classes.vulnerabilities;
+  if (own?.inapplicable || own?.policy === 'off') return [];
+  return (await classTools({ has: null })).flatMap(({ tool, classes }) => {
+    const served = classes.filter((c) => c.class === 'vulnerabilities');
+    const metrics = [...new Set(served.map((c) => c.metric))];
+    const limits = own?.policy === 'gate' ? { limits: Object.fromEntries(metrics.map((m) => [m, limitFor(own.limit, m)])), figures: Object.fromEntries(served.map(({ metric, unit, direction }) => [metric, { unit, direction }])) } : {};
+    return metrics.length && /^[a-z][a-z0-9-]*$/.test(tool) ? [{ tool, metrics, ...limits }] : [];
+  });
+}
+
+/** Their rows with the tools that serve the class, or why the declarations were not read. @param {Read} got @param {{ tools: Serving[], why?: string }} serving @returns {Read} */
+const servedRead = (got, { tools, why }) => (why ? { from: got.from, why: `the tools of the vulnerabilities class cannot be read: ${why}` } : got.why ? got : { ...got, value: { rows: got.value, tools } });
 
 /**
  * The journal's signals' reads, each with its own `why`; `ride` is the ride_check tool's answer for one train.
- * @param {{ ask: Ask, ride: (train: number) => Promise<Row> | Row }} o @returns {Promise<JournalReads>}
+ * @param {{ ask: Ask, ride: (train: number) => Promise<Row> | Row, serving?: () => Promise<Serving[]> }} o @returns {Promise<JournalReads>}
  */
-export async function journalReads({ ask, ride }) {
+export async function journalReads({ ask, ride, serving = vulnerabilityTools }) {
   const cfg = orNull(() => ({ zone: config().timeZone, repo: orNull(() => config().repo) }));
-  const sql = journalSql(cfg?.zone ?? 'UTC');
+  /** @type {{ tools: Serving[], why?: string }} */
+  const served = await serving().then((tools) => ({ tools }), (error) => ({ tools: [], why: whyOf(error) }));
+  const sql = journalSql(cfg?.zone ?? 'UTC', served.tools.map((t) => t.tool), served.tools.filter((t) => gatedOf([], t).length).map((t) => t.tool));
   /** @type {Row[]} */
   const seen = [];
   /** @type {Record<string, Read>} */
@@ -827,5 +965,5 @@ export async function journalReads({ ask, ride }) {
   });
   const nightlyH = nightlyLimit(orNull(() => loadSettings().get('nightlyCron')));
   const freshness = seen.find((j) => j.stale === true) ?? seen[0] ?? null;
-  return { reviewers: got.reviewers, costs: got.costs, nightly: got.nightly, usage: got.usage, trains: got.trains, newest: got.newest, probes: got.probes, rides: got.trains.why ? got.trains : { from: 'ride_check', value: rides, outside: listed.filter((t) => !arrived.includes(t)).map((t) => Number(t.train_issue)) }, reserves, nightlyH, repo, freshness };
+  return { reviewers: got.reviewers, costs: got.costs, nightly: got.nightly, vulnerabilities: servedRead(got.vulnerabilities, served), usage: got.usage, trains: got.trains, newest: got.newest, probes: got.probes, rides: got.trains.why ? got.trains : { from: 'ride_check', value: rides, outside: listed.filter((t) => !arrived.includes(t)).map((t) => Number(t.train_issue)) }, reserves, nightlyH, repo, freshness };
 }

@@ -207,7 +207,7 @@ test('the toolless run is gemini_toolless, its own reviewer, harness toolless', 
   const rows = findingsOf({ gemini, gemini_toolless });
   assert.deepEqual(rows.map((r) => [r.id, r.model, r.also]), [['G1', 'Gemini', ['T1']], ['T1', 'Gemini toolless', ['G1']]]);
   const body = renderCar({ pr: 1023, head, tests: null, gemini, gemini_toolless, rows, version: null });
-  assert.match(body, /^\| \| Sonnet 5\.5 \| Gemini \| Gemini, toolless \(one request\) \|$/m);
+  assert.match(body, /^\| \| Sonnet 5\.6 \| Gemini \| Gemini, toolless \(one request\) \|$/m);
   assert.match(body, /Gemini toolless is the same model in ONE Vertex request/);
   assert.deepEqual(parseVerdict('R1TD2=real:x'), ['R1TD2', { verdict: 'real', note: 'x' }]);
   assert.ok(NEVER_AGAIN.includes(NAME) && LATE_KEYS.includes(NAME));

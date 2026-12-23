@@ -33,7 +33,7 @@ const USAGE = `usage: node ${systemPrefix()}train/setup/wizard.mjs [--plan] [--a
  *   run: (file: string, args: string[], o?: { timeoutMs?: number, env?: Record<string, string | undefined> }) => RunResult, gh: (args: string[]) => string,
  *   say: (line: string) => void, ask: (question: string) => Promise<boolean>, prompt: (question: string) => Promise<string | null>,
  *   settings: (env?: Record<string, string | undefined>) => import('../../lib/settings.mjs').Settings }} Io  prompt: null once the input ends (Ctrl+D, Ctrl+C)
- * @typedef {{ id: string, text: string, default?: unknown, why?: string, valid?: RegExp | ((value: string) => boolean), consent?: boolean, lateDefault?: boolean, current?: string, essential?: boolean }} Question  current: the value already set, which an unanswered question keeps (#687); essential: a quick start asks it too (#669)
+ * @typedef {{ id: string, text: string, default?: unknown, why?: string, valid?: RegExp | ((value: string) => boolean), consent?: boolean, lateDefault?: boolean, current?: string, essential?: boolean, fresh?: boolean }} Question  current: the value already set, which an unanswered question keeps (#687); essential: a quick start asks it too (#669); fresh: only an answer given to this run counts, never one kept from an earlier run (#2599)
  * @typedef {{ id: string, kind: string, argv: string[], why?: string, timeoutMs?: number, chained?: boolean }} Command  kind: whose consent, never whose identity; every command runs as the operator's gcloud account, never RT_GCP_ACCOUNT (#523); chained: runs only once the command before it ran (#1870)
  * @typedef {{ lines: { mark: string, text: string }[], status: number, commands?: Command[], planned?: Record<string, string>, next?: { what: string, step: string | null, tool?: string[], argv?: string[], unless?: string }[], detail?: string[], stage?: string }} Applied  planned: what the step would write, read by the steps after it in a dry run (#591); next: items another step repairs, null the system's own code (#688), or the command that makes them (#723), dropped once the step's command `unless` ran (#2305); detail: a tool's own lines, kept for --json alone (#685); stage: a round done, said in place of "not finished" (#1105)
  * @typedef {{ step: string | null, what: string, whose: keyof typeof WHOSE, command: string }} Next
@@ -538,12 +538,15 @@ async function detectAll(io, steps) {
 function questionsOf(w, asked, known) {
   const { io, values, o, answers, keeps, earlier } = w;
   // #1248: a conversation under --only asks its step again, Enter keeping the last run's answer
-  const last = values.only && io.tty && keeps && !values.answers && !o.answers && !values.json ? Object.fromEntries(Object.entries(earlier).filter(([name]) => known.has(name))) : {};
+  const last = values.only && io.tty && keeps && !values.answers && !o.answers && !values.json ? Object.fromEntries(Object.entries(earlier).filter(([name]) => known.has(name) && !known.get(name)?.fresh)) : {};
   const open = openQuestions(asked, Object.fromEntries(Object.entries(answers).filter(([name]) => !Object.hasOwn(last, name))), Boolean(values.quick));
   const defaulted = values.quick ? asked.flatMap(({ step, questions }) => questions.filter((q) => !(`${step.id}.${q.id}` in answers) && !quickAsks(q)).map((q) => ({ name: `${step.id}.${q.id}`, q }))) : [];
   const kept = asked.flatMap(({ step, questions, settles }) => Object.entries(settles).filter(([id]) => !questions.some((q) => q.id === id)).map(([id, by]) => ({ name: `${step.id}.${id}`, by })));
   return { last, open, defaulted, kept };
 }
+
+/** A kept answer this run never takes: its step no longer asks the question (#822 C16), or takes only an answer given now (#2599). @param {string} name @param {Map<string, Question>} known @param {Record<string, string>} bySteps */
+const outdated = (name, known, bySteps) => (known.has(name) ? known.get(name)?.fresh === true : !bySteps[name]);
 
 /** @param {Run} w @returns {Promise<Read | number>} a number: refused */
 async function readSteps(w) {
@@ -554,8 +557,8 @@ async function readSteps(w) {
   const { ctx, asked, bySteps } = await detectAll(io, steps);
   const known = new Map(asked.flatMap(({ step, questions }) => questions.map((q) => /** @type {[string, Question]} */ ([`${step.id}.${q.id}`, q]))));
   const ran = new Set(steps.map((s) => s.id));
-  // #822 C16: a kept answer whose question its step no longer asks is dropped; an answer given now is still refused
-  for (const name of keeps ? Object.keys(earlier) : []) if (!Object.hasOwn(fresh, name) && ran.has(name.split('.')[0]) && !known.has(name) && !bySteps[name]) delete answers[name];
+  // An answer given now to a question nobody asks is still refused, below.
+  for (const name of keeps ? Object.keys(earlier) : []) if (!Object.hasOwn(fresh, name) && ran.has(name.split('.')[0]) && outdated(name, known, bySteps)) delete answers[name];
   const settled = settledAnswers(answers, known, bySteps);
   const refused = answerRefusals(answers, known, new Set(all.filter((s) => !steps.includes(s)).map((s) => s.id)), settled);
   if (refused.length) return refuse(io, refused, `correct ${refused.length === 1 ? 'that answer' : 'those answers'}${keeps ? ` (${keptFile} keeps the last run's)` : ''}; ${listed}`);

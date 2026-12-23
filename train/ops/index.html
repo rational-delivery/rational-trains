@@ -544,6 +544,7 @@ table.sc2 td.vs{white-space:normal;min-width:200px;font-size:12.5px}
 .actc td.n{text-align:right;white-space:nowrap;width:96px;cursor:help}
 .actc td.n .rb{color:var(--faint)}
 .actc td.n.over{color:var(--red);font-weight:600} .actc td.n.below{color:var(--green)}
+table.t.cls > tbody > tr > td{vertical-align:top} table.t.cls > tbody > tr > td:last-child{white-space:normal;min-width:220px} table.t.cls .cst{white-space:nowrap} table.t.cls .camber .cst{color:var(--amber);font-weight:600}
 .actclean{font-size:12px;color:var(--mute);margin:-4px 0 12px}
 .null{color:var(--faint)}
 .bar{display:inline-block;height:8px;border-radius:3px;background:color-mix(in srgb,var(--accent) 55%,transparent);vertical-align:middle;margin-right:6px}
@@ -665,7 +666,7 @@ import { STAR_HIDDEN_KEY, starPill } from './core/star.mjs';
 import { adopt, exportState, importState, keyOf as stateKey, LEGACY_KEY, moveLegacy, readState, touches, writeState } from './core/browser-state.mjs';
 import { components, liveReadings, serverGap, stripOf, withLive } from './core/components.mjs';
 import { partLine, partsBehind } from './core/components.mjs';
-import { STATE_SAID, upgradeOf } from './core/upgrade.mjs';
+import { pollsOn, readAfter, STATE_SAID, upgradeOf } from './core/upgrade.mjs';
 import { actOnFinding, awaited, canSend, offLine, posted, probes, receipts, refusedReport, replyLink, sendMessage, toTell } from './core/messages.mjs';
 
 const $ = (s) => document.querySelector(s);
@@ -692,6 +693,8 @@ const hm = (iso) => (iso ? new Date(iso).toLocaleString('en-GB', { day: '2-digit
 const snapshotSaid = (s, at) => (s ? ` · snapshot written ${ago(at)}${s.ok ? '' : ` (not rebuilt: ${s.why})`}` : '');
 const writerSaid = (w) => (w ? ` by ${esc(w.by ?? 'a writer')}${w.version ? ` v${esc(w.version)}` : ''}${w.older ? ' · <span class="age aging" title="an older release wrote this snapshot: its parts may lag what this release reads">written by an older version</span>' : ''}` : '');
 const money = (v) => (v == null ? '<span class="null">—</span>' : '$' + Number(v).toFixed(2));
+/** A sum over a train's cars, with how many of them it leaves out. */
+const sumOf = (v, unknown) => money(v) + (v != null && unknown ? ` <span class="faint">+${unknown} unknown</span>` : '');
 const n0 = (v, suffix = '') => (v == null ? '<span class="null">—</span>' : esc(v) + suffix);
 
 // ---------- this browser's own state ----------
@@ -750,13 +753,14 @@ $('#compStrip').addEventListener('click', async (e) => {
 // ---------- the upgrade screen, installed → target, at #upgrade (#2209) ----------
 const upLinkSaid = (U, behind) => (U ? { due: true, title: `Upgrade: ${U.title}` } : behind ? { due: true, title: `Upgrade: ${behind} part${behind === 1 ? '' : 's'} behind` } : { due: false, title: 'Upgrade: all is current; the upgrade screen' });
 const framed = (w) => w.top !== w;
-const UPGRADE = { read: null, parts: [] };
+const UPGRADE = { read: null, parts: [], timer: 0 };
 const upgradeNow = () => upgradeOf({ hop: UPGRADE.read?.hop ?? null, unread: UPGRADE.read?.unread ?? null, activation: V?.line.meta.activation ?? null, parts: UPGRADE.parts, runs: UPGRADE.read?.runs ?? {}, catchUp: UPGRADE.read?.catch_up ?? null, dir: UPGRADE.read?.dir ?? null });
 async function readUpgrade(fresh = false) {
   const r = await fetch(`upgrade.json${fresh ? '?fresh=1' : ''}`, { cache: 'no-store', signal: AbortSignal.timeout(150_000) }).then((x) => (x.ok ? x.json() : { unread: `its server answered HTTP ${x.status}` })).catch((e) => ({ unread: `its server did not answer (${e.message})` }));
-  UPGRADE.read = r.hop || !UPGRADE.read?.hop ? r : { ...UPGRADE.read, ...r, hop: UPGRADE.read.hop };
+  UPGRADE.read = readAfter(UPGRADE.read, r);
   if (V) { renderHeader(); renderUpgrade(); }
-  if (r.running) setTimeout(() => void readUpgrade(), 5000);
+  clearTimeout(UPGRADE.timer);
+  if (pollsOn(UPGRADE.read)) UPGRADE.timer = setTimeout(() => void readUpgrade(), 5000);
 }
 /** The hop's words are the system's: its #N are its source's issues, never this repository's. */
 const upText = (t, source) => esc(t).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/(^|[\s(])#(\d{2,5})\b/g, (m, p, n) => (source ? `${p}<a href="https://github.com/${esc(source)}/issues/${n}" target="_blank" rel="noopener">#${n}</a>` : m));
@@ -766,7 +770,7 @@ const stepHtml = (s, source) => `<li class="ustep st-${esc(s.state)}" data-key="
 function renderUpgrade() {
   const U = upgradeNow(), r = UPGRADE.read;
   if (!U) { morph($('#upgrade'), `<h2>Upgrade</h2><div class="sub">${r?.unread ? `The newest release could not be read: ${esc(r.unread)}` : r ? `Nothing to upgrade: this deployment is on ${esc(r.hop?.to ?? 'its source\'s newest release')}, and every part runs it.` : 'Reading the newest release…'}</div>`); return; }
-  const list = (rows) => (rows.length ? `<ul class="ulist">${rows.map((x) => `<li>${upText(x.text, U.source)}</li>`).join('')}</ul>` : '<div class="faint">Nothing.</div>');
+  const list = (rows) => (rows.length ? `<ul class="ulist">${rows.map((x) => `<li>${x.breaking ? '<b>Breaking:</b> ' : ''}${upText(x.text, U.source)}</li>`).join('')}</ul>` : '<div class="faint">Nothing.</div>');
   morph($('#upgrade'), `<h2>${esc(U.title)}</h2><div class="sub">${U.source ? `From ${esc(U.source)}. ` : ''}${U.unread ? `The newest release could not be read: ${esc(U.unread)}. ` : ''}${r?.read_at ? `Read ${ago(r.read_at)}. ` : ''}<button class="btn" id="upRead" type="button">↻ Read again</button></div>
     <h3>What you need to do</h3>${U.you.length ? `<ol class="usteps">${U.you.map((s) => stepHtml(s, U.source)).join('')}</ol>` : '<div class="faint">Nothing waits on you.</div>'}
     <h3>What the system does itself</h3>${list(U.system)}
@@ -1038,13 +1042,34 @@ function ensureColRules(columns) {
 }
 const colClass = (c) => [c.min_px ? `w-min-${c.min_px}` : '', c.max_px ? `w-max-${c.max_px}` : ''].join(' ').trim();
 const sizeCell = (z) => (z.lines != null ? `~${z.lines}` : z.large ? 'large' : z.refused ? `<span class="rvx" title="${esc(z.why)}">⚠ unread</span>` : '<span class="null">—</span>');
+const modelSaid = (m) => (m === 'CODEX_MODEL' ? "CODEX_MODEL, Codex's default" : m);
+const EFFORT_FROM = { transcript: "read from the developer's transcript", driver: 'the effort its driver gave Codex, on every recorded turn' };
+/** #2600: a level only set is faint; turns that ran at several levels are all named. */
+function effortCell(c) {
+  if (c.efforts?.length) return `<span title="its recorded turns ran at different efforts">${esc(c.efforts.join(', '))}</span>`;
+  if (!c.effort) return '<span class="null">—</span>';
+  if (c.effort_from === 'set') return `<span class="faint" title="configured, not observed: no turn of this car is recorded at an effort">${esc(c.effort)}</span>`;
+  const differs = c.effort_set && c.effort_set !== c.effort ? ` <span class="faint">(set ${esc(c.effort_set)})</span>` : '';
+  return `<span title="${esc(EFFORT_FROM[c.effort_from] ?? 'as the journal got it')}">${esc(c.effort)}</span>${differs}`;
+}
+/** The executor beside the developers' model where it is not Claude; an old row's is unknown, never guessed (#2600). */
+function rolesHtml(r) {
+  const by = r.executor && r.executor !== 'claude' ? r.executor : null;
+  const said = [
+    `conductor ${r.conductor?.model} (${r.conductor?.effort})`,
+    `developers ${by ? `${by} ` : ''}${modelSaid(r.developers?.model)} (${r.developers?.effort})`,
+    ...(by && r.helpers ? [`helpers ${r.helpers}`] : []),
+    ...(r.executor ? [] : ['executor not recorded']),
+  ];
+  return said.map((s) => `<span class="u blk">${esc(s)}</span>`).join('');
+}
 /** One cell of a car, by the core's column. */
 function carCell(d, c, col, full = false) {
   switch (col.kind ?? col.key) {
     case 'place': return `<span class="faint">${c.place ?? ''}</span>`;
     case 'state': return `<span class="cs cs-${carState(c.state)}" title="${esc(c.state)}"><i class="sd"></i><span class="stt">${esc(c.state)}</span></span>`;
-    case 'effort': return c.effort ? esc(c.effort) : '<span class="null">—</span>';
-    case 'model': return c.model ? (c.model_own ? esc(c.model) : `<span class="faint" title="the train's developer model: the journal has no record of this car's own">${esc(c.model)}</span>`) : '<span class="null">—</span>';
+    case 'effort': return effortCell(c);
+    case 'model': return c.model ? (c.model_own ? esc(c.model) : `<span class="faint" title="the train's developer model: the journal has no record of this car's own">${esc(modelSaid(c.model))}</span>`) : '<span class="null">—</span>';
     case 'files': return c.files_read == null ? `<span class="null" title="${d.facts_read ? 'not recorded' : "read with this train's figures (train_figures)"}">—</span>` : `${c.files_read}${c.files_of == null ? '' : `/${c.files_of}`}`;
     case 'measured': return c.measured.lines == null ? `<span class="null" title="${esc(c.measured.why)}">—</span>` : `<span title="${c.measured.partial ? 'a PR of it was measured in part' : 'bare code lines, v_pr_size'}${c.measured.large ? ' · large' : ''}">${c.measured.partial ? '≥' : ''}${c.measured.lines}</span>`;
     case 'car': return `${link(c.n)} ${esc(c.title)}${c.pr ? ` <a class="c-pr" href="https://github.com/${REPO}/pull/${c.pr}" target="_blank" rel="noopener"><small>PR #${c.pr}</small></a>` : ''}${c.depends.length ? ` <small class="c-pr">← ${c.depends.map((n) => '#' + n).join(' ')}</small>` : ''}`;
@@ -1053,12 +1078,12 @@ function carCell(d, c, col, full = false) {
     case 'rounds': return c.rounds ?? '<span class="null">—</span>';
     case 'known': return c.known.length ? `<span title="${esc(c.known.map((k) => `${k.reviewer ?? '?'} ${k.finding ?? ''} ${k.severity ?? ''} → #${k.issue ?? '?'}`).join(' · '))}">${c.known.length}${c.known[0].issue ? ` → ${link(c.known[0].issue)}` : ''}</span>` : '<span class="null">—</span>';
     case 'closeout': { const co = Object.entries(c.closeout ?? {}); return c.closeout == null ? '<span class="null" title="read with this train\'s findings">·</span>' : co.length ? co.map(([who, a]) => `<span title="${esc(`${who}: ${a.found} found, ${a.real} real, ${a.false} false`)}">${esc(who)} ${a.found}/${a.real}</span>`).join(' ') : '<span class="null">–</span>'; }
-    case 'tests': return c.tests ? (c.tests === 'PASSED' ? '✓' : `<span class="rvx" title="${esc(c.tests)}">✗</span>`) : '<span class="null">—</span>';
+    case 'tests': return c.tests_unknown ? `<span title="${esc(c.tests_unknown)}">✓ <span class="rv-lg">count unknown</span><span class="rv-sh">?</span></span>` : c.tests ? (c.tests === 'PASSED' ? '✓' : c.tests === 'NOT RUN' ? '<span class="null" title="not run: it waited too long"><span class="rv-lg">not run</span><span class="rv-sh">○</span></span>' : `<span class="rvx" title="${esc(c.tests)}">✗</span>`) : '<span class="null">—</span>';
     case 'rg': return c.rg_lph ?? '<span class="null">—</span>';
     case 'num': case 'min': case 'pct': case 'usd': {
       const v = c[col.field];
       if (v == null) return `<span class="null"${c.why?.[col.field] ? ` title="${esc(c.why[col.field])}"` : ''}>—</span>`;
-      if (col.kind === 'usd') return `<span title="${esc([c.to_pay != null && `to pay $${c.to_pay.toFixed(2)}`, c.api != null && `API price $${c.api.toFixed(2)}`, c.human_h != null && `human equivalent ${c.human_h} h`].filter(Boolean).join(' · '))}">$${v.toFixed(2)}</span>`;
+      if (col.kind === 'usd') return `<span title="${esc([c.to_pay != null && `to pay $${c.to_pay.toFixed(2)}`, c.api != null && `API-equivalent $${c.api.toFixed(2)}`, c.human_h != null && `human equivalent ${c.human_h} h`].filter(Boolean).join(' · '))}">$${v.toFixed(2)}</span>`;
       return col.kind === 'min' ? `${v} min` : col.kind === 'pct' ? `${v}%` : esc(v);
     }
     case 'size': return sizeCell(c.size);
@@ -1082,7 +1107,7 @@ function carTableHtml(d, full = false) {
     if (col.key === 'car') return `Total (${d.cars.length} cars)`;
     const v = d.totals?.[col.field];
     if (!col.field || col.kind === 'min' || v == null || (col.key === 'known' && !v)) return '';
-    return col.kind === 'usd' ? `<span title="${esc([d.totals.to_pay != null && `to pay $${d.totals.to_pay.toFixed(2)}`, d.totals.api != null && `API price $${d.totals.api.toFixed(2)}`, d.totals.human_h != null && `human equivalent ${d.totals.human_h} h`].filter(Boolean).join(' · '))}">$${v.toFixed(2)}</span>` : col.kind === 'pct' ? `${v}%` : esc(v);
+    return col.kind === 'usd' ? `<span title="${esc([d.totals.to_pay != null && `to pay $${d.totals.to_pay.toFixed(2)}`, d.totals.api != null && `API-equivalent $${d.totals.api.toFixed(2)}`, d.totals.human_h != null && `human equivalent ${d.totals.human_h} h`].filter(Boolean).join(' · '))}">$${v.toFixed(2)}</span>` : col.kind === 'pct' ? `${v}%` : esc(v);
   };
   const totals = d.totals ? `<tr class="total" data-key="c:${d.n}:total">${d.columns.map((col) => `<td class="${colClass(col)}${col.key === 'car' ? ' ttl' : ''}">${total(col)}</td>`).join('')}</tr>` : '';
   return `${failing.length ? `<div class="failing">✗ reviewers failing: ${failing.map((r) => `<b>${esc(r.who)}</b>${r.model ? ` (${esc(r.model)})` : ''}: ${esc(r.why ?? 'failed')} on ${r.failed} of ${r.cars} cars`).join(' · ')}</div>` : ''}
@@ -1102,6 +1127,18 @@ function reviewTableHtml(rt, co) {
   return `<div class="small faint" style="margin:12px 0 2px">Reviews on this train <span class="faint">(${esc(rt.read ?? '')}${rt.read_at ? ', read ' + hm(rt.read_at) : ''})</span>: the close-out reviews the whole train once; the cars' reviewers each car; the grill the plan. A column marked · comes with this train's figures (hover it).</div>
     <div class="ctab"><table>${head}${rows}</table></div>`;
 }
+/** #2595: "paid" is To Pay's word alone. */
+function costHtml(c) {
+  if (!c) return '<span class="faint">not recorded yet (null, not 0)</span>';
+  const line = (f, name, said) => `<span class="u">${f.usd == null ? `${name} unknown` : said(`$${f.usd.toFixed(2)}`)}${f.usd != null && f.unknown ? ` <span class="faint">(${f.known} of ${c.of} cars)</span>` : ''}</span>`;
+  const missing = c.missing.map((m) => `${esc(m.part)} (${m.cars} car${m.cars === 1 ? '' : 's'})`).join(', ');
+  return [
+    line(c.to_pay, 'to pay', (usd) => (c.to_pay.usd ? `${usd} paid on the cars` : 'nothing to pay on the cars')),
+    line(c.reviews_tests, 'reviews and tests', (usd) => `${usd} reviews and tests, at API prices`),
+    line(c.api, 'API-equivalent', (usd) => `${usd} API-equivalent`),
+    c.priced < c.of ? `<span class="u">partial: ${c.priced} of ${c.of} cars complete${missing ? `; missing: ${missing}` : ''}</span>` : '',
+  ].join('');
+}
 function detailHtml(d) {
   const stepLi = (s, mark) => `<li>${mark} ${md(s.md)}${s.kind ? ` <span class="tag">${esc(s.kind)}</span>` : ''}</li>`;
   const r = d.ride;
@@ -1109,13 +1146,13 @@ function detailHtml(d) {
     <dl class="kv">
       ${d.state_check ? `<dt>state</dt><dd><span class="u">${esc(d.state_check.why)}</span></dd>` : ''}
       ${d.heartbeat ? `<dt>heartbeat</dt><dd><span class="u">${hm(d.heartbeat.at)} (${ago(d.heartbeat.at)})</span><span class="u">“${esc(d.heartbeat.line)}”</span>${d.heartbeat.load ? `<span class="u">load ${d.heartbeat.load.l1}/${d.heartbeat.load.cores} cores, ${d.heartbeat.load.lanes} lanes</span>` : ''}</dd>` : ''}
-      ${d.roles ? `<dt>roles</dt><dd><span class="u blk">conductor ${esc(d.roles.conductor?.model)} (${esc(d.roles.conductor?.effort)})</span><span class="u blk">developers ${esc(d.roles.developers?.model)} (${esc(d.roles.developers?.effort)})</span></dd>` : ''}
+      ${d.roles ? `<dt>roles</dt><dd>${rolesHtml(d.roles)}</dd>` : ''}
       ${['ready', 'draft'].includes(d.state) ? `<dt>go</dt><dd><span class="u">${d.go_all ? 'all boxes ticked ✓' : d.go_of ? esc(`${d.go_ticked} of ${d.go_of} ticked; unticked: ${d.go_open.join(', ')}`) : esc(d.go ?? 'none')}</span>${d.waits_for ? `<span class="u">waits for #${d.waits_for}</span>` : ''}${d.held_by ? `<span class="u">held by ${d.held_by}</span>` : ''}</dd>` : ''}
       ${d.critical_path.length ? `<dt>critical path</dt><dd>${d.critical_path.map((n) => link(n)).join(' → ')}</dd>` : ''}
       ${d.closeout ? `<dt>close-out</dt><dd><span class="u">${link(d.closeout.issue)} ${esc(d.closeout.state)}</span>${d.closeout.boxes != null ? `<span class="u">boxes ${d.closeout.boxes}, open ${d.closeout.boxes_open}</span>` : ''}${d.closeout.held ? `<span class="u">${md(d.closeout.held)}</span>` : ''}</dd>` : ''}
       ${d.speed ? `<dt>speed</dt><dd><span class="u">${d.speed.lines_per_h} lines/h</span><span class="u">${d.speed.lines} lines in ${d.speed.hours} h</span><span class="u">up to ${d.speed.peak_cars} cars at once</span></dd>` : ''}
       ${d.backlog?.count ? `<dt>backlog</dt><dd><span class="u">${d.backlog.count} finding${d.backlog.count === 1 ? '' : 's'} sent as known issues</span><span class="u">${Object.entries(d.backlog.by_severity).map(([k, n]) => `${n} ${esc(k)}`).join(', ')}</span>${d.backlog.issues.length ? `<span class="u">${d.backlog.issues.map((n) => link(n)).join(' ')}</span>` : ''}</dd>` : ''}
-      <dt>cost</dt><dd>${d.cost ? `<span class="u">${d.cost.usd == null ? 'paid cost unknown' : `$${d.cost.usd.toFixed(2)} paid`}${d.cost.usd_unknown && d.cost.usd != null ? ` <span class="faint">+${d.cost.usd_unknown} unknown</span>` : ''}</span><span class="u">${d.cost.api == null ? 'API price unknown' : `${money(d.cost.api)} at API prices`}${d.cost.api_unknown ? ` <span class="faint">+${d.cost.api_unknown} unknown</span>` : ''}</span>${d.cost.priced < d.cost.of ? `<span class="u">${d.cost.priced} of ${d.cost.of} cars priced</span>` : ''}` : '<span class="faint">not recorded yet (null, not 0)</span>'}</dd>
+      <dt>cost</dt><dd>${costHtml(d.cost)}</dd>
     </dl>
     </div><div>
     ${d.manual ? `<details ${d.manual.open.length ? 'open' : ''}><summary><b>Manual tail</b>: open ${d.manual.open.length}, done ${d.manual.done.length}${d.manual.unread.length ? `, unread ${d.manual.unread.length}` : ''}</summary><ul class="rungs">${d.manual.open.map((s) => stepLi(s, '⬜')).join('')}${d.manual.unread.map((s) => stepLi(s, '❔')).join('')}${d.manual.done.map((s) => stepLi(s, '✅')).join('')}</ul></details>` : ''}
@@ -1805,7 +1842,7 @@ function modelsChart(models) {
 function qualityDetailHtml(d) {
   if (!d) return '<div class="faint small">No board data for this train.</div>';
   if (!d.read_at) askFigures(d.n);
-  const charts = `<div class="mini"><div class="mlabel">Cost per car, by part${d.costs ? ` · ${testsWord()} $${(d.costs.test ?? 0).toFixed(2)}, reviews $${(d.costs.review ?? 0).toFixed(2)}, sessions $${(d.costs.session ?? 0).toFixed(2)}` : ''}</div>${stackChart(d.cars)}</div>`
+  const charts = `<div class="mini"><div class="mlabel">Cost per car, by part${d.costs ? ` · ${testsWord()} ${sumOf(d.costs.test, d.costs.unknown.test)}, reviews ${sumOf(d.costs.review, d.costs.unknown.review)}, sessions ${sumOf(d.costs.session, d.costs.unknown.session)}` : ''}</div>${stackChart(d.cars)}</div>`
     + `<div class="mini"><div class="mlabel">Test runs failed, per car</div>${barChart(d.cars.map((c) => ({ v: c.failed_runs, label: '#' + c.n })), { label: (p) => p.label })}</div>`
     + V.car_charts.map((m) => `<div class="mini"><div class="mlabel" title="${esc(m.title)}">${esc(m.label)}, per car</div>${barChart(d.cars.map((c) => ({ v: c[m.key], label: '#' + c.n, title: c.title })), { unit: m.unit, label: (p) => p.label })}</div>`).join('');
   const rv = d.reviewers.length ? `<table class="t"><tr><th>reviewer (model)</th><th class="num">reviews</th><th class="num">failed</th><th class="num">real</th><th class="num">false</th><th class="num">unknown</th><th class="num">precision</th><th class="num">cost</th><th class="num">per real</th></tr>${d.reviewers.map((r) => `<tr><td>${esc(r.who)}</td><td class="num">${n0(r.reviews)}</td><td class="num">${n0(r.failed)}</td><td class="num">${n0(r.real)}</td><td class="num">${n0(r.false)}</td><td class="num">${n0(r.unknown)}</td><td class="num">${n0(r.precision, '%')}</td><td class="num">${money(r.cost)}</td><td class="num">${money(r.per_real)}</td></tr>`).join('')}</table>` : `<div class="faint small">${d.read_at ? 'No reviewer rows for this train in the journal.' : OFF.has('train-quality') ? FIGURES_OFF : 'Reading this train\'s reviewers through the MCP…'}</div>`;
@@ -1893,12 +1930,20 @@ function actRule(r) {
   const tip = r.state === 'report' ? `now ${nn(r.count)}, reported: no ratchet holds this rule` : `now ${nn(r.count)}, the ratchet ${nn(r.baseline)}: ${ACT_TIP[r.state](r)}`;
   return `<tr>${name}<td class="n ${r.state}" title="${esc(tip)}">${nn(r.count)}${r.state !== 'report' && r.baseline != null && r.baseline !== r.count ? ` <span class="rb">/ ${nn(r.baseline)}</span>` : ''}</td></tr>`;
 }
-const actCard = (t) => `<div class="actc ${t.state}" data-key="act:${esc(t.tool)}"><div class="ah"><b>${esc(t.says || t.tool)}</b><span class="faint mono small">${esc(t.tool)}</span></div><div class="ast">${esc(ACT_SAID[t.state](t))}</div>${t.rules.length ? `<table>${t.rules.map(actRule).join('')}</table>` : ''}${t.more ? `<div class="faint small">+ ${nRules(t.more)} more</div>` : ''}</div>`;
+const actCard = (t) => `<div class="actc ${t.state}" data-key="act:${esc(t.tool)}"><div class="ah"><b>${esc(t.says || t.tool)}</b><span class="faint mono small">${esc(t.tool)}</span></div><div class="ast">${esc(ACT_SAID[t.state](t))}</div>${t.mutation ? `<div class="small">${esc(t.mutation)}</div>` : ''}${t.rules.length ? `<table>${t.rules.map(actRule).join('')}</table>` : ''}${t.more ? `<div class="faint small">+ ${nRules(t.more)} more</div>` : ''}</div>`;
+/** #2589: the classes first, an unmapped one on top; amber is a class nothing measured. */
+function classesHtml(C) {
+  if (!C.length) return '';
+  const by = (c) => (c.tools.length ? c.tools.map((t) => `<div><span class="mono small">${esc(t.tool)}</span> ${esc(t.said)}</div>`).join('') : esc(c.reason ?? ''));
+  const row = (c) => `<tr class="${c.amber ? 'camber' : ''}" data-key="class:${esc(c.id)}"><td><b>${esc(c.id)}</b><div class="faint small">${esc(c.measures)}</div></td><td class="cst">${esc(c.state ?? 'not recorded')}${c.required ? ` <span class="tag${c.failed ? ' warn' : ''}">required</span>` : ''}</td><td>${by(c)}</td></tr>`;
+  return `<div class="tableWrap"><table class="t cls"><tr><th>class</th><th>state</th><th>measured by, or why not</th></tr>${C.map(row).join('')}</table></div>`;
+}
 function actHtml(A) {
-  if (!A?.tools.length) return '';
+  if (!A || (!A.tools.length && !A.classes.length)) return '';
   const of = (...s) => A.tools.filter((t) => s.includes(t.state)), grid = (ts) => (ts.length ? `<div class="actgrid">${ts.map(actCard).join('')}</div>` : '');
   const clean = of('clean');
   return `<h3 class="qh">Where to act${A.branch ? ` <span class="faint small">(the newest run on <code>${esc(A.branch)}</code>)</span>` : ''}</h3>
+    ${classesHtml(A.classes)}
     <div class="sub">Each analyser, its biggest rules, and the ratchet: an enforced rule may not grow past its baseline (shown after the slash when it differs). Red: over it. Green: below it, so the ratchet can come down and keep the gain. Grey: at it, the next gain is the work.</div>
     ${grid(of('unmeasured'))}${grid(of('over', 'below', 'held', 'report'))}
     ${clean.length ? `<div class="actclean">Nothing found: ${clean.map((t) => `${esc(t.says || t.tool)} <span class="faint mono">(${esc(t.tool)})</span>`).join(', ')}.</div>` : ''}`;
@@ -1918,7 +1963,7 @@ function toolsHtml(T) {
     <h3 class="qh">Test and build compute, by train${toolRead(T.compute)}</h3><div class="sub">Our estimate of the cloud runs at list prices (<code>compute_costs</code>), not what the cloud billed.</div>
     ${toolTable(T.compute, '<th>train</th><th class="num">runs</th><th class="num">failed</th><th class="num">build min</th><th class="num">estimated</th><th class="num">tests</th><th class="num">coverage</th><th class="num">release queue</th><th class="num">unpriced runs</th>', (r) => `<tr><td>${link(r.n)} <span class="faint mono">${esc(r.version ?? '')}</span></td><td class="num">${n0(r.runs)}</td><td class="num">${n0(r.failed)}</td><td class="num">${n0(r.minutes)}</td><td class="num">${money(r.usd)}</td><td class="num">${money(r.test_usd)}</td><td class="num">${money(r.coverage_usd)}</td><td class="num">${money(r.queue_usd)}</td><td class="num">${n0(r.unpriced)}</td></tr>`)}
     <h3 class="qh">Static analysers${A.branch ? `, the newest run on <code>${esc(A.branch)}</code>` : ''}${toolRead(A)}</h3>
-    ${toolTable(A, '<th>tool</th><th>status</th><th>mode</th><th class="num">findings</th><th class="num">rules</th><th class="num">over baseline</th><th class="num">seconds</th><th>version</th>', (t) => `<tr><td>${esc(t.tool)}</td><td>${t.status === 'ok' ? 'ok' : `<span class="rvx" title="${esc(t.reason ?? '')}">${esc(t.status ?? '?')}</span>`}</td><td>${esc(t.mode ?? '')}</td><td class="num">${n0(t.count)}</td><td class="num">${t.rules}</td><td class="num">${t.over ? `<span class="rvx">${t.over}</span>` : 0}</td><td class="num">${n0(t.seconds)}</td><td class="faint">${esc(t.version ?? '')}</td></tr>`)}`;
+    ${toolTable(A, '<th>tool</th><th>status</th><th>mode</th><th class="num">findings</th><th class="num">rules</th><th class="num">over baseline</th><th class="num">seconds</th><th>version</th>', (t) => `<tr><td>${esc(t.tool)}</td><td>${t.status === 'ok' ? 'ok' : `<span class="rvx" title="${esc(t.reason ?? '')}">${esc(t.status ?? '?')}</span>`}</td><td>${esc(t.mode ?? '')}</td><td class="num">${n0(t.count)}</td><td class="num">${n0(t.rules)}</td><td class="num">${t.over ? `<span class="rvx">${t.over}</span>` : n0(t.over)}</td><td class="num">${n0(t.seconds)}</td><td class="faint">${esc(t.version ?? '')}</td></tr>`)}`;
 }
 function renderQuality() {
   const Q = V.quality;
@@ -1952,9 +1997,9 @@ function renderQuality() {
       <td class="num">${r.dev_min == null ? n0(null) : (r.dev_min / 60).toFixed(1) + ' h'}</td><td class="num">${n0(r.release_min_median == null ? null : Math.round(r.release_min_median), ' min')}</td>
       <td class="num">${n0(r.rounds)}</td><td class="num">${n0(r.test_runs)}</td><td class="num">${n0(r.passed_pct, '%')}</td><td class="num">${n0(r.flaky)}</td>
       <td class="num">${r.real == null && r.false == null ? n0(null) : `${r.real ?? 0} / ${r.false ?? 0}`}</td>
-      <td class="num">${money(r.tests_usd)}</td>
-      <td class="num" style="text-align:left">${bar(r.cost, maxCost)}${money(r.cost)}${r.cost_unknown && r.cost != null ? ` <span class="faint">+${r.cost_unknown} unknown</span>` : ''}</td>
-      <td class="num">${money(r.to_pay)}</td><td class="num">${money(r.api)}</td><td class="num">${n0(r.human_h)}</td></tr>
+      <td class="num">${sumOf(r.tests_usd, r.tests_unknown)}</td>
+      <td class="num" style="text-align:left">${bar(r.cost, maxCost)}${sumOf(r.cost, r.cost_unknown)}</td>
+      <td class="num">${sumOf(r.to_pay, r.to_pay_unknown)}</td><td class="num">${sumOf(r.api, r.api_unpriced)}</td><td class="num">${n0(r.human_h)}</td></tr>
       ${open ? `<tr class="qopen" data-key="qd:${r.n}"><td colspan="${cols}">${qualityDetailHtml(V.quality_detail[r.n])}</td></tr>` : ''}`;
   };
   const earlier = !!store.qEarlier;
@@ -1963,7 +2008,7 @@ function renderQuality() {
   morph($('#quality'), `<h2>Trains</h2>
     <div class="sub">Every train side by side, read from the journal${Q.kept_from ? ` (read ${hm(Q.kept_from)})` : ''}: running and waiting first, then the newest arrivals, the carts apart. A dash is unknown, never 0. Click a train to open it.</div>
 
-    <div class="tableWrap"><table class="t"><tr><th>train</th><th>state</th><th class="num">cars</th><th>lead time</th><th class="num">lines/h</th><th class="num">Σ dev</th><th class="num">release (median)</th><th class="num">rounds</th><th class="num">test runs</th><th class="num">passed</th><th class="num">flaky</th><th class="num">findings real / false</th><th class="num">${testsWord()}</th><th>cost</th><th class="num">to pay</th><th class="num">API price</th><th class="num">human h</th></tr>
+    <div class="tableWrap"><table class="t"><tr><th>train</th><th>state</th><th class="num">cars</th><th>lead time</th><th class="num">lines/h</th><th class="num">Σ dev</th><th class="num">release (median)</th><th class="num">rounds</th><th class="num">test runs</th><th class="num">passed</th><th class="num">flaky</th><th class="num">findings real / false</th><th class="num">${testsWord()}</th><th title="reviews and tests, at API prices">reviews and tests</th><th class="num" title="money owed: the reviews run on a platform key">to pay</th><th class="num" title="reviews, tests, the developer session and the test author, at API prices">API-equivalent</th><th class="num">human h</th></tr>
     ${Q.trains.filter((r) => r.group === 'trains' && (earlier || !r.earlier)).map(row).join('')}${carts.length ? `<tr class="qcarts" data-key="q:carts"><td colspan="${cols}"><b>🛒 Carts</b> <span class="faint">and other kinds, apart from the trains, never in the Trends</span></td></tr>${carts.filter((r) => earlier || !r.earlier).map(row).join('')}` : ''}</table></div>
     ${hidden ? `<button class="btn small" data-key="q:earlier" data-q-earlier="1">${earlier ? 'Hide earlier trains' : `Show earlier trains (${hidden})`}</button>` : ''}${Q.pending ? LOADING : ''}
     <h3 class="qh">Not through the MCP yet</h3>

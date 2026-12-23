@@ -64,6 +64,16 @@ function setup(plan, { body = BODY, car = CAR, ignore = 'node_modules/\n' } = {}
   return { dir, origin, repo, worktree, env, deps, calls, write, log };
 }
 
+// protects: [2655-dd1b8e] a display name taken as a model, so the author may run on the developer's own
+test('[2655-dd1b8e] write refuses a --model that is no model name, naming it, before any author starts', async () => {
+  const s = setup({});
+  const { code, result } = await s.write({ model: 'Sonnet 5.6' });
+  assert.deepEqual([code, result.state], [2, 'refused'], JSON.stringify(result));
+  assert.match(String(result.why), /^--model takes a model name .*, not "Sonnet 5\.6"$/);
+  assert.ok(!fs.existsSync(s.env.RT_STANDIN_LOG), 'no author started');
+  assert.deepEqual(s.calls, { authors: [], writes: [] });
+});
+
 // protects: a locked test written by the developer's own session, never run at the base, or recorded without its commit and blobs
 test('[1748-77f4cb] write runs the first author RT_TEST_AUTHORS allows, never the developer\'s session, and records the commit and blob ids in locked_tests', async () => {
   const s = setup({ codex: [{ files: { 'ci/test/bug-1748.test.mjs': LEAKY } }] });
@@ -88,7 +98,7 @@ test('[1748-77f4cb] write runs the first author RT_TEST_AUTHORS allows, never th
   const [{ locked_tests: rows, car_events: events }] = s.calls.writes;
   const columns = new Set(tableSchema('locked_tests').map((f) => f.name));
   assert.deepEqual(rows.flatMap((r) => Object.keys(r).filter((k) => !columns.has(k))), []);
-  assert.deepEqual(rows.map((r) => [r.car_issue, r.revision, r.state, r.path, r.commit, r.blob, r.author, r.train_issue]), [[CAR, 1, 'locked', 'ci/test/bug-1748.test.mjs', commit, git(s.worktree, 'rev-parse', `${commit}:ci/test/bug-1748.test.mjs`), seen.execution, 1751]]);
+  assert.deepEqual(rows.map((r) => [r.car_issue, r.revision, r.state, r.path, r.commit, r.blob, r.author, r.train_issue, r.none_cause]), [[CAR, 1, 'locked', 'ci/test/bug-1748.test.mjs', commit, git(s.worktree, 'rev-parse', `${commit}:ci/test/bug-1748.test.mjs`), seen.execution, 1751, null]]);
   assert.deepEqual(events.map((e) => [e.stage, e.head, e.branch]), [['test_written', commit, 'fix/1748-the-bug']]);
 
   const printed = [];
@@ -115,11 +125,11 @@ test('[1748-0757ac] a test that does not fail on the car\'s base is refused and 
   assert.equal(code, 3);
   assert.equal(result.state, 'none');
   assert.match(result.why, /^codex: ci\/test\/bug-1748\.test\.mjs passes on the car's base: it shows no bug; claude-other: none: the test did not run; claude-same: none: a prompt wording, no code$/);
-  assert.deepEqual(s.log().map((l) => [l.who, l.retried, l.model]), [['codex', false, null], ['claude-other', false, 'claude-sonnet-5-5'], ['claude-other', true, 'claude-sonnet-5-5'], ['claude-same', false, 'claude-opus-5-5']], 'a file that did not load goes back to its author once, with the runner\'s lines');
+  assert.deepEqual(s.log().map((l) => [l.who, l.retried, l.model]), [['codex', false, null], ['claude-other', false, 'claude-sonnet-5-6'], ['claude-other', true, 'claude-sonnet-5-6'], ['claude-same', false, 'claude-opus-5-5']], 'a file that did not load goes back to its author once, with the runner\'s lines');
   assert.equal(git(s.worktree, 'status', '--porcelain'), '', 'every refused answer is taken out of the tree');
   assert.equal(git(s.worktree, 'rev-parse', 'HEAD'), git(s.worktree, 'rev-parse', BASE), 'nothing committed');
   assert.deepEqual(s.calls.authors, []);
-  assert.deepEqual(s.calls.writes.map((t) => t.locked_tests.map((r) => [r.state, r.path, r.revision, r.reason])), [[['none', null, 1, result.why]]]);
+  assert.deepEqual(s.calls.writes.map((t) => t.locked_tests.map((r) => [r.state, r.path, r.revision, r.reason, r.none_cause])), [[['none', null, 1, result.why, 'author_none']]], 'one author answered none, whatever the others tried');
 
   const mended = setup({ codex: [{ files: { 'ci/test/bug-1748.test.mjs': BROKEN } }, { files: { 'ci/test/bug-1748.test.mjs': FAILS } }] });
   const second = await mended.write();
@@ -150,7 +160,7 @@ test('[1748-0757ac] a test that does not fail on the car\'s base is refused and 
 
   const unset = setup({ codex: [{ files: { 'ci/test/bug-1748.test.mjs': FAILS } }] });
   const none = await unset.write({ env: { ...unset.env, RT_TEST_ONE: 'none' } });
-  assert.deepEqual([none.code, none.result.why], [3, 'RT_TEST_ONE is unset: no locked test can be run']);
+  assert.deepEqual([none.code, none.result.why], [3, 'RT_TEST_ONE=none in the environment: no locked test can be run']);
 });
 
 // protects: a control-arm or opted-out car given a locked test, or one written over a tree the developer already shaped
@@ -198,7 +208,7 @@ fs.readFileSync(0, 'utf8');
 fs.writeFileSync('../seen.json', JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), keys: Object.keys(process.env).filter((k) => /^RT_FAKE|KEY/.test(k)) }));
 fs.mkdirSync('ci/test', { recursive: true });
 fs.writeFileSync('ci/test/bug-1748.test.mjs', ${JSON.stringify(FAILS)});
-console.log(JSON.stringify({ result: 'Written.\\n\\n\`\`\`json\\n{"answer":"locked","why":null}\\n\`\`\`', usage: { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 90, output_tokens: 40 }, total_cost_usd: 0.25, modelUsage: { 'claude-sonnet-5-5': { outputTokens: 40 } } }));
+console.log(JSON.stringify({ result: 'Written.\\n\\n\`\`\`json\\n{"answer":"locked","why":null}\\n\`\`\`', usage: { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 90, output_tokens: 40 }, total_cost_usd: 0.25, modelUsage: { 'claude-sonnet-5-6': { outputTokens: 40 } } }));
 `;
 
 // protects: an author's run on Codex or Claude read wrong: its answer, its tokens, its model, a plan limit read as an answer, or a token passed to Codex
@@ -222,9 +232,9 @@ test('[1748-77f4cb] Codex and Claude authors: their answer, tokens, cost and mod
   const other = setup({});
   const limited = { ...env, RT_FAKE_LIMIT: '1', RT_TEST_AUTHORS: 'codex,claude-other' };
   const claude = await writeTest({ car: CAR, train: 1751, base: BASE, model: 'claude-opus-5-5', worktree: other.worktree, env: limited }, { ...other.deps, login });
-  assert.deepEqual([claude.code, claude.result.by, claude.result.model, claude.result.tried], [0, 'claude-other', 'claude-sonnet-5-5', ["codex: the plan's usage limit"]], JSON.stringify(claude.result));
+  assert.deepEqual([claude.code, claude.result.by, claude.result.model, claude.result.tried], [0, 'claude-other', 'claude-sonnet-5-6', ["codex: the plan's usage limit"]], JSON.stringify(claude.result));
   const ran = JSON.parse(fs.readFileSync(path.join(other.dir, 'seen.json'), 'utf8'));
-  assert.deepEqual(['--model', '--effort', '--permission-mode', '--tools'].map((f) => ran.args[ran.args.indexOf(f) + 1]), ['claude-sonnet-5-5', 'high', 'acceptEdits', 'Read,Grep,Glob,Write,Bash']);
+  assert.deepEqual(['--model', '--effort', '--permission-mode', '--tools'].map((f) => ran.args[ran.args.indexOf(f) + 1]), ['claude-sonnet-5-6', 'high', 'acceptEdits', 'Read,Grep,Glob,Write,Bash']);
   assert.ok(ran.args.includes('--no-session-persistence') && ran.args.includes('--restricted'));
   assert.equal(fs.realpathSync(ran.cwd), fs.realpathSync(other.worktree));
   assert.deepEqual(ran.keys, [], "Claude's environment is built from nothing, as a reviewer's");

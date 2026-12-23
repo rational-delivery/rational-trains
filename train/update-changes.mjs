@@ -162,9 +162,12 @@ const headOf = (s) => `installed ${installed(s)}; latest ${s.latest ?? 'none'}; 
 /** @param {Stand} s */
 const rollbackLine = (s) => `A rollback to ${s.to}, the release before ${s.from}: ${s.from}'s changes leave with it, the settings its migrations rewrote are put back`;
 
-/** @param {Stand} stand @param {{ all?: boolean }} [o] @returns {string[]} */
-export function standLines(stand, { all = false } = {}) {
-  const { breaking, rest, releases } = stand.changes;
+/** @param {string[]} lines @param {string} none */
+const orNone = (lines, none) => (lines.length ? lines : [none]);
+
+/** @param {Stand} stand @param {{ all?: boolean, ctx?: HopContext }} [o] @returns {string[]} */
+export function standLines(stand, { all = false, ctx } = {}) {
+  const { rest, releases } = stand.changes;
   const waiting = (stand.waiting ?? []).map((w) => `Not published yet where the copy would read it: v${w.version} (${w.why}); ${publishLine(w.version)}`);
   if (stand.current) return [headOf(stand), `Nothing to update: ${stand.copy.state === 'own' ? 'this deployment is' : 'the copy is'} on ${stand.to} or later${waiting.length ? ' of the releases it can take' : ''}`, ...waiting];
   if (stand.down) return [headOf(stand), rollbackLine(stand)];
@@ -174,13 +177,16 @@ export function standLines(stand, { all = false } = {}) {
         const n = rest.filter((c) => c.version === v).length;
         return n ? [`  ${v}: ${n} change${n === 1 ? '' : 's'}`] : [];
       });
+  const { actions, changed } = breakingOf(stand, ctx);
   return [
     headOf(stand),
     ...waiting,
-    'Needs your action first: breaking, oldest first',
-    ...(breaking.length ? breaking.map((c) => `  ${c.version} ${c.line}`) : ['  none']),
+    'Needs your action first',
+    ...orNone(actions.map((a) => `  ${a}`), '  none'),
+    'What changed: breaking, oldest first',
+    ...orNone(changed.map((c) => `  ${c.version} ${c.line}`), '  none'),
     `The rest, oldest first (${releases.length} release${releases.length === 1 ? '' : 's'})`,
-    ...(restLines.length ? restLines : ['  none']),
+    ...orNone(restLines, '  none'),
   ];
 }
 
@@ -194,23 +200,28 @@ export function changelogBullets(changes, source) {
   return [...changes.breaking.map((c) => bullet(c, ', breaking')), ...changes.rest.map((c) => bullet(c, ''))];
 }
 
-/** @param {Stand} stand @param {number} [cap] @returns {string} */
-export function changesMarkdown(stand, cap = MARKDOWN_CAP) {
+/** @param {Stand} stand @param {number} [cap] @param {HopContext} [ctx] @returns {string} */
+export function changesMarkdown(stand, cap = MARKDOWN_CAP, ctx = undefined) {
   /** @param {Change} c */
   const bullet = (c) => `- **${c.version}** ${c.line.replace(/^- /, '')}`;
-  const { breaking, rest } = stand.changes;
+  const { rest } = stand.changes;
   const head = `**Installed:** ${installed(stand)} · **Latest:** ${stand.latest ?? 'none'} · **Target:** ${stand.to} (\`${stand.source}\`)`;
   if (stand.down) return `${head}\n\n${rollbackLine(stand)}.\n`;
+  const { actions, changed } = breakingOf(stand, ctx);
   const lines = [
     head,
     '',
-    '### Needs your action first: breaking, oldest first',
+    '### Needs your action first',
     '',
-    ...(breaking.length ? breaking.map(bullet) : ['None.']),
+    ...orNone(actions.map((a) => `- ${a}`), 'None.'),
+    '',
+    '### What changed: breaking, oldest first',
+    '',
+    ...orNone(changed.map(bullet), 'None.'),
     '',
     '### The rest, oldest first',
     '',
-    ...(rest.length ? rest.map(bullet) : ['None.']),
+    ...orNone(rest.map(bullet), 'None.'),
   ];
   let out = '';
   for (const [i, line] of lines.entries()) {
@@ -244,10 +255,14 @@ export const HOP_HANDLERS = Object.freeze({
   'journal-views': (c) => ['bash', `${c.system}quality/setup.sh`, '--views'],
 });
 
-const TABLES = /** @type {const} */ ({ id: 'journal-tables', kind: 'you', handler: 'journal-tables', applies: ['cloud'], text: "Add the journal's new tables and columns (BigQuery), before its views" });
-const VIEWS = /** @type {const} */ ({ id: 'journal-views', kind: 'you', handler: 'journal-views', applies: ['cloud'], text: "Lay the journal's new and changed views (BigQuery), after its tables" });
+const TABLES = /** @type {const} */ ({ id: 'journal-tables', kind: 'you', handler: 'journal-tables', applies: ['cloud'], text: "Once Finish update has brought the release here, run this to add the journal's new tables and columns (BigQuery), before its views" });
+const VIEWS = /** @type {const} */ ({ id: 'journal-views', kind: 'you', handler: 'journal-views', applies: ['cloud'], text: "Once Finish update has brought the release here, and after the tables step where there is one, run this to lay the journal's new and changed views (BigQuery)" });
 
-/** #2208: every breaking line from 0.8.0 on, and the later lines a hop folds into one of their steps. @type {readonly HopNote[]} */
+/**
+ * #2208, #2541: every breaking line from 0.8.0 on, and the later lines a hop folds into one of their steps. `you` only for a step every
+ * deployment of its kind takes; a step only some take is `new`, its condition in its words. The release refuses a breaking line with none.
+ * @type {readonly HopNote[]}
+ */
 export const HOP_NOTES = Object.freeze([
   { version: '0.8.0', match: 'Five new project settings, registered', id: 'settings-registered-2001', kind: 'new' },
   { version: '0.8.0', match: 'The 0.8.0 update writes them into the product file', id: 'settings', kind: 'system' },
@@ -273,6 +288,40 @@ export const HOP_NOTES = Object.freeze([
   { version: '0.8.3', match: 'The Authority answers it', id: 'authority-fix-cars-2203', kind: 'new' },
   { version: '0.8.4', match: 'The update adds a pointer line to `AGENTS.md`', id: 'agents-pointer-2139', kind: 'system' },
   { version: '0.8.4', match: "The update adds the factory's allow rules", id: 'allow-rules-2156', kind: 'system' },
+  { version: '0.8.5', match: 'A health finding the owner has read can be closed', id: 'finding-close-2207', kind: 'new' },
+  { version: '0.8.5', match: 'A closed finding comes back when it changes', id: 'finding-back-2207', kind: 'new' },
+  { version: '0.8.5', match: 'Show closed lists the closed findings', id: 'finding-list-2207', kind: 'new' },
+  { version: '0.8.5', match: "the activation's machine step makes `finding_actions`", ...TABLES },
+  { version: '0.8.5', match: "`full` is the autopilot's default", id: 'autopilot-full-2373', kind: 'new', text: "`full` is the autopilot's default (#2373): only to keep every tripwire trip held, write `RT_AUTOPILOT=soft` in `rational-trains.product.conf`" },
+  { version: '0.8.5', match: 'A mode that cannot be read is `soft`', id: 'autopilot-unread-2373', kind: 'new' },
+  { version: '0.8.5', match: 'The lane brief names the mode at the train branch', id: 'autopilot-brief-2373', kind: 'new' },
+  { version: '0.8.5', match: 'The make-up lint predicts a security change', id: 'autopilot-lint-2373', kind: 'new' },
+  { version: '0.8.6', match: "The run's record names where it ran", ...TABLES },
+  { version: '0.8.6', match: "The run's record names where it ran", ...VIEWS },
+  { version: '0.8.6', match: "An image run's `node_version` is the image's", id: 'image-node-2168', kind: 'new' },
+  { version: '0.8.6', match: '`RT_LOCAL_RUNNER=image` with no docker or podman answering stops', id: 'image-stops-2168', kind: 'new' },
+  { version: '0.8.6', match: 'A deployment that relied on the silent fallback', id: 'image-host-2168', kind: 'new', text: 'Only where `RT_LOCAL_RUNNER=image` relied on falling back to the host (#2168): write `RT_LOCAL_RUNNER=image,host` there to keep it' },
+  { version: '0.8.6', match: "The car report's test line names the runner", id: 'report-runner-2168', kind: 'new' },
+  { version: '0.8.6', match: 'A rollback below 0.8.6 bridges `image,host`', id: 'rollback-image-2168', kind: 'new' },
+  { version: '0.8.6', match: 'The nightly runs go through the test executor', id: 'nightly-executor-2237', kind: 'new' },
+  { version: '0.8.6', match: 'The mutation run reads the LCOV of its own commit', id: 'mutation-lcov-2237', kind: 'new' },
+  { version: '0.8.6', match: "The update moves an installed nightly schedule to the executor's", id: 'machine:nightly-schedule', kind: 'system' },
+  { version: '0.8.6', match: 'The nightly builds pull the runner from `RT_RUNNER_REGISTRY`', id: 'nightly-registry-2231', kind: 'new' },
+  { version: '0.8.6', match: 'The update moves the nightly schedule by itself', id: 'machine:nightly-schedule', kind: 'system' },
+  { version: '0.8.7', match: "The conductor's answer to the owner's message is read back", id: 'reply-read-2271', kind: 'new' },
+  { version: '0.8.7', match: 'A reply has its own file and journal identity', id: 'reply-identity-2271', kind: 'new', text: "A reply to an owner's message has its own file and journal identity (#2271)" },
+  { version: '0.8.7', match: 'The journal changes', ...TABLES },
+  { version: '0.8.7', match: 'The journal changes', ...VIEWS },
+  { version: '0.8.8.1', match: "`v_railgun` reads a Codex car's effort", ...VIEWS },
+  { version: '0.8.8.1', match: 'A Codex developer is shown as Codex', id: 'codex-roles-2600', kind: 'new' },
+  { version: '0.8.8.1', match: "`car_facts` keeps a car's turns", id: 'car-facts-turns-2600', kind: 'new' },
+  { version: '0.8.8.1', match: 'The journal keeps why a car got no locked test', ...TABLES },
+  { version: '0.8.8.1', match: 'The journal keeps why a car got no locked test', ...VIEWS },
+  { version: '0.8.8.1', match: "An empty arm of the locked tests' A/B is said", id: 'empty-arm-2598', kind: 'new' },
+  { version: '0.8.8.1', match: 'A train no longer starts with a check off and no owner decision', id: 'checks-off-hold-2602', kind: 'you', text: 'Once Finish update has brought the release here, run the deployment check (`node rational-trains/train/deployment.mjs --check`): a train no longer starts with a check off and no owner decision, so switch each check it lists on, or record your decision on it (#2602)' },
+  { version: '0.8.8.1', match: 'The checks off are read from what runs', id: 'checks-off-list-2602', kind: 'new' },
+  { version: '0.8.8.1', match: "The owner's decision to leave a check off is a record", id: 'check-decisions-2602', kind: 'new' },
+  { version: '0.8.8.1', match: 'A Rational Trains release counts as in production once it is published', ...VIEWS },
 ]);
 
 /** @type {Readonly<Record<string, string>>} */
@@ -323,6 +372,9 @@ function migrationFacts(stand) {
   ];
 }
 
+/** #2541: the reviewed notes of a changelog line, none where nobody classified it: the one reader of the hop, the update's summary and the release's check. @param {Change} change @param {readonly HopNote[]} [notes] */
+export const notesOn = ({ version, line }, notes = HOP_NOTES) => notes.filter((n) => n.version === version && line.includes(n.match));
+
 /** Each line of the hop, oldest release first and its breaking lines first, as its reviewed notes say, else as it reads. @param {Changes} changes @param {readonly HopNote[]} notes @returns {Fact[]} */
 function changelogFacts(changes, notes) {
   const lines = [...changes.breaking.map((c) => ({ ...c, breaking: true })), ...changes.rest.map((c) => ({ ...c, breaking: false }))];
@@ -330,10 +382,10 @@ function changelogFacts(changes, notes) {
     lines
       .filter((c) => c.version === version)
       .flatMap(({ line, breaking }) => {
-        const matched = notes.filter((n) => n.version === version && line.includes(n.match));
+        const matched = notesOn({ version, line }, notes);
         if (matched.length) return matched.map((n) => ({ ...n, text: n.text ?? shortOf(line), breaking }));
         const id = `changelog:${createHash('sha1').update(line).digest('hex').slice(0, 10)}`;
-        return [{ id, version, kind: /** @type {HopKind} */ (breaking ? 'you' : 'new'), text: breaking ? line.replace(/^- /, '') : shortOf(line), breaking }];
+        return [{ id, version, kind: /** @type {HopKind} */ ('new'), text: shortOf(line), breaking }];
       }),
   );
 }
@@ -350,7 +402,35 @@ function merged(facts) {
   return [...by.values()];
 }
 
-/** The first `cap` news: breaking first, then each release's first line, then its second, and so on, shown in their order. @param {Fact[]} news @param {number} cap */
+/** The facts of the hop that hold for this deployment, after `first`. @param {Stand} stand @param {HopContext} ctx @param {readonly HopNote[]} notes @param {Fact[]} [first] */
+function factsOf(stand, ctx, notes, first = []) {
+  const own = stand.copy.state === 'own';
+  const holds = { cloud: ctx.cloud !== false, local: ctx.cloud !== true, own, copy: !own };
+  return merged([...first, ...changelogFacts(stand.changes, notes), ...migrationFacts(stand)]).filter((f) => (f.applies ?? []).every((a) => holds[a]));
+}
+
+/** @param {Fact} f @param {HopContext} ctx @param {string} to */
+const argvOf = (f, ctx, to) => new Map(Object.entries(HOP_HANDLERS)).get(f.handler ?? '')?.({ ...ctx, to }) ?? null;
+
+/**
+ * #2541: the hop's breaking lines for a terminal, by the notes the screen reads: `actions`, each step a note asks of this deployment with
+ * its command, the copy's update left out; `changed`, every breaking line that asks none, one with no note among them.
+ * @param {Stand} stand @param {HopContext} [ctx] @param {readonly HopNote[]} [notes] @returns {{ actions: string[], changed: Change[] }}
+ */
+export function breakingOf(stand, ctx = { system: `${SYSTEM_DIR}/`, cloud: null }, notes = HOP_NOTES) {
+  if (stand.current || stand.down) return { actions: [], changed: [] };
+  const steps = factsOf(stand, ctx, notes).filter((f) => f.kind === 'you');
+  const asked = new Set(steps.map((f) => f.id));
+  return {
+    actions: steps.map((f) => {
+      const argv = argvOf(f, ctx, stand.to);
+      return `${f.text}${argv ? `: ${copyText(argv)}` : ''}`;
+    }),
+    changed: stand.changes.breaking.filter((c) => !notesOn(c, notes).some((n) => asked.has(n.id))),
+  };
+}
+
+/** The first `cap` news, a breaking one never cut, since its words may hold a step only some take (#2541): breaking first, then each release's first line, then its second, and so on, shown in their order. @param {Fact[]} news @param {number} cap */
 function firstNews(news, cap) {
   /** @type {Map<string, number>} */
   const nth = new Map();
@@ -361,14 +441,14 @@ function firstNews(news, cap) {
   });
   return rank
     .sort((a, b) => a.k - b.k || a.i - b.i)
-    .slice(0, cap)
+    .slice(0, Math.max(cap, news.filter((f) => f.breaking).length))
     .sort((a, b) => a.i - b.i)
     .map(({ f }) => f);
 }
 
 /**
  * #2208: installed → target as one hop: every release between merged into one list, a change a later release in the hop
- * replaces or removes left out, the steps first, and the new kept to `cap` lines with the rest counted.
+ * replaces or removes left out, the steps first, and the new kept to `cap` lines, or to the breaking ones where they are more, with the rest counted.
  * @param {Stand} stand @param {HopContext} ctx @param {{ notes?: readonly HopNote[], cap?: number }} [o] @returns {Hop}
  */
 export function hopOf(stand, ctx, { notes = HOP_NOTES, cap = NEW_CAP } = {}) {
@@ -380,13 +460,12 @@ export function hopOf(stand, ctx, { notes = HOP_NOTES, cap = NEW_CAP } = {}) {
   const activation = own ? `The dispatcher's next tick with no train on its way activates origin/main, v${to}, then runs the steps below` : `Once the update's pull request is merged, the dispatcher's next tick with no train on its way activates v${to} and runs the steps below`;
   /** @type {Fact[]} */
   const facts = [
-    ...(own ? [] : [/** @type {Fact} */ ({ id: 'update', version: to, kind: 'you', text: `Update the copy to v${to}: one pull request, released through your queue`, breaking: true, handler: 'update' })]),
+    ...(own ? [] : [/** @type {Fact} */ ({ id: 'update', version: to, kind: 'you', text: `Update the copy to v${to}: run this first; it opens one pull request, which your queue releases`, breaking: true, handler: 'update' })]),
     { id: 'activation', version: to, kind: 'system', text: activation, breaking: false },
   ];
-  const holds = { cloud: ctx.cloud !== false, local: ctx.cloud !== true, own, copy: !own };
-  const kept = merged([...facts, ...changelogFacts(stand.changes, notes), ...migrationFacts(stand)]).filter((f) => (f.applies ?? []).every((a) => holds[a]));
+  const kept = factsOf(stand, ctx, notes, facts);
   const steps = kept.filter((f) => f.kind === 'you').map((f) => {
-    const argv = f.handler ? HOP_HANDLERS[f.handler]({ ...ctx, to }) : null;
+    const argv = argvOf(f, ctx, to);
     return { id: f.id, text: f.text, command: argv && copyText(argv), button: Boolean(argv), ...(argv ? { argv } : {}) };
   });
   const news = kept.filter((f) => f.kind === 'new').sort((a, b) => Number(b.breaking) - Number(a.breaking));
@@ -409,10 +488,10 @@ export function cloudOf(root, env = process.env) {
   }
 }
 
-/** The hop's context at `root`: its system's folder and its journal's kind. @param {string} root @param {string} [source] @returns {HopContext} */
-function contextOf(root, source) {
+/** The hop's context at `root`: its system's folder and its journal's kind. @param {string} root @param {string} [source] @param {NodeJS.ProcessEnv} [env] @returns {HopContext} */
+export function contextOf(root, source, env = process.env) {
   const folder = systemFolderOf(root);
-  return { system: folder && `${folder}/`, cloud: cloudOf(root), ...(source ? { source } : {}) };
+  return { system: folder && `${folder}/`, cloud: cloudOf(root, env), ...(source ? { source } : {}) };
 }
 
 /**
@@ -443,7 +522,7 @@ export function hopLines(hop) {
     'What the system does itself',
     ...hop.system.map((s) => `  - ${s.text}`),
     "What's new",
-    ...hop.new.map((n) => `  - ${n.text}`),
+    ...hop.new.map((n) => `  - ${n.breaking ? 'Breaking: ' : ''}${n.text}`),
     ...(hop.more ? [`  and ${hop.more} smaller change${hop.more === 1 ? '' : 's'}: ${hop.changelog}`] : []),
   ];
 }
@@ -464,9 +543,10 @@ if (isMain(import.meta.url)) {
     const root = a.root ? path.resolve(a.root) : productRoot();
     const tag = (/** @type {string | undefined} */ v) => (v ? TAG.exec(v)?.[1] : undefined);
     const stand = whereItStands({ root, gh: (args) => ghText(args), to: tag(a.to), from: tag(a.from), back: !a.hop, source: a.source });
-    if (!a.hop) console.log(standLines(stand, { all: a.all }).join('\n'));
+    const ctx = contextOf(root, a.source);
+    if (!a.hop) console.log(standLines(stand, { all: a.all, ctx }).join('\n'));
     else {
-      const hop = hopOf(stand, contextOf(root, a.source));
+      const hop = hopOf(stand, ctx);
       console.log(a.json ? JSON.stringify(hop, null, 2) : hopLines(hop).join('\n'));
     }
   } catch (error) {

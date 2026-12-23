@@ -39,7 +39,7 @@ const wordsOf = (line) => (/^ {5}[^:]+: /.test(line) ? '' : line.replace(/^ {2}\
 const ASKED = Object.freeze({
   keys: ['claude', 'deepseek', 'kimi'],
   deployment: ['RT_DEPLOYMENT', 'RT_SYSTEM_NAME', 'journal', 'RT_GCP_PROJECT', 'RT_DATASET', 'RT_GCP_REGION', 'RT_TEST_MACHINE', 'board', 'RT_BOARD_NUMBER', 'RT_TODO_LIST', 'RT_PRODUCT_DOC', 'RT_PRINCIPLES_DOC', 'codex', 'closeout-deepseek', 'car-deepseek_agentic', 'car-kimi_agentic', 'car-gemini'],
-  product: ['RT_PRODUCT_LABEL', 'RT_VERSION_LINE', 'RT_PRODUCTION_URL', 'RT_POSTHOG_PROJECT_ID', 'RT_COPY_UPDATE_RELEASE', 'RT_INSTALL_COMMAND', 'RT_TEST_COMMAND', 'RT_GATES', 'anchor'],
+  product: ['RT_PRODUCT_LABEL', 'RT_VERSION_LINE', 'RT_PRODUCTION_URL', 'RT_POSTHOG_PROJECT_ID', 'RT_COPY_UPDATE_RELEASE', 'RT_INSTALL_COMMAND', 'RT_TEST_COMMAND', 'RT_GATES', 'RT_AUTOPILOT', 'anchor'],
   plugin: ['register'],
   cloud: ['gcpAccount'],
   'machine-install': ['push', 'follows', 'busy', 'afterMove'],

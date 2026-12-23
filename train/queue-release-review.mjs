@@ -6,8 +6,9 @@ import { closeoutOff, RELEASE_SOURCE } from '../cloud-reviewer/lib/train-run.mjs
 import { systemPrefix } from '../lib/system-root.mjs';
 import { readTrainReviews } from '../quality/train-reviews.mjs';
 import { checkRedChecks } from './queue-red-checks.mjs';
+import { coAuthorOf } from './settings.mjs';
 
-export { checkRedChecks };
+export { checkRedChecks, coAuthorOf };
 
 /** @typedef {import('../lib/code-host/port.mjs').CodeHost} CodeHost */
 /** @typedef {import('./queue-red-checks.mjs').Clock} Clock */

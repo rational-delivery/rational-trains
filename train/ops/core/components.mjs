@@ -97,8 +97,8 @@ export const MOVES = Object.freeze({
   server: { by: 'system', text: 'the hub restarts it on its new copy within a minute; Restart on the strip does it now', command: null },
   hub: { by: 'you', text: "as the machine's service it restarts itself on its new copy; one started by hand, stop it and start it again", command: null },
   watchdog: { by: 'system', text: "the dispatcher's next activation lays main's copy of it", command: null },
-  mcp: { by: 'you', text: 'reconnect it (/mcp, then plugin:rational-trains:trains, Reconnect), which keeps the conversation; Bring this machine, on the upgrade screen, lists each session behind', command: null },
-  plugin: { by: 'you', text: 'update it in every scope it is installed in, each in its own account and folder, then open a new session; Bring this machine, on the upgrade screen, does it after the checkout', command: null },
+  mcp: { by: 'you', text: 'reconnect it (/mcp, then plugin:rational-trains:trains, Reconnect), which keeps the conversation; Finish update, on the upgrade screen, lists each session behind', command: null },
+  plugin: { by: 'you', text: 'update it in every scope it is installed in, each in its own account and folder, then open a new session; Finish update, on the upgrade screen, does it after the checkout', command: null },
 });
 
 /** @typedef {{ name: string, label: string, version: string | null, by: 'you' | 'system', text: string, command: string | null }} Part */
@@ -156,7 +156,7 @@ export function stripOf({ gap, since, now, hub, list, reference, seen, activatio
   }
   for (const c of list.filter((x) => x.name === 'mcp' && x.state === 'behind')) {
     const key = `mcp:${c.version}>${reference}`;
-    if (!seen(key)) return { key, text: `${c.label[0].toUpperCase()}${c.label.slice(1)} runs ${c.version}, the copy is ${reference}: Bring this machine to ${reference}, on the upgrade screen, lists each session behind and what it needs, a reconnect that keeps the conversation.`, button: null, upgrade: true };
+    if (!seen(key)) return { key, text: `${c.label[0].toUpperCase()}${c.label.slice(1)} runs ${c.version}, the copy is ${reference}: Finish update, on the upgrade screen, lists each session behind and what it needs, a reconnect that keeps the conversation.`, button: null, upgrade: true };
   }
   return null;
 }

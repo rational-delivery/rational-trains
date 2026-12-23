@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { formatRecord } from '../copy-integrity.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { activationStop, components, MOVES, partLine, partsBehind } from '../../train/ops/core/components.mjs';
-import { STATE_SAID, upgradeOf } from '../../train/ops/core/upgrade.mjs';
+import { readAfter, STATE_SAID, upgradeOf } from '../../train/ops/core/upgrade.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = systemRoot();
@@ -71,12 +71,13 @@ test("[2209-60f5ee] GET /upgrade.json serves this deployment's hop as update-cha
   assert.equal(cli.status, 0, cli.stderr);
   assert.deepEqual(served.hop, JSON.parse(cli.stdout), 'the same hop the tool prints, never a second reading of the changelog');
   assert.deepEqual([served.hop.from, served.hop.to, served.hop.current, served.unread], [FROM, '9.0.0', false, null]);
-  assert.deepEqual(served.hop.you[0], { id: 'update', text: 'Update the copy to v9.0.0: one pull request, released through your queue', command: 'node rational-trains/train/update.mjs --to v9.0.0', button: true, argv: ['node', 'rational-trains/train/update.mjs', '--to', 'v9.0.0'] });
+  assert.deepEqual(served.hop.you[0], { id: 'update', text: 'Update the copy to v9.0.0: run this first; it opens one pull request, which your queue releases', command: 'node rational-trains/train/update.mjs --to v9.0.0', button: true, argv: ['node', 'rational-trains/train/update.mjs', '--to', 'v9.0.0'] });
 
   const origin = new URL(at).origin;
   const post = (body, headers = { origin }) => fetch(`${at}upgrade`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
   assert.equal((await post({ id: 'update' }, {})).status, 403, "never from another page's address");
-  const none = await post({ id: served.hop.you[1].id });
+  assert.deepEqual([served.hop.you.length, served.hop.new[0].breaking, served.hop.new[0].text], [1, true, 'Read the new rule (#13)'], 'a breaking line no note classifies is news');
+  const none = await post({ id: served.hop.new[0].id });
   assert.equal(none.status, 409, 'a step with no button runs nothing');
   assert.match((await none.json()).refused, /no step changelog:\w+ with a button in the hop/);
   assert.equal((await post({ id: 'update' })).status, 202);
@@ -116,7 +117,7 @@ test('#2211 the server offers the catch-up beside the hop, runs its own copy of 
   const at = await started(child);
   const origin = new URL(at).origin;
   const served = await (await fetch(`${at}upgrade.json`)).json();
-  assert.deepEqual(served.catch_up, { id: 'catch-up', text: served.catch_up.text, command: `cd ${dir} && node ${dir}/rational-trains/train/catch-up.mjs --to 9.0.0`, button: true, label: 'Bring this machine to 9.0.0', to: '9.0.0' });
+  assert.deepEqual(served.catch_up, { id: 'catch-up', text: served.catch_up.text, command: `cd ${dir} && node ${dir}/rational-trains/train/catch-up.mjs --to 9.0.0`, button: true, label: 'Finish update', to: '9.0.0' });
   const probe = (headers) => fetch(`${at}can-post?action=upgrade`, { method: 'POST', headers }).then((r) => r.status);
   assert.deepEqual([await probe({ origin }), await probe({})], [204, 403]);
   assert.equal((await fetch(`${at}upgrade`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ id: 'catch-up' }) })).status, 202);
@@ -195,7 +196,8 @@ test('[2209-5f370d] the screen shows when a newer release is out, an activation 
   assert.ok(/UPGRADE\.parts\.length \? `<a class="upl" href="#upgrade" title="\$\{esc\(\[\.\.\.UPGRADE\.parts\.map\(partLine\), 'Open the upgrade screen'\]\.join\('\\n'\)\)\}">\$\{mark\}<\/a>` : mark/.test(PAGE), 'the N behind mark links to the screen, each part and its move on hover');
   assert.ok(/\$\{U \? ` · <a class="upl up" href="#upgrade"[^`]*>⬆ \$\{esc\(U\.title\)\}<\/a>` : ''\}/.test(PAGE), 'the header names the hop only while the screen has something to say');
   assert.ok(/upgrade: 'upgrade' \};\nconst PUBLIC = \{[^}]*upgrade: 'upgrade' \};/.test(PAGE), '#upgrade, the hash the update notice links to, opens the screen');
-  assert.ok(/UPGRADE\.read = r\.hop \|\| !UPGRADE\.read\?\.hop \? r : \{ \.\.\.UPGRADE\.read, \.\.\.r, hop: UPGRADE\.read\.hop \};/.test(PAGE), 'a failed re-read keeps the last hop, never the last runs');
+  assert.match(PAGE, /UPGRADE\.read = readAfter\(UPGRADE\.read, r\);/);
+  assert.deepEqual(readAfter({ hop: HOP, unread: null, runs: { update: { state: 'running' } } }, { hop: null, unread: 'gh: HTTP 503', runs: {} }), { hop: HOP, unread: 'gh: HTTP 503', runs: {} }, 'a failed re-read keeps the last hop, never the last runs');
   assert.ok(/<a id="upNarrow" class="upl up" href="#upgrade" hidden><\/a>/.test(PAGE) && /\$\('#upNarrow'\)\.hidden = !U;/.test(PAGE) && /@media \(max-width:1280px\)\{#upNarrow:not\(\[hidden\]\)\{display:inline-flex/.test(PAGE), 'a narrow window, whose header hides the version line, keeps the link');
   assert.match(PAGE, /<div class="view" id="v-upgrade"><div class="card" id="upgrade"><\/div><\/div>/);
 });

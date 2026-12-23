@@ -58,7 +58,7 @@ that has no issue. A train's release PR (a `train/…` branch) is no car.
 
 | field | what it holds |
 |---|---|
-| `v`, `kind` | `2` and `telemetry-car` (`1` where the receiver takes no `2`, [below](#the-daily-send)) |
+| `v`, `kind` | `3` and `telemetry-car` (the newest the receiver takes where it takes no `3`, [below](#the-daily-send)) |
 | `rt_version` | the system's version on the car's newest event (`car_events.rt_version`), semver or null |
 | `day` | the UTC date of the car's last merge: no time of day, no other moment |
 | `car_key` | an HMAC-SHA256 of the repository and the car (its issue, or minus its PR) under this installation's salt |
@@ -107,7 +107,7 @@ from structured journal facts and never from a reason's words:
 
 A v2 envelope's zeros are measured. A v1 envelope has no `errors`, so its row
 stores NULL in every `errors_*` column: unknown, never a false zero (#956 G14).
-A car is sent as v2 only when every one of its car events carries an
+A car is sent as v2 or later only when every one of its car events carries an
 `rt_version` at or past `ERRORS_SINCE` (0.7.26, #956's release, the first copy
 whose queue writes `queue_stopped`); a car merged before the upgrade, or with
 any event an older copy wrote, goes as v1, so its row keeps NULL where an older
@@ -115,19 +115,20 @@ queue left no fact (#1051).
 
 ### Wire versions (#562)
 
-`fields.json`'s `v` is the newest version this copy sends. `supported` lists every
-version the receiver takes (today `[1, 2]`). A field added after version 1 carries
-`since: <v>`. A list value added later is in `values_since` (`{ list: { value:
-v } }`). Version `v`'s **profile** is the fields and list values with `since ≤
+`fields.json`'s `v` is the newest version this copy sends. `supported` lists
+every version the receiver takes (today `[1, 2, 3]`). A field added after
+version 1 carries `since: <v>`. A list value added later is in `values_since`
+(`{ list: { value: v } }`): v3 adds three models, `claude-opus-5-6`,
+`claude-sonnet-5-6` and `claude-fable-5-2`, which v1 and v2 send as `other`
+(#2593). Version `v`'s **profile** is the fields and list values with `since ≤
 v`. `validateTelemetry` reads the envelope's own `v` and holds it to that
-profile. Within the profile an unknown field is still refused, and so is a
-value its list did not have yet, or a missing counts key. A `v` outside
-`supported` is refused with the supported versions named. A counts object of
-an older profile lacks the keys its list gained since. `normalizeTelemetry`
-fills the current shape before the row is stored, by the sender's own `v`: a
-field that `v` lacks reads null, every key of a counts field it lacks too
-(#956 G14), and a counts key its list gained later reads 0. So every version
-stores one row shape.
+profile. Within the profile an unknown field is still refused, and so is a value
+its list did not have yet, or a missing counts key. A `v` outside `supported` is
+refused with the supported versions named. A counts object of an older profile
+lacks the keys its list gained since. `normalizeTelemetry` fills the current
+shape before the row is stored, by the sender's own `v`: a field that `v` lacks
+reads null, every key of a counts field it lacks too (#956 G14), and a counts
+key its list gained later reads 0. So every version stores one row shape.
 
 **The order rule.** A receiver that takes a profile is deployed before any
 client sends it. A change to `fields.json` that adds a field, or a value to a
@@ -726,7 +727,7 @@ Excluded whole: each developer turn on another executor (#1752), naming its exec
 Excluded whole: a bug-fix car's locked test (#1740), its files' paths and blobs, its author's session and the flag's
 words; its cost reaches `costs` through `car_costs` once #1743 sums it there. Columns: `car_issue`, `revision`, `path`,
 `recorded_at`, `source`, `state`, `train_issue`, `pr`, `commit`, `blob`, `author`, `author_model`, `harness`, `reason`,
-`seconds`, `tokens_input`, `tokens_cached`, `tokens_output`, `cost_usd`, `billing`, `repo`, `rt_version`,
+`none_cause`, `seconds`, `tokens_input`, `tokens_cached`, `tokens_output`, `cost_usd`, `billing`, `repo`, `rt_version`,
 `plugin_version`, `node_version`, `settings_digest`.
 
 ### `sweep_runs`

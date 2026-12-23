@@ -118,7 +118,7 @@ export async function world() {
   const setup = (/** @type {string} */ branch) => {
     git(root, 'checkout', '-q', 'main');
     git(root, 'merge', '-q', '--ff-only', branch);
-    fs.appendFileSync(path.join(root, 'rational-trains.product.conf'), `RT_VERSION_FILE=none\nRT_OWNERS=${OWNER}\n`);
+    fs.appendFileSync(path.join(root, 'rational-trains.product.conf'), `RT_VERSION_FILE=none\nRT_OWNERS=${OWNER}\nRT_AUTOPILOT_DECIDED=full 2026-12-01\nRT_TEST_ONE=none\n`);
     const registered = node(root, ['--input-type=module', '-e', SETUP, path.join(root, 'rational-trains'), root]);
     git(root, 'add', '-A');
     git(root, 'commit', '-qm', 'the setup');

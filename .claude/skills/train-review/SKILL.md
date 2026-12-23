@@ -1,6 +1,6 @@
 ---
 name: train-review
-description: Review every car of this repo with Sonnet 5.5 (local, high effort) and Gemini (cloud) side by side, with DeepSeek V4 Pro beside them in round 1 on trial, triage what they find, and post the car report on the PR. Use on every car, right after the car's branch is pushed and its PR opened. Gemini and DeepSeek review round 1 only; rounds 2 and 3 are Sonnet's alone. Sonnet's review gates the release queue; the others' do not. Codex reviews round 1 where RT_CAR_REVIEWERS names it, never gating, and the whole train at its close-out.
+description: Review every car of this repo with Sonnet 5.6 (local, high effort) and Gemini (cloud) side by side, with DeepSeek V4 Pro beside them in round 1 on trial, triage what they find, and post the car report on the PR. Use on every car, right after the car's branch is pushed and its PR opened. Gemini and DeepSeek review round 1 only; rounds 2 and 3 are Sonnet's alone. Sonnet's review gates the release queue; the others' do not. Codex reviews round 1 where RT_CAR_REVIEWERS names it, never gating, and the whole train at its close-out.
 ---
 
 # train-review: the review of every car
@@ -27,7 +27,7 @@ Every car's first round is the independent reviews of the same PR that
 `RT_CAR_REVIEWERS` names (section 1; the system's default is Sonnet alone),
 with the same review task and the same quote gate (the system's owner, 2026-10-05, #479: "a local run
 with sonnet 5.5 with high effort + check the free gemini response"):
-- **Sonnet 5.5, high effort** (`claude-pr.mjs`), locally, on the Claude
+- **Sonnet 5.6, high effort** (`claude-pr.mjs`), locally, on the Claude
   subscription: `claude -p` with Read, Grep and Glob only, `--safe-mode
   --restricted`, so there is no shell, no CLAUDE.md, no hooks and no MCP.
   About 1–4 minutes;
@@ -38,7 +38,7 @@ with sonnet 5.5 with high effort + check the free gemini response"):
   minutes. **In round 1 only** (#774; the system's owner, 2026-10-10: "remove
   Gemini's second round"): rounds 2 and 3 are Sonnet's alone (section 4). Its
   model is `RT_AGY_MODEL` (Gemini 4 Neon; Hydrogen the cheaper one), at
-  `RT_AGY_EFFORT`; a model with no price in `lib/gemini-rates.mjs` is refused
+  `RT_AGY_EFFORT`; a model with no price in `quality/rates/catalog.json` is refused
   before agy starts. The car report's `model` row says which ran. The Cloud
   Run Job `gemini-reviewer` (`cloud-run.mjs`) ran it before #2096; its Gemini
   CLI is switched off on 2026-12-18. A car whose list leaves Gemini out has no
@@ -80,7 +80,7 @@ with sonnet 5.5 with high effort + check the free gemini response"):
 You, the session running the train, orchestrate them and verify every finding
 before it counts. **Codex reviews the whole train at its close-out**
 (`codex-train.mjs`, see `reviews.md`; DeepSeek with tools beside it,
-`deepseek-train.mjs`, #987, and Claude, `claude-train.mjs`, Opus 5.5 at
+`deepseek-train.mjs`, #987, and Claude, `claude-train.mjs`, Opus 5.6 at
 xhigh, #184, where `RT_CLOSEOUT_REVIEWERS` names them), and every car's
 round 1 where `RT_CAR_REVIEWERS` names it (`codex-pr.mjs`, #1567).
 

@@ -5,8 +5,12 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { classRecord } from '../ci/static/classes.mjs';
+import { CLASSES } from '../ci/static/crapper.mjs';
 import { functionKey } from '../ci/static/functions.mjs';
+import { modeUnder } from '../ci/static/policy.mjs';
 import { baselineDirs, lowerBaselines, productBaselines, ROOT, readBaseline, updateCommand } from '../ci/static/ratchet.mjs';
+import { productAdapters } from '../ci/static/registry.mjs';
 import { readJson } from '../lib/files.mjs';
 import { loadFacts } from '../lib/product.mjs';
 import { gateOn, loadSettings } from '../lib/settings.mjs';
@@ -31,12 +35,15 @@ function crapBaseline(root, facts = factsIn(root)) {
 }
 
 /**
- * Whether the tree in `root` (the queue's worktree, the target merged in) enforces crapper and RT_GATES names it,
- * both read from that tree now, never from facts cached before the merge (#974).
+ * Whether the tree in `root` (the queue's worktree, the target merged in) enforces crapper, by its baseline and its classes'
+ * policies (#2603), and RT_GATES names it, all read from that tree now, never from facts cached before the merge (#974).
  * @param {{ root?: string, facts?: ReturnType<typeof loadFacts>, gates?: string | null }} [o]
  */
 export function crapHeld({ root = process.cwd(), facts = factsIn(root), gates = facts.get('gates') } = {}) {
-  return gateOn(gates, TOOL) && crapBaseline(root, facts)?.mode === 'enforce';
+  const mode = gateOn(gates, TOOL) && crapBaseline(root, facts)?.mode;
+  if (!mode) return false;
+  const served = productAdapters({ root }).tools.get(TOOL)?.declaration?.spec.classes ?? CLASSES;
+  return modeUnder({ mode, served, record: classRecord(root, facts.get('analysisClasses')).classes }) === 'enforce';
 }
 
 /** @param {Record<string, any>} record */
@@ -144,7 +151,7 @@ export function releaseBaselines({ commit, write = false, copy, sh, log, dryRun 
   const run = crapGate({ sh, head: commit, log, readCache });
   if (run === base.run) return base;
   const crap = lower({ commit, write, copy, findRunImpl: () => run });
-  /** @param {'lowered' | 'above' | 'didNotRun' | 'invalid' | 'files' | 'writes'} key @param {(x: any) => boolean} own */
+  /** @param {'lowered' | 'above' | 'didNotRun' | 'passedOver' | 'invalid' | 'notComparable' | 'files' | 'writes'} key @param {(x: any) => boolean} own */
   const swap = (key, own) => [...(base[key] ?? []).filter((x) => !own(x)), ...(crap[key] ?? []).filter(own)];
   return {
     ...base,
@@ -152,7 +159,9 @@ export function releaseBaselines({ commit, write = false, copy, sh, log, dryRun 
     lowered: swap('lowered', byTool),
     above: swap('above', byTool),
     didNotRun: swap('didNotRun', byTool),
+    passedOver: swap('passedOver', byTool),
     invalid: swap('invalid', byTool),
+    notComparable: swap('notComparable', byTool),
     files: swap('files', byFile),
     writes: swap('writes', ([file]) => byFile(file)),
   };

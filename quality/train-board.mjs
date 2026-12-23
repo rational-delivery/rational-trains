@@ -76,13 +76,48 @@ function clearUnlinked({ train, keep, projectId, trainField, carFieldId, option,
 }
 
 async function startMoves(train, start, { gh, moveImpl }) {
-  await moveImpl(Number(start), 'In Progress', { gh, source: 'train-board', reopen: true });
+  const move = await moveImpl(Number(start), 'In Progress', { gh, source: 'train-board', reopen: true });
   await moveImpl(Number(train), 'In Progress', { gh, from: ['Todo'], source: 'train-board' });
+  return move;
 }
 
-// Never throws. `trainLast`: the train issue's Train is the tick's "posted" mark, so it is written last.
-export async function trainBoard(train, { post = false, start = null, gh = ghText, json = ghJson, startImpl = trainStart, versionsImpl = trainVersions, tokenImpl = gcloudToken, manualImpl = readManual, pace = PACE_MS, sleep = sleepSync, moveImpl = moveStatus, now = new Date(), trainLast = false } = {}) {
+// An unreadable store is no start, never a reason to leave the board unwritten.
+async function storeStart(train, { tokenImpl, startImpl }) {
+  let token;
   try {
+    token = tokenImpl();
+  } catch {
+    token = null;
+  }
+  if (!token) return { token, fromStore: null };
+  try {
+    return { token, fromStore: await startImpl(train, { token }) };
+  } catch (error) {
+    process.stderr.write(`== train board: #${train}: the store could not be read (${String(error?.message ?? error).split('\n')[0].slice(0, 160)}); its label is made without it\n`);
+    return { token, fromStore: null };
+  }
+}
+
+function writeItems(items, { projectId, trainFieldId, optionId, carFieldId, gh, pace, sleep }) {
+  for (const [n, carNumber] of items) {
+    const { id: itemId, values } = itemState(n, { gh });
+    const writes = boardWrites({
+      trainFieldId,
+      trainOptionId: values.Train === optionId ? null : optionId,
+      carFieldId,
+      carNumber: Number(values['Car #']) === carNumber && values['Car #'] != null ? null : carNumber,
+    });
+    if (writeValues({ projectId, itemId, writes }, { gh })) sleep(pace);
+  }
+}
+
+export const startLine = (train, start, move) => `== #${train}: the start of #${start}: ${move.to ?? 'not moved'}${move.error ? ` (${move.error})` : ''}`;
+
+// Never throws. The start's moves go first: the journal's start waits on no label (#2574). `trainLast`: the train issue's Train is the tick's "posted" mark, so it is written last.
+export async function trainBoard(train, { post = false, start = null, gh = ghText, json = ghJson, startImpl = trainStart, versionsImpl = trainVersions, tokenImpl = gcloudToken, manualImpl = readManual, pace = PACE_MS, sleep = sleepSync, moveImpl = moveStatus, now = new Date(), trainLast = false } = {}) {
+  let move = null;
+  try {
+    if (post && start != null) move = await startMoves(train, start, { gh, moveImpl });
     const issue = readTrain(Number(train), { gh: (args, input, opts) => JSON.stringify(json(args, input, opts)) });
     const numbers = carNumbers(issue.planned, issue.cars);
     const gaps = linkGaps(issue.planned, issue.cars);
@@ -92,60 +127,31 @@ export async function trainBoard(train, { post = false, start = null, gh = ghTex
       // No store is read here: versions are unread (null), never "none" ([]).
       return { ok: true, numbers, gaps, label, warning: versionWarning({ train, issue, versions: null }) };
     }
-    if (!boardOn()) {
-      if (start != null) await startMoves(train, start, { gh, moveImpl });
-      return { ok: true, numbers, gaps, warning: null, board: 'off' };
-    }
+    if (!boardOn()) return { ok: true, numbers, gaps, warning: null, board: 'off', move };
     let { projectId, fields } = boardFields({ gh });
     if (!fieldOf(fields, 'Car #')) {
       addField('Car #', 'NUMBER', { gh });
       ({ projectId, fields } = boardFields({ gh }));
     }
-    let token;
-    try {
-      token = tokenImpl();
-    } catch {
-      token = null;
-    }
-    // An unreadable store is no start, never a reason to leave the board unwritten.
-    let fromStore = null;
-    if (token) {
-      try {
-        fromStore = await startImpl(train, { token });
-      } catch (error) {
-        process.stderr.write(`== train board: #${train}: the store could not be read (${String(error?.message ?? error).split('\n')[0].slice(0, 160)}); its label is made without it\n`);
-      }
-    }
+    const { token, fromStore } = await storeStart(train, { tokenImpl, startImpl });
     const { manual, facts = null } = await manualImpl(Number(train), { gh, token });
     const started = fromStore || startFallback({ body: issue.body, createdAt: issue.createdAt, now, facts });
     // Versions only with the store's start, or the label could flip between two runs.
     const versions = fromStore ? await versionsImpl(train, { token }) : null;
     const read = { title: issue.title, body: issue.body, cars: issue.cars };
     const option = ensureTrainOptionNamed({ projectId, fields, train: Number(train), ...labelOf({ train: Number(train), issue: read, started, versions, manual, facts }), manual, gh });
-    const trainOptionId = option.id;
-    const warning = versionWarning({ train, issue: read, versions, facts, name: option.name });
+    const warning = versionWarning({ train, issue: read, versions, facts, name: option?.name });
     ({ fields } = boardFields({ gh }));
     const field = (name) => fieldOf(fields, name);
     const items = trainLast ? [...numbers, [Number(train), 0]] : [[Number(train), 0], ...numbers];
-    for (const [n, carNumber] of items) {
-      const { id: itemId, values } = itemState(n, { gh });
-      const writes = boardWrites({
-        trainFieldId: field('Train').id,
-        trainOptionId: values.Train === trainOptionId ? null : trainOptionId,
-        carFieldId: field('Car #').id,
-        carNumber: Number(values['Car #']) === carNumber && values['Car #'] != null ? null : carNumber,
-      });
-      if (!writeValues({ projectId, itemId, writes }, { gh })) continue;
-      sleep(pace);
-    }
-    if (start != null) await startMoves(train, start, { gh, moveImpl });
+    writeItems(items, { projectId, trainFieldId: field('Train').id, optionId: option?.id ?? null, carFieldId: field('Car #').id, gh, pace, sleep });
     const keep = new Set([Number(train), ...issue.cars.map(Number)]);
-    clearUnlinked({ train, keep, projectId, trainField: field('Train'), carFieldId: field('Car #').id, option, gh, pace, sleep });
-    return { ok: true, numbers, gaps, warning };
+    if (option) clearUnlinked({ train, keep, projectId, trainField: field('Train'), carFieldId: field('Car #').id, option, gh, pace, sleep });
+    return { ok: true, numbers, gaps, warning, full: !option, move };
   } catch (error) {
     const reason = String(error?.message ?? error).split('\n')[0].slice(0, 200);
     process.stderr.write(`== train board: #${train} not updated (${reason}); nothing else is affected\n`);
-    return { ok: false, error: reason };
+    return { ok: false, error: reason, move };
   }
 }
 
@@ -158,6 +164,7 @@ if (isMain(import.meta.url)) {
   for (const t of a.train) {
     const r = await trainBoard(Number(t), { post: a.post, start: a.start ? Number(a.start) : null });
     if (r.ok) console.log(`== #${t}: ${[...r.numbers].map(([n, i]) => `${i}:#${n}`).join(' ')}${a.post ? (r.board === 'off' ? " (no board: Car # is the plan's order)" : ' (on the board)') : ''}`);
+    if (r.move) console.log(startLine(Number(t), Number(a.start), r.move));
     if (r.label) console.log(`== #${t} reads as: ${r.label}`);
     if (r.ok) for (const line of gapLines(Number(t), r.gaps)) console.log(line);
     if (r.warning) console.log(`!! ${r.warning}`);

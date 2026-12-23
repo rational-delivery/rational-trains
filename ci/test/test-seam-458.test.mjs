@@ -133,7 +133,7 @@ test('#458 the report: a cmd: suite passes or fails on its exit, and names its c
   };
   const ok = judged('0');
   assert.deepEqual([ok.verdict, ok.suite], ['PASSED', { command: 'cmd:pytest -q', report: 'none', ran: true }]);
-  assert.match(summaryLines(ok)[0], /tests: no tests read \(its exit is the verdict\): `cmd:pytest -q` exited 0/);
+  assert.match(summaryLines(ok)[0], /tests: count unknown \(its exit is the verdict\): `cmd:pytest -q` exited 0/);
   const red = judged('1', AFFECTED);
   assert.deepEqual([red.verdict, red.failedGates], ['FAILED', ['tests']]);
   assert.match(renderReport(red), /<h2>The main suite failed<\/h2><p class="bad"><code>pytest -q<\/code> exited 1/);

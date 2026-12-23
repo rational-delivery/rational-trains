@@ -10,6 +10,7 @@
     "format": "sarif",
     "applicable": { "files": ["pyproject.toml"], "onPath": ["bandit"] },
     "limitMs": 60000,
+    "classes": [{ "class": "patterns", "metric": "*", "unit": "findings", "direction": "lower", "pin": "1.7.10" }],
     "sarif": { "output": "bandit.sarif", "rules": ["B101", "B105", "B602", "B608"] }
   }
 }

@@ -438,6 +438,7 @@ export interface StoredRows {
     plugin_version: StringCell | null;
     node_version: StringCell | null;
     settings_digest: StringCell | null;
+    none_cause: StringCell | null;
   };
   main_commits: {
     sha: StringCell;
@@ -1320,6 +1321,7 @@ export interface InputRows {
     plugin_version?: StringCell | null;
     node_version?: StringCell | null;
     settings_digest?: StringCell | null;
+    none_cause?: StringCell | null;
   };
   main_commits: {
     sha: StringCell;

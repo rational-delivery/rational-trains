@@ -130,8 +130,13 @@ RUN arch=$(dpkg --print-architecture) \
  && rm -f /tmp/oras.tgz \
  && test "$(oras version | sed -n 's/^Version: *\([^+]*\).*/\1/p')" = "${ORAS_VERSION}"
 
+# A product's browsers (#2534): one folder for every home and uid, opened to all after the product's install.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN mkdir -p /opt/ms-playwright
+
 # runner-tag.mjs: the package manager Node does not bring, at the version the product pins (#1936)
 
 WORKDIR /app
 COPY manifests/ ./
 # runner-tag.mjs: the product's install, by its adapter and RT_INSTALL_FILTERS (#1936)
+RUN chmod -R a+rX /opt/ms-playwright && chmod -R a+w /opt/ms-playwright

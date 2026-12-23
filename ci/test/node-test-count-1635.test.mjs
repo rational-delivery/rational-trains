@@ -53,5 +53,5 @@ test('[1635-9122da] a suite with no summary says the count is unknown, never 0/0
   assert.match(line, / · test count unknown · /);
   assert.doesNotMatch(line, /0\/0 tests/);
   assert.match(carLine({ ...s, retried: 2 }), /test count unknown, 2 retried/);
-  assert.match(summaryLines(s).join('\n'), /no tests read/);
+  assert.match(summaryLines(s).join('\n'), /tests: count unknown \(RT_TEST_REPORT=none\)/);
 });

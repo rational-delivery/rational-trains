@@ -30,6 +30,8 @@ COPY cloud-reviewer/codex-train.mjs /opt/rational-trains/cloud-reviewer/
 # The one gh wrapper, which lib/pr-checkout.mjs calls gh through (R1742-cc0780). The job runs no gh call.
 COPY quality/gh.mjs /opt/rational-trains/quality/
 COPY quality/gh/ /opt/rational-trains/quality/gh/
+# Every model's rate and its one reader (#2594): lib/gemini-rates.mjs prices a review from them, as every local reviewer does.
+COPY quality/rates/ /opt/rational-trains/quality/rates/
 # The system's own (#1444): the reviewers' prompt words and their loader, the
 # product's facts reader, and the settings loader with the system's defaults.
 # The image reads no product's file from disk: the facts come from the clone,

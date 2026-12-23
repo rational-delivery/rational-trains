@@ -7,6 +7,7 @@ import path from 'node:path';
 
 import { BLOCKS } from '../../train/ambulance.mjs';
 import { SIDE_LABELS } from '../../lib/boundary.mjs';
+import { ANALYSIS_CLASSES } from '../../lib/seams/validate.mjs';
 import { cronLine } from '../../train/dispatch-cron.mjs';
 import { FIELDS as SIGNAL_FIELDS } from '../../train/signal.mjs';
 import { FIELD_IDS } from '../../quality/board.mjs';
@@ -183,7 +184,8 @@ const JOURNAL_OPENS = 'the journal opens (SQLite, on this Node)';
 const BLANK_PRODUCT = fs.readFileSync(path.join(systemRoot(), 'ci/test/fixtures/blank-product/rational-trains.product.conf'), 'utf8');
 
 test('a complete first deployment: every item ✅ but the SQLite journal, exit 0, no value printed', async () => {
-  const { io, home } = deploymentOf({ builds: true, billed: BILLED, product: `${PRODUCT}RT_PRODUCT_LABEL=${SIDE_LABELS.product}\nRT_SYSTEM_NAME=Example Trains\nRT_BILLING_EXPORT=${BILLED}\n` });
+  const { io, home } = deploymentOf({ builds: true, billed: BILLED, product: `${PRODUCT}RT_PRODUCT_LABEL=${SIDE_LABELS.product}\nRT_SYSTEM_NAME=Example Trains\nRT_AUTOPILOT_DECIDED=full 2026-12-01\nRT_TEST_ONE=none\nRT_BILLING_EXPORT=${BILLED}\nRT_ANALYSIS_CLASSES=classes.json\nRT_FORMAT_CHECK=cmd:true\n` });
+  fs.writeFileSync(path.join(String(io.root), 'classes.json'), JSON.stringify(Object.fromEntries(ANALYSIS_CLASSES.map((c) => [c.id, { inapplicable: 'a made-up checkout holds no code' }]))));
   withPull(io, home);
   const { lines, status, verdicts } = await checkDeployment(io);
   assert.equal(status, 0, lines.join('\n'));

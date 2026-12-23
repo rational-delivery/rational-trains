@@ -164,6 +164,17 @@ real finding with no outcome holds the car.
 **Avoid:** "verdict" for a reviewer's own FAIL or for a test run's pass or
 fail: say "result".
 
+### not measured
+
+What a run says of a figure nobody took: no static tool ran (`NOT MEASURED`),
+or no report and no summary counted the tests (`count unknown`). It fails
+nothing, and is said with its reason. More:
+[Static analysis](designs/static-analysis.md#the-verdict),
+[Quality metrics](designs/quality-metrics.md).
+
+**Avoid:** "passed", "clean" or 0 for a figure not measured: each says that
+somebody looked.
+
 ### verifier
 
 A fresh, read-only session that judges a car's findings against the code
@@ -300,6 +311,17 @@ analysers, its CI. Every seam speaks one envelope. More:
 **Avoid:** "boundary" for a seam: the boundary says which files are the
 system's and which the product's.
 
+### analysis class
+
+A purpose a repository measures of itself by: `duplication`, `mutation`,
+`vulnerabilities` and nine more, a catalogue the system keeps. Tools serve a
+class, and each deployment chooses its own; a class with no tool is unmapped,
+never clean. More:
+[Analysis by class](designs/static-analysis.md#analysis-by-class-2589).
+
+**Avoid:** "tool" or "analyser" for a class: ESLint is one tool, `lint` the
+class it serves, and Clippy may serve the same one.
+
 ### ratchet
 
 The rule that a static-analysis rule's findings never rise above its
@@ -318,6 +340,17 @@ ratchet holds. More: [Static analysis](designs/static-analysis.md).
 
 **Avoid:** "baseline" for a train issue's `Baseline:` line: that is the
 train's start commit; say "start commit".
+
+### check decision
+
+The owner's recorded choice to leave a check off: which checks, why, until
+when, on which stack, and the link to the comment they said it in. It is an
+entry of the file `RT_CHECK_DECISIONS` names, and only the owner makes one.
+More: [The checks off](designs/doctor.md#the-deployment-checks-checks-off-2602).
+
+**Avoid:** "decision" alone for one, or "exception": a check decision ends on
+its date and is asked again when the stack changes.
+
 ## Defined on their own pages
 
 These words have their home on the page that designs them:

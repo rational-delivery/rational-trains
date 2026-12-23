@@ -8,6 +8,7 @@ import { SYSTEM_DIR } from '../../ci/copy-integrity.mjs';
 import { FIRST_ARTIFACT, versionAt } from '../../ci/copy-refresh.mjs';
 import { dispatcherWorktree } from '../../lib/files.mjs';
 import { ROLLBACK_FLOOR } from '../update-changes.mjs';
+import { FINISH } from '../update-run.mjs';
 import { checkRed, profileEnv } from './rehearsal-machine.mjs';
 import { bad, follow, lastLine, leftIn, ok, runTool, TO_MAIN, tried, waiting } from './rehearsal-repos.mjs';
 
@@ -26,8 +27,8 @@ const INJECTED = "throw new Error(\"the rehearsal's injected activation failure 
 const UPDATE_MS = 3 * 60 * 60_000;
 /** #1032: an updater from before it asks for this pull, which the rung makes as the session hook does since. */
 const PULL = 'pull main into your checkout';
-/** #1052: N's updater from before #1032 asks for the pull and each person's plugin refresh, which the session hook takes over since. */
-export const HOOKS = Object.freeze([PULL, "once main is pulled, each person's plugin to v"]);
+/** #1052: N's updater from before #1032 asks for the pull and each person's plugin refresh, which the session hook takes over since; #2541: the catch-up makes that pull. */
+export const HOOKS = Object.freeze([PULL, FINISH, "once main is pulled, each person's plugin to v"]);
 
 /** @param {Ctx} c @param {Repo} repo */
 const cloneOf = (c, repo) => path.join(c.scratch, repo.name);

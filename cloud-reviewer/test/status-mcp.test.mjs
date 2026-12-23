@@ -16,7 +16,7 @@ import { validateSnapshot } from '../../lib/status-schema.mjs';
 import { CAR_STAGES_CASE, CAR_STAGES_WANT } from '../../quality/check-views/car-stages.mjs';
 import { COMPUTE_CASE, COMPUTE_COLUMNS, COMPUTE_WANT } from '../../quality/check-views/costs.mjs';
 import { fixtureJournal } from '../../quality/check-views/sqlite.mjs';
-import { SIZE_EFFECT_CASE, SIZE_EFFECT_WANT, sizeEffectRow } from '../../quality/check-views/size-effect.mjs';
+import { SIZE_EFFECT_CASE, SIZE_EFFECT_OWN, sizeEffectRow } from '../../quality/check-views/size-effect.mjs';
 import { trainInputRow, trainStateRow } from '../../quality/journal.mjs';
 import { ensureTables } from '../../quality/sqlite-schema.mjs';
 import { insertRows, readyJournal } from '../../quality/sqlite-journal.mjs';
@@ -176,7 +176,7 @@ test('#834 the pinned official client, legacy initialize and 2026-07-28 discover
       assert.deepEqual(costs.cars.map((/** @type {any} */ c) => [c.car, c.prs, c.api_price_usd, c.human_hours]), [[9811, [9812], 6, null], [9821, [9822], 12, null], [9831, [9832, 9833], 19, null]]);
       assert.equal(costs.train.api_price_usd, 37);
       const size = /** @type {any} */ (await client.callTool({ name: 'size_effect', arguments: {} })).structuredContent;
-      assert.deepEqual(size.bins.map(sizeEffectRow), SIZE_EFFECT_WANT);
+      assert.deepEqual(size.bins.map(sizeEffectRow), SIZE_EFFECT_OWN);
       const yieldOf = /** @type {any} */ (await client.callTool({ name: 'review_yield', arguments: {} })).structuredContent;
       assert.match(yieldOf.journal.read, /v_reviewer_stats/);
       assert.ok(Array.isArray(yieldOf.reviewers));
@@ -313,11 +313,11 @@ test('#1267 train_figures: every part in one answer, each car\'s size, developer
   assert.deepEqual(got.board.trains.map((/** @type {any} */ b) => b.train), [9600]);
   assert.deepEqual(got.cost_per_car.cars.map((/** @type {any} */ c) => c.car), [9611, 9621, 9631]);
   assert.equal(got.car_facts.journal.store, 'sqlite');
-  assert.deepEqual(got.car_facts.journal.read.map(viewOf), ['cars_latest', 'v_pr_size', 'review_runs_facts']);
+  assert.deepEqual(got.car_facts.journal.read.map(viewOf), ['cars_latest', 'v_pr_size', 'review_runs_facts', 'turn_usage_latest']);
   const [a, b, c] = got.car_facts.cars;
   assert.deepEqual(got.car_facts.cars.map((/** @type {any} */ x) => [x.car, x.prs]), [[9611, [9612]], [9621, [9622]], [9631, [9632]]], 'the release PR is no car');
   assert.deepEqual(a.size, { bare_code_lines: 40, bare_partial: false, large: false, max_code_lines: 250 });
-  assert.deepEqual(a.developer, { model: 'claude-opus-5-5', effort: 'xhigh', turns: 'xhigh 40', set_model: 'claude-opus-5-5', set_effort: 'high' });
+  assert.deepEqual(a.developer, { model: 'claude-opus-5-5', effort: 'xhigh', effort_from: 'transcript', executor: 'claude', turns: [], effort_turns: 'xhigh 40', set_model: 'claude-opus-5-5', set_effort: 'high' });
   assert.deepEqual(a.reviewers.map((/** @type {any} */ r) => [r.reviewer, r.scope, r.runs, r.rounds, r.seconds, r.changed_read, r.changed_files, r.kept, r.unique_real]), [['deepseek_agentic', 'car', 1, [1], null, null, 2, 0, null], ['sonnet', 'car', 2, [1, 2], 180, 3, 4, 2, 0]], 'an unknown fact stays null');
   assert.deepEqual([b.size, b.developer.model, b.reviewers], [{ bare_code_lines: null, bare_partial: null, large: null, max_code_lines: null }, null, []], 'its diff not recorded: unknown, never 0');
   assert.deepEqual([c.size, c.why.size], [null, 'no merged PR of it is in v_pr_size: the view measures merged PRs alone']);
@@ -627,7 +627,7 @@ function journalQuiet() {
   return {
     reviewers: { from: 'review_runs_facts', value: [reviewOf('sonnet', 1905, 60), reviewOf('deepseek_agentic', 1905, 60), reviewOf('deepseek_agentic', 1904, 120, 'balance'), reviewOf('deepseek_agentic', 1903, 180)] },
     costs: { from: 'test_runs_latest', value: costDays(Array(15).fill(22)) },
-    nightly: { from: 'test_runs_latest', value: [{ run_id: 'n2', started_at: minAgo(600), verdict: 'PASSED', report_url: null }, { run_id: 'n1', started_at: minAgo(2040), verdict: 'FAILED', report_url: null }] },
+    nightly: { from: 'test_runs_latest', value: [{ run_id: 'n2', started_at: minAgo(600), verdict: 'PASSED', report_url: null }, { run_id: 'n1', started_at: minAgo(2040), verdict: 'FAILED', report_url: null }] }, vulnerabilities: { from: 'static_findings_latest', value: { rows: [{ run_id: 'n2', started_at: minAgo(600), tool: 'osv', kind: 'tool', status: 'ok' }], tools: [{ tool: 'osv', metrics: ['*'] }] } },
     usage: { from: 'usage_reads_latest', value: [{ account: null, reading_at: minAgo(5), five_hour_left_pct: 40, five_hour_resets_at: minAgo(-120), weekly_left_pct: 30, weekly_resets_at: minAgo(-3000) }] },
     trains: { from: 'trains_latest', value: [{ train_issue: 900, state: 'running', state_at: minAgo(600) }, { train_issue: 890, state: 'arrived', state_at: minAgo(3000) }] },
     newest: { from: 'car_events', value: [{ name: 'car_events', newest: minAgo(20) }, { name: 'gate_runs', newest: minAgo(200) }, { name: 'train_events', newest: null }] },
@@ -651,7 +651,7 @@ const QUIET = {
   ...journalQuiet(),
 };
 const MACHINE = ['deployment_health', 'version', 'conductor', 'activation_lock', 'paused', 'journal'];
-const JOURNAL = ['reviewers', 'test_cost', 'nightly_coverage', 'usage', 'journal_rows', 'probe', 'ride_check'];
+const JOURNAL = ['reviewers', 'test_cost', 'nightly_coverage', 'nightly_vulnerability', 'usage', 'journal_rows', 'probe', 'ride_check'];
 const SCHEDULE = /** @type {[string, boolean]} */ (['dispatcher_schedule', true]), UPGRADE = /** @type {[string, boolean]} */ (['upgrade_window', true]), LIMIT = /** @type {[string, boolean]} */ (['github_limit', true]), SIGNALS = [...MACHINE, 'journal_pull', ...JOURNAL, SCHEDULE[0], UPGRADE[0], LIMIT[0]];
 const marks = (/** @type {any} */ h) => h.checked.map((/** @type {any} */ c) => [c.signal, c.ok]);
 
@@ -754,7 +754,7 @@ test('#1270 health over the server: the machine files of this deployment, a trai
   assert.deepEqual(all.checked.find((/** @type {any} */ c) => c.signal === 'journal'), { signal: 'journal', ok: true, why: '`trains_latest` in the SQLite journal answered', revision: 1 });
   const journalMarks = Object.fromEntries(all.checked.filter((/** @type {any} */ c) => JOURNAL.includes(c.signal)).map((/** @type {any} */ c) => [c.signal, [c.ok, c.why]]));
   assert.deepEqual(Object.keys(journalMarks), JOURNAL, '#1271: the journal signals read over the server');
-  assert.deepEqual(JOURNAL.map((s) => journalMarks[s][0]), [true, null, null, null, true, null, false], JSON.stringify(journalMarks));
+  assert.deepEqual(JOURNAL.map((s) => journalMarks[s][0]), [true, null, null, null, null, true, null, false], JSON.stringify(journalMarks));
   assert.equal(all.findings.find((/** @type {any} */ f) => f.signal === 'deployment_health').source, path.join(state, 'health.json'));
   assert.deepEqual([other.train, other.findings.some((/** @type {any} */ f) => f.signal === 'conductor')], [901, false]);
   assert.match(wrong, /train is an issue number/);
@@ -777,7 +777,7 @@ test('#1271 health: each journal signal red on its fixture, the W46 reviewers an
     ...QUIET,
     reviewers: listed('review_runs_facts', W46_REVIEWS),
     costs: listed('test_runs_latest', W46_COSTS),
-    nightly: listed('test_runs_latest', [{ run_id: 'n3', started_at: minAgo(120), verdict: 'FAILED', report_url: 'https://r/n3' }, { run_id: 'n2', started_at: minAgo(1560), verdict: 'FAILED' }, { run_id: 'n1', started_at: minAgo(3000), verdict: 'PASSED' }]),
+    nightly: listed('test_runs_latest', [{ run_id: 'n3', started_at: minAgo(120), verdict: 'FAILED', report_url: 'https://r/n3' }, { run_id: 'n2', started_at: minAgo(1560), verdict: 'FAILED' }, { run_id: 'n1', started_at: minAgo(3000), verdict: 'PASSED' }]), vulnerabilities: { from: 'static_findings_latest', value: { rows: ['tool', 'rule'].map((kind) => ({ run_id: 'n3', started_at: minAgo(120), report_url: 'https://r/n3', tool: 'osv', kind, rule: 'high', status: 'ok', severity: 'high', count: 1, baseline: 0, held: true })), tools: [{ tool: 'osv', metrics: ['*'] }] } },
     usage: listed('usage_reads_latest', [
       { account: 'main', reading_at: minAgo(2), five_hour_left_pct: 4.2, five_hour_resets_at: minAgo(-90), weekly_left_pct: 6, weekly_resets_at: minAgo(-2880) },
       { account: 'main', reading_at: minAgo(30), five_hour_left_pct: 12, five_hour_resets_at: minAgo(-60), weekly_left_pct: 8, weekly_resets_at: minAgo(-2880) },
@@ -792,7 +792,7 @@ test('#1271 health: each journal signal red on its fixture, the W46 reviewers an
   assert.deepEqual(pick(red, JOURNAL), [
     ['ride_check', 'red', "train #890's ride check: ❌ tests: #891: no run PASSED; ❌ tests: #892: no run", minAgo(3000), 'https://t/890'],
     ['nightly_coverage', 'red', 'the nightly coverage build is red: n3 FAILED, red since n2', minAgo(1560), 'https://r/n3'],
-    ['journal_rows', 'red', "no car_events, gate_runs or train_events row for 4 h while #900 runs: the journal's writers may have stopped", minAgo(240), null],
+    ['journal_rows', 'red', "no car_events, gate_runs or train_events row for 4 h while #900 runs: the journal's writers may have stopped", minAgo(240), null], ['nightly_vulnerability', 'red', 'the nightly build n3 found 1 high vulnerability (osv, 0 allowed)', minAgo(120), 'https://r/n3'],
     ['usage', 'red', `main's weekly window has 6.0% left, under its 10% reserve, until it resets at ${minAgo(-2880)}: the gate holds every car`, minAgo(30), null],
     ['probe', 'red', 'app is down: HTTP 502, not 200', minAgo(15), null],
     ['test_cost', 'amber', 'the cloud test cost jumped on 2026-11-13: $98.40 against a median of $22.30 over the 7 days with runs before it (4.4×); 3 more day(s) since', '2026-11-13', null],
@@ -845,7 +845,7 @@ const W46_JOURNAL = {
     ...Array.from({ length: 20 }, (_, i) => 19 - i).map((d) => ({ run_id: `cost-${d}`, recorded_at: noonOf(d), source: 'fixture', started_at: noonOf(d), verdict: 'PASSED', from_summary: true, cost_usd: d <= 5 ? 100 : 22 })),
     { run_id: 'nightly-2', recorded_at: hAgo(3), source: 'fixture', started_at: hAgo(3), verdict: 'FAILED', from_summary: true, label: 'coverage-daily', coverage_build: true },
     { run_id: 'nightly-1', recorded_at: hAgo(27), source: 'fixture', started_at: hAgo(27), verdict: 'PASSED', from_summary: true, label: 'coverage-daily', coverage_build: true },
-  ],
+  ], static_findings: [['tool', '(tool)', null], ['rule', 'high', 1]].map(([kind, rule, count]) => ({ run_id: 'nightly-2', tool: 'osv', kind, rule, recorded_at: hAgo(3), source: 'fixture', status: 'ok', severity: count ? 'high' : null, count, baseline: count ? 0 : null, held: true, failed: true })),
   usage_reads: [{ read_id: 'u1', recorded_at: hAgo(1), source: 'gate', usage_from: 'live', account: 'main', reading_at: hAgo(1), five_hour_left_pct: 50, five_hour_resets_at: hAgo(-2), weekly_left_pct: 4, weekly_resets_at: hAgo(-48) }],
   trains: [...['draft', 'ready', 'running'].map((state) => trainStateRow({ train: 900, state, version: '0.9.0', source: 'fixture', recordedAt: hAgo(10) })), trainStateRow({ train: 890, state: 'arrived', version: '0.8.9', source: 'fixture', recordedAt: hAgo(30) })],
   car_events: [{ event_id: 'e1', recorded_at: hAgo(5), source: 'fixture', ts: hAgo(5), stage: 'merged', pr: 9354 }],
@@ -875,7 +875,7 @@ test("#1271 health: the journal reads on the SQLite twins and from BigQuery's RE
   assert.equal(a.findings.find((/** @type {any} */ f) => f.signal === 'journal_rows').since, hAgo(5));
 
   const pairs = journalSql('Europe/Berlin');
-  assert.deepEqual(Object.fromEntries(Object.entries(pairs).map(([k, [view]]) => [k, view])), { reviewers: 'review_runs_facts', costs: 'test_runs_latest', nightly: 'test_runs_latest', usage: 'usage_reads_latest', trains: 'trains_latest', newest: 'car_events', probes: 'probe_runs_latest' });
+  assert.deepEqual(Object.fromEntries(Object.entries(pairs).map(([k, [view]]) => [k, view])), { reviewers: 'review_runs_facts', costs: 'test_runs_latest', nightly: 'test_runs_latest', vulnerabilities: 'static_findings_latest', usage: 'usage_reads_latest', trains: 'trains_latest', newest: 'car_events', probes: 'probe_runs_latest' });
   for (const [key, [view, sql]] of Object.entries(pairs)) {
     const [bq, lite] = typeof sql === 'string' ? [sql, sql] : [sql.bigquery, sql.sqlite];
     assert.doesNotMatch(bq, /unixepoch|date_tz/, key);
@@ -887,6 +887,6 @@ test("#1271 health: the journal reads on the SQLite twins and from BigQuery's RE
   }
   assert.match(/** @type {any} */ (pairs.costs[1]).bigquery, /DATE\(v\.started_at, 'Europe\/Berlin'\)/);
   assert.match(/** @type {any} */ (pairs.reviewers[1]).bigquery, /v\.landed_at >= TIMESTAMP_SUB\(CURRENT_TIMESTAMP\(\), INTERVAL 30 DAY\)/);
-  assert.equal(sent.length, 7);
+  assert.equal(sent.length, 8);
 });
 

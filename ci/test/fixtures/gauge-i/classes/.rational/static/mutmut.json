@@ -1,0 +1,19 @@
+{
+  "contract": 1,
+  "kind": "declaration",
+  "seam": "static",
+  "adapter": { "id": "mutmut", "version": "3.2.0" },
+  "invoke": { "profile": "command", "argv": ["mutmut", "run"] },
+  "enforcement": "enforce",
+  "spec": {
+    "tool": "mutmut",
+    "format": "findings",
+    "applicable": { "files": ["pyproject.toml"], "onPath": ["mutmut"] },
+    "limitMs": 60000,
+    "sources": ["app/**/*.py"],
+    "classes": [
+      { "class": "mutation", "metric": "score_pct", "unit": "%", "direction": "higher", "pin": "3.2.0" },
+      { "class": "mutation", "metric": "mutant-survived", "unit": "findings", "direction": "lower", "pin": "3.2.0" }
+    ]
+  }
+}

@@ -50,10 +50,10 @@ test('#1264 the Models section names the roles, never their values', () => {
       .join('\n')
       .replace('as it did when this text said Sonnet 5.5 at high and the dispatcher started Opus 5.5 at medium', '');
     assert.deepEqual(typedValues(models), [], `${file}: the Models section types no value`);
-    assert.doesNotMatch(models, /\b(?:Sonnet|Opus) 5\.5\b/, `${file}: no model by name`);
+    assert.doesNotMatch(models, /\b(?:Sonnet|Opus) 5\.\d\b/, `${file}: no model by name`);
     const box = sectionOf(text, "Before the start: the owner's go").split('\n').find((l) => l.startsWith('- [ ] **Models**'));
     assert.deepEqual(typedValues(box), [], `${file}: the go box types no value`);
-    assert.doesNotMatch(box, /\b(?:Sonnet|Opus) 5\.5\b/, `${file}: the go box names no model`);
+    assert.doesNotMatch(box, /\b(?:Sonnet|Opus) 5\.\d\b/, `${file}: the go box names no model`);
   }
   assert.notDeepEqual(typedValues('**The conductor runs on Sonnet 5.5 (`claude-sonnet-5-5`) at `high` effort.**'), []);
   assert.notDeepEqual(typedValues('**`effort: "xhigh"` passed on every such call.**'), []);
@@ -83,7 +83,7 @@ test('#832 the design pages and the close-out state the roles', () => {
   assert.doesNotMatch(lanes, /\(Claude Opus\)/, 'the stale sentence is gone');
   assert.doesNotMatch(lanes, /`lanes: 1` is the old way/);
   assert.match(lanes, /\*\*The conductor\*\* is the autopilot session, on \*\*the conductor's model and\n  effort\*\*/);
-  assert.doesNotMatch(lanes, /on \*\*(?:Sonnet|Opus) 5\.5 at \w+ effort\*\*/, '#1264: no role by value');
+  assert.doesNotMatch(lanes, /on \*\*(?:Sonnet|Opus) 5\.\d at \w+ effort\*\*/, '#1264: no role by value');
   assert.doesNotMatch(lanes, /\b(?:also )?runs? on (?:Opus|Sonnet|Haiku|Fable)\b/, '#1358: no helper subagent by model name');
   assert.match(lanes, /`lanes: 1` is \*\*one developer at a time\*\*, not "no subagent"/);
   assert.match(lanes, /The Agent call itself carries `isolation: "worktree"` and \*\*`effort`\*\*, every\ntime/);
@@ -94,7 +94,7 @@ test('#832 the design pages and the close-out state the roles', () => {
   assert.match(dispatcher, /### A conductor at a question is said once \(#832\)/);
   assert.ok(dispatcher.includes(`**It has stood for ${PROMPT_MINUTES} minutes** (\`PROMPT_MINUTES\`)`), 'the threshold as the code has it');
   assert.match(dispatcher, /\*\*Don't show again\*\* records it/);
-  assert.match(dispatcher, /--model claude-sonnet-5-5 --effort high/);
+  assert.match(dispatcher, /--model claude-sonnet-5-6 --effort high/);
   assert.match(dispatcher, /\*\*Models\*\* section names \*\*no value\*\* \(#1264\)/);
   const closeOut = read('.github/ISSUE_TEMPLATE/train-close-out.md');
   const step8 = closeOut.slice(closeOut.indexOf('- [ ] **8. '));

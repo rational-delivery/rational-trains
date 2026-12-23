@@ -273,7 +273,7 @@ test('#1084 setup.sh makes the two tables and five views; the fixtures read no p
   assert.match(setup, /^table car_commits recorded_at pr,sha "/m);
   const at = (v) => VIEWS.indexOf(v);
   for (const v of ['car_diffs_latest', 'car_commits_latest', 'railgun_lines', 'v_railgun', 'v_railgun_trains']) assert.ok(at(v) >= 0, `${v} is not deployed`);
-  assert.ok(at('cars_latest') < at('v_railgun') && at('car_events_latest') < at('v_railgun'));
+  assert.ok(at('cars_latest') < at('v_railgun') && at('car_events_latest') < at('v_railgun') && at('turn_usage_latest') < at('v_railgun'), 'a new journal lays each view after those it reads');
   assert.ok(at('car_diffs_latest') < at('railgun_lines') && at('car_commits_latest') < at('railgun_lines') && at('railgun_lines') < at('v_railgun') && at('v_railgun') < at('v_railgun_trains'));
   const sql = views();
   for (const what of ['paths', 'v_railgun', 'v_railgun_trains']) {
@@ -281,7 +281,7 @@ test('#1084 setup.sh makes the two tables and five views; the fixtures read no p
     assert.ok(!text.includes('{{project}}.{{dataset}}'), `${what}: a production table is still read`);
     assert.ok(!/CREATE OR REPLACE VIEW/.test(text));
   }
-  assert.equal((railgunSql(sql, 'v_railgun').match(/STRUCT\(/g) ?? []).length, RAILGUN_CASE.cars.length + RAILGUN_CASE.events.length + RAILGUN_CASE.diffs.length + RAILGUN_CASE.commits.length);
+  assert.equal((railgunSql(sql, 'v_railgun').match(/STRUCT\(/g) ?? []).length, RAILGUN_CASE.cars.length + RAILGUN_CASE.events.length + RAILGUN_CASE.turns.length + RAILGUN_CASE.diffs.length + RAILGUN_CASE.commits.length);
   assert.match(sql.v_railgun, /IFNULL\(developer_effort, 'no effort data'\) AS effort/);
   assert.match(sql.v_railgun, /IF\(developer_effort IS NULL, IFNULL\(developer_model, 'no model data'\),/);
   assert.ok(!/'medium'/.test(sql.v_railgun), 'no level is ever assumed');

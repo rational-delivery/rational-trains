@@ -138,6 +138,19 @@ static analysis and Vitest, at the run's tier (below), with a one-page report: i
   not install, or whose files the repository lacks (#1753), is
   `not applicable`, never a failure, a release's included
   ([What a product must provide](/docs/designs/cloud-reviewer.md#what-a-product-must-provide-and-what-it-may-leave-out-1694)).
+- **A product's browsers go into the runner image, at `/opt/ms-playwright`**
+  (#2534): the system's image sets `PLAYWRIGHT_BROWSERS_PATH` to it, and every
+  executor's run reads it, whatever its home or user. The image ships no
+  browser: `RT_INSTALL_COMMAND` runs
+  `npx playwright install --with-deps chromium` after the packages, with
+  `RT_INSTALL_INPUTS` naming the manifest and the lockfile. The same command
+  installs a lane's worktree and a host run, where `--with-deps` asks for
+  sudo, so keep the browser to the image's root:
+  `npm ci && if [ "$(id -u)" = 0 ]; then npx playwright install --with-deps chromium; fi`.
+  The folder is readable and writable by every user, so a test run may install
+  a browser itself. A product's own Dockerfile (`RT_RUNNER_DOCKERFILE`) sets
+  its own `ENV` and opens the folder the same way. This change of the image
+  rebuilds each product's once (its tag hashes the template).
 - **Static analysis** (#670) runs in the cloud run beside Vitest. Each tool has
   one file, `.rational/baseline/<tool>.json` (the product's calibration, where
   `RT_STATIC_BASELINES` says, #1080; `none`: no product baselines, only the system's

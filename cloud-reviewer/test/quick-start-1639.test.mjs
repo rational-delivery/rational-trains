@@ -161,23 +161,23 @@ test('[1639-2fadad] Codex missing: the keys step offers its install, and the dep
   }
 });
 
-// protects: Codex on while its cost reads unknown and nothing says which rate is missing
-test('[1639-b7cf0a] Codex on with no rate on this machine: the step offers the rate for its model; with the rate there, nothing', async () => {
+const rateLine = (/** @type {string} */ text) => String(text.split('\n').find((l) => l.includes("each role's model and its rate: ")));
+
+// protects: Codex on while its cost reads unknown and nothing says which rate is missing, or whose rate is used
+test("[1639-b7cf0a] Codex on: the step names its model and its rate, the catalog's, or this machine's own where its file names it", async () => {
   const { root, done } = scratch();
   try {
-    const offer = `➖ Codex's cost: ~/.config/codex-rates.json has no rate for ${CODEX_MODEL}`;
     const first = await wizard(root, { keys: CODEX_PLAN, answers: { 'deployment.codex': 'yes' } });
-    assert.ok(first.text.includes(offer), first.text);
-    assert.match(first.text, new RegExp(`add "${CODEX_MODEL.replaceAll('.', '\\.')}": \\{ "input": …, "cached_input": …, "output": … \\}`));
+    assert.match(rateLine(first.text), new RegExp(`${CODEX_MODEL.replaceAll('.', '\\.')}: priced \\(https://developers\\.openai\\.com/`));
     fs.mkdirSync(path.join(root, '.config'));
     fs.writeFileSync(path.join(root, '.config', 'codex-rates.json'), JSON.stringify({ [CODEX_MODEL]: { input: 1, cached_input: 0.1, output: 8 } }));
     const priced = await wizard(root, { keys: CODEX_PLAN });
     assert.equal(priced.status, 0, priced.text);
-    assert.ok(!priced.text.includes("Codex's cost"), priced.text);
+    assert.ok(rateLine(priced.text).includes(`${CODEX_MODEL}: local (~/.config/codex-rates.json)`), priced.text);
     fs.rmSync(path.join(root, '.config'), { recursive: true });
     const off = await wizard(root, { keys: CODEX_PLAN, answers: { 'deployment.codex': 'no' } });
     assert.equal(off.status, 0, off.text);
-    assert.ok(!off.text.includes("Codex's cost"), off.text);
+    assert.doesNotMatch(rateLine(off.text), /codex/i);
   } finally {
     done();
   }

@@ -93,6 +93,9 @@ const REGISTERED = { extraKnownMarketplaces: { [CAT.marketplace]: { source: { so
 const ORIGIN = path.join(dir, 'origin.git');
 const seed = path.join(dir, 'seed');
 fs.cpSync(BLANK, seed, { recursive: true });
+/** #2599: the owner's choice of the mode, already made, so an update leaves nothing. */
+const DECIDED = 'RT_AUTOPILOT_DECIDED=full 2026-12-01\nRT_TEST_ONE=none\n';
+fs.appendFileSync(path.join(seed, 'rational-trains.product.conf'), DECIDED);
 git(seed, 'init', '-q', '-b', 'main');
 const first = spawnSync(process.execPath, [path.join(systemRoot(), 'ci/copy-refresh.mjs'), '--root', seed, '--to', `v${N}`, '--source', SOURCE, '--from', SYSTEM], { encoding: 'utf8' });
 assert.equal(first.status, 0, first.stderr);
@@ -453,7 +456,7 @@ for (const [version, levels, list] of [[WAS, 'LOCAL', []], [NAME_BRIDGE, 'LOCAL_
 const seedAt = (version, conf, system = NAMES) => {
   const at = fs.mkdtempSync(path.join(dir, `names-seed-${version}-`));
   fs.cpSync(BLANK, at, { recursive: true });
-  fs.appendFileSync(path.join(at, 'rational-trains.product.conf'), conf);
+  fs.appendFileSync(path.join(at, 'rational-trains.product.conf'), `${DECIDED}${conf}`);
   git(at, 'init', '-q', '-b', 'main');
   const laid = spawnSync(process.execPath, [path.join(systemRoot(), 'ci/copy-refresh.mjs'), '--root', at, '--to', `v${version}`, '--source', SOURCE, '--from', system], { encoding: 'utf8' });
   assert.equal(laid.status, 0, laid.stderr);

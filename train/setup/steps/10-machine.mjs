@@ -8,7 +8,7 @@ import { ghLogin, INSTALL as GH_INSTALL } from '../../../lib/code-host/github/do
 import { claudeCli, defaultLogins, desktopCliDir } from '../../../lib/config.mjs';
 import { isWsl, PlatformError, platformOf, standIn } from '../../../lib/platform.mjs';
 import { runtimeVerdict } from '../../../lib/runtime.mjs';
-import { ConfigError, hasApiKey } from '../../../lib/settings.mjs';
+import { ConfigError } from '../../../lib/settings.mjs';
 import { withUserBus } from '../../command-result.mjs';
 import { MARK } from '../../deployment.mjs';
 import { INSTALL as CORE_INSTALL } from '../../doctor/core.mjs';
@@ -42,6 +42,16 @@ export const INSTALL = Object.freeze({
 export function suggestLanes(cores, bytes) {
   const lanes = Math.max(1, Math.min(3, Math.floor(cores / 4), Math.floor(bytes / GIB / 8)));
   return { lanes, workers: Math.max(LANE_FLOOR, Math.floor(cores / lanes)) };
+}
+
+/** Whether the loader finds ANTHROPIC_API_KEY, never its value; a refused one is not found. @param {import('../../../lib/settings.mjs').Settings} settings */
+function hasApiKey(settings) {
+  try {
+    return settings.resolve('anthropicApiKey') != null;
+  } catch (error) {
+    if (error instanceof ConfigError) return false;
+    throw error;
+  }
 }
 
 /** #2305: the PATH's claude, else Claude Desktop's own, and its line. @param {Io} io @param {'linux' | 'darwin'} platform @param {string} install @returns {{ installed: boolean, line: Line }} */

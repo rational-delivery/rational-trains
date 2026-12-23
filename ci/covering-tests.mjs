@@ -25,6 +25,8 @@ const NOTE = /^changelog\.d\/\d+\.md$/;
 const LANE = /^(?:ci|cloud-reviewer)\/test\/[^/]+\.test\.mjs$/;
 /** Every lane test runs it first (`node --test --import`), whatever it imports itself. */
 const SETUP = 'lib/test-names.mjs';
+/** Core modules whose names lead no test to a file: the registry's readers are data, and stops.mjs starts lane-block.mjs never under a test (rt#2609). */
+const NAMES_ONLY = Object.freeze(['lib/settings.mjs', 'lib/stops.mjs']);
 
 /** @typedef {(file: string) => string | null} Read */
 
@@ -135,8 +137,8 @@ function addNamed(f, body, { byName, runnable }, reachedBy) {
 
 /**
  * The system's tree as its lane tests run it. `reachedBy` (to → from): relative imports, comment lines left out, and the files
- * a test-side module, a script or code that reads files names (addNamed: a CLI spawned, a source read), SETUP's own modules
- * apart. `setup`: SETUP's import closure, null when SETUP or an import in it does not resolve. `unbounded`: the lane tests
+ * a test-side module, a script or code that reads files names (addNamed: a CLI spawned, a source read), SETUP's own modules and
+ * NAMES_ONLY apart. `setup`: SETUP's import closure, null when SETUP or an import in it does not resolve. `unbounded`: the lane tests
  * importing a test-side module that lists folders or builds a file's name, which any file can reach.
  * @param {string[]} files @param {Read} text @param {string} prefix @param {(file: string) => boolean} lane
  */
@@ -152,9 +154,10 @@ function systemGraph(files, text, prefix, lane) {
   const reachedBy = new Map([...importedBy].map(([to, from]) => [to, new Set(from)]));
   const setupFile = `${prefix}${SETUP}`;
   const setup = closure(imports, [setupFile]);
+  const unfollowed = new Set([...setup, ...NAMES_ONLY.map((f) => `${prefix}${f}`)]);
   for (const [f, body] of code) {
-    // The setup reads the stand-ins it names, its registry lists readers as data: a test reading those builds their names itself.
-    if (!setup.has(f) && (!MODULE.test(f) || TEST_SIDE.test(f) || READS_FILES.test(body))) addNamed(f, body, { byName, runnable }, reachedBy);
+    // The setup reads the stand-ins it names, NAMES_ONLY reads none it names: a test reading those builds their names itself.
+    if (!unfollowed.has(f) && (!MODULE.test(f) || TEST_SIDE.test(f) || READS_FILES.test(body))) addNamed(f, body, { byName, runnable }, reachedBy);
   }
   const listing = [...code].filter(([f, body]) => TEST_SIDE.test(f) && MODULE.test(f) && (UNNAMED.test(body) || COMPUTED_IMPORT.test(body))).map(([f]) => f);
   return {

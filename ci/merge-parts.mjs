@@ -14,6 +14,7 @@ import { parseArgs } from 'node:util';
 
 import { mergeLaneLcov } from './lcov.mjs';
 import { summaryLines, writeReport } from './report.mjs';
+import { CLASS_TOOLS_FILE } from './static/classes.mjs';
 import { stageLimits } from './static/run.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { readJson } from '../lib/files.mjs';
@@ -175,7 +176,7 @@ export async function mergeParts(dirs, into, { afterTests = runAfterTests, repor
   mergeSuite(parts, out, copy, owner('suite'));
   // After Vitest's merge, which empties coverage/ as it starts.
   mergeLaneLcov(parts.map((p) => p.dir), out);
-  for (const name of ['static', 'static.txt']) copy(owner('static'), name);
+  for (const name of ['static', 'static.txt', CLASS_TOOLS_FILE]) copy(owner('static'), name);
   if (problems.length || expired.length) fs.appendFileSync(path.join(out, 'static.txt'), 'the pass after the tests did not run: the parts are not whole (parts.json)\n');
   else await afterTests(out, settings);
   const neverRan = expired.map((k) => `part ${k}/${count} never ran: ${NOT_RUN.words}`);

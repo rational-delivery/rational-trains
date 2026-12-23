@@ -65,6 +65,7 @@ function qualityRow(raw, ix, b) {
   const v = (f) => b.cars.map((c) => num(c.values?.[f]));
   const sum = (f) => sumKnown(v(f));
   const worked = b.cars.filter((c) => !noPr(c));
+  const split = costSplit(raw, b.train)?.train;
   return {
     ...trainHead(b, ix.identityOf(b.train)),
     cars: b.cars.length, cars_done: b.cars.filter((c) => c.values?.Status === 'Done').length,
@@ -72,10 +73,10 @@ function qualityRow(raw, ix, b) {
     dev_min: sum('Dev Time (min)'), release_min_median: median(v('Release Time (min)')),
     rounds: sum('Rounds'), test_runs: sum('Test runs'), passed_pct: passedOf(b.cars), flaky: sum('Flaky runs'),
     real: sum('Findings real'), false: sum('Findings false'),
-    tests_usd: costSplit(raw, b.train)?.train.test ?? null,
+    tests_usd: split?.test ?? null, tests_unknown: split?.unknown.test ?? null,
     cars_worked: worked.length, cost_unpriced: worked.filter((c) => num(c.values?.['Cost (USD)']) == null).length, closeout_real: closeoutRealOf(raw, ix, b.train),
     api_worked: sumKnown(worked.map((c) => num(c.values?.['API price (USD)']))), api_unpriced: worked.filter((c) => num(c.values?.['API price (USD)']) == null).length,
-    cost: sum('Cost (USD)'), cost_unknown: worked.filter((c) => num(c.values?.['Cost (USD)']) == null).length, to_pay: sum('To Pay (USD)'), api: sum('API price (USD)'), human_h: sum('Human equivalent (h)'),
+    cost: sum('Cost (USD)'), cost_unknown: worked.filter((c) => num(c.values?.['Cost (USD)']) == null).length, to_pay: sum('To Pay (USD)'), to_pay_unknown: worked.filter((c) => num(c.values?.['To Pay (USD)']) == null).length, api: sum('API price (USD)'), human_h: sum('Human equivalent (h)'),
   };
 }
 
@@ -193,7 +194,7 @@ function realPoint(r) {
 const counted = (r) => (c) => !r.only || r.only.includes(c.car);
 const splitPer = (raw, part) => (r) => {
   const cars = costSplit(raw, r.n)?.cars.filter(counted(r)) ?? [];
-  return per(sumKnown(cars.map((x) => x[part])), cars.length);
+  return pricedPoint({ n: r.n, version: r.version, cars: cars.length }, sumKnown(cars.map((x) => x[part])), cars.filter((x) => x[part] == null).length);
 };
 const failedPer = (r) => (r.test_runs == null || r.passed_pct == null ? null : per(Math.round(r.test_runs * (1 - r.passed_pct / 100)), r.cars));
 /** A board car with no events read is unknown, never 0. */
@@ -231,9 +232,9 @@ export function qualityTrends(raw, ix = indexOf(raw), q = qualityView(raw, ix), 
     series('passed_pct', 'Test runs passed', '%', (r) => r.passed_pct),
     { key: 'real_per_car', label: "Real findings per car (the close-out's reviewers may find the same)", unit: '', stacked: [{ key: 'cars', label: 'cars' }, { key: 'closeout', label: 'close-out' }], points: rows.map(realPoint) },
     { key: 'cost_per_car', label: 'Cost per car', unit: 'USD', points: rows.map((r) => pricedPoint(r, r.cost, r.cost_unpriced)) },
-    { key: 'api_per_car', label: 'API price per car', unit: 'USD', points: rows.map((r) => pricedPoint(r, r.api_worked, r.api_unpriced)) },
-    series('tests_usd_per_car', onMachine ? 'Tests per car' : 'Cloud tests per car', 'USD', splitPer(raw, 'test')),
-    series('reviews_usd_per_car', 'Reviews per car', 'USD', splitPer(raw, 'review')),
+    { key: 'api_per_car', label: 'API-equivalent per car', unit: 'USD', points: rows.map((r) => pricedPoint(r, r.api_worked, r.api_unpriced)) },
+    { key: 'tests_usd_per_car', label: onMachine ? 'Tests per car' : 'Cloud tests per car', unit: 'USD', points: rows.map(splitPer(raw, 'test')) },
+    { key: 'reviews_usd_per_car', label: 'Reviews per car', unit: 'USD', points: rows.map(splitPer(raw, 'review')) },
     series('failed_runs_per_car', 'Failed test runs per car', '', failedPer),
     series('backlog_per_car', 'Findings sent to the backlog (P3 and below) per car', '', backlogPer(ix)),
     { key: 'lines_per_train', label: 'Lines merged per train', unit: '', stacked: [{ key: 'code', label: 'code' }, { key: 'tests', label: 'tests' }], points: rows.map((r) => ({ n: r.n, version: r.version, ...linesOf(raw, r.n, r.lines) })) },
@@ -353,7 +354,8 @@ function costSplit(raw, n) {
   if (!c?.ok) return null;
   const cars = (c.data.cars ?? []).filter((x) => x.car != null).map((x) => ({ car: x.car, review: num(x.review_cost_usd), test: num(x.test_cost_usd), session: num(x.session_cost_usd), api: num(x.api_price_usd) }));
   const sum = (k) => sumKnown(cars.map((x) => x[k]));
-  return { cars, train: { review: sum('review'), test: sum('test'), session: sum('session'), api: sum('api'), cars: cars.length, unknown: cars.filter((x) => x.test == null).length } };
+  const unknown = (k) => cars.filter((x) => x[k] == null).length;
+  return { cars, train: { review: sum('review'), test: sum('test'), session: sum('session'), api: sum('api'), cars: cars.length, unknown: { review: unknown('review'), test: unknown('test'), session: unknown('session') } } };
 }
 
 export function rhythmView(raw, ix = indexOf(raw)) {

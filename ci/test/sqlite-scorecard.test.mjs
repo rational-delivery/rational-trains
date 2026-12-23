@@ -9,6 +9,7 @@ import { GATE_NAMES, PRODUCT_FILE, parseEnvFile } from '../../lib/settings.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { readScorecard } from '../../quality/history.mjs';
 import { readJournal } from '../../quality/reliability.mjs';
+import { staticRows } from '../../quality/testRuns.mjs';
 import {
   SCORECARD_CASE,
   SCORECARD_COLUMNS,
@@ -29,6 +30,8 @@ import {
 } from '../../quality/check-views/scorecard.mjs';
 import { fixtureJournal } from '../../quality/check-views/sqlite.mjs';
 import { SCORECARD_SCOPE_CASE } from '../../quality/check-views/scope.mjs';
+import { classMatrix } from '../static/classes.mjs';
+import { ANALYSIS_CLASSES } from '../../lib/seams/validate.mjs';
 
 const REPO = config().repo;
 const RECORDED = '2026-11-01T00:00:00Z';
@@ -172,6 +175,36 @@ test("#887 every static gate the factory's RT_GATES names fills its scorecard co
   const columns = Object.values(FACTORY_COLUMNS).flat();
   const [row] = scorecardOf(SCORECARD_CASE, ['train_issue', ...columns]).filter((r) => String(r.train_issue) === '9502');
   assert.deepEqual(columns.filter((c) => row[c] == null), []);
+});
+
+// protects: [2589-bcb277] a class row counted as a tool, a rule or a metric by a view that knew three kinds
+test('[2589-bcb277] a run writes one row per analysis class, and every scorecard and static view gives the same figures with and without them', () => {
+  const classes = classMatrix({ tools: [{ tool: 'eslint', classes: [{ class: 'lint', metric: '*', unit: 'findings', direction: 'lower' }] }], rows: [{ tool: 'eslint', state: 'ok', total: 9 }], record: { types: { required: true }, secrets: { inapplicable: 'public' } } });
+  const rowsOf = (runId) => staticRows({ verdict: 'PASSED', tools: [], classes }, { runId });
+  const rows = rowsOf('r');
+  assert.deepEqual(rows.map((r) => [r.kind, r.rule, r.tool]), ANALYSIS_CLASSES.map((c) => ['class', '(class)', c.id]));
+  const by = Object.fromEntries(rows.map((r) => [r.tool, [r.status, r.mode, r.reason, r.count, r.value, r.failed]]));
+  assert.deepEqual([by.lint, by.types, by.secrets], [['measured', null, 'eslint: 9 findings', null, null, false], ['unmapped', 'required', 'no tool declares it', null, null, false], ['inapplicable', null, 'public', null, null, false]]);
+  assert.deepEqual(staticRows({ verdict: 'NOT MEASURED', counts: { tools: 0 }, tools: [], classes }, { runId: 'r' }).map((r) => r.kind).filter((k) => k !== 'class'), ['stage'], 'a run with no tool keeps its stage row');
+
+  const views = ['v_train_scorecard', '_scorecard_static', '_scorecard_crap'];
+  const read = (c) => {
+    const db = scorecardJournal(c);
+    try {
+      return [...views.map((v) => db.query(`SELECT * FROM ${v}`)), db.query("SELECT * FROM static_findings_latest WHERE kind != 'class' ORDER BY run_id, tool, kind, rule")];
+    } finally {
+      db.close();
+    }
+  };
+  for (const c of [SCORECARD_CASE, SCORECARD_RELEASED_CASE, SCORECARD_STATES_CASE]) {
+    const runs = [...new Set(c.runs.map((r) => r.run_id))];
+    const blank = Object.fromEntries(Object.keys(c.static?.[0] ?? {}).map((k) => [k, null]));
+    const added = runs.flatMap((id) => rowsOf(id).map((r) => ({ ...blank, ...Object.fromEntries(Object.entries(r).filter(([k]) => k in blank)) })));
+    assert.ok(added.length >= 12);
+    assert.deepEqual(read({ ...c, static: [...(c.static ?? []), ...added] }), read(c));
+  }
+  const versions = fs.readFileSync(path.join(systemRoot(), 'quality/views/v_rt_versions.sql'), 'utf8');
+  assert.match(versions, /SELECT repo, rt_version, recorded_at FROM `\{\{project\}\}\.\{\{dataset\}\}\.static_findings`/, "BigQuery's own view reads the rows' version and time alone, whatever their kind");
 });
 
 const T = (dayTime) =>`2026-10-${dayTime}:00Z`;

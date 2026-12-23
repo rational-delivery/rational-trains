@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // node rational-trains/train/settings.mjs --car <N> [--train <T> [--lanes-running K] [--table --post]] | --train <T>
-//   --table [--post] | --reserves     exit 0 the settings, 2 HOLD, 3 STOP, 1 unreadable, 64 usage
+//   --table [--post] | --reserves [--train <T>]     exit 0 the settings, 2 HOLD, 3 STOP, 1 unreadable, 64 usage
 // A car's settings live on the car, a train's models on the train: the issue's line wins over the configuration, read
 // whole and held to one allowlist, since it reaches a command line; a refused value STOPS, never a default.
 import fs from 'node:fs';
@@ -18,7 +18,8 @@ import { config } from '../lib/config.mjs';
 import { prompt } from '../lib/prompts.mjs';
 import { planRow, thisRepo } from '../lib/issue-refs.mjs';
 import { CAR_DEFAULT, CAR_KEYS, carReviewers, GATING_REVIEWER } from '../lib/reviewers.mjs';
-import { ACCOUNT_NAME, ConfigError, EFFORTS, isEffort, isModelName, loadSettings, overridesOf, PRODUCT_FILE } from '../lib/settings.mjs';
+import { modelLabel } from '../lib/model-label.mjs';
+import { ACCOUNT_NAME, ConfigError, EFFORTS, isClaudeName, isEffort, isModelName, loadSettings, overridesOf, PRODUCT_FILE } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { STATUS_ITEMS } from '../lib/code-host/github/board.mjs';
 import { subIssuesOf } from '../lib/code-host/github/issues.mjs';
@@ -36,11 +37,10 @@ const DEVELOPER_EXECUTORS = Object.freeze(['claude', 'codex']);
 export const DEFAULT_EXECUTOR = 'claude';
 /** The driver's own default, CODEX_MODEL of codex-train.mjs, named and never copied: the gate's command then passes no --model. */
 export const CODEX_DEFAULT = 'CODEX_MODEL';
-const CLAUDE_MODEL = /^(?:claude|opus|sonnet|haiku|fable)(?![a-z])/i;
-/** `model` null: the subagents' own. Codex's model_reasoning_effort has no max. */
+/** `model` null: the subagents' own. Codex's model_reasoning_effort has no max. `laneReserve`: the setting of a lane's share (#2597). */
 const ADAPTERS = Object.freeze({
-  claude: { model: null, efforts: EFFORTS, runs: () => true },
-  codex: { model: CODEX_DEFAULT, efforts: EFFORTS.filter((e) => e !== 'max'), runs: (/** @type {string} */ m) => !CLAUDE_MODEL.test(m) },
+  claude: { model: null, efforts: EFFORTS, runs: () => true, laneReserve: 'gateLaneReserve' },
+  codex: { model: CODEX_DEFAULT, efforts: EFFORTS.filter((e) => e !== 'max'), runs: (/** @type {string} */ m) => !isClaudeName(m), laneReserve: 'gateCodexLaneReserve' },
 });
 /** Its size is judged at planning (plan-lint.mjs), never at the gate. */
 const GATED_LINES = Object.freeze(Object.fromEntries(Object.entries(CAR_LINES).filter(([key]) => key !== 'size')));
@@ -83,7 +83,7 @@ function optOutOf(said) {
 }
 
 const EFFORT = { read: (said) => (isEffort(said) ? said : undefined), takes: `one of ${EFFORTS.join(', ')}, as the CLI writes it` };
-const MODEL = { read: (said) => (isModelName(said) ? said : undefined), takes: 'a model name as the CLI takes it (claude-opus-5-5): a letter, then letters, digits and . : @ [ ] - _, with no space' };
+const MODEL = { read: (said) => (isModelName(said) ? said : undefined), takes: 'a model name as the CLI takes it (claude-opus-5-6): a letter, then letters, digits and . : @ [ ] - _, with no space' };
 const VALUES = {
   developerEffort: EFFORT,
   reviewEffort: EFFORT,
@@ -176,14 +176,22 @@ export function configuredRoles({ env = process.env, localDir = undefined, setti
 export const overriddenSaid = (roles) => roles.overridden ?? '';
 
 /** A ConfigError for a refused value, or for one no level has. */
-export function reservesOf(settings = settingsOf()) {
-  const one = (key) => {
-    const found = settings.resolve(key);
-    if (!found) throw new ConfigError(`${settings.entry(key).variable} has no value at any level: its default is in ${systemPrefix()}settings.defaults.conf`);
-    return { value: Number(found.value), level: found.level };
-  };
-  return { reserve: one('gateReserve'), weekly: one('gateWeeklyReserve') };
+function pointsOf(settings, key) {
+  const found = settings.resolve(key);
+  if (!found) throw new ConfigError(`${settings.entry(key).variable} has no value at any level: its default is in ${systemPrefix()}settings.defaults.conf`);
+  return { value: Number(found.value), level: found.level };
 }
+
+export const reservesOf = (settings = settingsOf()) => ({ reserve: pointsOf(settings, 'gateReserve'), weekly: pointsOf(settings, 'gateWeeklyReserve') });
+
+/** #2597: the points one running lane adds to the gate's 5-hour reserve, by who runs its developer. @param {string} executor */
+function laneReserve(executor, settings) {
+  const key = ADAPTERS[executor].laneReserve;
+  return { ...pointsOf(settings, key), variable: settings.entry(key).variable };
+}
+
+/** Each executor's share. A refused one throws, as reservesOf's figures do. @returns {Record<string, number>} */
+export const laneShares = (settings = settingsOf()) => Object.fromEntries(DEVELOPER_EXECUTORS.map((executor) => [executor, laneReserve(executor, settings).value]));
 
 /** Null only when no level sets one (push off, #597); false when the settings could not be read, a failed attempt; never the command on stderr (a secret). @returns {string | null | false} */
 export function notifyCommandOf(env = process.env) {
@@ -202,11 +210,21 @@ export function configuredLine(env = process.env) {
     const { reserve, weekly } = reservesOf(settings);
     const r = configuredRoles({ settings });
     const at = (role) => `\`${r[role]}\` (${r.levels[role]})`;
-    return `settings: reserves 5-hour ${reserve.value}% (${reserve.level}) + 5% per running lane, weekly ${weekly.value}% (${weekly.level}); the conductor on ${at('conductorModel')} at ${at('conductorEffort')}, its subagents on ${at('subagentModel')}, developers at ${at('developerEffort')}`;
+    const share = (executor) => {
+      const { value, level } = laneReserve(executor, settings);
+      return `${value}% per running ${executor} lane (${level})`;
+    };
+    return `settings: reserves 5-hour ${reserve.value}% (${reserve.level}) + ${DEVELOPER_EXECUTORS.map(share).join(' or ')}, weekly ${weekly.value}% (${weekly.level}); the conductor on ${at('conductorModel')} at ${at('conductorEffort')}, its subagents on ${at('subagentModel')}, developers at ${at('developerEffort')}`;
   } catch (error) {
     if (error instanceof ConfigError) return `settings: REFUSED ${error.message}`;
     throw error;
   }
+}
+
+/** The trailer of a release commit: the release tools run in the conductor's session, so its model, the train's line over the configuration. @param {string | null} trainBody @param {Record<string, any>} [roles] */
+export function coAuthorOf(trainBody, roles = configuredRoles()) {
+  const model = trainLines(trainBody, null).set.conductorModel ?? roles.conductorModel;
+  return ['Co-Authored-By: Claude', modelLabel(model), '<noreply@anthropic.com>'].join(' ');
 }
 
 export function defaultsOf(roles, reviewEffort = reviewEffortOf()) {
@@ -639,10 +657,53 @@ function standInIo(file) {
 }
 
 const firstLine = (error) => String(error?.message ?? error).split('\n')[0].slice(0, 160);
-const USAGE = 'usage: ' + systemPrefix() + 'train/settings.mjs --car <N> [--train <T> [--lanes-running K] [--table --post [--place-file <file>] [--marks-file <file>]]] | --train <T> --table [--post]   [--stand-in <file.json>] | --reserves';
+const USAGE = 'usage: ' + systemPrefix() + 'train/settings.mjs --car <N> [--train <T> [--lanes-running K] [--table --post [--place-file <file>] [--marks-file <file>]]] | --train <T> --table [--post]   [--stand-in <file.json>] | --reserves [--train <T> [--stand-in <file.json>]]';
 
 /** Fixed where it was set, never replaced by a default. */
 const refusedConfig = (error) => `settings: REFUSED ${error.message} The configuration is fixed where it was set; nothing starts on a default in its place (#1441)`;
+
+/** The gate answers now: over REST, with no wait on a rate limit. @param {number} train */
+const bodyNow = (train) => ghText(['api', `repos/${config().repo}/issues/${train}`, '--jq', '.body // ""'], undefined, { waits: [], timeout: 20_000 });
+
+/**
+ * #2597: who runs the train's lanes, for their share of the reserve; `why` when that is not known, `refused` for a line
+ * the allowlist refuses.
+ * @param {number | null} train @param {(train: number) => string} read
+ */
+function laneExecutor(train, read) {
+  if (train == null) return { executor: DEFAULT_EXECUTOR, why: 'no train is named, so who runs its lanes is not known' };
+  let body;
+  try {
+    body = read(train);
+  } catch (error) {
+    return { executor: DEFAULT_EXECUTOR, why: `#${train}'s **${TRAIN_LINES.developerExecutor}:** line could not be read (${firstLine(error)})` };
+  }
+  const { set, refused } = trainLines(body, train);
+  return { executor: set.developerExecutor ?? DEFAULT_EXECUTOR, refused: refused.find((r) => r.key === 'developerExecutor') };
+}
+
+/**
+ * The gate's figures on one line, then why the lanes' share is Claude's where nobody's executor was read (#2597).
+ * @param {string[]} argv @param {{ train: number | null, standIn?: string, env: NodeJS.ProcessEnv }} o
+ */
+function reservesStep(argv, { train, standIn, env }) {
+  const own = argv.filter((arg) => arg.startsWith('--')).every((arg) => /^--(?:reserves|train|stand-in)(?:=|$)/.test(arg));
+  // --train said with no issue's number, or a stand-in for no train.
+  if (!own || (train == null && argv.length !== 1)) return { code: EXIT.usage, lines: [USAGE] };
+  try {
+    const settings = settingsOf(env);
+    const { reserve, weekly } = reservesOf(settings);
+    // Every executor's share is read, so a refused one stops the gate whoever runs this train.
+    laneShares(settings);
+    const { executor, why, refused } = laneExecutor(train, standIn ? standInIo(standIn).body : bodyNow);
+    if (refused) return { code: EXIT.stop, lines: [`settings: REFUSED ${refusalText(refused)}`] };
+    const lane = laneReserve(executor, settings);
+    return { code: EXIT.go, lines: [`${reserve.value} ${reserve.level} ${weekly.value} ${weekly.level} ${lane.value} ${executor} ${lane.level}`, ...(why ? [`the lanes' share is Claude's (${lane.variable}): ${why}`] : [])] };
+  } catch (error) {
+    if (error instanceof ConfigError) return { code: EXIT.stop, lines: [refusedConfig(error)] };
+    throw error;
+  }
+}
 
 export async function main(argv, { env = process.env } = {}) {
   let a;
@@ -651,19 +712,10 @@ export async function main(argv, { env = process.env } = {}) {
   } catch (error) {
     return { code: EXIT.usage, lines: [error.message, USAGE] };
   }
-  if (a.reserves) {
-    if (argv.length !== 1) return { code: EXIT.usage, lines: [USAGE] };
-    try {
-      const { reserve, weekly } = reservesOf(settingsOf(env));
-      return { code: EXIT.go, lines: [`${reserve.value} ${reserve.level} ${weekly.value} ${weekly.level}`] };
-    } catch (error) {
-      if (error instanceof ConfigError) return { code: EXIT.stop, lines: [refusedConfig(error)] };
-      throw error;
-    }
-  }
   const num = (v) => (/^[1-9]\d*$/.test(String(v ?? '')) ? Number(v) : null);
   const car = num(a.car);
   const train = num(a.train);
+  if (a.reserves) return reservesStep(argv, { train, standIn: a['stand-in'], env });
   const lanes = /^\d+$/.test(a['lanes-running']) ? Number(a['lanes-running']) : null;
   // The gate's step writes the column BEFORE it reads the car, so the effort it prints is the moved one.
   const gateTable = Boolean(car && a.table);

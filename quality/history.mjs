@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //   node rational-trains/quality/history.mjs [--post]
 // The issue is found by its label AND its body's first line (HISTORY_MARK): the label alone once pointed at another issue.
+import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { gcloudToken, journalName, ofRepo, query, writeStore } from './journal.mjs';
@@ -413,19 +414,38 @@ function readWhen(arms, now) {
   return ready ? `**Due now:** read it against the bars below (${when}).` : `Read it at ${when}.`;
 }
 
+/** What the row of a car the arm was off for says of RT_TEST_ONE; its file's name alone, never this machine's path. @param {Record<string, any>} r */
+function offSaid(r) {
+  const at = /^RT_TEST_ONE=none in (\S.*?): no locked test/.exec(String(r.none_reason ?? ''))?.[1];
+  if (at) return `none in ${path.basename(at)}`;
+  return r.none_cause === 'unset' ? 'unset' : 'unset or none (its record is from before the two were told apart)';
+}
+
+/** #2598: the newest locked-arm cars in a row that no author ran for, as the newest one's record says why; none, no line. @param {Record<string, any>[]} rows */
+function emptyArm(rows) {
+  const arm = rows.filter((r) => r.arm === 'locked').sort((a, b) => (bqMs(b.opened_at) ?? 0) - (bqMs(a.opened_at) ?? 0));
+  const ran = arm.findIndex((r) => !isTrue(r.arm_off));
+  const run = ran < 0 ? arm : arm.slice(0, ran);
+  if (!run.length) return [];
+  return [`**The locked arm is empty: ${run.length} car${run.length === 1 ? '' : 's'} in a row** since ${bqIso(run.at(-1)?.opened_at)?.slice(0, 10) ?? NOT_MEASURED}: RT_TEST_ONE is ${offSaid(run[0])}.`, ''];
+}
+
 /** The two arms side by side, the cars outside them counted first, as §6 reads them. @param {Record<string, any>[] | null} rows @param {{ now?: string }} [o] */
 export function lockedSection(rows, { now = new Date().toISOString() } = {}) {
   const head = '## Locked tests, the A/B';
   if (rows == null) return [head, '', '_The locked tests could not be read at this refresh._'].join('\n');
   if (!rows.length) return '';
-  const arms = ARMS.map(([key]) => rows.filter((r) => r.arm === key && !isTrue(r.author_none)));
+  const arms = ARMS.map(([key]) => rows.filter((r) => r.arm === key && !isTrue(r.author_none) && !isTrue(r.arm_off)));
+  // A view from before the column cannot say it: never a 0.
+  const off = rows.some((r) => 'arm_off' in r) ? count(rows, 'arm_off') : NOT_MEASURED;
   const outside = (pred) => rows.filter((r) => pred(r.arm == null ? '' : String(r.arm))).length;
   return [
     head,
     '',
-    `_Every bug-fix car since the tool shipped, by its arm: \`locked\` (an even issue number) or \`control\` (odd) ([\`v_locked_tests\`](${metricsPage('the-locked-tests-ab-v_locked_tests-1743')}), [the bars, §6](https://github.com/${PUBLIC_SOURCE}/blob/main/docs/designs/locked-tests.md#6-the-ab-how-the-gain-is-measured)). Escapes are a car's own PR reverted after its release reached production; a car's cost is its reviews, tests, developer and test author. "${NOT_MEASURED}" is no data, never 0._`,
+    ...emptyArm(rows),
+    `_Every bug-fix car since the tool shipped, by its arm: \`locked\` (an even issue number) or \`control\` (odd) ([\`v_locked_tests\`](${metricsPage('the-locked-tests-ab-v_locked_tests-1743')}), [the bars, §6](https://github.com/${PUBLIC_SOURCE}/blob/main/docs/designs/locked-tests.md#6-the-ab-how-the-gain-is-measured)). Escapes are a car's own PR reverted after its release reached production, and, where a release's publication is its production, that release reverted or hotfixed before the next vehicle; a car's cost is its reviews, tests, developer and test author. "${NOT_MEASURED}" is no data, never 0._`,
     '',
-    `Out of the comparison, read first: ${outside((a) => a.startsWith('none:'))} \`none:\`, ${outside((a) => a === 'late')} \`late\`, ${outside((a) => a === '')} with no arm read, ${count(rows, 'author_none')} \`locked\` with no test (the author's \`none\`). ${readWhen(arms, now)}`,
+    `Out of the comparison, read first: ${outside((a) => a.startsWith('none:'))} \`none:\`, ${outside((a) => a === 'late')} \`late\`, ${outside((a) => a === '')} with no arm read, ${count(rows, 'author_none')} \`locked\` with no test (the author's \`none\`), ${off} with the locked arm off: RT_TEST_ONE unset or none. ${readWhen(arms, now)}`,
     '',
     `| measure | ${ARMS.map(([, name]) => name).join(' | ')} |`,
     '|---|---|---|',

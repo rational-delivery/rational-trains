@@ -21,7 +21,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { childEnv, runClaude } from '../cloud-reviewer/claude-pr.mjs';
-import { CODEX_MODEL, limitOf, planLogin, pricedOrNull, readEvents, readRates, scrubPosted } from '../cloud-reviewer/codex-train.mjs';
+import { CODEX_MODEL, costSaid, limitOf, planLogin, readEvents, readRates, scrubPosted } from '../cloud-reviewer/codex-train.mjs';
 import { codeBlock, inlineCode } from '../cloud-reviewer/lib/comment.mjs';
 import { sandboxVerdict } from '../cloud-reviewer/lib/codex-sandbox.mjs';
 import { couldBeSame } from '../cloud-reviewer/lib/ladder.mjs';
@@ -34,12 +34,13 @@ import { config } from '../lib/config.mjs';
 import { authorsOf, executionOf, recordAuthor, testAuthors } from '../lib/execution-identity.mjs';
 import { fenceFor } from '../lib/issue-guard.mjs';
 import { prompt } from '../lib/prompts.mjs';
-import { loadSettings, NONE } from '../lib/settings.mjs';
+import { isModelName, loadSettings } from '../lib/settings.mjs';
+import { systemPrefix } from '../lib/system-root.mjs';
 import { ghText } from '../quality/gh.mjs';
-import { qualityOff, record } from '../quality/record.mjs';
+import { qualityOff, record, recordLate } from '../quality/record.mjs';
 import { eventRow } from '../quality/reviews.mjs';
 import { codexArgs, executorEnv, issueOf, withoutSecrets } from './lane-exec.mjs';
-import { testOne } from './one-test-run.mjs';
+import { armState, testOne } from './one-test-run.mjs';
 import { ownersNow } from './plan-digest.mjs';
 import { isRunnableTest, isTestPath } from './queue-done-ids.mjs';
 import { commitProblems, lockedRevisions, lockedTestRefusal, OWNER } from './queue-locked-tests.mjs';
@@ -54,9 +55,9 @@ const CLAUDE_TOOLS = ['Read', 'Grep', 'Glob', 'Write', 'Bash'];
 // Every file is locked; only a test a runner takes alone is run, so a fixture beside it is held and never run (rt#2412).
 const NO_RUNNABLE = 'no file of it is a test a runner takes alone (a fixture folder or data is never run): a fixture is locked with a test, never instead of one';
 
-/** @typedef {{ author: string, harness: 'codex' | 'claude-code', model: string | null }} Author */
+/** @typedef {import('../lib/execution-identity.mjs').TestAuthor} Author */
 /** @typedef {{ input: number | null, cached: number | null, output: number | null }} Tokens */
-/** @typedef {{ answer: { answer: 'locked' | 'none' | 'revise' | 'keep', why: string | null } | null, error: string | null, execution: string, model: string | null, seconds: number, tokens: Tokens, cost: number | null, billing: string }} Ran */
+/** @typedef {{ answer: { answer: 'locked' | 'none' | 'revise' | 'keep', why: string | null } | null, error: string | null, execution: string, model: string | null, seconds: number, tokens: Tokens, cost: number | null, billing: string, idle?: boolean }} Ran  idle: it reached no model, so its unknown cost is nothing spent */
 
 /** @param {string} dir @returns {(args: string[]) => string} */
 const gitIn = (dir) => (args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
@@ -117,24 +118,30 @@ const reset = (git, head) => {
   git(['clean', '-fdq', '-e', LANE]);
 };
 
-/** @param {string} session @param {string} model */
-const claudeArgs = (session, model) => ['-p', '--session-id', session, '--model', model, '--effort', 'high', '--safe-mode', '--restricted', '--tools', CLAUDE_TOOLS.join(','), '--allowedTools', CLAUDE_TOOLS.join(','), '--permission-mode', 'acceptEdits', '--strict-mcp-config', '--no-session-persistence', '--output-format', 'json'];
+/** @param {string} session @param {string} model @param {string} effort */
+const claudeArgs = (session, model, effort) => ['-p', '--session-id', session, '--model', model, '--effort', effort, '--safe-mode', '--restricted', '--tools', CLAUDE_TOOLS.join(','), '--allowedTools', CLAUDE_TOOLS.join(','), '--permission-mode', 'acceptEdits', '--strict-mcp-config', '--no-session-persistence', '--output-format', 'json'];
 
 const NO_TOKENS = Object.freeze({ input: null, cached: null, output: null });
 
 /** @typedef {{ worktree: string, env: NodeJS.ProcessEnv, command: string | null, timeoutMs: number, rates: object | null }} Runner */
 
+const idleIf = (/** @type {unknown} */ yes) => (yes ? { idle: true } : {});
+/** The CLI did not start, or the plan's limit refused it before any work. @param {{ pid?: number, stdout?: string | null }} run @param {unknown} limited */
+const reachedNone = (run, limited) => !run.pid || (Boolean(limited) && !String(run.stdout).includes('"item.completed"'));
+
 /** Codex on the plan, or the tests' stand-in (`node <script> <answer file> <author>`), the prompt on stdin. @param {Author} who @param {string} text @param {Runner & { answer: string }} c @returns {Omit<Ran, 'seconds'>} */
 function spawnAuthor(who, text, { worktree, env, command, timeoutMs, rates, answer }) {
   const execution = `${command ? 'command' : 'codex'}:${randomUUID()}`;
-  const model = command ? who.model : CODEX_MODEL;
-  const [cmd, args] = command ? [process.execPath, [command, answer, who.author]] : ['codex', codexArgs({ worktree, answer, model: CODEX_MODEL, effort: 'high' })];
+  const model = command ? who.model : who.model ?? CODEX_MODEL;
+  const [cmd, args] = command ? [process.execPath, [command, answer, who.author]] : ['codex', codexArgs({ worktree, answer, model: String(model), effort: who.effort })];
   const run = spawnSync(cmd, args, { cwd: worktree, input: text, env: executorEnv(env, { execution, model }), encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 << 20 });
   const events = readEvents(run.stdout ?? '');
   const tokens = events.usage.input || events.usage.output ? { input: events.usage.input, cached: events.usage.cached, output: events.usage.output } : NO_TOKENS;
   const said = parseAnswer((fs.existsSync(answer) ? fs.readFileSync(answer, 'utf8') : '') || events.last);
-  const error = limitOf(run.stdout) ? "the plan's usage limit" : said ? null : run.error ? `it did not run (${run.error.message})` : `no answer (exit ${run.status})`;
-  return { answer: error ? null : said, error, execution, model, tokens, cost: command ? null : pricedOrNull(events.usage, { model: CODEX_MODEL, rates }), billing: command ? 'none' : 'subscription' };
+  const limited = limitOf(run.stdout);
+  const error = limited ? "the plan's usage limit" : said ? null : run.error ? `it did not run (${run.error.message})` : `no answer (exit ${run.status})`;
+  const cost = command ? null : costSaid(`the ${who.author} test author`, run.stdout ?? '', { model: String(model), rates, env });
+  return { answer: error ? null : said, error, execution, model, tokens, cost, billing: command ? 'none' : 'subscription', ...idleIf(reachedNone(run, limited)) };
 }
 
 /** @param {any} u a Claude result's usage @returns {Tokens} */
@@ -153,14 +160,14 @@ export function claudeResult(run, model, session) {
   } catch {}
   const said = out && !out.is_error ? parseAnswer(out.result) : null;
   const error = said ? null : out?.is_error ? `the session failed: ${firstLine(out.result)}` : `no answer (${run.error ?? run.signal ?? `exit ${run.code}`})`;
-  return { answer: said, error, execution: `claude-code:${session}`, model: modelOfRun(out, model), tokens: claudeTokens(out?.usage), cost: Number.isFinite(out?.total_cost_usd) ? out.total_cost_usd : null, billing: 'subscription' };
+  return { answer: said, error, execution: `claude-code:${session}`, model: modelOfRun(out, model), tokens: claudeTokens(out?.usage), cost: Number.isFinite(out?.total_cost_usd) ? out.total_cost_usd : null, billing: 'subscription', ...idleIf(run.error) };
 }
 
 /** A fresh Claude session. @param {Author} who @param {string} text @param {Runner} c @param {typeof runClaude} [run] @returns {Promise<Omit<Ran, 'seconds'>>} */
 export async function claudeAuthor(who, text, { worktree, env, timeoutMs }, run = runClaude) {
   const session = randomUUID();
   const model = String(who.model);
-  return claudeResult(await run(text, { reviewer: 'sonnet', cwd: worktree, args: claudeArgs(session, model), env: childEnv('sonnet', env), timeoutMs }), model, session);
+  return claudeResult(await run(text, { reviewer: 'sonnet', cwd: worktree, args: claudeArgs(session, model, who.effort), env: childEnv('sonnet', env), timeoutMs }), model, session);
 }
 
 /** One author's run in the worktree, its answer file outside it. @param {Author} who @param {string} text @param {Runner} c @returns {Promise<Ran>} */
@@ -178,11 +185,11 @@ async function runAuthor(who, text, c) {
 /**
  * The tool's checks on one answer: its diff, then each new test file alone at the car's base, which must fail there.
  * @param {Ran} ran @param {{ git: (args: string[]) => string, head: string, one: (file: string) => ReturnType<typeof testOne> }} c
- * @returns {{ files: string[] } | { why: string, tail?: string }}
+ * @returns {{ files: string[] } | { why: string, tail?: string, declined?: boolean }} declined: the author answered none
  */
 function judged(ran, { git, head, one }) {
   if (!ran.answer) return { why: String(ran.error) };
-  if (ran.answer.answer !== 'locked') return { why: `${ran.answer.answer}: ${ran.answer.why ?? 'no why given'}` };
+  if (ran.answer.answer !== 'locked') return { why: `${ran.answer.answer}: ${ran.answer.why ?? 'no why given'}`, declined: ran.answer.answer === 'none' };
   const change = authorChange(git, head);
   if (!change.files) return { why: String(change.refused) };
   const run = change.files.filter(isRunnableTest);
@@ -198,13 +205,13 @@ function judged(ran, { git, head, one }) {
 /** @typedef {{ issue: typeof issueOf, run: typeof runAuthor, login: typeof planLogin, sandbox: () => import('../cloud-reviewer/lib/codex-sandbox.mjs').Verdict, one: typeof testOne, author: (car: number, who: NonNullable<ReturnType<typeof executionOf>>) => void, write: typeof record, now: () => number, revisions: (car: number) => ReturnType<typeof lockedRevisions>, comment: (n: number, body: string) => void, ruling: (url: string) => Ruling, developers: typeof authorsOf, repo: () => string }} Deps */
 /** @type {Deps} */
 const DEPS = {
-  issue: issueOf, run: runAuthor, login: planLogin, sandbox: () => sandboxVerdict(), one: testOne, author: (car, who) => void recordAuthor(car, who, { role: 'tester' }), write: record, now: Date.now,
+  issue: issueOf, run: runAuthor, login: planLogin, sandbox: () => sandboxVerdict(), one: testOne, author: (car, who) => void recordAuthor(car, who, { role: 'tester' }), write: (tables) => recordLate(tables, { what: "the locked test's rows" }), now: Date.now,
   revisions: (car) => lockedRevisions(car), comment: (n, body) => void ghText(['issue', 'comment', String(n), '--repo', config().repo, '--body-file', '-'], body),
   ruling: (url) => githubRuling(url), developers: authorsOf, repo: () => config().repo,
 };
 
 /** @typedef {{ values: Record<string, string>, git: (args: string[]) => string, head: string, until: number, one: (file: string) => ReturnType<typeof testOne>, runner: Omit<Runner, 'timeoutMs'> }} Writing */
-/** @typedef {{ seconds: number, cost: number | null, tokens: Tokens, billing: string }} Spent */
+/** @typedef {{ seconds: number, cost: number | null, tokens: Tokens, billing: string, unpriced?: boolean }} Spent  unpriced: a run that reached a model has no known cost, so the total has none (#2594) */
 
 /** Every attempt's run in the answer's figures, an unknown one never a 0 (C2). @returns {Spent} */
 const nothingSpent = () => ({ seconds: 0, cost: null, tokens: { ...NO_TOKENS }, billing: 'none' });
@@ -212,15 +219,18 @@ const plus = (/** @type {number | null} */ a, /** @type {number | null} */ b) =>
 /** @param {Spent} spent @param {Ran} ran */
 function addRun(spent, ran) {
   spent.seconds += ran.seconds;
-  spent.cost = plus(spent.cost, ran.cost);
+  spent.unpriced ||= ran.cost == null && !ran.idle && ran.billing !== 'none';
+  spent.cost = spent.unpriced ? null : plus(spent.cost, ran.cost);
   for (const k of /** @type {const} */ (['input', 'cached', 'output'])) spent.tokens[k] = plus(spent.tokens[k], ran.tokens[k]);
   if (ran.billing !== 'none') spent.billing = ran.billing;
 }
 
 /** Why this author cannot run here, or null. @param {Author} who @param {string | null} command @param {Deps} d @returns {string | null} */
 function cannotRun(who, command, d) {
+  if (who.skip) return who.skip;
   if (who.harness === 'claude-code' && !/^claude-/.test(String(who.model))) return `the developer's model ${who.model} is not Claude's`;
   if (who.harness !== 'codex' || command) return null;
+  if (who.effort === 'max') return 'Codex takes no max effort';
   const plan = d.login();
   if (!plan.login) return String(plan.skip);
   const box = d.sandbox();
@@ -230,7 +240,7 @@ function cannotRun(who, command, d) {
 /**
  * One author's answer, and one retry with the runner's last lines when its file did not load.
  * @param {Author} who @param {Writing} c @param {Deps} d @param {Spent} spent
- * @returns {Promise<{ ran: Ran, files: string[] } | { why: string, stop?: boolean }>}
+ * @returns {Promise<{ ran: Ran, files: string[] } | { why: string, stop?: boolean, declined?: boolean }>}
  */
 async function byAuthor(who, c, d, spent) {
   let retry = '';
@@ -242,7 +252,7 @@ async function byAuthor(who, c, d, spent) {
     const got = judged(ran, c);
     if ('files' in got) return { ran, files: got.files };
     reset(c.git, c.head);
-    if (!got.tail || pass === 2) return { why: got.tail ? 'none: the test did not run' : got.why };
+    if (!got.tail || pass === 2) return { why: got.tail ? 'none: the test did not run' : got.why, declined: got.declined };
     retry = `Your last answer's test did not run, so it reproduced nothing (${got.why}). Mend it; the runner's last lines:\n\`\`\`\n${scrub(got.tail)}\n\`\`\``;
   }
 }
@@ -252,14 +262,16 @@ async function firstFailing(authors, c, d) {
   /** @type {string[]} */
   const tried = [];
   const spent = nothingSpent();
+  let declined = false;
   for (const who of authors) {
     const skip = cannotRun(who, c.runner.command, d);
     const got = skip ? { why: skip } : await byAuthor(who, c, d, spent);
     if ('files' in got) return { who, ran: got.ran, files: got.files, tried, spent };
     tried.push(`${who.author}: ${got.why}`);
+    if ('declined' in got && got.declined) declined = true;
     if ('stop' in got) break;
   }
-  return { tried, spent };
+  return { tried, spent, cause: declined ? 'author_none' : 'not_reproduced' };
 }
 
 /** @param {(args: string[]) => string} git @param {string} commit @param {string[]} files @returns {Map<string, string>} */
@@ -346,6 +358,7 @@ export async function writeTest({ car, train, base, model, worktree, command = n
   if (!isClean(git)) return end('refused', { why: 'the worktree is not clean: the test is written against the tree the car was cut from' });
   const top = git(['rev-parse', '--show-toplevel']).trim();
   const settings = loadSettings({ env, repoRoot: top });
+  if (model && !isModelName(model)) return end('refused', { why: `--model takes a model name as the CLI does (claude-opus-5-6), not ${JSON.stringify(model.slice(0, 40))}` });
   /** @type {Author[]} */
   let authors;
   try {
@@ -356,18 +369,18 @@ export async function writeTest({ car, train, base, model, worktree, command = n
   const head = git(['rev-parse', 'HEAD']).trim();
   const branch = git(['branch', '--show-current']).trim();
   const stamp = { car_issue: car, revision: 1, recorded_at: new Date().toISOString(), source: 'locked-test', train_issue: train, pr: null };
-  const testCommand = settings.get('testOne');
+  const test = armState(settings);
   const until = d.now() + BUDGET_MS;
   // The author's file is the author's code: it runs given no credential, as the lane's suite does (S1), and within the budget (C3).
   const one = (/** @type {string} */ f) => d.one(f, { env: withoutSecrets(env), root: top, settings, timeoutMs: Math.max(1000, until - d.now()) });
-  const got = testCommand == null || testCommand === NONE ? { tried: ['RT_TEST_ONE is unset: no locked test can be run'], spent: nothingSpent() } : await firstFailing(authors, {
-    values: { car: String(car), worktree, issue: said.text, testOne: testCommand.split(' ').slice(1).join(' ') },
+  const got = test.cause ? { tried: [`${test.said}: no locked test can be run`], spent: nothingSpent(), cause: test.cause } : await firstFailing(authors, {
+    values: { car: String(car), worktree, rt: systemPrefix(), issue: said.text, testOne: String(settings.get('testOne')).split(' ').slice(1).join(' ') },
     git, head, until, one, runner: { worktree, env, command, rates: readRates() },
   }, d);
   const figures = figuresOf(got.spent);
   if (!got.files || !got.ran || !got.who) {
     const reason = scrub(got.tried.join('; ')).slice(0, 1000);
-    const failed = await unwritten(d, { locked_tests: [{ ...stamp, path: null, state: 'none', reason, ...figures }] });
+    const failed = await unwritten(d, { locked_tests: [{ ...stamp, path: null, state: 'none', none_cause: got.cause, reason, ...figures }] });
     return failed ? end('unrecorded', { why: `the none answer was not recorded (${failed}): run write again` }) : end('none', { why: reason });
   }
   const { ran, files, who } = got;
@@ -376,7 +389,7 @@ export async function writeTest({ car, train, base, model, worktree, command = n
   const blobs = blobsAt(git, commit, files);
   const run = { author: ran.execution, author_model: ran.model, harness: command ? null : who.harness, ...figures };
   const event = eventRow({ id: `${car}:test_written:1`, stage: 'test_written', ts: new Date().toISOString(), car, branch, head: commit, detail: `revision 1: ${files.length} file(s) by ${ran.execution}`, source: 'locked-test' });
-  const failed = await unwritten(d, { locked_tests: files.map((p) => ({ ...stamp, path: p, state: 'locked', commit, blob: blobs.get(p) ?? null, ...run })), car_events: [event] });
+  const failed = await unwritten(d, { locked_tests: files.map((p) => ({ ...stamp, path: p, state: 'locked', none_cause: null, commit, blob: blobs.get(p) ?? null, ...run })), car_events: [event] });
   if (failed) return end('unrecorded', { files, commit, pushed, why: notRecorded(commit, failed) });
   return end('locked', { files, commit, author: ran.execution, model: ran.model, by: who.author, tried: got.tried, pushed });
 }
@@ -408,10 +421,12 @@ const CONTESTED = 'locked test contested three times';
 
 /** @typedef {Awaited<ReturnType<typeof lockedRevisions>>[number]} Revision */
 
-/** The harness and model of the revision in force, started again in a fresh session (§4). @param {Revision} lock @param {string | null} command @returns {Author | { why: string }} */
-function authorOfLock(lock, command) {
-  if (command || lock.harness === 'codex') return { author: lock.harness ?? 'author', harness: lock.harness === 'claude-code' ? 'claude-code' : 'codex', model: command ? lock.model : CODEX_MODEL };
-  if (lock.harness === 'claude-code' && /^claude-/.test(String(lock.model))) return { author: 'claude', harness: 'claude-code', model: String(lock.model) };
+/** The harness of the revision in force, started again in a fresh session (§4): Claude on its model, Codex on the settings'. @param {Revision} lock @param {string | null} command @param {ReturnType<typeof loadSettings>} settings @returns {Author | { why: string }} */
+function authorOfLock(lock, command, settings) {
+  const effort = String(settings.get('testAuthorEffort'));
+  const codexModel = settings.get('testAuthorCodexModel') ?? CODEX_MODEL;
+  if (command || lock.harness === 'codex') return { author: lock.harness ?? 'author', harness: lock.harness === 'claude-code' ? 'claude-code' : 'codex', model: command ? lock.model : codexModel, effort };
+  if (lock.harness === 'claude-code' && /^claude-/.test(String(lock.model))) return { author: 'claude', harness: 'claude-code', model: String(lock.model), effort };
   return { why: `revision ${lock.revision} names no harness and Claude model to start again (${lock.harness ?? 'no harness'}, ${lock.model ?? 'no model'})` };
 }
 
@@ -545,9 +560,9 @@ async function flaggable(d, car, git) {
   }
 }
 
-/** @param {Author | { why: string }} who @param {unknown} testCommand @param {string | null} command @param {Deps} d */
-function unanswerable(who, testCommand, command, d) {
-  if (testCommand == null || testCommand === NONE) return 'RT_TEST_ONE is unset: no revision can be run';
+/** @param {Author | { why: string }} who @param {import('./one-test-run.mjs').ArmState} test @param {string | null} command @param {Deps} d */
+function unanswerable(who, test, command, d) {
+  if (test.cause) return `${test.said}: no revision can be run`;
   return 'why' in who ? who.why : cannotRun(who, command, d);
 }
 
@@ -599,7 +614,7 @@ async function askAuthor({ d, who, git, base, top, locked, one, values, runner }
     return { why: `the author's tree at the car's base could not be made: ${firstLine(error)}` };
   }
   const fence = fenceFor(values.words);
-  const text = prompt('locked-test/revise', { car: values.car, worktree: own.dir, issue: values.issue, files: locked.map((f) => `- ${f}`).join('\n'), flag: `${fence}text\n${values.words}\n${fence}`, testOne: values.testOne.split(' ').slice(1).join(' ') });
+  const text = prompt('locked-test/revise', { car: values.car, worktree: own.dir, rt: systemPrefix(), issue: values.issue, files: locked.map((f) => `- ${f}`).join('\n'), flag: `${fence}text\n${values.words}\n${fence}`, testOne: values.testOne.split(' ').slice(1).join(' ') });
   try {
     const ran = await d.run(who, text, { ...runner, worktree: own.dir, rates: readRates(), timeoutMs: RUN_MS });
     try {
@@ -625,6 +640,15 @@ export async function flagTest({ car, train = null, why, finding = null, pr = nu
   const at = await flaggable(d, car, git);
   if ('why' in at) return end('refused', { why: at.why });
   const { lock, base, flag, by } = at;
+  const top = git(['rev-parse', '--show-toplevel']).trim();
+  const settings = loadSettings({ env, repoRoot: top });
+  /** @type {ReturnType<typeof authorOfLock>} */
+  let who;
+  try {
+    who = authorOfLock(by, command, settings);
+  } catch (error) {
+    return end('refused', { why: firstLine(error) });
+  }
   const words = `flag ${flag}${finding ? ` (${finding})` : ''}: ${scrub(why.trim()).slice(0, 1000)}`;
   const head = git(['rev-parse', 'HEAD']).trim();
   const branch = git(['branch', '--show-current']).trim();
@@ -634,15 +658,11 @@ export async function flagTest({ car, train = null, why, finding = null, pr = nu
   const locked = lock.files.map((f) => f.path);
   post(d, pr ?? car, flagComment({ car, flag, finding, said: words, files: locked, blocked }));
   if (blocked) return end('blocked', { flag, block: CONTESTED, why: `#${car}: ${CONTESTED}. Two flags were answered and this third one starts no author: the car stops at its stage, the lane hands it back blocked (car-result.mjs --block "${CONTESTED}"), and the owner reads it with the train's report` });
-  const top = git(['rev-parse', '--show-toplevel']).trim();
-  const settings = loadSettings({ env, repoRoot: top });
-  const testCommand = String(settings.get('testOne') ?? NONE);
-  const who = authorOfLock(by, command);
-  const skip = unanswerable(who, testCommand, command, d);
+  const skip = unanswerable(who, armState(settings), command, d);
   if (skip || 'why' in who) return end('unanswered', { flag, why: skip });
   const until = d.now() + BUDGET_MS;
   const one = (/** @type {string} */ f, root = top) => d.one(f, { env: withoutSecrets(env), root, settings, timeoutMs: Math.max(1000, until - d.now()) });
-  const asked = await askAuthor({ d, who, git, base, top, locked, one, values: { car: String(car), issue: d.issue(car).text, words, testOne: testCommand }, runner: { env, command } });
+  const asked = await askAuthor({ d, who, git, base, top, locked, one, values: { car: String(car), issue: d.issue(car).text, words, testOne: String(settings.get('testOne')) }, runner: { env, command } });
   if (!('ran' in asked)) return end('unanswered', { flag, why: asked.why });
   const { ran, got } = asked;
   if ('why' in got) {
@@ -786,7 +806,8 @@ export async function ruleTest({ car, train, commit, ruling, owner, pr = null, w
   const ok = await rulable({ d, car, commit, ruling, owner, git, env, settings });
   if ('why' in ok) return end('refused', { why: ok.why });
   const { lock, base, sha, login, ruled, files, blobs } = ok;
-  if (String(settings.get('testOne') ?? NONE) === NONE) return end('refused', { why: 'RT_TEST_ONE is unset: the ruled test cannot be run' });
+  const test = armState(settings);
+  if (test.cause) return end('refused', { why: `${test.said}: the ruled test cannot be run` });
   const until = d.now() + BUDGET_MS;
   const one = (/** @type {string} */ f, root = top) => d.one(f, { env: withoutSecrets(env), root, settings, timeoutMs: Math.max(1000, until - d.now()) });
   const unfit = ruledRuns({ files, git, base, top, one });

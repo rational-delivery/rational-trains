@@ -18,9 +18,9 @@ import { copySystem } from './fixtures/product.mjs';
 const RT = systemRoot();
 const read = (/** @type {string} */ f) => fs.readFileSync(path.join(RT, f), 'utf8');
 const KEPT = Object.fromEntries(Object.entries(PLACEHOLDERS).map(([name, key]) => [key, `{{${name}}}`]));
-// Each template's shortHash at origin/train/0.7.15, where the region and the machine were written in; the tests' since #604, #643, #674, #73 and #1663, the nightlies' since #651 and #674, the coverage one's since #1071, the sweep's since #1261; the e2e's, the sweep's, the coverage one's and the nightlies' since #1502's pins; the tests', the e2e's and the sweep's comments since #2085; the coverage one's and the nightlies' since #2231's native platform.
+// Each template's shortHash at origin/train/0.7.15, where the region and the machine were written in; the tests' since #604, #643, #674, #73 and #1663, the nightlies' since #651 and #674, the coverage one's since #1071, the sweep's since #1261; the e2e's, the sweep's, the coverage one's and the nightlies' since #1502's pins; the tests', the e2e's and the sweep's comments since #2085; the coverage one's and the nightlies' since #2231's native platform; the tests' since #2628.
 const BEFORE = {
-  'ci/cloudbuild-tests.yaml': 'ab8ead809083',
+  'ci/cloudbuild-tests.yaml': '058c2e359824',
   'ci/cloudbuild-e2e.yaml': '504adb07aa67',
   'ci/cloudbuild-sweep.yaml': 'b06e40adf85b',
   'ci/coverage-daily-build.json': '5f0f6f7f636f',

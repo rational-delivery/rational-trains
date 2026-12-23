@@ -385,7 +385,7 @@ test('#1422 makeUpRefusal reads the lint as the signal must', () => {
 test('#1422 the command line over a stand-in', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'make-up-'));
   const file = (name, facts) => (fs.writeFileSync(path.join(tmp, name), JSON.stringify(facts)), path.join(tmp, name));
-  const red = file('red.json', factsOf(BEFORE));
+  const red = file('red.json', { ...factsOf(BEFORE), checksOff: [] });
   const green = file('green.json', { ...factsOf(CHAINED), checksOff: [] });
   const run = (...args) => spawnSync(process.execPath, [LINT, ...args], { encoding: 'utf8' });
   const r = run('--stand-in', red, '--json');

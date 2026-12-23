@@ -293,14 +293,19 @@ plan:
   checks"**, the checks depending on it, or kept `large` with that reason,
   on the owner's word in step 7.
 - **The break-in car comes first in a product's first train** (#2104, the
-  owner's rule of 2026-12-04): when the make-up lint names `checks off:` and
+  owner's rule of 2026-12-04): when the make-up lint names `checks off` and
   the product has no train with code cars yet, the train's first car is a
   break-in car, its title opening `Break-in:`. It sets the checks (`RT_LINT`, `RT_FORMAT_CHECK`,
   `RT_TYPECHECK`, or their declarations), installs the analysers
   (`node rational-trains/train/analysers.mjs` prints the commands, theirs to
   run), runs `node rational-trains/ci/survey.mjs` and commits the draft
-  baselines. The other cars depend on it. The owner may say no in step 7, and
-  the message then says what stays off. **On a clean product its issue names
+  baselines. The other cars depend on it. A train led by it starts with checks
+  off; any other waits (#2602) until each check is switched on or the owner's
+  check decision covers it. Ask the owner for one, never word it: they say on
+  an issue of this repository which checks stay off, why and until when, and
+  `node rational-trains/lib/seams/check-decisions.mjs --draft <check>` prints
+  the entry their words go into, in the file `RT_CHECK_DECISIONS` names.
+  **On a clean product its issue names
   what it needs** (#2304; the Linux device check of 2026-12-09 could run none
   of it):
   - **the install inputs**: `RT_INSTALL_COMMAND` where the root has no npm or
@@ -670,9 +675,17 @@ each merge waits for the owner (#1981). Where the plan hands lanes to an
 outside executor, or a reviewer outside the trains gates each merge, the line
 says the train will run without a conductor, and who stands in for it.
 **The checks and pushes that are off** (#2104): the message carries the
-signal's `== checks off:` and `== pushes are off` lines (`node
+signal's `!! checks off with no owner decision`, `== checks off by the owner's
+decision` and `== pushes are off` lines (`node
 rational-trains/train/signal.mjs` prints them on stderr) as they are printed,
 one line each, above the question; it says nothing when neither is printed.
+**How far the train runs on its own** (#2599): the message carries the lint's
+`autopilot:` line from **The train**, in plain words: the mode, where it comes
+from, and what it does with a fix car added after the go. A ⚠️ there means
+that no owner's choice of the mode is recorded: ask for it with the go, by the
+command the line names (`… wizard.mjs --only product`, whose answer is written
+only from the owner's word). Never write `RT_AUTOPILOT_DECIDED` for them; it
+is a question, and never holds the go.
 Then ask for the go: **the owner ticks the go boxes on the issue**, or tells
 this session, in its own conversation, to tick them ("When the owner says
 go", step 8). **The question links the go section itself**, never the bare
@@ -763,8 +776,8 @@ the checklist, ✅/❌ per item and per car (`docs/designs/train-dispatcher.md`,
      written. A break-in car whose touches leave out
      `rational-trains.product.conf` is predicted to change it anyway: add it
      to its touches (#2304). So is a car whose issue says it changes
-     `RT_GATES`, `RT_OWNERS`, `RT_AUTOPILOT` or `RT_TRIPWIRE_PATHS` with
-     neither settings file in its touches (#2373): add the file there. Under
+     `RT_GATES`, `RT_OWNERS`, `RT_AUTOPILOT`, `RT_AUTOPILOT_DECIDED`,
+     `RT_TRIPWIRE_PATHS` or `RT_CHECK_DECISIONS` with neither settings file in its touches (#2373): add the file there. Under
      `full` the lint names such a car as a security change, which the queue
      holds for the owner unless the go expected it: say so in the go question.
    - **a trip the go does not approve** (#2304): once a go is recorded, a car

@@ -18,11 +18,14 @@ const WORKFLOWS = '.github/workflows/';
 /** #2167: an issue that says its tests will skip, in a marker or in words. */
 const SAYS_SKIP = /\bskip(?:s|ped|ping)?\b|\btodo\s*:/i;
 /** #2193: the settings keys whose change holds a car in either mode: a gate dropped from RT_GATES, the others changed. */
-export const SECURITY_KEYS = Object.freeze(['RT_GATES', 'RT_OWNERS', 'RT_AUTOPILOT', 'RT_TRIPWIRE_PATHS']);
+export const SECURITY_KEYS = Object.freeze(['RT_GATES', 'RT_OWNERS', 'RT_AUTOPILOT', 'RT_AUTOPILOT_DECIDED', 'RT_TRIPWIRE_PATHS', 'RT_CHECK_DECISIONS']);
 const CHANGE_WORD = /(?<!\b(?:is|are|was|were|be|been|being|stays?|remains?|left)\s+)\b(?:chang(?:e|es|ed|ing)|(?:un)?sets?|drop(?:s|ped|ping)?|add(?:s|ed|ing)?|remov(?:e|es|ed|ing)|delet(?:e|es|ed|ing)|replac(?:e|es|ed|ing)|switch(?:es|ed|ing)?|turn(?:s|ed|ing)?|writ(?:e|es|ing|ten)|wrote|edit(?:s|ed|ing)?|flip(?:s|ped|ping)?|rais(?:e|es|ed|ing)|lower(?:s|ed|ing)?|widen(?:s|ed|ing)?)\b/i;
 
 /** RT_TRIPWIRE_PATHS's globs; none where it is unset or `none`. @param {string | null} [value] */
 export const productPaths = (value = loadSettings().get('tripwirePaths')) => (value == null || value === NONE ? [] : (testGlobList(value) ?? []));
+
+/** The file RT_CHECK_DECISIONS names (#2602), its value from the settings or a base's product file; null for none. @param {string | null} [value] */
+export const decisionRecord = (value = loadSettings().get('checkDecisions')) => (value && value !== NONE ? value : null);
 
 /** @typedef {{ prefix?: string, migrations?: string | null, extra?: string[] }} Where */
 
@@ -60,12 +63,13 @@ function touchHolds(touch, file) {
 /**
  * #2167: the trips a car's planned touches and its issue predict, each with the touch that holds it: a touch that is
  * such a path, or a folder or glob holding one; a skip in a test touch where the issue says its tests will skip.
- * @param {{ touches: string[], body?: string | null } & Where} o @returns {Trip[]}
+ * `decisions` is the record of check decisions as the settings name it now; a car's diff is held on the one its base names (#2602).
+ * @param {{ touches: string[], body?: string | null, decisions?: string | null } & Where} o @returns {Trip[]}
  */
-export function predictTrips({ touches, body = '', ...where }) {
+export function predictTrips({ touches, body = '', decisions = decisionRecord(), ...where }) {
   const kindOf = pathTrips(where);
   const { dir, policy, extra } = placesOf(where);
-  const places = /** @type {[Trip['kind'], string][]} */ ([['workflow', `${WORKFLOWS}x`], ...(dir ? [['migration', `${dir}/x`]] : []), ...policy.map((p) => ['policy', p]), ...extra.map((p) => ['product', p])]);
+  const places = /** @type {[Trip['kind'], string][]} */ ([['workflow', `${WORKFLOWS}x`], ...(dir ? [['migration', `${dir}/x`]] : []), ...[...policy, ...(decisions ? [decisions] : [])].map((p) => ['policy', p]), ...extra.map((p) => ['product', p])]);
   const said = SAYS_SKIP.test(String(body ?? ''));
   return touches.flatMap((touch) => {
     const kinds = new Set([kindOf(touch), ...places.filter(([, p]) => touchHolds(touch, p)).map(([k]) => k)]);
@@ -87,6 +91,9 @@ export function keysChanged(body) {
 
 /** #2373: whether a car's planned touches hold the product file or the system's defaults. @param {string[]} touches @param {Where} [where] */
 export const holdsSettings = (touches, { prefix = systemPrefix() } = {}) => touches.some((t) => [PRODUCT_FILE, `${prefix}${DEFAULTS}`].some((f) => touchHolds(t, f)));
+
+/** #2602: the record of check decisions a car's planned touches hold, a security change as the settings above are; null for none. @param {string[]} touches @param {{ decisions?: string | null }} [where] */
+export const recordHeld = (touches, { decisions = decisionRecord() } = {}) => (decisions && touches.some((t) => touchHolds(t, decisions)) ? decisions : null);
 
 /** #2360: a scope that predicts no trip, a value the go's plan keeps, where `none` is a row cleared. */
 const NO_TRIPS = 'nothing';

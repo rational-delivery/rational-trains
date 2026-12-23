@@ -264,7 +264,10 @@ a block, 64 on wrong arguments. The details as built:
   for the run.
 - Each run writes one `turn_usage` row (#1752) whatever it ended in. Tokens
   come from its `turn.completed` events and are NULL when it reported none.
-  The cost is `costOf` at `~/.config/codex-rates.json`'s rates, and the
+  The cost is each request's own price (`pricedRun`) at the
+  [rates catalog](quality-metrics.md#the-rates-catalog-what-each-model-costs-2594) or
+  `~/.config/codex-rates.json`, NULL with its reason on stderr where neither
+  names the model or the requests are not known, and the
   billing is the login's (`subscription`), or `none` for `command`.
 - A run with no answer it can read (`unreadable`, or `failed`: an exit, or
   124 at `RT_STEP_CEILING_MIN`) gets the next turn number with
@@ -376,7 +379,7 @@ a block. The details as built:
   "branch": "feat/1583-executor-contract",
   "base": "origin/train/0.7.40",
   "turn": 2,
-  "rules": ["instructions/trains.md", "instructions/reviews.md", "instructions/cloud-tests.md"],
+  "rules": ["instructions/trains.md", "instructions/reviews.md", "instructions/cloud-tests.md", "skills/writing-tests/SKILL.md"],
   "testOne": "npx vitest run {file}",
   "testBudget": { "RT_TEST_WORKERS": 4 },
   "fix": [

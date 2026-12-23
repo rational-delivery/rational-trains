@@ -111,7 +111,7 @@ test('ensureViews twice changes nothing; a changed twin is in place after the ne
   assert.equal(next.stdout.trim(), String(statements()), next.stderr);
 });
 
-// protects: a broken or stale twin passing the offline check, or the check's command answering otherwise than it prints
+// protects: [2600-15b410] a broken or stale twin passing the offline check, or the check's command answering otherwise than it prints
 test('--check fails a twin with a syntax error or a stale hash, naming it, and notes a BigQuery view with none', () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'v_one.sql'), 'CREATE OR REPLACE VIEW `{{project}}.{{dataset}}.v_one` AS SELECT 1 AS x\n');

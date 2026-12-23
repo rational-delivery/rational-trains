@@ -5,9 +5,11 @@ import path from 'node:path';
 import { coverageByDir, METRICS } from '../ci/coverage.mjs';
 import { laneCount } from '../ci/run-scope.mjs';
 import { failsRun } from '../ci/static/excess.mjs';
+import { NOT_MEASURED, oneLine } from '../ci/static/ratchet.mjs';
 import { carColumn } from '../lib/car-issue.mjs';
 import { config } from '../lib/config.mjs';
 import { appRelative } from '../lib/product.mjs';
+import { metricRows } from '../lib/seams/mutation.mjs';
 import { NOT_RUN } from '../lib/test-executor/port.mjs';
 
 export function startedAt(runId) {
@@ -120,6 +122,9 @@ function verdictOf(s, extra, exitCode) {
   return { notRun, verdict: s?.verdict ?? (notRun ? NOT_RUN.verdict : exitCode === 0 ? 'PASSED' : 'FAILED') };
 }
 
+/** False when Vitest crashed before its report, or nobody counted the tests: their figures are null, never an empty suite's 0s. */
+const wasCounted = (vitest, tests) => vitest?.wroteReport !== false && tests?.counted !== false;
+
 export function runRow(summary, extra = {}) {
   const s = summary && typeof summary === 'object' && Object.keys(summary).length ? summary : null;
   const runId = extra.runId ?? s?.run;
@@ -128,8 +133,7 @@ export function runRow(summary, extra = {}) {
   const buildId = s?.buildId ?? extra.buildId ?? null;
   const exitCode = int(extra.exitCode);
   const { notRun, verdict } = verdictOf(s, extra, exitCode);
-  // Vitest crashed before its report: report.mjs's 0s are not counts, so null, never an empty suite.
-  const counted = s?.vitest?.wroteReport !== false && !notRun;
+  const counted = wasCounted(s?.vitest, s?.tests) && !notRun;
   const count = (value) => (counted ? int(value) : null);
   // A test whose report names no file (#459) leaves the file counts short: no figure, never a partial one.
   const fileCount = (value) => (s?.files?.unsupported ? null : count(value));
@@ -310,7 +314,17 @@ export function coverageRows(summary, run, extra = {}) {
   }));
 }
 
-// A tool row whatever its status (one that is off is a row too), one per rule, one per non-count metric.
+const NO_FIGURES = Object.freeze({ severity: null, count: null, baseline: null, held: null, change: null, failed: null, value: null });
+/** The stage's own row, for a run that measured nothing and has no tool to write: a row, never an absence. */
+const stageRow = (verdict, rows, rowOf) => (rows.length || verdict?.verdict !== NOT_MEASURED ? [] : [{ ...rowOf({ tool: '(stage)', state: 'not measured', reason: oneLine(verdict) }), kind: 'stage', rule: '(stage)', ...NO_FIGURES }]);
+
+/** One row per analysis class (#2589): its state, its tools' words, and `required` for the mode the record gives it. */
+const classRows = (verdict, rowOf) => (verdict?.classes ?? []).map((c) => ({ ...rowOf({ tool: c.class, mode: c.required ? 'required' : null, state: c.state, reason: c.reason }), kind: 'class', rule: '(class)', ...NO_FIGURES, failed: c.failed === true }));
+
+/** #2658: a rule's count, null for a gated one the run did not give, whose 0 is the ratchet's. */
+const countTaken = (tool, r) => ((tool.unheld ?? []).some((u) => u.missed?.includes(r.rule)) ? null : int(r.count));
+
+// A tool row whatever its status (one that is off is a row too), one per rule, one per non-count metric, one per class (#2589).
 // Counts only: no place and no path goes into the store.
 export function staticRows(verdict, run, extra = {}) {
   const tools = Array.isArray(verdict?.tools) ? verdict.tools : [];
@@ -318,33 +332,33 @@ export function staticRows(verdict, run, extra = {}) {
   const text = (value, max = 300) => (typeof value === 'string' && value !== '' ? value.slice(0, max) : null);
   const number = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
   const rows = [];
+  const rowOf = (t) => ({
+    run_id: run.runId,
+    tool: t.tool,
+    recorded_at: recordedAt,
+    source: extra.source ?? 'build',
+    started_at: startedAt(run.runId),
+    commit: run.commit ?? null,
+    branch: run.branch ?? null,
+    mode: text(t.mode),
+    status: text(t.state) ?? 'unknown',
+    reason: text(t.reason, 1000),
+    version: text(t.version),
+    seconds: number(t.seconds),
+  });
   for (const t of tools) {
     if (!text(t?.tool)) continue;
-    const tool = {
-      run_id: run.runId,
-      tool: t.tool,
-      recorded_at: recordedAt,
-      source: extra.source ?? 'build',
-      started_at: startedAt(run.runId),
-      commit: run.commit ?? null,
-      branch: run.branch ?? null,
-      mode: text(t.mode),
-      status: text(t.state) ?? 'unknown',
-      reason: text(t.reason, 1000),
-      version: text(t.version),
-      seconds: number(t.seconds),
-    };
-    const none = { severity: null, count: null, baseline: null, held: null, change: null, failed: null, value: null };
-    rows.push({ ...tool, kind: 'tool', rule: '(tool)', ...none, count: int(t.total), baseline: int(t.held?.baseline), failed: t.failed === true });
+    const tool = rowOf(t);
+    rows.push({ ...tool, kind: 'tool', rule: '(tool)', ...NO_FIGURES, count: int(t.total), baseline: int(t.held?.baseline), failed: t.failed === true });
     for (const r of Array.isArray(t.rules) ? t.rules : []) {
       if (!text(r?.rule)) continue;
-      rows.push({ ...tool, kind: 'rule', rule: r.rule, ...none, severity: text(r.severity), count: int(r.count), baseline: int(r.baseline), held: bool(r.held), change: text(r.change), failed: failsRun(r) });
+      rows.push({ ...tool, kind: 'rule', rule: r.rule, ...NO_FIGURES, severity: text(r.severity), count: countTaken(t, r), baseline: int(r.baseline), held: bool(r.held), change: text(r.change), failed: failsRun(r) });
     }
-    for (const [name, value] of Object.entries(t.metrics ?? {})) {
-      if (number(value) !== null) rows.push({ ...tool, kind: 'metric', rule: name, ...none, value });
+    for (const [name, value] of metricRows(t.metrics ?? {})) {
+      if (number(value) !== null) rows.push({ ...tool, kind: 'metric', rule: name, ...NO_FIGURES, value });
     }
   }
-  return rows;
+  return [...rows, ...stageRow(verdict, rows, rowOf), ...classRows(verdict, rowOf)];
 }
 
 // Checked per table: a run whose run row landed but whose file rows did not still gets its files. A part's folder

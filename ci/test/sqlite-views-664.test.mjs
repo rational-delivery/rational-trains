@@ -111,6 +111,7 @@ test("the four views, the scorecard's read and the train speed's give the expect
     ['9050', '4', '3', 'true', '88', '7', 'release', null],
     ['9051', '1', '1', 'true', null, null, null, null],
     ['9052', '2', '2', 'true', '91', null, null, null],
+    ['9053', '1', '0', 'true', null, null, null, null],
   ]);
   assert.deepEqual(pick('SELECT * FROM v_train_scorecard ORDER BY train_issue', card), rows);
   const read = await readRailgun({ train: 9050, token: 't', queryImpl: async (sql) => db.query(sql) });

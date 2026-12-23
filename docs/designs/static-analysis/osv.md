@@ -213,6 +213,28 @@ finding of the baseline. `https://osv.dev/list` with the package's name shows
 the advisory, and a scan [by hand](#running-it-by-hand) prints the scanner's
 own table with the ids.
 
+### What a red night files (#2608)
+
+A nightly build (`coverage-daily`) in which a held severity is above its
+baseline, or the class above its gate's `limit`, becomes an **issue the same morning**, not only a red push repeated
+each night. The station's next tick reads it from the journal
+(`nightly_vulnerability`, [the status source](../status-source.md)) and files
+one issue for the whole streak: labels `bug`, `P1` and the product's own, no
+milestone. It holds the run and its report, the counts against the baseline,
+each critical or high package Dependabot has open with its advisory, vulnerable
+range and first patched version, and a hotfix **proposed in words**: one car to
+the patched versions, released as the next fourth-digit version, or a dated
+[suppression](#a-suppression) where no patched version exists. Where Dependabot
+cannot be read, the issue says so and points to the report; so it does in a
+repository not confirmed private, whose issue would publish alerts GitHub shows
+to maintainers alone. The car is done when the check that night failed passes,
+for an `unrated` finding and a function's import too.
+
+It starts no car and no train and edits no lockfile: forming the car is
+`train-groom`'s, on the owner's word. `invalid-suppression`, `unpinned-import`
+and a scan that did not run are red nights too, and file nothing: they are no
+vulnerability.
+
 **Then one of three things, in a PR of its own** (not in the car that met it):
 
 1. **Upgrade** the package. The count returns to the baseline.

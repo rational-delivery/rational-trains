@@ -216,8 +216,9 @@ export const step = { id, title, detect(io, ctx), questions(facts, ctx), settled
 - `detect` only reads, and returns the step's facts; `ctx.facts.<id>` hands
   them to every later step. Every step's `detect` runs before any `apply`, so
   the answers are checked against every question first.
-- `questions` returns `[{ id, text, default, why, valid?, consent?, essential? }]`
-  (`essential`: a quick start asks it too, below). A
+- `questions` returns `[{ id, text, default, why, valid?, consent?, essential?, fresh? }]`
+  (`essential`: a quick start asks it too, below; `fresh`: only an answer given
+  to this run counts, never one kept from an earlier run, #2599). A
   question that sets a setting is named by its variable
   (`deployment.RT_REPO_NAME`) and is held to the registry's validator
   (`lib/settings.mjs`); `valid` is a question's own. A `consent` question
@@ -385,7 +386,7 @@ answer for another step is kept for that step's run. An answer to a question
 no longer asked because it is settled (`telemetry.sync` once `RT_TELEMETRY`
 is set, `cloud.gcpAccount` once `RT_GCP_ACCOUNT` is set or in local mode (#654), `machine-install.push` once the deployment has its own `WATCHDOG_NOTIFY_CMD` (#661), the product's
 `RT_VERSION_LINE`, `RT_PRODUCTION_URL`, `RT_TEST_COMMAND`, `RT_POSTHOG_PROJECT_ID`, `RT_COPY_UPDATE_RELEASE` and `anchor` once
-its file holds them, the session hook's three once a file or the hold holds
+its file holds them, its `RT_AUTOPILOT` once a choice of the mode in effect is recorded (#2599), the session hook's three once a file or the hold holds
 them) is skipped with
 `➖ <name>: Keep current (<settlement>), the answer is not used`, so one answers
 file runs the wizard again unedited (#441). A step names its own settled
@@ -449,7 +450,7 @@ does a run with no terminal (the skill's).
 
 **A quick start, or the full setup** (#669). `--quick` asks only what a
 person must decide themselves: a question its step marks `essential`, a
-`consent` one (telemetry), and one with no default (a `lateDefault` one has
+`consent` one (telemetry, and how far the trains run on their own, #2599), and one with no default (a `lateDefault` one has
 its step's). The essential ones are where the records live and the tests run
 (cloud costs money, local nothing), whether to keep an earlier installation's
 records, the version line (a released number stays), the install command
@@ -503,7 +504,7 @@ shown, since it may quote a value. A `--yes` id no step returned is ❌ too.
 | `60-machine-install.mjs` | machine-install | the copy merged into `main` (the same blob, else the install pull request's state), the wizard's product file and anchor on `origin/main` (#592), and `.claude/settings.json` where the plugin's entries are its only change (#763), Claude Code's folder trust in every account, the push topic in `notify.env`; after its commands, `dispatch.sh --status`, the check's "This machine" items and `push-guard.mjs --status` (#1870) | the push, default yes, of every deployment without its own `WATCHDOG_NOTIFY_CMD` (#661) | `WATCHDOG_NOTIFY_CMD` (a path it builds) in `dispatch[-<deployment>].env`; the push guard's `pre-push` in the primary checkout's hooks folder, by the checkout's own `push-guard.mjs --install` (#1870) | `terminal`: `dispatch.sh --install`, the watchdog; `yes`: the install pull request's merge while it is open (#1178), `machine.mjs --tw` until installed (#732), `notify.sh --test`, and the commit and the push of the wizard's files while `origin/main` lacks them, on a branch with its pull request once the push guard is installed (#1870) | #202 |
 | `70-telemetry.mjs` | telemetry | `RT_TELEMETRY` in the local files, whether this machine's token file is there (registered), cloud or local | anonymous run data to Omicron, default yes, with an example; asked again only under `--only telemetry` once set | `RT_TELEMETRY`; on a yes, registers this machine with the receiver (`RT_TELEMETRY_URL`), its token in `~/.config/rt-train/`, unless the environment's `RT_TELEMETRY` says otherwise | none | #205 |
 | `90-check.mjs` | check | nothing | nothing | nothing | none | #194 |
-| `95-proof.mjs` | proof | nothing (`apply` reads the check's verdict, then the proof train in the journal, and while it is `draft` the train issue's go boxes through `gh`, ahead of the dispatcher's next tick; #400) | one small real car, default yes | nothing | `yes`: the car's and the train's issues (`proof.file`), with `plan-lint.mjs --train <N> --json`'s verdict and each ⚠️ under it, each saying whether a proof train expects it ("What's new" is the conductor's; no ⚠️ holds the go, and a proof train is never "not grilled yet", #595); before the go is asked, there and at each reading of a go not given yet, the schedule's tick run and waited for (`dispatch.sh --kick --wait`), so the go binds to the configuration as it stands, its failure a ⚠️ with the next tick's time (#1855); then `signal.mjs --set-state <train> ready` once its go is ticked, which reads the go into the journal first, and on the train read `ready` the go the journal holds, ✅ or ⚠️ with what to do (#1855) (`proof.ready`; ticking the go's **Authority** box hands the car's merge and the train's release to the conductor, which asks no further yes, #601, and a person who keeps the merges leaves it unticked and leads the train by hand), with the question "start it now, or let the schedule pick it up?": the dispatcher's checks an hour, the time now and its next tick (`SCHEDULE`, the same for cron and the LaunchAgent), asked again while the train reads `ready` (#1183); `person`: `dispatch.sh --kick`, a tick now, the answer "now", which starts a train on a green signal where `--start` refuses it (#1105); the filing and every reading before the arrival end with how to watch it (#1181): `tw`, the train issue's link, and Train Guard's board's link, read from GitHub (`gh project view`, its `--web` command when unread), only when `RT_BOARD_NUMBER` names a board; the arrival ends the install with the finale (#1187): the train and its version from the journal, what now runs (the schedule, the watchdog, `tw`), the code analysers as the next step, the checks that are off (`checksOff`, `lib/seams/checks.mjs`) with the break-in car the first train puts first (#2104), the phrases to say (`train-groom`, `train-polish`), the [glossary](../glossary.md) (#1573), a new session for the trains' chat tools, the page, the update and the removal, the switches still off (board, reviewers beyond Sonnet), the pushes-off line (`pushesOff`, `train/push-verdict.mjs`, #2104), and "Enjoy building!"; a no to the proof car ends the install with the same finale once the check is green, "installed and checked", with no train or version (#2104) | #207 |
+| `95-proof.mjs` | proof | nothing (`apply` reads the check's verdict, then the proof train in the journal, and while it is `draft` the train issue's go boxes through `gh`, ahead of the dispatcher's next tick; #400) | one small real car, default yes | nothing | `yes`: the car's and the train's issues (`proof.file`), with `plan-lint.mjs --train <N> --json`'s verdict and each ⚠️ under it, each saying whether a proof train expects it ("What's new" is the conductor's; no ⚠️ holds the go, and a proof train is never "not grilled yet", #595); before the go is asked, there and at each reading of a go not given yet, the schedule's tick run and waited for (`dispatch.sh --kick --wait`), so the go binds to the configuration as it stands, its failure a ⚠️ with the next tick's time (#1855); then `signal.mjs --set-state <train> ready` once its go is ticked, which reads the go into the journal first, and on the train read `ready` the go the journal holds, ✅ or ⚠️ with what to do (#1855) (`proof.ready`; ticking the go's **Authority** box hands the car's merge and the train's release to the conductor, which asks no further yes, #601, and a person who keeps the merges leaves it unticked and leads the train by hand), with the question "start it now, or let the schedule pick it up?": the dispatcher's checks an hour, the time now and its next tick (`SCHEDULE`, the same for cron and the LaunchAgent), asked again while the train reads `ready` (#1183); `person`: `dispatch.sh --kick`, a tick now, the answer "now", which starts a train on a green signal where `--start` refuses it (#1105); the filing and every reading before the arrival end with how to watch it (#1181): `tw`, the train issue's link, and Train Guard's board's link, read from GitHub (`gh project view`, its `--web` command when unread), only when `RT_BOARD_NUMBER` names a board; the arrival ends the install with the finale (#1187): the train and its version from the journal, what now runs (the schedule, the watchdog, `tw`), the code analysers as the next step, the checks that are off, those the owner decided on a line of their own (`checksHere`, `lib/seams/check-decisions.mjs`, [the checks off](doctor.md#the-deployment-checks-checks-off-2602)), with the break-in car the first train puts first and what lifts the hold on the others (#2104, #2602), the phrases to say (`train-groom`, `train-polish`), the [glossary](../glossary.md) (#1573), a new session for the trains' chat tools, the page, the update and the removal, the switches still off (board, reviewers beyond Sonnet), the pushes-off line (`pushesOff`, `train/push-verdict.mjs`, #2104), and "Enjoy building!"; a no to the proof car ends the install with the same finale once the check is green, "installed and checked", with no train or version (#2104) | #207 |
 
 Each step's file comes with its car; until then the wizard runs the steps it
 finds. The settings writer every writing step goes through is
@@ -863,7 +864,8 @@ deployment's old path (#17, the move day's first lesson).
   that the person must fill (a pnpm app's package with no `name`, a
   generated notes file with no command) has a line of its own with its fix.
   The keys the operator's or the system's level holds too (`RT_SONNET_EFFORT`,
-  `RT_TEST_SCOPE`, …), whose defaults hold, are counted.
+  `RT_TEST_SCOPE`, …), whose defaults hold, are counted. `RT_AUTOPILOT_DECIDED`
+  is left out until the owner answers its question (below).
 - **The questions**: `product.RT_PRODUCT_LABEL` only where the product file
   names no label (#800), written once; the person may give another,
   `--answers` too. Its default is the label in effect: the environment's
@@ -910,6 +912,38 @@ deployment's old path (#17, the move day's first lesson).
   `<!-- new entries go directly below this line -->`: `yes` adds it under
   the `# ` title, else above the first heading (#336), in the same diff, or
   a path names another notes file.
+- **How far the trains run on their own is the owner's decision** (#2599).
+  `product.RT_AUTOPILOT` ("How far do your trains run on their own?") offers
+  `full`, the default, with which Rational Trains runs as a full-cycle ADLC,
+  the AI Factory, and `soft`, where every trip and every change to the plan
+  after the go waits for the owner
+  ([the mode](train-dispatcher.md#the-tripwire-a-risky-change-waits-for-the-owner-1980)). It is a
+  `consent` question, so a quick start asks it too and its default is never
+  taken for an answer, and it never carries `current`.
+  - **An explicit answer writes two lines**: `RT_AUTOPILOT=<mode>`, in place
+    where the file already had one, and `RT_AUTOPILOT_DECIDED=<mode> <day>`
+    (UTC), the owner's recorded choice. Only this question or the owner
+    writes that key; the environment and a local file are refused it.
+  - **The recorded choice counts only while it names the mode in effect**. It
+    then settles the question (`RT_AUTOPILOT=full, chosen on 2026-12-08`).
+    With no choice recorded, or one that names another mode (the line changed
+    by hand since, or the factory's default changed), the question is asked
+    again, its reason naming the mode and where it comes from: the factory's
+    default, or the product's file. So a `soft` nobody chose is asked about,
+    never carried forward.
+    Only an answer given to this run counts (`fresh`), never one an unfinished
+    install kept from an earlier run, so a kept answer never undoes a change
+    made by hand since.
+  - **Unanswered, neither line is written**, and the mode in effect is never
+    changed in silence.
+  - **Every run of the step ends with the mode's line**, ✅ with a recorded
+    choice and ⚠️ without: the mode, its level, file and line, the factory's
+    default, the recorded choice, what the mode does with a fix car added
+    after the go, and without a choice the command that asks,
+    `node rational-trains/train/setup/wizard.mjs --only product`. The same
+    line (`train/autopilot.mjs`) is in the deployment check
+    (`how far a train runs on its own (RT_AUTOPILOT)`, never ❌), in an
+    update's summary and in the make-up lint.
 - **The write** goes through the settings writer; `--dry-run` prints the
   diff and writes nothing. The read-back runs `loadProduct` and `loadFacts`
   on the written file, then `loadReleaseFiles()` and the first train's

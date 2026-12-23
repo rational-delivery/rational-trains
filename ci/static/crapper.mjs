@@ -13,6 +13,11 @@ export { mergeLcov, sourceOf } from '../lcov.mjs';
 
 export const AFTER_TESTS = 'it scores each function by the LCOV the coverage build leaves';
 export const FROM_PATH = ['crapper'];
+/** @public the analysis classes it serves (#2589): run.mjs and declare.mjs read it through import(), which knip cannot follow */
+export const CLASSES = Object.freeze([
+  { class: 'coverage', metric: 'crap-over-30', unit: 'functions over CRAP 30', direction: 'lower' },
+  { class: 'complexity', metric: 'crap-over-30', unit: 'functions over CRAP 30', direction: 'lower' },
+]);
 
 const BAR = 30;
 export const RULE = `crap-over-${BAR}`;
@@ -35,20 +40,41 @@ function walk(dir, rel = '') {
   });
 }
 
+/** The folder the measured sources are under, and which paths in it are. @param {{ systemDir: string, appDir: string }} options */
+function scopeOf({ systemDir, appDir }) {
+  const own = systemDir === '.';
+  const scope = own ? SYSTEM_SCOPE : PRODUCT_SCOPE;
+  const inScope = (/** @type {string} */ rel) => scope.include.some((g) => path.matchesGlob(rel, g)) && !scope.exclude.some((g) => path.matchesGlob(rel, g)) && !TEST_FILE.test(rel);
+  return { base: own ? '.' : appDir, inScope };
+}
+
 /**
  * @param {string} root @param {{ systemDir?: string, appDir?: string }} [options] @returns {string[]}
  */
 export function measuredSources(root, { systemDir = SYSTEM_DIR, appDir = product().appDir } = {}) {
-  const own = systemDir === '.';
-  const base = own ? '.' : appDir;
-  const scope = own ? SYSTEM_SCOPE : PRODUCT_SCOPE;
+  const { base, inScope } = scopeOf({ systemDir, appDir });
   const dir = path.join(root, base);
   if (!fs.existsSync(dir)) return [];
-  const inScope = (rel) => scope.include.some((g) => path.matchesGlob(rel, g)) && !scope.exclude.some((g) => path.matchesGlob(rel, g)) && !TEST_FILE.test(rel);
   return walk(dir)
     .filter(inScope)
     .map((rel) => posix(path.join(base, rel)))
     .sort();
+}
+
+/**
+ * What a coverage tool reads, a JavaScript manifest or a measured source (#2649): null where the repository has one, else
+ * what it lacks, and those of `removed` that were one.
+ * @public run.mjs reads it through import(), which knip cannot follow
+ * @param {string} root @param {{ systemDir: string, appDir: string, removed: string[] }} options @returns {{ lacks: string, gone: string[] } | null}
+ */
+export function FROM_SOURCES(root, { systemDir, appDir, removed }) {
+  const manifests = [...new Set(['package.json', path.posix.join(appDir, 'package.json')])];
+  if (manifests.some((f) => fs.existsSync(path.join(root, f))) || measuredSources(root, { systemDir, appDir }).length) return null;
+  const { base, inScope } = scopeOf({ systemDir, appDir });
+  return {
+    lacks: `the repository has no ${manifests.join(' or ')}, and no JavaScript or TypeScript source to measure in ${base === '.' ? 'the root' : base}`,
+    gone: removed.filter((f) => manifests.includes(f) || inScope(path.posix.relative(base, f))),
+  };
 }
 
 /**
@@ -164,5 +190,5 @@ export async function run(ctx, { systemDir = SYSTEM_DIR, appDir = product().appD
     crap_max: entries.reduce((most, e) => Math.max(most, e.crap), 0),
   };
   const reason = unmapped ? `${unmapped} function${unmapped === 1 ? '' : 's'} counted with no file: no one measured file is ${unmapped === 1 ? 'its' : 'their'} module` : undefined;
-  return { version: null, findings, metrics, functions, ...(reason ? { reason } : {}) };
+  return { version: null, findings: findings.length ? findings : [{ rule: RULE, count: 0 }], metrics, functions, ...(reason ? { reason } : {}) };
 }

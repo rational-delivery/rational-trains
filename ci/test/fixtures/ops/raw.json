@@ -8,6 +8,95 @@
   "version": "0.9.2"
  },
  "product": "/tmp/example-product",
+ "classes": [
+  {
+   "id": "mutation",
+   "measures": "whether the tests notice a changed line",
+   "result": {
+    "kind": "figure",
+    "direction": "higher"
+   }
+  },
+  {
+   "id": "coverage",
+   "measures": "how much of the code the tests run",
+   "result": {
+    "kind": "figure",
+    "direction": "higher"
+   }
+  },
+  {
+   "id": "complexity",
+   "measures": "functions too complex to follow or to test",
+   "result": {
+    "kind": "count"
+   }
+  },
+  {
+   "id": "boundaries",
+   "measures": "imports that cross a boundary or close a cycle",
+   "result": {
+    "kind": "count"
+   }
+  },
+  {
+   "id": "dependency-hygiene",
+   "measures": "dependencies unused, undeclared or outdated",
+   "result": {
+    "kind": "count"
+   }
+  },
+  {
+   "id": "vulnerabilities",
+   "measures": "dependencies with a known vulnerability",
+   "result": {
+    "kind": "count"
+   }
+  },
+  {
+   "id": "secrets",
+   "measures": "secrets in the code",
+   "result": {
+    "kind": "count"
+   }
+  },
+  {
+   "id": "patterns",
+   "measures": "security and correctness patterns in the code",
+   "result": {
+    "kind": "count"
+   }
+  },
+  {
+   "id": "duplication",
+   "measures": "copied code",
+   "result": {
+    "kind": "figure",
+    "direction": "lower"
+   }
+  },
+  {
+   "id": "dead-code",
+   "measures": "code nothing uses",
+   "result": {
+    "kind": "count"
+   }
+  },
+  {
+   "id": "lint",
+   "measures": "lint rules broken",
+   "result": {
+    "kind": "count"
+   }
+  },
+  {
+   "id": "types",
+   "measures": "type errors",
+   "result": {
+    "kind": "count"
+   }
+  }
+ ],
  "calls": {
   "status": {
    "ok": true,
@@ -2563,6 +2652,150 @@
       "mode": "off",
       "count": null,
       "reason": null
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "mutation",
+      "kind": "class",
+      "rule": "(class)",
+      "status": "measured",
+      "mode": null,
+      "count": null,
+      "reason": "mutator: 100% (score_pct), 0 findings (mutant-survived)",
+      "failed": false
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "coverage",
+      "kind": "class",
+      "rule": "(class)",
+      "status": "measured",
+      "mode": null,
+      "count": null,
+      "reason": "crapper: 201 functions over CRAP 30",
+      "failed": false
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "complexity",
+      "kind": "class",
+      "rule": "(class)",
+      "status": "measured",
+      "mode": null,
+      "count": null,
+      "reason": "crapper: 201 functions over CRAP 30; eslint: 2956 findings (complexity), 4370 findings (sonarjs/cognitive-complexity)",
+      "failed": false
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "boundaries",
+      "kind": "class",
+      "rule": "(class)",
+      "status": "measured",
+      "mode": null,
+      "count": null,
+      "reason": "depcruise: 5 findings",
+      "failed": false
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "dependency-hygiene",
+      "kind": "class",
+      "rule": "(class)",
+      "status": "measured",
+      "mode": null,
+      "count": null,
+      "reason": "knip: 0 findings (unused-dependencies), 0 findings (unlisted-dependencies)",
+      "failed": false
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "vulnerabilities",
+      "kind": "class",
+      "rule": "(class)",
+      "status": "failed to run",
+      "mode": "required",
+      "count": null,
+      "reason": "osv: its baseline file could not be read",
+      "failed": false
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "secrets",
+      "kind": "class",
+      "rule": "(class)",
+      "status": "measured",
+      "mode": null,
+      "count": null,
+      "reason": "gitleaks: 0 findings",
+      "failed": false
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "patterns",
+      "kind": "class",
+      "rule": "(class)",
+      "status": "failed to run",
+      "mode": null,
+      "count": null,
+      "reason": "semgrep: semgrep is not installed on this runner",
+      "failed": false
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "duplication",
+      "kind": "class",
+      "rule": "(class)",
+      "status": "measured",
+      "mode": null,
+      "count": null,
+      "reason": "jscpd: 2.4% (percentage), 212 lines (duplicated-lines)",
+      "failed": false
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "dead-code",
+      "kind": "class",
+      "rule": "(class)",
+      "status": "measured",
+      "mode": null,
+      "count": null,
+      "reason": "knip: 0 findings (unused-files), 89 findings (unused-exports)",
+      "failed": false
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "lint",
+      "kind": "class",
+      "rule": "(class)",
+      "status": "measured",
+      "mode": null,
+      "count": null,
+      "reason": "eslint: 7611 findings; rt-max-lines: 1 finding",
+      "failed": false
+     },
+     {
+      "run_id": "build-7f3a",
+      "branch": "main",
+      "tool": "types",
+      "kind": "class",
+      "rule": "(class)",
+      "status": "unmapped",
+      "mode": null,
+      "count": null,
+      "reason": "typecheck: no typecheck script in package.json",
+      "failed": false
      }
     ]
    },

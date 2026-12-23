@@ -9,6 +9,13 @@ import { inApp, product, staticScope } from '../../lib/product.mjs';
 const APP = product().appDir;
 /** What it runs from the app's node_modules: without them it is not applicable. */
 export const FROM_APP = ['knip'];
+/** @public the analysis classes it serves (#2589): run.mjs and declare.mjs read it through import(), which knip cannot follow */
+export const CLASSES = Object.freeze([
+  { class: 'dead-code', metric: 'unused-files', unit: 'findings', direction: 'lower' },
+  { class: 'dead-code', metric: 'unused-exports', unit: 'findings', direction: 'lower' },
+  { class: 'dependency-hygiene', metric: 'unused-dependencies', unit: 'findings', direction: 'lower' },
+  { class: 'dependency-hygiene', metric: 'unlisted-dependencies', unit: 'findings', direction: 'lower' },
+]);
 /** Unset, the app's own source, which `project` in the config covers whole. */
 export const OLD_SCOPE = Object.freeze({ folders: Object.freeze(['src']), extensions: Object.freeze(['.js', '.jsx', '.ts', '.tsx']) });
 /** The scope's folders from the root, and its extensions. @param {(key: string) => string | null} [fact] */
@@ -19,6 +26,8 @@ export function sourceOf(fact) {
 const CONFIG = 'knip.config.mjs';
 /** The config it is started with: without it, not applicable. */
 export const FROM_ROOT = [inApp(CONFIG, APP)];
+/** @public FROM_ROOT of another tree (#2659): run.mjs reads it through import(), which knip cannot follow @param {{ appDir: string }} tree */
+export const fromRootOf = ({ appDir }) => [inApp(CONFIG, appDir)];
 const SELF = fileURLToPath(import.meta.url);
 const REPORT = 'knip-report.json';
 
@@ -119,5 +128,7 @@ export async function run(ctx) {
   }
   const { folders, extensions } = sourceOf();
   const atLeast = folders.reduce((n, folder) => n + sourceFiles(path.join(ctx.root, folder), extensions), 0);
-  return { version: ctx.npmVersion('knip'), ...read(report, { rel: ctx.rel, atLeast, source: folders.join(' ') }) };
+  const { findings, metrics } = read(report, { rel: ctx.rel, atLeast, source: folders.join(' ') });
+  // Each kind was looked for (REQUIRED), so a rule with no finding is a count of 0, as its class reads it (#2589).
+  return { version: ctx.npmVersion('knip'), findings: [...findings, ...[...new Set(Object.values(RULES))].map((rule) => ({ rule, count: 0 }))], metrics };
 }

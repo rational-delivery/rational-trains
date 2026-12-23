@@ -21,10 +21,12 @@ import { MANIFEST, TEMPLATE_DIR, TEXTS, TEMPLATES, withTemplates } from './setup
 import { noVersionFile, releaseFiles, shortName, withManifestVersion } from './release-files.mjs';
 import { bumpSystem, compare, display, full, hasNoLine, isTrainLine, manifest, next, nextSystem, parse, SYSTEM_BUMPS, trainLine, versionToken } from './versions.mjs';
 import { changeKind } from './queue-notes.mjs';
+import { cumulativeChanges, HOP_NOTES, notesOn, shortOf } from './update-changes.mjs';
 import { releaseBaselines } from './queue-crap.mjs';
 import { tagName } from './release-tag.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { whatsNewRead } from './head-lines.mjs';
+import { coAuthorOf } from './settings.mjs';
 import { ghText } from '../quality/gh.mjs';
 import { loadSettings, PRODUCT_FILE } from '../lib/settings.mjs';
 import { stateDir } from '../lib/files.mjs';
@@ -275,9 +277,9 @@ export const systemOnlyNote = (version) => `${NO_APP_CHANGE}Rational Trains ${ve
 const BREAKING = 'Breaking:';
 const grouped = (/** @type {string[]} */ breaking, /** @type {string[]} */ rest) => [breaking.length ? `${BREAKING}\n\n${breaking.join('\n')}` : null, rest.length ? rest.join('\n') : null].filter(Boolean).join('\n\n');
 
-/** @param {string} version @param {string} date @param {string[]} texts */
+/** No blank line inside a breaking note: the hop's reader ends the Breaking group at one (#2541). @param {string} version @param {string} date @param {string[]} texts */
 export function systemEntry(version, date, texts) {
-  const breaking = texts.filter((t) => changeKind(t) === 'breaking').map(bulletsOf).filter(Boolean);
+  const breaking = texts.filter((t) => changeKind(t) === 'breaking').map((t) => bulletsOf(t).replace(/\n\s*\n/g, '\n')).filter(Boolean);
   const rest = texts.filter((t) => changeKind(t) !== 'breaking').map(bulletsOf).filter(Boolean);
   return `## ${version} — ${date}\n\n${grouped(breaking, rest)}\n`;
 }
@@ -351,11 +353,18 @@ function kinded(paths, readFile, sys) {
   return texts;
 }
 
+/** #2541: every Breaking line of a system release has its hop note, or a person's step in it would show as news. @param {string} version @param {string} entry @param {typeof HOP_NOTES} [hopNotes] */
+function hopNoted(version, entry, hopNotes = HOP_NOTES) {
+  const { breaking } = cumulativeChanges(entry, '0.0.0', version);
+  const missing = breaking.filter((c) => !notesOn(c, hopNotes).length).map((c) => shortOf(c.line));
+  if (missing.length) throw new Error(`${missing.length} Breaking line(s) of ${version} have no entry in HOP_NOTES (${RT}train/update-changes.mjs), so the upgrade screen would show a person's step as news: ${missing.join('; ')}. Add { version: '${version}', match: 'a part of the line', id, kind } for each: 'you' for a step every deployment takes, 'system' for one the update takes, else 'new' (#2541)`);
+}
+
 /**
  * A `bump` other than patch with no fragment is refused: the owner's word must not vanish.
- * @param {{ files: string[], date: string, readFile: (file: string) => string, bump?: string, sys?: ReturnType<typeof systemPaths> }} o
+ * @param {{ files: string[], date: string, readFile: (file: string) => string, bump?: string, sys?: ReturnType<typeof systemPaths>, hopNotes?: typeof HOP_NOTES }} o
  */
-function systemRelease({ files, date, readFile, bump = 'patch', sys = SYSTEM }) {
+function systemRelease({ files, date, readFile, bump = 'patch', sys = SYSTEM, hopNotes }) {
   if (!files.length && bump !== 'patch') throw new Error(`--system-bump ${bump} asks for a system release, but there is no fragment in ${sys.fragments}/`);
   if (!files.length) return null;
   const paths = files.map((f) => `${sys.fragments}/${f}`);
@@ -363,6 +372,7 @@ function systemRelease({ files, date, readFile, bump = 'patch', sys = SYSTEM }) 
   const from = readFile(sys.version).trim();
   const version = nextSystem(from, texts.map((t) => /** @type {string} */ (changeKind(t))), bump);
   const entry = systemEntry(version, date, texts);
+  hopNoted(version, entry, hopNotes);
   const writes = [
     [sys.version, `${version}\n`],
     [sys.manifest, withManifestVersion(readFile(sys.manifest), version, sys.manifest)],
@@ -393,14 +403,15 @@ function lateRefusal({ notes, plan, issue, train, version, branch, release, read
 }
 
 /** A system the release commit released takes its late notes into that entry; one it did not is released now. @param {Record<string, any>} o */
-function lateEntries({ readFile, release, side, oneSide, files, systemFiles, prior, shown, date, systemBump, log }) {
+function lateEntries({ readFile, release, side, oneSide, files, systemFiles, prior, shown, date, systemBump, hopNotes, log }) {
   const product = files.length ? lateEntry(release.changelog, shown, files.map((f) => readFile(`${FRAGMENTS}/${f}`)), { readFile }) : null;
   const before = oneSide || prior.some((p) => p.gathered.some((f) => f.startsWith(`${side.fragments}/`)));
-  if (!before) return { product, own: null, system: systemRelease({ files: systemFiles, date, readFile, bump: systemBump, sys: side }) };
+  if (!before) return { product, own: null, system: systemRelease({ files: systemFiles, date, readFile, bump: systemBump, sys: side, hopNotes }) };
   if (!oneSide && systemBump !== 'patch') log(`!! --system-bump ${systemBump} is not applied: v${shown}'s release numbered Rational Trains ${readFile(side.version).trim()} already, and a late run adds to that entry with its number kept`);
   if (!systemFiles.length) return { product, own: null, system: null };
   const version = readFile(side.version).trim();
   const own = lateEntry(side.changelog, version, kinded(systemFiles.map((f) => `${side.fragments}/${f}`), readFile, side), { readFile, kinds: true });
+  hopNoted(version, own.entry, hopNotes);
   // #1500: at the root the late commit is the release's too, so it writes what the release commit would.
   const root = oneSide ? templateWrites(side, version, readFile) : [];
   return { product, own, system: { version, entry: own.entry, writes: [[side.changelog, own.text], ...root] } };
@@ -499,14 +510,14 @@ function releasePr({ sh, log, release, oneSide, train, version, branch, title, n
 
 /** @param {Record<string, any>} o @param {ReturnType<typeof lateEntries>} e @param {any} baselines @param {string[]} recorded @returns {string} the PR */
 function lateCommit(o, { product, own, system }, baselines, recorded) {
-  const { sh, writeFile, release, oneSide, notes, train, version, branch, noun, name } = o;
+  const { sh, writeFile, release, oneSide, notes, train, version, branch, noun, name, coAuthor } = o;
   const writes = [...(product ? [[release.changelog, product.text]] : []), ...(system?.writes ?? []), ...(baselines.writes ?? [])];
   for (const [file, text] of writes) writeFile(file, text);
   if (release.generate && !oneSide) sh(release.generate[0], release.generate.slice(1));
   sh('git', ['rm', '-q', ...notes]);
   sh('git', ['add', '--', ...(oneSide ? [] : release.list), ...writes.map(([file]) => file), ...recorded]);
   const released = system && !own && !oneSide ? `; Rational Trains ${system.version}` : '';
-  sh('git', ['commit', '-m', `v${version} release: ${noun} #${train}, ${name}; the notes merged since: ${notes.map((f) => `#${carOf(f)}`).join(', ')}${released}\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`]);
+  sh('git', ['commit', '-m', `v${version} release: ${noun} #${train}, ${name}; the notes merged since: ${notes.map((f) => `#${carOf(f)}`).join(', ')}${released}\n\n${coAuthor}`]);
   sh('git', ['push', 'origin', `HEAD:${branch}`]);
   return releasePr(o, released ? system : null, baselines, recorded);
 }
@@ -524,7 +535,7 @@ function lateRecordOnly(o, at, kept) {
   const recorded = releaseRecord({ command, head, allowance: o.release.list, fragments: [FRAGMENTS, o.side.fragments], sh, log, dryRun, run: o.recordRun });
   if (dryRun) return kept;
   sh('git', ['add', '--', ...recorded]);
-  sh('git', ['commit', '-m', `v${version} release: ${noun} #${train}, ${name}; the product's record of ${head.slice(0, 12)}\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`]);
+  sh('git', ['commit', '-m', `v${version} release: ${noun} #${train}, ${name}; the product's record of ${head.slice(0, 12)}\n\n${o.coAuthor}`]);
   sh('git', ['push', 'origin', `HEAD:${branch}`]);
   return { ...kept, url: releasePr(o, null, null, recorded) };
 }
@@ -590,6 +601,7 @@ export function trainRelease({ train, phase = null, manual = false, dryRun = fal
   const noun = nounOf(issue.body);
   const name = shortNameOf(issue);
   const title = `v${version} ${noun}: ${name} (#${train})`;
+  const coAuthor = coAuthorOf(issue.body);
   // Before any refusal below, so a dry run early in a train shows its version.
   log(`== v${version}, the next ${KIND_WORDS[kind]} after main's ${mainVersion}: ${noun} #${train}, ${name}`);
   // Before anything is written, --dry-run included: a prefix alone let 0.5.17.2 be written on train/0.5.18.
@@ -633,12 +645,12 @@ export function trainRelease({ train, phase = null, manual = false, dryRun = fal
     throw new Error(`origin/main is not merged into ${branch}: the release lowers the static baselines from the cloud run of this commit, and the queue tests it merged with main (#1381). Merge it first (git merge origin/main, push), run ${RT}ci/cloud-test.sh at the new head, then release`);
   }
   if (prior.length) {
-    return lateRelease({ sh, log, readFile, writeFile, release, side, oneSide, copy, prefix, files, systemFiles, notes, prior, plan, issue, train, version, kind, branch, title, noun, name, shown, head, dryRun, lowerImpl, systemBump, record: recording.record, recordRun: recording.recordRun, date: today() });
+    return lateRelease({ sh, log, readFile, writeFile, release, side, oneSide, copy, prefix, files, systemFiles, notes, prior, plan, issue, train, version, kind, branch, title, noun, name, coAuthor, shown, head, dryRun, lowerImpl, systemBump, hopNotes: recording.hopNotes, record: recording.record, recordRun: recording.recordRun, date: today() });
   }
   // Made and read back before anything is written: a manifest whose "version" cannot be set stops the release here.
   const manifestText = !dryRun && release.manifest && !oneSide ? withManifestVersion(readFile(release.manifest), manifest(version), release.manifest) : null;
   const date = today();
-  const system = systemRelease({ files: systemFiles, date, readFile, bump, sys: side });
+  const system = systemRelease({ files: systemFiles, date, readFile, bump, sys: side, hopNotes: recording.hopNotes });
   if (oneSide && system.version !== version) throw new Error(`${side.version} reads ${system.from} on ${branch} and ${mainVersion} on main: the one version is the next after main's, so put main's ${side.version} back on the branch first`);
   if (oneSide) log(OWN_CONF);
   // Never raised; throws when no run of this exact commit exists.
@@ -659,17 +671,17 @@ export function trainRelease({ train, phase = null, manual = false, dryRun = fal
   if (release.generate && !oneSide) sh(release.generate[0], release.generate.slice(1));
   sh('git', ['rm', '-q', ...notes]);
   sh('git', ['add', '--', ...(oneSide ? [] : release.list), ...baselines.files, ...(system ? system.writes.map(([file]) => file) : []), ...recorded]);
-  sh('git', ['commit', '-m', `v${version} release: ${noun} #${train}, ${name}${system && !oneSide ? `; Rational Trains ${system.version}` : ''}\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`]);
+  sh('git', ['commit', '-m', `v${version} release: ${noun} #${train}, ${name}${system && !oneSide ? `; Rational Trains ${system.version}` : ''}\n\n${coAuthor}`]);
   sh('git', ['push', 'origin', `HEAD:${branch}`]);
   const body = releaseBody({ train, name, version, branch, cars: issue.cars, noun, kind, baselines, clientNotes: Boolean(client), system: oneSide ? null : system, tag: oneSide ? tagName(version, prefix) : null, record: { head, files: recorded } });
   const url = sh('gh', ['pr', 'create', '--base', 'main', '--head', branch, '--title', title, '--body', body]).trim();
   return { version, kind, files, entry, whatsNew, branch, title, url, baselines, system };
 }
 
-/** For a hotfix outside a train: written into the tree, nothing committed. Null with no system fragment. */
-export function writeSystemRelease({ dryRun = false, bump = 'patch', readFile = (f) => fs.readFileSync(f, 'utf8'), writeFile = (f, t) => fs.writeFileSync(f, t), listDir = (d) => fs.readdirSync(d), remove = (f) => fs.rmSync(f), today = () => local(new Date().toISOString()).slice(0, 10), log = (l) => process.stdout.write(`${l}\n`), copy = isCopy() } = {}) {
+/** For a hotfix outside a train: written into the tree, nothing committed. Null with no system fragment. @param {Record<string, any>} [o] @param {typeof HOP_NOTES} [hopNotes] */
+export function writeSystemRelease({ dryRun = false, bump = 'patch', readFile = (f) => fs.readFileSync(f, 'utf8'), writeFile = (f, t) => fs.writeFileSync(f, t), listDir = (d) => fs.readdirSync(d), remove = (f) => fs.rmSync(f), today = () => local(new Date().toISOString()).slice(0, 10), log = (l) => process.stdout.write(`${l}\n`), copy = isCopy() } = {}, hopNotes) {
   if (copy) throw new Error(copyRefusal('--system'));
-  const system = systemRelease({ files: fragmentOrder(namesIn(listDir, SYSTEM.fragments), []), date: today(), readFile, bump });
+  const system = systemRelease({ files: fragmentOrder(namesIn(listDir, SYSTEM.fragments), []), date: today(), readFile, bump, hopNotes });
   if (!system) {
     log(`== no fragment in ${SYSTEM.fragments}/: no system release, Rational Trains stays as it is`);
     return null;

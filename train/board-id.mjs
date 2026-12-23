@@ -23,9 +23,10 @@ const resolvedBoards = new Map();
 /** @param {{ deployment: string | null, repoOwner: string, boardNumber: number }} cfg */
 const keyOf = (cfg) => `${cfg.deployment ?? ''}\n${cfg.repoOwner}\n${cfg.boardNumber}`;
 
-/** lib/test-names.mjs's stand-in board, so a test's gh is never asked for its id. @param {{ deployment: string | null, repoOwner: string, boardNumber: number }} cfg @param {string} id */
-export const seedBoardId = (cfg, id) => {
-  resolvedBoards.set(keyOf(cfg), boardIdFor({ owner: cfg.repoOwner, number: cfg.boardNumber, read: () => id }));
+/** lib/test-names.mjs's stand-in board, for its owner and number with no deployment: a test's gh is never asked for its id. @param {{ deployment: string | null, repoOwner: string, boardNumber: number }} cfg @returns {string | undefined} */
+const testBoardId = (cfg) => {
+  const board = /** @type {{ repoOwner: string, boardNumber: number, id: string } | undefined} */ (/** @type {any} */ (globalThis)[Symbol.for('rational-trains.test-board')]);
+  return board && !cfg.deployment && cfg.repoOwner === board.repoOwner && cfg.boardNumber === board.boardNumber ? board.id : undefined;
 };
 
 /**
@@ -36,7 +37,7 @@ export const seedBoardId = (cfg, id) => {
 export function boardId({ gh = ghText, cfg = config(), on = boardOn() } = {}) {
   if (!on) return null;
   const key = keyOf(cfg);
-  let id = resolvedBoards.get(key);
+  let id = resolvedBoards.get(key) ?? testBoardId(cfg);
   if (id == null) {
     id = boardIdFor({ owner: cfg.repoOwner, number: cfg.boardNumber, read: (owner, number) => projectView({ owner, number, key: 'id' }, { gh }) });
     resolvedBoards.set(key, id);

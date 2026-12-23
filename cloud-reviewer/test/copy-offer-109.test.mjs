@@ -267,7 +267,7 @@ test("#2210 the dispatcher's tick reads its state folder's activation.json and t
   const p = pushes();
   const line = tick({ c, run, notify: p.notify, sleep: () => {}, now: NOW, repo: () => null });
   assert.match(line, /TOLD the failed activation of 0\.7\.6: one push; PROPOSED Rational Trains 0\.7\.6 to [^ ]+ \(on 0\.7\.5\): one push$/);
-  assert.ok(p.sent[0].endsWith('\nRun:\nbash rational-trains/quality/setup.sh --tables\nbash rational-trains/quality/setup.sh --views\nThen the rest of the upgrade 0.7.5 → 0.7.6:\n- **A setting renamed** (#3).\nThe upgrade screen is in the Factory Center, whose hub does not answer here.'), p.sent[0]);
+  assert.ok(p.sent[0].endsWith('\nRun:\nbash rational-trains/quality/setup.sh --tables\nbash rational-trains/quality/setup.sh --views\nNothing else of the upgrade 0.7.5 → 0.7.6 waits on you.\nThe upgrade screen is in the Factory Center, whose hub does not answer here.'), p.sent[0]);
   assert.doesNotMatch(p.sent[0], /Update the copy|update\.mjs/, 'the release that failed is main\'s: the copy\'s update is merged already');
 });
 

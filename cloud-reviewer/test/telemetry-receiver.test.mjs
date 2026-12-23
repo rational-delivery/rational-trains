@@ -320,7 +320,7 @@ test('a token revoked through /v1/revoke is 401 at once, cache warm; --revoke re
     assert.equal(journal.queries.length, looked + 1, 'its token is looked up in the table');
     const rows = JSON.stringify(journal.rows);
     const health = await again.call('/v1/health');
-    assert.deepEqual([health.status, health.json], [200, { ok: true, version: rtVersion(), supported: [1, 2] }]);
+    assert.deepEqual([health.status, health.json], [200, { ok: true, version: rtVersion(), supported: [1, 2, 3] }]);
     assert.deepEqual([journal.queries.length, JSON.stringify(journal.rows)], [looked + 1, rows], 'health reads and writes nothing');
   } finally {
     await r.close();
@@ -392,7 +392,7 @@ test('a v1 car stores NULL in every errors column, a v2 car its measured zeros a
   try {
     const token = await r.register();
     const v2 = { ...envelope(11), errors: { ...SAMPLE.errors, gate_load: 2 } };
-    assert.deepEqual([V1_CAR.v, Object.hasOwn(V1_CAR, 'errors'), v2.v], [1, false, 2]);
+    assert.deepEqual([V1_CAR.v, Object.hasOwn(V1_CAR, 'errors'), v2.v], [1, false, 3]);
     assert.equal((await r.call('/v1/cars', { token, body: V1_CAR })).status, 202);
     assert.equal((await r.call('/v1/cars', { token, body: v2 })).status, 202);
     const errorsOf = (row) => Object.fromEntries(Object.entries(row).filter(([k]) => k.startsWith('errors_')));

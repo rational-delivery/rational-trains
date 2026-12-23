@@ -157,6 +157,9 @@ test('#744 the test command: every covering test, the one reached through a help
   assert.match(testCommand({ ...app, scope: 'full', paths: [] }, { prefix: '', appDir: 'apps/web', sessions: '/s' }), /vitest run --maxWorkers=1$/);
 });
 
+/** What the mutation profile (#2604) adds to mutator's own counts. */
+const profile = (caught, complete = true) => ({ caught, unviable: 0, timed_out: 0, skipped: 0, failed: 0, sample: 'changed', complete, baseline: 'passed' });
+
 // protects: the score, its survivors and their descriptions from the changed files only, and the tree left as it was
 test('#744 the adapter with a stand-in: the changed source files mutated with their tests, the counts, the survivor, the tree unchanged', async () => {
   const dir = repo(['lib/calc.mjs', 'lib/greet.mjs', 'ci/test/calc.test.mjs', 'lib/gone.mjs', 'README.md']);
@@ -164,7 +167,7 @@ test('#744 the adapter with a stand-in: the changed source files mutated with th
   const s = standIn();
   const ctx = ctxOf(dir);
   const result = await withStandIn(s, () => run(ctx, OPTIONS), { RT_TEST_REAL_TOOLS: '' });
-  assert.deepEqual(result.metrics, { files: 2, files_skipped: 0, sites: 6, killed: 4, survived: 1, uncovered: 1, score_pct: 80 });
+  assert.deepEqual(result.metrics, { files: 2, files_skipped: 0, sites: 6, killed: 4, survived: 1, uncovered: 1, ...profile(4), score_pct: 80 });
   assert.deepEqual(result.findings, [{ rule: RULE, severity: 'warning', file: 'lib/calc.mjs', line: 6, description: '> -> >= in isPositive' }]);
   assert.equal(result.reason, `2 source files changed since ${SINCE}; reach: no map (none in this test)`);
   const calls = s.calls();
@@ -309,11 +312,13 @@ test('[2233-e66f51] the ledgered nights over the whole-code mode: each night its
 
 // protects: a run with nothing to mutate said as such, and one that cannot run never read as a clean score
 test('#744 not applicable with no changed source file or no changed lines; did not run with no LCOV or no mutator', async () => {
-  assert.deepEqual(await run(ctxOf(repo(['ci/test/calc.test.mjs', 'lib/gone.mjs'])), OPTIONS), { notApplicable: `no source file changed since ${SINCE}` });
+  assert.deepEqual(await run(ctxOf(repo(['ci/test/calc.test.mjs', 'lib/gone.mjs'])), OPTIONS), { notApplicable: `no source file changed since ${SINCE}`, notDue: true });
   assert.deepEqual(await run(ctxOf(repo()), OPTIONS), { notApplicable: 'no changed lines on this run (ci/changed-lines.json)' });
   const errored = repo();
   fs.writeFileSync(path.join(errored, 'ci/changed-lines.json'), JSON.stringify({ version: 1, error: 'no base: the clone holds no commit before this one' }));
   assert.deepEqual(await run(ctxOf(errored), OPTIONS), { notApplicable: 'the changed lines are not known: no base: the clone holds no commit before this one' });
+  const constants = await withStandIn(standIn(), () => run(ctxOf(repo(['lib/tools.mjs'])), OPTIONS));
+  assert.deepEqual(constants, { notApplicable: `1 source file changed since ${SINCE}, with no mutation site`, notDue: true }, 'nothing to mutate is no reading, never one that is missing (#2589)');
   await assert.rejects(run({ ...ctxOf(repo(['lib/calc.mjs'])), lcov: [] }, OPTIONS), /no LCOV given/);
   await withEnv({ PATH: scratch('rt-744-empty-') }, () => assert.rejects(run(ctxOf(repo(['lib/calc.mjs'])), OPTIONS), /mutator cannot be started \(ENOENT\)/));
 });
@@ -350,7 +355,7 @@ test('#744 through the stage: ok in report mode, the survivor on the rendered re
 test('#744 the limit mid-run: the finished file kept, the interrupted and unstarted ones skipped, no test process left', { skip: process.platform !== 'linux' && 'reads /proc' }, async () => {
   const pids = path.join(scratch('rt-744-hang-'), 'pids');
   const result = await withStandIn(standIn(), () => run(ctxOf(repo(['lib/calc.mjs', 'lib/slow.mjs', 'lib/tools.mjs'])), { ...OPTIONS, budgetMs: 6000 }), { MUTATOR_FIXTURE_HANG: pids });
-  assert.deepEqual(result.metrics, { files: 1, files_skipped: 2, sites: 4, killed: 2, survived: 1, uncovered: 1, score_pct: 66.7 });
+  assert.deepEqual(result.metrics, { files: 1, files_skipped: 2, sites: 4, killed: 2, survived: 1, uncovered: 1, ...profile(2, false) });
   assert.equal(result.findings.length, 1);
   assert.match(result.reason, /the limit was reached at lib\/slow\.mjs: it and 1 file after it skipped$/);
   const { givenMs, ...slow } = result.pending['lib/slow.mjs'];
@@ -413,7 +418,7 @@ test('#744 the pinned mutator over the fixture: every mutant its tests can notic
   const before = digest(dir);
   // Its budget is not the cap less this file's age, nor its input an earlier test's hang hook: #863
   const result = await withEnv({ RT_TEST_REAL_TOOLS: '', MUTATOR_FIXTURE_HANG: undefined }, () => run(ctxOf(dir), { ...OPTIONS, budgetMs: LIMIT_MS - RESERVE_MS }));
-  assert.deepEqual(result.metrics, { files: 4, files_skipped: 0, sites: 8, killed: 6, survived: 1, uncovered: 1, score_pct: 85.7 }, result.reason);
+  assert.deepEqual(result.metrics, { files: 4, files_skipped: 0, sites: 8, killed: 6, survived: 1, uncovered: 1, ...profile(6), score_pct: 85.7 }, result.reason);
   assert.deepEqual(result.findings, [{ rule: RULE, severity: 'warning', file: 'lib/calc.mjs', line: 6, description: '> -> >= in isPositive' }]);
   assert.deepEqual(digest(dir), before);
 });

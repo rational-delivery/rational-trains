@@ -4,7 +4,6 @@
 // RT_SEAM_INVOCATION and RT_SEAM_RESULT: the tool's turn in the stage, as run.mjs takes it, wrapped in the envelope; the
 // stage's own result is the raw artifact, static/<tool>.json in the invocation's report folder. node … declare.mjs --module
 // <file>, under the same two: a product's module run by the module profile (#462), its run(ctx) answered in the envelope.
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isMain } from '../../cloud-reviewer/lib/main.mjs';
 import { CONTEXT_FILE, readContextFile } from './context.mjs';
 import { BASELINE_DIRS, judgeTool } from './ratchet.mjs';
+import { configDigest } from './registry.mjs';
 import { LIMIT_MS, context, declaredBy, lcovFiles, resultText, shape, stageTool, stopOnSignal } from './run.mjs';
 import { onPath } from './on-path.mjs';
 import { productFact } from '../../lib/product.mjs';
@@ -23,7 +23,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SELF = fileURLToPath(import.meta.url);
 const USAGE = 'usage: node rational-trains/ci/static/declare.mjs <tool> | --run <tool> [--static-dir <dir>] [--baseline-dir <dir>] | --module <file>';
 /** The stage's status, as the envelope's state; `ok` is passed or failed by the ratchet's judgement. */
-const STATE_OF = Object.freeze({ off: 'disabled', 'not applicable': 'not-applicable', 'did not run': 'unavailable' });
+const STATE_OF = Object.freeze({ off: 'disabled', 'not applicable': 'not-applicable', 'did not run': 'unavailable', unavailable: 'unavailable', failed: 'failed' });
 /** The answers a result copies from its invocation. */
 const ANSWERS = Object.freeze(['contract', 'source', 'scope', 'component', 'target', 'environment', 'channel']);
 
@@ -39,8 +39,8 @@ const setOnly = (fields) => Object.fromEntries(Object.entries(fields).filter(([,
 
 /**
  * The adapter's exports as the static seam's declaration: FROM_ROOT, FROM_PATH, FROM_APP, FROM_DIRS (read in `env`) and
- * SYSTEM_ONLY where it applies, the variables FROM_DIRS reads as `invoke.env` (#1258), LIMIT_MS, REPORT_ONLY as `report`
- * enforcement, and the module's own reasons.
+ * SYSTEM_ONLY where it applies, the variables FROM_DIRS reads as `invoke.env` (#1258), LIMIT_MS, CLASSES (#2589),
+ * REPORT_ONLY as `report` enforcement, and the module's own reasons.
  * @param {string} tool @param {{ staticDir?: string, baselineDir?: readonly string[] | null, env?: NodeJS.ProcessEnv }} [options]
  */
 export async function declarationOf(tool, { staticDir = HERE, baselineDir = null, env = process.env } = {}) {
@@ -63,18 +63,10 @@ export async function declarationOf(tool, { staticDir = HERE, baselineDir = null
       format: 'findings',
       applicable: Object.keys(applicable).length ? applicable : undefined,
       limitMs: adapter.LIMIT_MS,
+      classes: adapter.CLASSES,
       module: setOnly({ file: `${systemPrefix()}ci/static/${tool}.mjs`, reportOnly, notLocal, afterTests }),
     }),
   };
-}
-
-/** The FROM_ROOT files the tree has, as one digest; null where the tool reads none. @param {{ FROM_ROOT?: (string | string[])[] }} adapter @param {string} root */
-function configOf(adapter, root) {
-  const files = (adapter.FROM_ROOT ?? []).map((any) => [any].flat().find((f) => fs.existsSync(path.join(root, f)))).filter((f) => f !== undefined);
-  if (!files.length) return null;
-  const hash = createHash('sha256');
-  for (const file of files) hash.update(`${file}\0`).update(fs.readFileSync(path.join(root, file)));
-  return `sha256:${hash.digest('hex')}`;
 }
 
 /**
@@ -101,10 +93,10 @@ export async function wrapped(tool, invocation, { root = process.cwd(), staticDi
     kind: 'result',
     seam: 'static',
     adapter: invocation.adapter,
-    tool: { version: result.version ?? 'unknown', config: configOf(adapter, root) },
+    tool: { version: result.version ?? 'unknown', config: configDigest(adapter, root) },
     state,
     ...setOnly({ reason }),
-    ...(result.status === 'ok' ? { payload: { rules: result.rules, total: result.total, metrics: result.metrics } } : {}),
+    ...(['passed', 'failed'].includes(state) ? { payload: { rules: result.rules, total: result.total, metrics: result.metrics } } : {}),
     raw: raw.split(path.sep).join('/'),
   };
 }
@@ -122,7 +114,7 @@ async function moduleResult(file, invocation, { root = process.cwd() } = {}) {
     const adapter = await import(pathToFileURL(path.resolve(file)).href);
     if (typeof adapter.run !== 'function') throw new Error(`${path.basename(file)} exports no run(ctx)`);
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-module-'));
-    const raw = await adapter.run(context({ tool: invocation.adapter.id, root, tmp }));
+    const raw = await adapter.run({ ...context({ tool: invocation.adapter.id, root, tmp }), scope: invocation.scope });
     if (typeof raw?.notApplicable === 'string' && raw.notApplicable.trim()) return { ...answers, tool: unknown, state: 'not-applicable', reason: raw.notApplicable.trim() };
     const { version, rules, total, metrics } = shape(raw, { root });
     return { ...answers, tool: { ...unknown, version: version ?? 'unknown' }, state: 'passed', payload: { rules, total, metrics } };

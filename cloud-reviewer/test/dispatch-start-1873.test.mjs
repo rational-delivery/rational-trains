@@ -252,7 +252,7 @@ test('#1106 a start records the roles it asked for, as the snapshot reads them; 
     assert.match(start(901), /^STARTED #901/);
     assert.deepEqual(rows.map((r) => [r.train_issue, r.stage, r.source, r.ts]), [[901, ROLES_ASKED, 'dispatcher', NOW.toISOString()]]);
     const r = w.c.roles;
-    assert.deepEqual(rolesOf(rows), { at: NOW.toISOString(), conductor: { model: r.conductorModel, effort: r.conductorEffort }, developers: { model: r.subagentModel, effort: r.developerEffort } });
+    assert.deepEqual(rolesOf(rows), { at: NOW.toISOString(), conductor: { model: r.conductorModel, effort: r.conductorEffort }, developers: { model: r.subagentModel, effort: r.developerEffort }, executor: 'claude', helpers: r.subagentModel });
   } finally {
     w.done();
   }

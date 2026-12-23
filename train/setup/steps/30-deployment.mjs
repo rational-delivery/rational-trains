@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { CODEX_MODEL, planLogin } from '../../../cloud-reviewer/codex-train.mjs';
+import { planLogin } from '../../../cloud-reviewer/codex-train.mjs';
 import { ignoredFiles } from '../../../ci/copy-integrity.mjs';
 import { identity, ownersLine } from '../../../lib/code-host/github/owners.mjs';
 import { checkSettings } from '../../../lib/config.mjs';
@@ -14,6 +14,7 @@ import { systemPrefix } from '../../../lib/system-root.mjs';
 import { ConfigError, ENV_FILE, googleCloudOff, isDeployment, localFilesOf, NONE, parseEnvFile, parseEnvLines, parseRemote, PRODUCT_FILE, readIfThere, REGISTRY, RESERVED_DEPLOYMENTS, stateFolder, SYSTEM_NAME } from '../../../lib/settings.mjs';
 import { GEMINI_JOB, MARK } from '../../deployment.mjs';
 import { TODO_ON_BRANCH } from '../../ops/core/todo.mjs';
+import { ratesVerdict } from '../../rates-verdict.mjs';
 import { placeOf, readList } from '../../todo-list.mjs';
 import { ATTEMPT_FILE, BoardError, boardTitle, createBoard, dropAttempt, ghLogin, readAttempt } from '../board.mjs';
 import { applyFile, planFile } from '../settings-file.mjs';
@@ -175,7 +176,7 @@ const CODEX = 'codex';
 const NO_LOGINS = Object.freeze(Object.fromEntries(['claude', 'gh', 'gcloud', 'codex', 'wrangler', 'deepseekFile', 'kimiFile', 'supabaseFile'].map((n) => [n, () => null])));
 
 /**
- * @typedef {import('../wizard.mjs').Io} Io
+ * @typedef {import('../wizard.mjs').Io & { catalog?: import('../../../quality/rates/index.mjs').Catalog }} Io  catalog: a test's, in place of the shipped rates (#2594)
  * @typedef {keyof typeof OFFERS} List
  * @typedef {{ name: string, via: string }} Offer
  */
@@ -437,25 +438,24 @@ const reviewersLater = (names) => {
   return `the reviewers are \`RT_CAR_REVIEWERS\` and \`RT_CLOSEOUT_REVIEWERS\` in ${PRODUCT_FILE}; change them later in words, in a Claude Code session here, for example: "${example}"`;
 };
 
-/** #1639: Codex's cost is unknown without its model's rate on this machine. @param {Io} io */
-function codexRates(io) {
-  const file = path.join(io.home, '.config', 'codex-rates.json');
-  try {
-    if (JSON.parse(fs.readFileSync(file, 'utf8'))?.[CODEX_MODEL]) return null;
-  } catch {
-    // missing or unreadable: offered below
-  }
-  return `Codex's cost: ~/.config/codex-rates.json has no rate for ${CODEX_MODEL}, so its reviews' cost reads unknown, their tokens still recorded: add "${CODEX_MODEL}": { "input": …, "cached_input": …, "output": … } to that file on this machine, in dollars per 1M tokens from OpenAI's price page`;
-}
-
 /** @param {any} f @param {{ list: List, value: string | null }[]} lists @param {Io} io @param {(text: string, mark?: string) => void} say */
 function reviewersSaid(f, lists, io, say) {
   for (const { list, value } of lists) say(`the reviewers ${OFFERS[list].where}: ${value ?? `${f.reviewers[list].base}, the default`}`);
   const named = lists.flatMap(({ list, value }) => namesOf(value ?? f.reviewers[list].base));
   const found = f.reviewers.car.offers.some((/** @type {Offer} */ r) => r.name === CODEX);
   say(reviewersLater(found ? [...named, CODEX] : named));
-  const unpriced = named.includes(CODEX) ? codexRates(io) : null;
-  if (unpriced) say(unpriced, MARK.notMine);
+  ratesSaid(f, lists, io, say);
+}
+
+/** #2594. A settings file the loader refuses says nothing here: the write after it does. @param {any} f @param {{ list: List, value: string | null }[]} lists @param {Io} io @param {(text: string, mark?: string) => void} say */
+function ratesSaid(f, lists, io, say) {
+  const reviewers = lists.flatMap(({ list, value }) => namesOf(value ?? f.reviewers[list].base).map((n) => (list === 'closeout' ? `close-out ${n}` : n)));
+  try {
+    const rates = ratesVerdict({ settings: io.settings(), home: io.home, deployment: f.deployment ?? null, reviewers, catalog: io.catalog });
+    say(`each role's model and its rate: ${rates.note}`, rates.warn ? MARK.warn : '');
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+  }
 }
 
 /** #1415: the product's name, kept from its file; a name of this machine's own, from the env file. @param {any} f @param {string} kept @returns {import('../wizard.mjs').Question} */

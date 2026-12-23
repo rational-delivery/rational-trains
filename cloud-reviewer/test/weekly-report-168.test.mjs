@@ -1,11 +1,14 @@
-import '../../lib/test-names.mjs';
+import { REPO } from '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { price, ratesFor } from '../../quality/sessions.mjs';
+import { rateOf } from '../../quality/rates/index.mjs';
+import { price } from '../../quality/sessions.mjs';
 import { DORA_WANT } from '../../quality/check-views/dora.mjs';
+import { fixtureJournal } from '../../quality/check-views/sqlite.mjs';
+import { staticAnalysers } from '../../train/status/quality-view.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 
 const read = (rel) => fs.readFileSync(path.join(systemRoot(), rel), 'utf8');
@@ -17,7 +20,7 @@ const query = (n) => {
 };
 
 test('#168 claude-haiku-5-5 is priced, and a prompt over 100K tokens at its long card', () => {
-  assert.equal(ratesFor('claude-haiku-5-5').input, 0.1);
+  assert.equal(rateOf('claude-haiku-5-5').rate?.card.input, 0.1);
   const short = price({ input_tokens: 50_000, cache_read_input_tokens: 50_000, output_tokens: 1_000 }, 'claude-haiku-5-5').costUsd;
   assert.equal(Math.round(short * 1e6), Math.round(50_000 * 0.1 + 50_000 * 0.01 + 1_000 * 0.5));
   const long = price({ input_tokens: 50_000, cache_read_input_tokens: 50_001, output_tokens: 1_000 }, 'claude-haiku-5-5').costUsd;
@@ -41,8 +44,7 @@ test('#873 a follower whose recorded diff changes nothing of the product fails n
   const rule = (file) => read(file).match(/non_product AS \(([\s\S]*?)\n\),/)?.[1].replace(/\br'/g, "'").replace(/`\{\{project\}\}\.\{\{dataset\}\}\.(\w+)`/g, '$1').toLowerCase();
   const dora = rule('quality/views/v_dora_change_failure.sql');
   assert.ok(dora?.includes("d.class = 'copy'") && dora.includes('^scripts/primary-busy\\.sh$') && dora.includes('c.head = d.head'));
-  assert.equal(rule('quality/views/v_car_size_effect.sql'), dora);
-  assert.equal(rule('quality/views-sqlite/v_car_size_effect.sql'), dora);
+  for (const view of ['v_car_size_effect', 'v_locked_tests']) for (const dir of ['views', 'views-sqlite']) assert.equal(rule(`quality/${dir}/${view}.sql`), dora, `${dir}/${view}`);
   const rows = Object.fromEntries(DORA_WANT.v_dora_change_failure.map((r) => [r[0], r]));
   assert.deepEqual([9201, 9221, 9241, 9261].map((pr) => rows[pr][4]), [null, null, 9251, 9271], 'the copy update and the build-machine fix fail nothing; the mixed and the unrecorded fixes do');
   assert.equal(rows[9101][4], 9121, 'a product fix still fails its train');
@@ -64,6 +66,25 @@ test('#168 the weekly report has a numbered query for each measurement added sin
   for (const [n, parts] of Object.entries(want)) for (const part of parts) assert.ok(query(n).includes(part), `query ${n} reads ${part}`);
   const skill = read('skills/train-weekly-report/SKILL.md');
   for (let n = 17; n <= 25; n++) assert.match(skill, new RegExp(`\\(query ${n}[,)]`), `the skill names query ${n}`);
+});
+
+// protects: [2655-18593d] a survey's run from main read as the week's analysis, or as the Factory Center's newest run
+test("[2655-18593d] query 29 and the Factory Center's class table keep the nightly's reading over a later survey, and a week with a survey alone is not measured", async (t) => {
+  const run = (run_id, started_at, survey = null) => ({ run_id, started_at, branch: 'main', repo: REPO, recorded_at: started_at, source: 'build', verdict: 'PASSED', from_summary: true, dirty: false, coverage_build: true, survey });
+  const lint = (run_id, started_at, status) => ({ run_id, started_at, recorded_at: started_at, branch: 'main', repo: REPO, tool: 'lint', kind: 'class', rule: '(class)', status, source: 'build' });
+  const [nightly, survey, alone] = [['nightly', '2026-12-15T02:00:00Z'], ['survey', '2026-12-16T10:00:00Z'], ['alone', '2026-12-08T10:00:00Z']];
+  const db = fixtureJournal({
+    rows: {
+      test_runs: [run(...nightly), run(...survey, true), run(...alone, true)],
+      static_findings: [lint(...nightly, 'measured'), lint(...survey, 'unmapped'), lint(...alone, 'unmapped')],
+    },
+  });
+  t.after(() => db.close());
+  // SQLite's own week: BigQuery's FORMAT_DATE has no twin here.
+  const sql = query(29).replace("FORMAT_DATE('%G-W%V', DATE(started_at, '{{time_zone}}'))", "strftime('%G-W%V', started_at, 'unixepoch')").replaceAll('{{journal_repo}}', REPO).replace(/;\s*$/, '');
+  assert.deepEqual(db.query(sql).map((r) => [r.wk, r.run_id, r.reading, r.unmapped]), [['2026-W50', null, 'not measured', null], ['2026-W51', 'nightly', 'measured', null]]);
+  const { rows } = await staticAnalysers(async (view, text) => ({ journal: { read: view }, rows: db.query(text) }), { branch: 'main' });
+  assert.deepEqual(rows.map((r) => [r.run_id, r.tool, r.status]), [['nightly', 'lint', 'measured']]);
 });
 
 test('#174 query 22 counts a car shipped in two releases of one week once', () => {

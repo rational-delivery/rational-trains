@@ -7,8 +7,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { isMainModule, parseRemote } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
+
+// A hook inherits the pusher's RT_PRODUCT_ROOT, which settings.mjs reads as it loads and may not hold this guard: #2546
+if (process.argv[2] === 'pre-push') delete process.env.RT_PRODUCT_ROOT;
+const { isMainModule, parseRemote } = await import('../lib/settings.mjs');
 
 const SELF = fileURLToPath(import.meta.url);
 export const MARKER = '# rational-trains push guard (#1503)';

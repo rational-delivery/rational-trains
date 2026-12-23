@@ -754,6 +754,17 @@ async function pricedTests(tests, { post, priceImpl, token }) {
   return tests.map((t) => (priced.has(t.run_id) ? { ...t, cost_usd: priced.get(t.run_id) } : t));
 }
 
+/** The car's train as the board's option; an undefined id: the field is full (#2574). */
+async function carTrain(train, { openedAt, projectId, fields, gh, startImpl, versionsImpl, manualImpl, queryImpl, read }) {
+  const issue = readTrain(train, { gh });
+  const fromStore = await startImpl(train, read);
+  const started = fromStore ?? local(openedAt ?? new Date().toISOString()).slice(0, 10);
+  const versions = fromStore ? await versionsImpl(train, read) : null;
+  const { manual, facts = null } = await manualImpl(train, { issue, gh, queryImpl, ...read });
+  const option = ensureTrainOptionNamed({ projectId, fields, train, ...labelOf({ train, issue, started, versions, manual, facts }), manual, gh });
+  return { id: option?.id, warning: versionWarning({ train, issue, versions, facts, name: option?.name }) };
+}
+
 // Never throws.
 /** @param {number} pr @param {{ post?: boolean, gh?: typeof ghText, readCarImpl?: typeof readCar, startImpl?: typeof trainStart, versionsImpl?: typeof trainVersions, queryImpl?: typeof query, sessionsImpl?: typeof sessionUsage, turnsImpl?: typeof readTurns, authorImpl?: typeof readAuthorRuns, recordImpl?: typeof record, manualImpl?: typeof readManual, diffImpl?: typeof diffFiles, priceImpl?: PriceRuns, token?: string }} [opts] */
 export async function projectFields(pr, { post = false, gh = ghRouted, readCarImpl = readCar, startImpl = trainStart, versionsImpl = trainVersions, queryImpl = query, sessionsImpl = sessionUsage, turnsImpl, authorImpl, recordImpl = record, manualImpl = readManual, diffImpl = diffFiles, priceImpl, token } = {}) {
@@ -821,17 +832,14 @@ export async function projectFields(pr, { post = false, gh = ghRouted, readCarIm
     const train = data.car.train_issue;
     let warning = null;
     if (train) {
-      const issue = readTrain(train, { gh });
-      const fromStore = await startImpl(train, { token: auth, from });
-      const started = fromStore ?? local(data.car.opened_at ?? new Date().toISOString()).slice(0, 10);
-      const versions = fromStore ? await versionsImpl(train, { token: auth, from }) : null;
-      const { manual, facts = null } = await manualImpl(train, { issue, gh, queryImpl, token: auth, from });
-      const option = ensureTrainOptionNamed({ projectId, fields, train, ...labelOf({ train, issue, started, versions, manual, facts }), manual, gh });
-      values.Train = option.id;
-      warning = versionWarning({ train, issue, versions, facts, name: option.name });
+      const labelled = await carTrain(train, { openedAt: data.car.opened_at, projectId, fields, gh, startImpl, versionsImpl, manualImpl, queryImpl, read: { token: auth, from } });
+      values.Train = labelled.id;
+      warning = labelled.warning;
       fieldIds.Train ??= fieldOf(fieldList({}, { gh }), 'Train')?.id;
     } else values.Train = null;
     const { id: itemId, values: current } = itemState(issue, { gh });
+    // A full Train field (#2574) keeps the item's Train; null clears it.
+    if (values.Train === undefined) values.Train = current?.Train ?? null;
     // The release's stamp lives on the board only: an unknown here keeps it.
     if (values.Version == null && current?.Version != null) values.Version = current.Version;
     const missing = missingFields({ fieldIds, values });

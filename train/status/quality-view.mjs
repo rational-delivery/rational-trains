@@ -111,7 +111,7 @@ export const flakyFiles = viewTool('v_flaky_files', ['path', 'suite', 'component
 
 export const slowestFiles = viewTool('v_slowest_files', ['path', 'runs', 'median_seconds', 'p90_seconds', 'max_seconds', 'tests', 'last_seen'], none, { order: 'v.median_seconds DESC, v.path', most: ({ top }) => top ?? 30 });
 
-const NEWEST_RUN = (/** @type {string} */ branch) => `v.run_id = (SELECT s.run_id FROM ${T('static_findings_latest')} AS s WHERE ${ofRepo('s', { raw: true })} AND s.branch = ${lit(branch)} ORDER BY s.started_at DESC, s.recorded_at DESC LIMIT 1)`;
+const NEWEST_RUN = (/** @type {string} */ branch) => `v.run_id = (SELECT s.run_id FROM ${T('static_findings_latest')} AS s WHERE ${ofRepo('s', { raw: true })} AND s.run_id NOT IN (SELECT t.run_id FROM ${T('test_runs_latest')} AS t WHERE ${ofRepo('t', { raw: true })} AND IFNULL(t.survey, FALSE)) AND s.branch = ${lit(branch)} ORDER BY s.started_at DESC, s.recorded_at DESC LIMIT 1)`;
 export const staticAnalysers = viewTool(
   'static_findings_latest',
   ['run_id', 'started_at', '`commit`', 'branch', 'tool', 'kind', 'rule', 'mode', 'status', 'reason', 'version', 'seconds', 'severity', 'count', 'baseline', 'held', 'change', 'failed', 'value'],

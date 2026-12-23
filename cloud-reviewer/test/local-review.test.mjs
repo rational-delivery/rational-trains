@@ -177,7 +177,8 @@ test('#864 reviewLocal prices DeepSeek and Kimi from the rates file, never the C
   for (const reviewer of ['deepseek', 'kimi']) {
     const priced = await reviewLocal({ ...at, reviewer, rates: readRates(file) });
     assert.deepEqual([priced.costUsd, priced.cliListCostUsd, priced.pricedAt], [3, 0.1, 'flat'], reviewer);
-    const unpriced = await reviewLocal({ ...at, reviewer, rates: readRates(path.join(CASE.dir, 'none.json')) });
+    const half = { models: { [servedBy(PATHS.deepseek.model)]: { input: 1 }, [PATHS.kimi.model]: { input: 1 } } };
+    const unpriced = await reviewLocal({ ...at, reviewer, rates: half });
     assert.deepEqual([unpriced.costUsd, unpriced.cliListCostUsd], [null, 0.1], reviewer);
   }
   assert.equal((await reviewLocal({ ...at })).costUsd, 0.1, "Sonnet keeps the CLI's figure");

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { loadFacts, productLabel } from '../../../lib/product.mjs';
+import { githubApprovals } from '../../../lib/code-host/github/owners.mjs';
 import { minutesOf } from '../../../lib/launchd.mjs';
 import { CAR_GATING_REVIEWER, ENV_FILE, googleCloudOff, isMainModule, loadSettings, localFilesOf, MACHINE_DIR, PRODUCT_FILE, REGISTRY, REPO_ROOT } from '../../../lib/settings.mjs';
 import { PUBLIC_SOURCE, SYSTEM_FOLDER, systemPrefix, systemRoot } from '../../../lib/system-root.mjs';
@@ -18,7 +19,7 @@ import { ghText } from '../../../quality/gh.mjs';
 import { projectView } from '../../../lib/code-host/github/board.mjs';
 import { ofRepo } from '../../../quality/journal.mjs';
 import { querySync } from '../../../quality/journal-sync.mjs';
-import { checksOff, offFacts } from '../../../lib/seams/checks.mjs';
+import { checksHere, decidedSaid, heldSaid, LIFT } from '../../../lib/seams/check-decisions.mjs';
 import { checkDeployment, defaultIo, MARK } from '../../deployment.mjs';
 import { pushesOff } from '../../push-verdict.mjs';
 import { SCHEDULE, scheduleOf } from '../../dispatch-cron.mjs';
@@ -307,13 +308,18 @@ function notYetOn(s) {
   return off;
 }
 
-/** #2104: the checks off, the pushes off, said with or without a proof train. @param {import('../wizard.mjs').Io} io @returns {{ checks: string[], pushes: string[] }} */
-function saidOff(io) {
+/** #2104, #2602: the checks off with the owner's decision on each, the pushes off, said with or without a proof train. @param {import('../wizard.mjs').Io} io @returns {Promise<{ checks: string[], pushes: string[] }>} */
+async function saidOff(io) {
   try {
     const s = io.settings();
-    const off = checksOff({ app: s.get('appDir') ?? '.', root: io.root ?? undefined, fact: offFacts(loadFacts({ settings: s })) });
+    const off = await checksHere({ root: io.root ?? undefined, settings: s, host: () => githubApprovals({ gh: io.gh, repo: `${s.get('repoOwner')}/${s.get('repoName')}` }) });
     const pushes = pushesOff({ settings: s, home: io.home });
-    return { checks: off.length ? [`Off, so the trains neither pass nor fail them: ${off.join(', ')}. Your first train puts a break-in car first that switches them on (train-groom)`] : [], pushes: pushes ? [pushes] : [] };
+    const [held, decided] = [heldSaid(off), decidedSaid(off)];
+    const checks = [
+      ...(held ? [`Off, so the trains neither pass nor fail them: ${held} (\`node ${systemPrefix()}train/deployment.mjs --check\` says why). Your first train puts a break-in car first that switches them on (train-groom); any other train but the proof waits for you to ${LIFT}`] : []),
+      ...(decided ? [`Off by the owner's decision: ${decided}`] : []),
+    ];
+    return { checks, pushes: pushes ? [pushes] : [] };
   } catch {
     return { checks: [], pushes: [] };
   }
@@ -328,11 +334,11 @@ function tickOf(io) {
   }
 }
 
-/** #1187: the install's last word, once the proof train has arrived; #2104, #2201: or at once on a green check, the proof declined or still to come. @param {import('../wizard.mjs').Io} io @param {{ train?: number, version?: unknown, riding?: number }} [o] @returns {Line[]} */
-function finale(io, { train, version, riding } = {}) {
+/** #1187: the install's last word, once the proof train has arrived; #2104, #2201: or at once on a green check, the proof declined or still to come. @param {import('../wizard.mjs').Io} io @param {{ train?: number, version?: unknown, riding?: number }} [o] @returns {Promise<Line[]>} */
+async function finale(io, { train, version, riding } = {}) {
   const rt = systemPrefix();
   const at = minutesOf(tickOf(io)).map((m) => `:${String(m).padStart(2, '0')}`).join(', ');
-  const off = saidOff(io);
+  const off = await saidOff(io);
   const texts = [
     train == null
       ? `🎉 Congratulations: Rational Trains is installed and checked${riding ? `. The proof train ${riding} still rides: \`${WIZARD} --only proof\` says it proved once it arrives` : ''}`
@@ -392,18 +398,18 @@ export function proofStep({ read, check = async (root) => failedItems(await chec
   const outs = new WeakMap();
   /** The runs whose reading printed the checked finale: a reading after the run's commands says it no more (#2201). @type {WeakSet<object>} */
   const finished = new WeakSet();
-  /** @param {object} facts @param {import('../wizard.mjs').Io} io @param {number} [riding] @returns {Line[]} */
-  const checkedOnce = (facts, io, riding) => (finished.has(facts) ? [] : (finished.add(facts), finale(io, { riding })));
-  /** @param {object} facts @param {Record<string, unknown>} answers @param {import('../wizard.mjs').Io} io @param {boolean} [again] @returns {import('../wizard.mjs').Applied} */
-  function reading(facts, answers, io, again = false) {
+  /** @param {object} facts @param {import('../wizard.mjs').Io} io @param {number} [riding] @returns {Promise<Line[]>} */
+  const checkedOnce = async (facts, io, riding) => (finished.has(facts) ? [] : (finished.add(facts), finale(io, { riding })));
+  /** @param {object} facts @param {Record<string, unknown>} answers @param {import('../wizard.mjs').Io} io @param {boolean} [again] @returns {Promise<import('../wizard.mjs').Applied>} */
+  async function reading(facts, answers, io, again = false) {
     try {
-      return readingOf(facts, answers, io, again);
+      return await readingOf(facts, answers, io, again);
     } catch (error) {
       return { lines: [{ mark: MARK.bad, text: `the proof could not be read (${String(/** @type {Error} */ (error).message).split('\n')[0]}), ${AGAIN}` }], status: 1, commands: [] };
     }
   }
-  /** @param {object} facts @param {Record<string, unknown>} answers @param {import('../wizard.mjs').Io} io @param {boolean} again after the ready command ran @returns {import('../wizard.mjs').Applied} */
-  function readingOf(facts, answers, io, again) {
+  /** @param {object} facts @param {Record<string, unknown>} answers @param {import('../wizard.mjs').Io} io @param {boolean} again after the ready command ran @returns {Promise<import('../wizard.mjs').Applied>} */
+  async function readingOf(facts, answers, io, again) {
     /** @type {Line[]} */
     const lines = [];
     const say = (/** @type {string} */ mark, /** @type {string} */ text) => lines.push({ mark, text });
@@ -417,14 +423,14 @@ export function proofStep({ read, check = async (root) => failedItems(await chec
     if (!row) {
       if (![true, 'yes'].includes(/** @type {any} */ (answers.car))) {
         say(MARK.notMine, `the proof car: no, so nothing is filed; \`${WIZARD} --only proof\` asks again`);
-        return { lines: [...lines, ...finale(io)], status: 0, commands };
+        return { lines: [...lines, ...(await finale(io))], status: 0, commands };
       }
       if (!system) return say(MARK.bad, `your product's folder holds no copy of Rational Trains to file the proof car with: \`node <a copy of Rational Trains>/train/setup/bootstrap.mjs --root <your product's folder>\` puts one there, ${AGAIN}`), { lines, status: 1, commands };
       const out = path.join(os.tmpdir(), `rt-proof-${randomUUID()}.json`);
       outs.set(facts, out);
       say('', `files in your repository the car "${CAR_TITLE}" and its train "Autopilot train: ${SHORT} <version> (#<the car>)", the car its one sub-issue and every go box unticked; then records the train as a draft and checks its make-up`);
       commands.push({ id: 'file', kind: 'yes', argv: [process.execPath, path.join(system, 'train', 'setup', 'steps', path.basename(SELF)), '--file', '--out', out], why: 'the proof car and its train, in your repository', timeoutMs: 10 * 60_000 });
-      return { lines: [...lines, ...checkedOnce(facts, io)], status: 1, commands, stage: CHECKED };
+      return { lines: [...lines, ...(await checkedOnce(facts, io))], status: 1, commands, stage: CHECKED };
     }
     const train = Number(row.train_issue);
     /** @type {Map<string, string>} */
@@ -453,8 +459,8 @@ export function proofStep({ read, check = async (root) => failedItems(await chec
     if (car) lines.push(...carRungs(journal, car));
     const arrived = ['arrived', 'closed'].includes(row.state);
     say(arrived ? MARK.ok : WAIT, arrived ? 'proved: the train has arrived' : 'not proved yet: it is, once the train has arrived');
-    if (arrived) return { lines: [...lines, ...finale(io, { train, version: row.version })], status: 0, commands };
-    return { lines: [...lines, ...checkedOnce(facts, io, train), ...watchIt(io, train)], status: 1, commands, stage: CHECKED };
+    if (arrived) return { lines: [...lines, ...(await finale(io, { train, version: row.version }))], status: 0, commands };
+    return { lines: [...lines, ...(await checkedOnce(facts, io, train)), ...watchIt(io, train)], status: 1, commands, stage: CHECKED };
   }
   return {
     id: 'proof',
@@ -471,7 +477,7 @@ export function proofStep({ read, check = async (root) => failedItems(await chec
       }
       return reading(facts, answers, io);
     },
-    after: (facts, io) => {
+    after: async (facts, io) => {
       const out = outs.get(facts);
       if (!out) return reading(facts, {}, io, true);
       if (!fs.existsSync(out)) return { lines: [{ mark: MARK.bad, text: `the filing left no result: ${AGAIN.replace(/^then /, '')} to read what it filed` }], status: 1, commands: [] };
@@ -485,7 +491,7 @@ export function proofStep({ read, check = async (root) => failedItems(await chec
       if (got.lint) lines.push({ mark: got.lint.ok ? MARK.ok : MARK.bad, text: `the train's make-up check: ${got.lint.line}` }, ...(got.lint.warnings ?? []).map((/** @type {string} */ w) => ({ mark: MARK.warn, text: warningLine(w) })));
       if (got.lint?.ok) lines.push(settled(io, systemIn(io.root), now()), { mark: WAIT, text: tickAt(io, got.train) });
       const ended = got.train && got.lint?.ok && !got.error;
-      if (ended) lines.push(...checkedOnce(facts, io, got.train));
+      if (ended) lines.push(...(await checkedOnce(facts, io, got.train)));
       if (got.train) lines.push(...watchIt(io, got.train));
       return { lines, status: 1, commands: [], ...(ended ? { stage: CHECKED } : {}) };
     },

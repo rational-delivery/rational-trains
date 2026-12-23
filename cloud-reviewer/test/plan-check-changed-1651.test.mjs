@@ -237,7 +237,7 @@ test('#1651 the make-up read again at the start', () => {
     assert.match(makeUpAtStart(c, run, 1700, { repo: { fetched: 'the fetch failed (boom), so the local origin/main' }, read }).comment, /\(main was not freshly fetched: the fetch failed \(boom\), so the local origin\/main\)/);
     assert.match(makeUpAtStart(c, run, 1700, { repo, read: () => { throw new Error('gh api graphql: rate limited'); } }).comment, /\(gh api graphql: rate limited\)/);
 
-    const facts = () => ({ train: 1700, title: 't', head: { kind: 'standard', version: '0.5.34', state: 'ready' }, whatsNew: null, lanes: null, milestone: null, plan: { ...planWith(null, {}), order: [], depends: {}, cells: {}, noTouchesCell: [] }, subIssues: [], cars: {}, outside: {}, vehicles: [], prs: [], check: { head: 'c0ffee00c0ffee00', stale: [], unplaced: [] }, files: [] });
+    const facts = () => ({ train: 1700, title: 't', head: { kind: 'standard', version: '0.5.34', state: 'ready' }, whatsNew: null, lanes: null, milestone: null, plan: { ...planWith(null, {}), order: [], depends: {}, cells: {}, noTouchesCell: [] }, subIssues: [], cars: {}, outside: {}, vehicles: [], prs: [], checksOff: [], check: { head: 'c0ffee00c0ffee00', stale: [], unplaced: [] }, files: [] });
     const both = (cmd, args, opts) => (cmd === 'GH' ? run(cmd, args, opts) : runner(cmd, args, opts));
     const read2 = makeUpAtStart(c, both, 1700, { repo, read: facts });
     assert.equal(typeof read2.result?.ready, 'boolean', read2.comment);

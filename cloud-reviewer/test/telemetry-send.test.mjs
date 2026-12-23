@@ -178,9 +178,9 @@ test('after an update to the next version, a v1 car queued before it is posted a
 });
 
 // protects: #956 D4 a v2 envelope or registration sent to a receiver that takes only v1, or v1 kept once it lists 2
-test('--send asks the health first: listing only 1, or none, it registers and posts v1; listing 2, v2 as queued; no answer sends nothing', async () => {
-  const v2 = { ...SAMPLE, car_key: key('a') };
-  assert.deepEqual([v2.v, Object.hasOwn(v2, 'errors')], [2, true]);
+test('--send asks the health first: listing only 1, or none, it registers and posts v1; listing 2, v2; listing 3, v3 as queued; no answer sends nothing', async () => {
+  const v3 = { ...SAMPLE, car_key: key('a') };
+  assert.deepEqual([v3.v, Object.hasOwn(v3, 'errors')], [3, true]);
   const sent = async (health) => {
     const home = tmp('telemetry-wire-');
     queue(home, [key('a')]);
@@ -194,10 +194,10 @@ test('--send asks the health first: listing only 1, or none, it registers and po
   for (const health of [{ ...older, supported: [1] }, older]) {
     const [registered, car] = await sent(health);
     assert.deepEqual([registered, car.v, Object.hasOwn(car, 'errors'), validateTelemetry(car)], [1, 1, false, []], JSON.stringify(health));
-    assert.deepEqual({ ...car, v: 2, errors: v2.errors }, v2, 'nothing else changed');
+    assert.deepEqual({ ...car, v: 3, errors: v3.errors }, v3, 'nothing else changed');
   }
-  const [registered, car] = await sent({ ...older, supported: [1, 2] });
-  assert.deepEqual([registered, car], [2, v2]);
+  assert.deepEqual(await sent({ ...older, supported: [1, 2] }), [2, { ...v3, v: 2 }]);
+  assert.deepEqual(await sent({ ...older, supported: [1, 2, 3] }), [3, v3]);
   const home = tmp('telemetry-wire-');
   const dir = queue(home, [key('a')]);
   const down = receiver({ health: null });

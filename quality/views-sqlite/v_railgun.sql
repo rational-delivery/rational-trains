@@ -1,4 +1,4 @@
--- twin of quality/views/v_railgun.sql d943ab9e44c6
+-- twin of quality/views/v_railgun.sql 683372c89f25
 -- bool: release_pr, refactor_heavy, format_only
 -- array: prs
 CREATE VIEW v_railgun AS
@@ -134,6 +134,17 @@ ready AS (
     ON e.repo = c.repo AND e.stage = 'status_ready' AND e.detail = '#' || c.car_issue AND e.ts > g.go_at
   GROUP BY g.repo, g.car_key
 ),
+turns AS (
+  SELECT
+    repo,
+    train_issue,
+    car_issue,
+    if(COUNT(DISTINCT model) = 1, MAX(model), NULL) AS turn_model,
+    if(COUNT(DISTINCT effort) = 1, MAX(effort), NULL) AS turn_effort
+  FROM turn_usage_latest
+  WHERE executor <> 'command'
+  GROUP BY repo, train_issue, car_issue
+),
 car AS (
   SELECT
     c.repo,
@@ -151,8 +162,9 @@ car AS (
     c.commits_after_open,
     c.commit_lines,
     c.rework_lines,
-    c.developer_model,
-    c.developer_effort,
+    COALESCE(c.developer_model, t.turn_model) AS developer_model,
+    COALESCE(c.developer_effort, t.turn_effort) AS developer_effort,
+    CASE WHEN c.developer_effort IS NOT NULL THEN 'transcript' WHEN t.turn_effort IS NOT NULL THEN 'driver' END AS effort_from,
     g.go_at,
     r.ready_at,
     if(c.prs_merged > 0 AND c.prs_with_lines = c.prs_merged, c.code_add, NULL) AS code_add,
@@ -171,6 +183,7 @@ car AS (
   FROM cars AS c
   LEFT JOIN go AS g ON g.repo = c.repo AND g.car_key = c.car_key
   LEFT JOIN ready AS r ON r.repo = c.repo AND r.car_key = c.car_key
+  LEFT JOIN turns AS t ON t.repo = c.repo AND IFNULL(t.train_issue, 0) = IFNULL(c.train_issue, 0) AND t.car_issue = c.car_issue
 )
 SELECT
   car_issue,
@@ -180,6 +193,7 @@ SELECT
   release_pr,
   developer_model,
   developer_effort,
+  effort_from,
   if(go_at IS NOT NULL, 'H1', 'H2') AS horizon,
   IFNULL(developer_effort, 'no effort data') AS effort,
   if(developer_effort IS NULL, IFNULL(developer_model, 'no model data'), IFNULL(developer_model, 'no model data') || ' · ' || developer_effort) AS slice,

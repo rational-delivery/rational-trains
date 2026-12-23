@@ -71,12 +71,14 @@ const T = (/** @type {string} */ hm) => `2026-10-20T${hm}:00Z`;
 const quoted = (/** @type {unknown} */ v) => `'${String(v).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 
 const CAR_TYPES = { pr: 'INT64', car_issue: 'INT64', train_issue: 'INT64', branch: 'STRING', opened_at: 'TIMESTAMP', merged_at: 'TIMESTAMP', developer_model: 'STRING', developer_effort: 'STRING' };
+const TURN_TYPES = { car_issue: 'INT64', train_issue: 'INT64', execution: 'STRING', turn: 'INT64', executor: 'STRING', model: 'STRING', effort: 'STRING', pr: 'INT64', outcome: 'STRING' };
 const EVENT_TYPES = { event_id: 'STRING', pr: 'INT64', stage: 'STRING', ts: 'TIMESTAMP', detail: 'STRING' };
 const DIFF_TYPES = { pr: 'INT64', head: 'STRING', path: 'STRING', status: 'STRING', additions: 'INT64', deletions: 'INT64' };
 const MAIN_TYPES = { sha: 'STRING', committed_at: 'TIMESTAMP', parents: 'INT64', subject: 'STRING', path: 'STRING', previous_path: 'STRING', additions: 'INT64', deletions: 'INT64' };
 const COMMIT_TYPES = { pr: 'INT64', head: 'STRING', sha: 'STRING', committed_at: 'TIMESTAMP', parents: 'INT64', path: 'STRING', status: 'STRING', additions: 'INT64', deletions: 'INT64' };
 
 const car = (/** @type {number} */ pr, /** @type {number | null} */ carIssue, /** @type {number | null} */ train, /** @type {Record<string, any>} */ o) => ({ pr, car_issue: carIssue, train_issue: train, branch: `feat/${carIssue ?? pr}-car`, opened_at: null, merged_at: null, developer_model: null, developer_effort: null, ...o });
+const turn = (/** @type {number} */ issue, /** @type {number} */ n, /** @type {Record<string, any>} */ o = {}) => ({ car_issue: issue, train_issue: 9053, execution: `codex:${issue}`, turn: n, executor: 'codex', model: 'gpt-6.3-astra', effort: 'high', pr: null, outcome: 'done', ...o });
 const status = (/** @type {number} */ issue, /** @type {string} */ stage, /** @type {string} */ hm) => ({ event_id: `#${issue}:${stage}:${hm}`, pr: null, stage, ts: T(hm), detail: `#${issue}` });
 const file = (/** @type {number} */ pr, /** @type {string} */ path, /** @type {number} */ add, /** @type {number} */ del, st = 'modified') => ({ pr, head: `h${pr}`, path, status: st, additions: add, deletions: del });
 const commit = (/** @type {number} */ pr, /** @type {string} */ sha, /** @type {string} */ hm, /** @type {Array<[string, number, number]>} */ files, parents = 1) => [
@@ -100,7 +102,10 @@ export const railgunCase = (files) => ({
     car(9611, 9511, 9052, { opened_at: T('13:20'), merged_at: T('14:00') }),
     car(9612, 9512, 9052, { opened_at: T('13:40'), merged_at: T('14:30') }),
     car(9613, 9513, null, { opened_at: T('15:00'), merged_at: T('15:30') }),
+    car(9614, 9514, 9053, { opened_at: T('16:00') }),
   ],
+  // 9514, a Codex car: its first turn has no PR; another train's turn and the stand-in's are no evidence of it. 9510: one outside a train.
+  turns: [turn(9510, 1, { train_issue: null, effort: 'xhigh' }), turn(9514, 1), turn(9514, 2, { pr: 9614 }), turn(9514, 3, { train_issue: 9052, effort: 'low' }), turn(9514, 1, { execution: 'command:9514', executor: 'command', model: null, effort: 'low' })],
   events: [
     status(9501, 'status_in_progress', '09:00'),
     status(9501, 'status_in_progress', '10:00'),
@@ -170,34 +175,36 @@ export const FORMAT_CASE = Object.freeze(['f1', 'g1']);
 // Must match railgun_lines.sql's list of format-only commits as written.
 export const FORMAT_LIST = /UNNEST\(ARRAY<STRING>\[[^\]]*\]\)/;
 
-export const RAILGUN_COLUMNS = ['first_pr', 'car_issue', 'train_issue', 'release_pr', 'horizon', 'rg_pr_window', 'effort', 'slice', 'code_add', 'code_del', 'tests_add', 'docs_add', 'rg_pure', 'rg_net', 'rg_gross', 'churn', 'commits', 'commits_after_open', 'rework_lines', 'commit_lines', 'rework', 'refactor_heavy', 'format_add', 'format_del', 'format_only'];
+export const RAILGUN_COLUMNS = ['first_pr', 'car_issue', 'train_issue', 'release_pr', 'horizon', 'rg_pr_window', 'effort', 'slice', 'effort_from', 'code_add', 'code_del', 'tests_add', 'docs_add', 'rg_pure', 'rg_net', 'rg_gross', 'churn', 'commits', 'commits_after_open', 'rework_lines', 'commit_lines', 'rework', 'refactor_heavy', 'format_add', 'format_del', 'format_only'];
 const N = null;
 export const RAILGUN_WANT = [
   // 9501: GO 10:00 (the last before its PR opened), ready 11:00, merged 12:00; release files out, the rename 0;
   // m1 a merge (in neither side), c3 release files only: rework 70 of 420.
-  [9601, 9501, 9050, false, 'H1', 266.6667, 'high', 'claude-opus-5-5 · high', 300, 20, 100, 50, 600, 300, 200, 235, 4, 2, 70, 420, 0.1667, false, 0, 0, false],
+  [9601, 9501, 9050, false, 'H1', 266.6667, 'high', 'claude-opus-5-5 · high', 'transcript', 300, 20, 100, 50, 600, 300, 200, 235, 4, 2, 70, 420, 0.1667, false, 0, 0, false],
   // 9502: first PR 2 minutes after GO: no RG pure; code 40/100: refactor-heavy; commits before the PRs: no rework.
-  [9602, 9502, 9050, false, 'H1', 103.4483, 'no effort data', 'claude-opus-5-5', 40, 100, 60, 0, N, 60, 100, 200, 2, 0, 0, 200, 0, true, 0, 0, false],
+  [9602, 9502, 9050, false, 'H1', 103.4483, 'no effort data', 'claude-opus-5-5', N, 40, 100, 60, 0, N, 60, 100, 200, 2, 0, 0, 200, 0, true, 0, 0, false],
   // 9503: merged, no diff recorded: every line and figure NULL, never 0.
-  [9604, 9503, 9051, false, 'H1', N, 'no effort data', 'no model data', N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N],
-  [9605, N, N, false, 'H2', 20, 'no effort data', 'no model data', 10, 0, 0, 0, N, N, N, N, 1, 0, 0, 10, 0, false, 0, 0, false],
+  [9604, 9503, 9051, false, 'H1', N, 'no effort data', 'no model data', N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N],
+  [9605, N, N, false, 'H2', 20, 'no effort data', 'no model data', N, 10, 0, 0, 0, N, N, N, N, 1, 0, 0, 10, 0, false, 0, 0, false],
   // Train 9050's release PR: flagged, its GO the train issue's; release files only: 0, no net, no rework.
-  [9606, 9050, N, true, 'H1', 0, 'no effort data', 'no model data', 0, 0, 0, 0, 0, N, 0, 0, 1, 0, 0, 0, N, false, 0, 0, false],
-  [9607, 9507, 9050, false, 'H1', N, 'no effort data', 'no model data', N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N],
+  [9606, 9050, N, true, 'H1', 0, 'no effort data', 'no model data', N, 0, 0, 0, 0, 0, N, 0, 0, 1, 0, 0, 0, N, false, 0, 0, false],
+  [9607, 9507, 9050, false, 'H1', N, 'no effort data', 'no model data', N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N],
   // 9508: merged with no GO: its lines, no figure, and not in its train's.
-  [9608, 9508, 9050, false, 'H2', 499.5, 'no effort data', 'no model data', 999, 0, 0, 0, N, N, N, N, 1, 0, 0, 999, 0, false, 0, 0, false],
+  [9608, 9508, 9050, false, 'H2', 499.5, 'no effort data', 'no model data', N, 999, 0, 0, 0, N, N, N, N, 1, 0, 0, 999, 0, false, 0, 0, false],
   // 9509: an empty diff, recorded by its commits: 0 lines, never NULL.
-  [9609, 9509, N, false, 'H2', 0, 'no effort data', 'no model data', 0, 0, 0, 0, N, N, N, N, 1, 0, 0, 0, N, false, 0, 0, false],
-  // 9510: diff rows and no commit (a write cut between batches): nothing recorded, never part.
-  [9610, 9510, N, false, 'H2', N, 'no effort data', 'no model data', N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N],
+  [9609, 9509, N, false, 'H2', 0, 'no effort data', 'no model data', N, 0, 0, 0, 0, N, N, N, N, 1, 0, 0, 0, N, false, 0, 0, false],
+  // 9510: diff rows and no commit (a write cut between batches): nothing recorded, never part; its turn's effort, with no train.
+  [9610, 9510, N, false, 'H2', N, 'xhigh', 'gpt-6.3-astra · xhigh', 'driver', N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N],
   // 9511: f1's lines are out of every class and of rework, shown apart (710 / 680), and outnumber the 5 left:
   // format_only; net 5 over 30 minutes.
-  [9611, 9511, 9052, false, 'H1', 7.5, 'no effort data', 'no model data', 5, 0, 0, 0, 15, 10, 5, 5, 2, 0, 0, 5, 0, false, 710, 680, true],
+  [9611, 9511, 9052, false, 'H1', 7.5, 'no effort data', 'no model data', N, 5, 0, 0, 0, 15, 10, 5, 5, 2, 0, 0, 5, 0, false, 710, 680, true],
   // 9512: g1 comes out of the diff and, made after the PR opened, is no rework; src/s.js keeps its 50, since a reformat
   // takes out only as many lines as the diff deletes of that file. Not format_only: 300 format lines against 400.
-  [9612, 9512, 9052, false, 'H1', 480, 'no effort data', 'no model data', 350, 0, 50, 0, 700, 350, 300, 300, 2, 1, 0, 400, 0, false, 150, 150, false],
+  [9612, 9512, 9052, false, 'H1', 480, 'no effort data', 'no model data', N, 350, 0, 50, 0, 700, 350, 300, 300, 2, 1, 0, 400, 0, false, 150, 150, false],
   // 9513: h2 after the PR opened touches only the copy: 0 commit lines, 0 rework lines, no rework.
-  [9613, 9513, N, false, 'H2', 0, 'no effort data', 'no model data', 0, 0, 0, 0, N, N, N, N, 2, 1, 0, 0, N, false, 0, 0, false],
+  [9613, 9513, N, false, 'H2', 0, 'no effort data', 'no model data', N, 0, 0, 0, 0, N, N, N, N, 2, 1, 0, 0, N, false, 0, 0, false],
+  // 9514: the effort and the model its two turns ran at, from the driver; open, with no GO.
+  [9614, 9514, 9053, false, 'H2', N, 'high', 'gpt-6.3-astra · high', 'driver', N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N],
 ];
 
 export const RAILGUN_TRAIN_COLUMNS = ['train_issue', 'cars', 'cars_with_go', 'cars_with_lines', 'hours', 'lines', 'speed', 'peak_cars', 'format_cars', 'format_add'];
@@ -259,7 +266,8 @@ export function railgunSql(sql, what, files = releaseFiles(), c = railgunCase(fi
     .replaceAll(`\`${Q}.cars_latest\``, 'fx_cars')
     .replaceAll(`\`${Q}.car_events_latest\``, 'fx_events')
     .replaceAll(`\`${Q}.railgun_lines\``, 'fx_lines')
-    .replaceAll(`\`${Q}.car_commits_latest\``, 'fx_commits');
+    .replaceAll(`\`${Q}.car_commits_latest\``, 'fx_commits')
+    .replaceAll(`\`${Q}.turn_usage_latest\``, 'fx_turns');
   const select = paths
     ? 'SELECT path, class FROM fx_lines ORDER BY pr'
     : what === 'v_railgun'
@@ -268,6 +276,7 @@ export function railgunSql(sql, what, files = releaseFiles(), c = railgunCase(fi
   return [
     `WITH fx_cars AS (${rowsOf(paths ? [] : c.cars, CAR_TYPES)}),`,
     `fx_events AS (${rowsOf(paths ? [] : c.events, EVENT_TYPES)}),`,
+    `fx_turns AS (${rowsOf(paths ? [] : c.turns, TURN_TYPES)}),`,
     `fx_diffs AS (${rowsOf(diffs, DIFF_TYPES)}),`,
     `fx_commits AS (${rowsOf(paths ? [] : c.commits, COMMIT_TYPES)}),`,
     `fx_main AS (${rowsOf([], MAIN_TYPES)}),`,
@@ -283,7 +292,7 @@ export function railgunRow(r, columns) {
     if (v == null) return null;
     if (v === 'true' || v === 'false' || typeof v === 'boolean') return v === true || v === 'true';
     const n = Number(v);
-    return ['effort', 'slice', 'horizon', 'week'].includes(name) || !Number.isFinite(n) ? String(v) : Math.round(n * 1e4) / 1e4;
+    return ['effort', 'slice', 'effort_from', 'horizon', 'week'].includes(name) || !Number.isFinite(n) ? String(v) : Math.round(n * 1e4) / 1e4;
   });
 }
 
@@ -302,7 +311,7 @@ export async function checkRailgun({ sql, query, token, say, collected = null, f
     say(false, `railgun_lines' classifier: ${/** @type {Error} */ (error).message}`);
   }
   for (const [view, columns, want, line] of /** @type {const} */ ([
-    ['v_railgun', RAILGUN_COLUMNS, RAILGUN_WANT, "every moment and figure as the rules give them; release files, the copy, merge commits and renames count nothing; under 5 minutes no figure; no lines recorded is NULL, never 0; no effort reads `no effort data` and slices by model alone; a reformat's commits are out of every figure and shown apart, a mixed car keeps its own code"],
+    ['v_railgun', RAILGUN_COLUMNS, RAILGUN_WANT, "every moment and figure as the rules give them; release files, the copy, merge commits and renames count nothing; under 5 minutes no figure; no lines recorded is NULL, never 0; no effort reads `no effort data` and slices by model alone; a Codex car's effort is its turns', one before its PR included; a reformat's commits are out of every figure and shown apart, a mixed car keeps its own code"],
     ['v_railgun_trains', RAILGUN_TRAIN_COLUMNS, RAILGUN_TRAIN_WANT, "a train's figure is its cars' lines over its wall clock, with the peak of overlapping cars; one car without lines leaves no figure; a reformat's lines beside it, never in it"],
     ['v_railgun_weeks', WEEKS_COLUMNS, WEEKS_WANT, "main's weeks in the deployment's zone, the scaffold flagged and a train's merge counted apart, release files out"],
   ])) {

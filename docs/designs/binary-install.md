@@ -146,7 +146,7 @@ What that work does not do, and step 2 adds:
    installed release that nothing pins changes nothing, so this needs no one's yes. A failed fetch is one line, and
    it is tried again later.
 2. **One place to start it.** The upgrade screen (#2209) keeps its sections and its **Run** buttons, and gains one
-   machine-wide action beside **Bring this machine to `<target>`**: "Update every deployment to <v>", run through
+   machine-wide action beside **Finish update**: "Update every deployment to <v>", run through
    `POST /upgrade` as its steps are. The same action is one command, `rt upgrade`. Claude Code's status line, and at step 5 Orca's status bar, shows "<v> ready".
 3. **Every deployment, by the new release's own updater.** `rt upgrade [--deployment <name> | --all]` runs, for each
    deployment the schedule names, the new release's `update.mjs --to v<v>`: its trial, its migrations, its pull

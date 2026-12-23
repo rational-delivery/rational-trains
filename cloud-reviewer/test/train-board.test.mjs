@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planOrder, carNumbers, boardMutation, trainBoard } from '../../quality/train-board.mjs';
+import { planOrder, carNumbers, boardMutation, startLine, trainBoard } from '../../quality/train-board.mjs';
 import { ghText } from '../../quality/gh.mjs';
 import { startFallback } from '../../quality/project-fields.mjs';
 import { refreshTrainStatus, stampFile } from '../../quality/refresh.mjs';
@@ -158,6 +158,13 @@ test('a train goes on the board, paced, and never throws', async () => {
   const failed = await trainBoard(565, { post: true, gh: () => { throw new Error('HTTP 502'); }, json, startImpl: async () => null, tokenImpl: () => null, sleep() {} });
   assert.equal(failed.ok, false);
   assert.match(failed.error, /HTTP 502/);
+});
+
+// protects: the gate's output leaving out what became of the car's start
+test('#2574 the start is said beside the label, whatever came of it', () => {
+  assert.equal(startLine(565, 569, { ok: true, moved: true, to: 'In Progress' }), '== #565: the start of #569: In Progress');
+  assert.equal(startLine(565, 569, { ok: false, moved: true, to: 'In Progress', error: 'its journal row was not written (HTTP 503)' }), '== #565: the start of #569: In Progress (its journal row was not written (HTTP 503))');
+  assert.equal(startLine(565, 569, { ok: false, error: 'HTTP 502' }), '== #565: the start of #569: not moved (HTTP 502)');
 });
 
 test('gh retries a rate limit, and only a rate limit', () => {

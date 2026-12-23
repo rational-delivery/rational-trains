@@ -25,7 +25,7 @@ reports, deduplicate by fingerprint, only then fix.
 
 **Sonnet reviews every car; Codex and Gemini its round 1 where `RT_CAR_REVIEWERS` names them; Codex the train too** (#479, #1567), by the
 `train-review` skill once the PR is open.
-- **Sonnet 5.5 at high effort** (`rational-trains/cloud-reviewer/claude-pr.mjs`, local):
+- **Sonnet 5.6 at high effort** (`rational-trains/cloud-reviewer/claude-pr.mjs`, local):
   **its triaged verdict gates the release queue.**
 - **Gemini** (cloud) reviews **round 1 only** (#774) and **does not gate**
   (#475): a real P1/P2 it lands after the merge is fixed before the train
@@ -36,7 +36,7 @@ reports, deduplicate by fingerprint, only then fix.
 - **The system's defaults (#185): Sonnet alone per car** (`RT_CAR_REVIEWERS=sonnet`,
   at `RT_SONNET_EFFORT=high` unless the car's `**Review effort:**` line says
   otherwise) **and Claude alone per train** (`RT_CLOSEOUT_REVIEWERS=claude`,
-  Opus 5.5 at xhigh). Gemini, DeepSeek, Kimi and Codex each review only where
+  Opus 5.6 at xhigh). Gemini, DeepSeek, Kimi and Codex each review only where
   the product's own line names them, once their keys are there.
 - **Who else reviews round 1 is `RT_CAR_REVIEWERS`** (#1707; the car's own
   `**Reviewers:**` line wins): a product may add **Kimi K3.1 Pro in Gemini's
@@ -58,7 +58,7 @@ reports, deduplicate by fingerprint, only then fix.
   sandbox is known refused, and the car goes on Sonnet's round (`doctor.mjs`
   prints the cure).
 - **Codex reviews the whole train once, at the close-out** (#467), with DeepSeek beside it (`deepseek-train.mjs`, with
-  tools, never gating, #987) and Claude (`claude-train.mjs`, Opus 5.5 at
+  tools, never gating, #987) and Claude (`claude-train.mjs`, Opus 5.6 at
   xhigh on the operator's own login, #184), each only if
   `RT_CLOSEOUT_REVIEWERS` lists it (#1705; one left out exits 0 and says it is
   off). Codex also reads the release PR at 2b, its commits after the train's

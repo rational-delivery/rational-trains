@@ -11,28 +11,31 @@ import { parseArgs } from 'node:util';
 import { buildDiff, buildReleaseDiff, renamesOf } from './lib/diff.mjs';
 import { buildPrompt, reviewedSystemFolder, reviewFacts } from './lib/prompt.mjs';
 import { checkReport } from './lib/check-quotes.mjs';
+import { requestsOf, totalOf, usageOf } from './lib/codex-requests.mjs';
 import { knownIssuesOf, NO_PLAN_LOGIN, PLAN_LIMIT } from './lib/ladder.mjs';
 import { scrub } from './lib/scrub.mjs';
 import { checkTrainArgs, closeoutOff, finishTrain, git, NET, RELEASE_SOURCE, resolveTrain, runTrain, trainFocus, trainFromLog, trainIssueOf } from './lib/train-run.mjs';
 import { isMain } from './lib/main.mjs';
+import { CODEX_MODEL } from './lib/served-models.mjs';
 import { loadSettings } from '../lib/settings.mjs';
 import { methodologyVersion } from '../lib/methodology.mjs';
 import { reviewsDir } from '../lib/reviewers.mjs';
 import { bqIso, utcMinute } from '../lib/time.mjs';
 import { prompt } from '../lib/prompts.mjs';
 import { ghRun } from '../quality/gh.mjs';
+import { CODEX_RATES_FILE, priceOf, rateWarning as warningOf, readLocal } from '../quality/rates/index.mjs';
 
 export { scrub, scrubPosted } from './lib/scrub.mjs';
 export { trainFromLog, renderPr, renderPrPosted, withIds, git } from './lib/train-run.mjs';
+export { CODEX_MODEL };
 
-const RATES = path.join(os.homedir(), '.config', 'codex-rates.json');
 /** train-release.mjs's release commit subject, `v<version> release: …`. */
 const RELEASE_SUBJECT = /^v\d[\d.]* release: /;
 
 export function readEvents(text) {
   const commands = [];
   let last = '';
-  const usage = { input: 0, cached: 0, cacheWrite: 0, output: 0 };
+  const turns = [];
   for (const line of text.split('\n')) {
     let e;
     try {
@@ -42,14 +45,9 @@ export function readEvents(text) {
     }
     if (e.type === 'item.completed' && e.item?.type === 'command_execution' && e.item.exit_code === 0) commands.push(String(e.item.command ?? ''));
     if (e.type === 'item.completed' && e.item?.type === 'agent_message') last = e.item.text ?? '';
-    if (e.type === 'turn.completed' && e.usage) {
-      usage.input += e.usage.input_tokens ?? 0;
-      usage.cached += e.usage.cached_input_tokens ?? 0;
-      usage.cacheWrite += e.usage.cache_write_input_tokens ?? 0;
-      usage.output += e.usage.output_tokens ?? 0;
-    }
+    if (e.type === 'turn.completed' && e.usage) turns.push(usageOf(e.usage));
   }
-  return { commands, last, usage };
+  return { commands, last, usage: totalOf(turns) };
 }
 
 // A changed file is read only by a command that prints its contents: `pwd`, `git status a.js` read nothing.
@@ -170,12 +168,35 @@ export function readNothing({ commands, readable = null, read = null, files = []
   return refusal ? `${what}: ${refusedLine(refusal, { read: proc })}` : what;
 }
 
+// A write is kept 30 minutes, OpenAI's default: the CLI asks for no other.
+const tokensOf = (usage) => ({ input: Math.max(0, usage.input - usage.cached - (usage.cacheWrite ?? 0)), cache_read: usage.cached, cache_write: { '30m': usage.cacheWrite ?? 0 }, output: usage.output });
+
+/** `usage` is one request's, or a list of them; null with no rate, or for a total that could hold a long-context request. @param {object | null} rates the operator's file, which wins over the catalog */
 export function costOf(usage, model, rates) {
-  const r = rates?.[model];
-  if (!r) return null;
-  const writes = usage.cacheWrite ?? 0;
-  const uncached = Math.max(0, usage.input - usage.cached - writes);
-  return Math.round(((uncached * r.input + usage.cached * (r.cached_input ?? r.input) + writes * (r.cache_write ?? r.input) + usage.output * r.output) / 1e6) * 1000) / 1000;
+  const { usd } = priceOf(Array.isArray(usage) ? usage.map(tokensOf) : tokensOf(usage), model, null, { local: rates });
+  return usd == null ? null : Math.round(usd * 1000) / 1000;
+}
+
+/**
+ * A run's cost from its stream: each request at its own price, from Codex's session file where the total leaves it open.
+ * @param {string} stdout @param {{ model: string, rates: object | null, env?: NodeJS.ProcessEnv }} ctx
+ * @returns {{ costUsd: number | null, costNote: string | null }} the note says why there is no cost
+ */
+export function pricedRun(stdout, { model, rates, env = process.env }) {
+  const { usage } = readEvents(String(stdout ?? ''));
+  // A run that never reported usage (killed) spent tokens all the same: unknown, never 0.
+  if (!usage.input && !usage.output) return { costUsd: null, costNote: 'no usage reported' };
+  const whole = priceOf(tokensOf(usage), model, null, { local: rates });
+  const requests = 'split' in whole ? requestsOf(stdout, usage, env) : null;
+  const costUsd = costOf(requests ?? usage, model, rates);
+  return { costUsd, costNote: costUsd == null ? `${whole.why}${'split' in whole ? "; Codex's session file gives no requests that add up to it" : ''}` : null };
+}
+
+/** pricedRun's cost, with the reason on stderr where there is none. @param {string} who @param {string} stdout @param {Parameters<typeof pricedRun>[1]} ctx */
+export function costSaid(who, stdout, ctx) {
+  const { costUsd, costNote } = pricedRun(stdout, ctx);
+  if (costNote) process.stderr.write(`== ${who}: its cost is unknown: ${costNote}\n`);
+  return costUsd;
 }
 
 // Codex has a shell even read-only: only what it needs, never the caller's other tokens.
@@ -268,8 +289,6 @@ function codex(prompt, { cwd, out, model, effort, timeoutMs, env }) {
   });
 }
 
-export const pricedOrNull = (usage, ctx) => (usage.input || usage.output ? costOf(usage, ctx.model, ctx.rates) : null);
-
 async function planFallback(first, { what, ctx, out, attempt }) {
   const limit = first.error || first.code !== 0 ? limitOf(first.stdout) : null;
   if (!limit) return { run: first, marks: { planLimitHit: false, fallback: false } };
@@ -284,7 +303,7 @@ async function planFallback(first, { what, ctx, out, attempt }) {
   const pushed = (ctx.notice ?? noticeOnce)(`codex: the ChatGPT plan's usage limit is reached${resets}; its reviews retry on the Platform key (${what} first)`);
   const run = await attempt({ ...codexEnv('chatgpt'), CODEX_API_KEY: key });
   await pushed;
-  return { run, marks: { ...marks, planCostUsd: pricedOrNull(readEvents(first.stdout).usage, ctx) } };
+  return { run, marks: { ...marks, planCostUsd: pricedRun(first.stdout, ctx).costUsd } };
 }
 
 export async function runCodex(prompt, { ctx, out, what }) {
@@ -374,8 +393,7 @@ export async function reviewPr(t, ctx) {
     changedRead: read.length,
     commands: ev.commands.length,
     usage: ev.usage,
-    // A run that never reported usage (killed) spent tokens all the same: unknown, never 0.
-    costUsd: pricedOrNull(ev.usage, ctx),
+    ...pricedRun(run.stdout, ctx),
     billing,
     ...marks,
     seconds: Math.round((Date.now() - started) / 1000),
@@ -422,16 +440,9 @@ export function requireCodexLogin({ status = loginStatus, warn = (line) => proce
   return { kind, billing: LOGIN_BILLING[kind] };
 }
 
-export function readRates() {
-  try {
-    return JSON.parse(fs.readFileSync(RATES, 'utf8'));
-  } catch {
-    return null;
-  }
-}
+/** The operator's own prices, which win over the catalog's for the models they name. */
+export const readRates = () => readLocal(CODEX_RATES_FILE);
 
-// One constant for the per-car review and the close-out, so they cannot drift onto two models.
-export const CODEX_MODEL = 'gpt-6.1-sol';
 // The oldest codex-cli that reaches CODEX_MODEL through a ChatGPT login; it moves with the model: rt#393
 export const CODEX_MIN_VERSION = '0.166.0';
 export const CODEX_UPGRADE = `npm install -g @openai/codex@${CODEX_MIN_VERSION}`;
@@ -465,11 +476,8 @@ export function modelNotFoundLine(run, { version = installedVersion } = {}) {
   return `codex: model_not_found on codex-cli ${v ?? '(its version not read)'}; a CLI older than ${CODEX_MIN_VERSION} cannot reach the model through a ChatGPT login: ${CODEX_UPGRADE}`;
 }
 
-// A model with no rate records no cost, never $0: the run goes on and says so first, on stderr.
-export function rateWarning(model, rates) {
-  if (rates?.[model]) return null;
-  return `== no rate for ${model} in ~/.config/codex-rates.json${rates ? '' : ' (the file is missing or unreadable)'}: this review's tokens are recorded, its cost is not. Add the model's prices there (input, cached_input, cache_write, output per 1M tokens, with the source and the day read).`;
-}
+/** Said on stderr before a run whose cost will read unknown. @param {string} model @param {object | null} rates */
+export const rateWarning = (model, rates) => warningOf(model, rates, CODEX_RATES_FILE);
 
 /** @template T @param {import('../lib/code-host/port.mjs').Result<T>} r @returns {T} */
 const hostValue = (r) => {

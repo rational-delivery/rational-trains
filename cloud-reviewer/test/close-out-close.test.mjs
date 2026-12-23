@@ -68,6 +68,13 @@ test('close-out-close: every step done closes it, step 7 ticked first', async ()
   assert.deepEqual(w.recorded.at(-1), { trains: [{ train_issue: 50, state: 'closed' }] }, 'the journal row goes through the injected writer');
 });
 
+// protects: a Done the board took, its journal row lost, said as "not Done" (#2574)
+test('close-out-close: a Status not moved and a Done with its journal row lost are told apart', async () => {
+  const lines = async (moved) => (await world().run({ moveImpl: async () => moved })).lines;
+  assert.deepEqual(await lines({ ok: false, moved: true, error: 'its journal row was not written (HTTP 503)' }), ['== #51: closed; its Status is Done on the board, but its journal row was not written (HTTP 503); train #50: arrived -> closed']);
+  assert.deepEqual(await lines({ ok: false, error: 'HTTP 502' }), ['== #51: closed; its Status is not Done: HTTP 502; train #50: arrived -> closed']);
+});
+
 // protects: a step 7 answered by its ticked none box, with no journal step, does not hold the close-out
 test('close-out-close: a ticked none box answers step 7', async () => {
   const none = body().replace('  - [x] Deploy the receiver <!-- step 51:7.1 -->', '  - [x] none, nothing machine-wide');

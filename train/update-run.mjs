@@ -9,12 +9,14 @@ import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { systemFolderOf } from '../ci/system-smoke.mjs';
 import { clearPendingNames, readJson, stateDir, whatRuns, writePendingNames } from '../lib/files.mjs';
 import { refreshPlan, scopesOutside } from '../lib/plugin-refresh.mjs';
-import { ENV_FILE, isNewer, ownVersion, primaryCheckout } from '../lib/settings.mjs';
+import { ENV_FILE, isNewer, loadSettings, ownVersion, primaryCheckout } from '../lib/settings.mjs';
 import { followsMain } from '../lib/session-hook.mjs';
 import { inRange, outsideLine, reinstallLine, supportedRange } from '../lib/version.mjs';
 import { keepMigrated, pinPlugin, rangeArgs, readLedger } from '../lib/update-migrations.mjs';
 import { compareVersions } from '../ci/copy-refresh.mjs';
 import { checkHealth, readActivation } from './activate.mjs';
+import { autopilotSaid, autopilotState } from './autopilot.mjs';
+import { ARM_UNSET, armRead, LOCKED_ARM } from './one-test-run.mjs';
 import { quote, runner } from './command-result.mjs';
 import { COPY_VERSION, copyOf } from './copy-offer.mjs';
 import { dispatcherStep, namesLine } from './dispatch-cron.mjs';
@@ -40,12 +42,14 @@ const PLUGIN_WINDOW = '0.7.26';
 /** #953: the first release whose controller keeps a tag's rollback hold through its own ticks. */
 const HOLD = '0.7.26';
 const REASON_CAP = 300;
+/** #2541: how the line that names the catch-up starts. */
+export const FINISH = 'finish the update on this checkout';
 /** @param {string} v */
 const lineOf = (v) => v.split('.').slice(0, 2).join('.');
 
 /**
  * @typedef {import('./update-trial.mjs').Run} Run
- * @typedef {{ from: string, to: string, down?: boolean, breaking: string[], did: string[], left: string[], teammates: string[] }} Summary teammates: their own machines' steps, never this one's (#2073)
+ * @typedef {{ from: string, to: string, down?: boolean, actions: string[], changed: string[], did: string[], left: string[], teammates: string[] }} Summary teammates: their own machines' steps, never this one's (#2073)
  * @typedef {{ worktree: string, branch: string }} Trial
  * @typedef {import('./update-release.mjs').Release} Release
  * @typedef {{ ok: boolean, line: string, lines?: string[] } | null} Said a sync's or a receiver's answer; null: none to run
@@ -97,8 +101,9 @@ const versionOf = (dir) => {
 /** @param {Summary} s */
 const summaryLines = (s) => [
   `== Rational Trains update: ${s.from} → ${s.to}${s.down ? ' (rollback)' : ''}`,
-  'What needs your action (breaking, oldest first):',
-  ...(s.breaking.length ? s.breaking : ['none']).map((l) => `  ${l}`),
+  'What needs your action:',
+  ...(s.actions.length ? s.actions : ['none']).map((l) => `  ${l}`),
+  ...(s.changed.length ? ['What changed (breaking, oldest first):', ...s.changed.map((l) => `  ${l}`)] : []),
   'What it did:',
   ...s.did.map((l) => `  ${l}`),
   ...(s.teammates.length ? ['What your teammates do:', ...s.teammates.map((l) => `  ${l}`)] : []),
@@ -106,8 +111,22 @@ const summaryLines = (s) => [
   ...(s.left.length ? s.left : ['nothing']).map((l) => `  ${l}`),
 ];
 
-/** The summary said, the activated release's names let go; the run's exit. @param {Here} u @param {number} code */
+/** #2599: how far a train runs on its own, as the checkout's product file says it: a recorded choice among what it did, an unrecorded one left for its owner. @param {Here} u */
+function sayAutopilot(u) {
+  const state = autopilotState(loadSettings({ env: u.env, root: u.base, repoRoot: u.base }));
+  u.s[state.valid ? 'did' : 'left'].push(autopilotSaid(state, `cd ${quote(u.base)} && node ${u.atRoot ? '' : `${SYSTEM_DIR}/`}`));
+}
+
+/** #2598: an unset RT_TEST_ONE is left for its owner until a command or none is written; the trial's check says a ❌ alone. @param {Here} u */
+function sayLockedArm(u) {
+  const arm = armRead(() => loadSettings({ env: u.env, root: u.base, repoRoot: u.base }));
+  if ('cause' in arm && arm.cause === 'unset') u.s.left.push(`${LOCKED_ARM}${ARM_UNSET}`);
+}
+
+/** The summary said, the activated release's names let go; the run's exit. A stopped run's summary stays its stop's alone. @param {Here} u @param {number} code */
 export function end(u, code) {
+  if (code === 0) sayAutopilot(u);
+  if (code === 0) sayLockedArm(u);
   if (u.refresh) u.s.teammates.push(u.refresh);
   if (u.stepped) releaseNames(u, u.stepped);
   for (const line of summaryLines(u.s)) u.log(line);
@@ -831,11 +850,18 @@ function hookMoves(u) {
 /** @param {Here} u */
 const hookSaid = (u) => `your checkout: the session hook moves it to origin/main at the next session start (RT_PRIMARY_FOLLOWS_MAIN=yes); until then its check reads ${versionOf(u.base) ?? 'the old copy'}`;
 
+/** #2541: the catch-up, where this checkout holds it and its deployment is this machine's: it moves the checkout to main, among the rest. @param {Here} u */
+function finishLine(u) {
+  const tool = path.posix.join(systemFolderOf(u.base), 'train/catch-up.mjs');
+  if (notDeployedHere({ ...u, root: u.base }) || !fs.existsSync(path.join(u.base, tool))) return null;
+  return `${FINISH}, whose copy is not ${u.stand.to} yet (its check reads the old copy until then): press Finish update on the upgrade screen, or run: ${copyText(['node', tool, '--to', u.stand.to], u.base)}`;
+}
+
 /** @param {Here} u @param {string[]} first @param {number} code */
 function behindMain(u, first, code) {
   const pull = `git -C ${quote(u.base)} checkout main && git -C ${quote(u.base)} pull --ff-only origin main`;
   // #1045 L13: the older copy's updater lacks the rollback's steps.
   if (u.stand.down && code !== 0) first.push(`do not pull main yet: retry this machine's rollback from this checkout as it is, whose ${u.from} updater carries the rollback's steps; once it has passed: ${pull}`);
   else if (code === 0 && hookMoves(u)) u.s.did.push(hookSaid(u));
-  else first.push(`pull main into your checkout, whose copy is not ${u.stand.to} yet (its check reads the old copy until then): ${pull}`);
+  else first.push((code === 0 && !u.s.down && finishLine(u)) || `pull main into your checkout, whose copy is not ${u.stand.to} yet (its check reads the old copy until then): ${pull}`);
 }

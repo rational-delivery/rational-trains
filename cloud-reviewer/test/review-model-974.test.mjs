@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { GEMINI_RATES, LONG_PROMPT, costOf, discountOn, priceTier } from '../lib/gemini-rates.mjs';
+import { GEMINI_RATES, costOf, discountOn, priceTier } from '../lib/gemini-rates.mjs';
 import { findingsOf, renderCar, REVIEWERS } from '../car-report.mjs';
 import { probe, sound } from '../thinking-probe.mjs';
 import { productRoot } from '../../lib/system-root.mjs';
@@ -135,7 +135,7 @@ test('the Argon alias names its model, sits under aliases, and the tools stay re
 test("deploy.sh's model has a price and HIGH thinking, and the fallback is 3.1 Pro", () => {
   const model = deployedModel();
   assert.equal(model, FALLBACK, 'deploy.sh names no default model in the expected line');
-  assert.ok(GEMINI_RATES.models[model], `${model} has no price in lib/gemini-rates.mjs`);
+  assert.ok(GEMINI_RATES.models[model], `${model} has no price in quality/rates/catalog.json`);
   if (model !== FALLBACK) assert.equal(settings().modelConfigs?.aliases?.[model]?.modelConfig?.generateContentConfig?.thinkingConfig?.thinkingLevel, 'HIGH');
   for (const file of ['entrypoint.sh', 'review.mjs']) assert.match(fs.readFileSync(path.join(reviewer, file), 'utf8'), new RegExp(FALLBACK.replace(/\./g, '\\.')), `${file} lost the fallback`);
 });
@@ -209,7 +209,7 @@ test('deploy.sh gemini puts REVIEW_MODEL on the job and reads it back', () => {
 
 test('deploy.sh refuses a model with no price or no HIGH alias, before building', () => {
   for (const [model, why] of [
-    ['gemini-4-argn', /REVIEW_MODEL=gemini-4-argn: no price in lib\/gemini-rates\.mjs and no HIGH thinking alias in gemini-settings\.json; nothing was built or deployed/],
+    ['gemini-4-argn', /REVIEW_MODEL=gemini-4-argn: no price in quality\/rates\/catalog\.json and no HIGH thinking alias in gemini-settings\.json; nothing was built or deployed/],
     ['gemini-4-argon,REPO=x', /REVIEW_MODEL=gemini-4-argon,REPO=x: no price/],
     ['constructor', /REVIEW_MODEL=constructor: no price/],
   ]) {
@@ -237,6 +237,7 @@ test('Argon has a list price and a dated discount; 3.1 Pro goes long per request
   assert.equal(costOf(m, 'gemini-4-argon', '2026-11-30T23:00:00Z').discount, null, '1 December in Warsaw: the list price');
 
   const pro = (tokens) => costOf(tokens, FALLBACK, '2026-10-14T12:00:00Z');
+  const LONG_PROMPT = 200_000;
   assert.equal(priceTier({ ...m, largestPrompt: LONG_PROMPT }, FALLBACK), 'base');
   assert.deepEqual(pro({ ...m, largestPrompt: LONG_PROMPT }), { costUsd: 14.2, costEffectiveUsd: 14.2, discount: null, tier: 'base' });
   assert.deepEqual(pro({ ...m, largestPrompt: LONG_PROMPT + 1 }), { costUsd: 22.4, costEffectiveUsd: 22.4, discount: null, tier: 'long' });
@@ -246,7 +247,7 @@ test('Argon has a list price and a dated discount; 3.1 Pro goes long per request
   assert.equal(pro({ input: 2_038_000, cached: 4_119_000, output: 269_000 }).costUsd, 8.128);
   assert.equal(costOf(m, 'gemini-unknown', '2026-10-14T12:00:00Z').costUsd, null);
   for (const [name, p] of Object.entries(GEMINI_RATES.models)) {
-    assert.match(p.read, /^\d{4}-\d{2}-\d{2}$/, `${name} has no day it was read`);
+    assert.match(p.checked, /^\d{4}-\d{2}-\d{2}$/, `${name} has no day it was checked`);
     assert.ok(p.source.length > 20, `${name} has no source`);
   }
 });
@@ -256,7 +257,7 @@ test("the car report's model row says what ran, and Gemini's heading names no mo
   const sonnet = { head, gate: 'PASS (no findings)', kept: [], dropped: [], model: 'claude-sonnet-5-5', seconds: 60, costUsd: 0.5 };
   const gemini = { head, gate: 'PASS (no findings)', kept: [], dropped: [], model: 'gemini-4-argon', seconds: 300, costUsd: 2.32 };
   const body = renderCar({ pr: 1000, head, tests: null, sonnet, gemini, rows: findingsOf({ sonnet, gemini }), version: null });
-  assert.match(body, /^\| \| Sonnet 5\.5 \| Gemini \|$/m);
+  assert.match(body, /^\| \| Sonnet 5\.6 \| Gemini \|$/m);
   assert.match(body, /^\| model \| ` claude-sonnet-5-5 ` \| ` gemini-4-argon ` \|$/m);
   assert.equal(REVIEWERS.find((r) => r.key === 'gemini').label, 'Gemini');
 });

@@ -30,6 +30,13 @@ export const POST_BUDGET_MS = 3 * 60_000;
 // No wait on a rate limit: a board GitHub is limiting is left for the next tick.
 const ghBoard = (args, input, opts = {}) => ghText(args, input, { ...opts, waits: [], run: (cmd, argv, o) => execFileSync(cmd, argv, { ...o, timeout: 30_000 }) });
 
+function outcome(t, r) {
+  const lead = `${label(t)}: it had no Train on the board, so Train Guard did not show it`;
+  if (!r?.ok || r.full) return [`${lead}, and this tick could not put it there (${r?.full ? 'the Train field is full' : (r?.error ?? 'no answer')}); the next tick tries again`];
+  const cars = r.numbers?.size ?? 0;
+  return [`${lead}; this tick put it there${cars ? `, with its ${cars} car${cars > 1 ? 's' : ''}` : ''} (\`train-board.mjs --train ${t.number} --post\`, #904)`, ...(r.warning ? [r.warning] : [])];
+}
+
 /** Never throws, never outlasts `budgetMs`; the train's own item is written last, so a part-posted train is named again. */
 export async function postUnposted(trains, { board = trainBoard, gh = ghBoard, budgetMs = POST_BUDGET_MS, clock = Date.now, timer = setTimeout, clear = clearTimeout } = {}) {
   const said = [];
@@ -40,7 +47,6 @@ export async function postUnposted(trains, { board = trainBoard, gh = ghBoard, b
     return gh(args, input, opts);
   };
   for (const t of trains) {
-    const lead = `${label(t)}: it had no Train on the board, so Train Guard did not show it`;
     const left = until - clock();
     let r;
     if (left <= 0) r = { ok: false, error: spent };
@@ -57,11 +63,7 @@ export async function postUnposted(trains, { board = trainBoard, gh = ghBoard, b
         clear(alarm);
       }
     }
-    if (r?.ok) {
-      const cars = r.numbers?.size ?? 0;
-      said.push(`${lead}; this tick put it there${cars ? `, with its ${cars} car${cars > 1 ? 's' : ''}` : ''} (\`train-board.mjs --train ${t.number} --post\`, #904)`);
-      if (r.warning) said.push(r.warning);
-    } else said.push(`${lead}, and this tick could not put it there (${r?.error ?? 'no answer'}); the next tick tries again`);
+    said.push(...outcome(t, r));
   }
   return said;
 }

@@ -39,11 +39,12 @@ async function windowsOf(env, now) {
   return read({ account: account.name, read_at: isoOf(Number(got.c.read_at) * 1000), five_hour: windowOf(got.c.five_hour), seven_day: windowOf(got.c.seven_day) });
 }
 
-/** The reserves without the lanes, which the builder adds. @param {NodeJS.ProcessEnv} env */
+/** The reserves without the lanes, which the builder adds from `lane`, one lane's share by its executor. @param {NodeJS.ProcessEnv} env */
 async function reservesOf(env) {
   const S = await import('../settings.mjs');
-  const { reserve, weekly } = S.reservesOf(S.settingsOf(env));
-  return read({ five_hour: reserve.value, weekly: weekly.value });
+  const settings = S.settingsOf(env);
+  const { reserve, weekly } = S.reservesOf(settings);
+  return read({ five_hour: reserve.value, weekly: weekly.value, lane: S.laneShares(settings) });
 }
 
 /** A moment, never seconds: the snapshot is read up to minutes after it was written. @param {{ tmux: string, deployment: string | null, stateDir: string }} c @param {number} n @param {Date} now */
@@ -118,5 +119,12 @@ export async function localFacts({ trains = [], dir, lockDir = null, deployment 
   return { windows: windows.value, windows_why: windows.why, reserves: reserves.value, reserves_why: reserves.why, conductors };
 }
 
-/** The gate's count: 5 points of the 5-hour window per running lane. @param {Awaited<ReturnType<typeof localFacts>> | null | undefined} m @param {number} lanes */
-export const machineOf = (m, lanes) => (m ? { ...m, reserves: m.reserves ? { five_hour: m.reserves.five_hour + 5 * lanes, weekly: m.reserves.weekly, lanes } : null } : null);
+/**
+ * The gate's count (#2597): each running lane's share by its train's executor, Claude's for one not recorded.
+ * @param {Awaited<ReturnType<typeof localFacts>> | null | undefined} m @param {(string | null)[]} executors one per running lane
+ */
+export function machineOf(m, executors) {
+  if (!m?.reserves) return m ? { ...m, reserves: null } : null;
+  const { five_hour, weekly, lane } = m.reserves;
+  return { ...m, reserves: { five_hour: executors.reduce((sum, executor) => sum + (lane[String(executor)] ?? lane.claude), five_hour), weekly, lanes: executors.length } };
+}

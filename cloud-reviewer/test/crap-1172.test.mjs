@@ -224,6 +224,12 @@ test('#1172 train-cost.mjs, live', async () => {
     assert.match(live, /\(\+\d+ unpriced\)|at API list prices/);
     assert.match(live, /conductor: opus-4-1, unknown-model, unknown \(high\) · car: sonnet-4-5 \(medium\)$/);
 
+    const codex = { conductor: { model: 'claude-opus-4-1', effort: 'high' }, developers: { model: 'gpt-6.3-astra', effort: 'high' }, executor: 'codex', helpers: 'claude-sonnet-4-5' };
+    const file = path.join(w.state, 'snapshot.json');
+    const snap = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ status: { trains: [...snap.status.trains, { train: 77, roles: codex }] } }));
+    assert.match(await costLine(w, 77, /helpers/), / · car asked for: codex gpt-6\.3-astra \(high\) · helpers: sonnet-4-5 \(medium\)$/, 'both roles read from transcripts, the executor still the snapshot\'s (#2600)');
+
     const waiting = await costLine(w, 78, /looking/);
     assert.equal(waiting, "looking for train #78's session… · conductor asked for: opus-5 (max) · car asked for: sonnet-5");
   } finally {

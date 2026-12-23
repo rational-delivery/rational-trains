@@ -179,7 +179,7 @@ test('#1756 report-only: carried in report, refused under enforce, skipped befor
   assert.match(failed.tools[0].reason, /report-only \(telemetry\)/);
 
   const local = await localCheck({ root: report.dir, staticDir: report.staticDir, baselineDir: report.baselineDir, concurrency: 1 });
-  assert.deepEqual([local.verdict, local.skipped], ['PASSED', [{ tool: 'tele', reason: 'the network' }]]);
+  assert.deepEqual([local.verdict, local.skipped], ['NOT MEASURED', [{ tool: 'tele', reason: 'the network' }]]);
   const broken = stage('report', "export const REPORT_ONLY = '';");
   const [said] = await runStage({ root: broken.dir, staticDir: broken.staticDir, baselineDir: broken.baselineDir, reportDir: broken.reportDir, log: () => {}, changed: null });
   assert.match(said.reason, /sets REPORT_ONLY to something that is not a reason/);

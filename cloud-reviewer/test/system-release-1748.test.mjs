@@ -111,7 +111,7 @@ test("a train's release with system fragments releases the system too", { skip: 
     'rational-trains/changelog.d/614.md': '**Change:** breaking\n\n- **A renamed setting** (#614).\n',
   });
   try {
-    const { out, calls, lines } = release(r, [613, 606, 614]);
+    const { out, calls, lines } = release(r, [613, 606, 614], { hopNotes: [{ version: '0.1.4', match: 'A renamed setting', id: 'x', kind: 'new' }] });
     assert.equal(out.version, '0.5.1.0');
     assert.equal(out.system.version, '0.1.4');
     assert.equal(r.read('rational-trains/VERSION'), '0.1.4\n');

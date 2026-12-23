@@ -14,6 +14,7 @@ import { loadSettings } from '../lib/settings.mjs';
 import { repoStamp } from '../quality/journal.mjs';
 import { closuresOf, MEMORY_FILE, memoryKeyed, rankOf } from './finding-closes.mjs';
 import { commandPush, levelOf, notify } from './notify.mjs';
+import { fileVulnerability } from './vulnerability-issue.mjs';
 
 export { MEMORY_FILE };
 /** #1545: a release before it writes this one alone; read once to seed MEMORY_FILE, never written. */
@@ -173,9 +174,10 @@ function within(read, ms) {
  * Under the snapshot writer's lock: the health read first, then the memory. A read observed before the memory's last one
  * decides nothing, so a writer that outlived a stale lock never undoes a newer writer's decision.
  * A closed finding that recovered, or whose severity rose, has its close retired through the inbox, after the memory is written (#2207).
- * @param {{ dir: string, health?: () => Promise<Health>, notice?: (n: Notice) => unknown, now?: () => Date, hold?: () => void, readMs?: number, rules?: () => Rules, retire?: (file: unknown) => Promise<unknown> }} o
+ * Last, a vulnerability streak told for the first time files its issue (#2608): a create that fails changes nothing told.
+ * @param {{ dir: string, file?: typeof fileVulnerability, log?: (line: string) => void, health?: () => Promise<Health>, notice?: (n: Notice) => unknown, now?: () => Date, hold?: () => void, readMs?: number, rules?: () => Rules, retire?: (file: unknown) => Promise<unknown> }} o
  */
-export async function tellHealth({ dir, health = healthNow, notice = recordNotice, now = () => new Date(), hold = () => {}, readMs = READ_MS, rules = rulesNow, retire = putResult }) {
+export async function tellHealth({ dir, health = healthNow, notice = recordNotice, now = () => new Date(), hold = () => {}, readMs = READ_MS, rules = rulesNow, retire = putResult, file = fileVulnerability, log = (line) => process.stderr.write(`${line}\n`) }) {
   hold();
   const observed = now().toISOString();
   const got = await within(health(), readMs);
@@ -187,11 +189,15 @@ export async function tellHealth({ dir, health = healthNow, notice = recordNotic
     hold();
     notice(n);
   }
-  const file = path.join(dir, MEMORY_FILE);
-  fs.writeFileSync(`${file}.tmp`, `${JSON.stringify({ told: next.told, cleared: next.cleared, observed_at: observed }, null, 1)}\n`);
-  fs.renameSync(`${file}.tmp`, file);
+  const kept = path.join(dir, MEMORY_FILE);
+  fs.writeFileSync(`${kept}.tmp`, `${JSON.stringify({ told: next.told, cleared: next.cleared, observed_at: observed }, null, 1)}\n`);
+  fs.renameSync(`${kept}.tmp`, kept);
   const ended = endedCloses(closed, memory, next);
   for (const [close, told] of ended) await retire(retireFile(close, told, observed));
+  for (const f of got.findings.filter((x) => x.vulnerability && !Object.hasOwn(memory.told, x.id) && !Object.hasOwn(memory.cleared, x.id))) {
+    const line = await file(f, { hold });
+    if (line) log(line);
+  }
   return { said: next.notices.map((n) => n.text), decided: true, retired: ended.map(([close]) => close.finding_id) };
 }
 

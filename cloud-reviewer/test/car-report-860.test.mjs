@@ -54,17 +54,17 @@ test("Gemini's tokens_input includes its cached tokens, as every other reviewer'
 
 test("the heading names the effort the run recorded, not a hard-coded one", () => {
   const sonnetR = REVIEWERS.find((r) => r.key === 'sonnet');
-  assert.equal(headingOf(sonnetR, ['xhigh']), 'Sonnet 5.5 (xhigh)');
-  assert.equal(headingOf(sonnetR, ['high', 'xhigh', 'high']), 'Sonnet 5.5 (high, xhigh)');
-  assert.equal(headingOf(sonnetR, []), 'Sonnet 5.5');
-  assert.equal(headingOf(sonnetR, ['x) | injected']), 'Sonnet 5.5', 'only a plain word is shown');
+  assert.equal(headingOf(sonnetR, ['xhigh']), 'Sonnet 5.6 (xhigh)');
+  assert.equal(headingOf(sonnetR, ['high', 'xhigh', 'high']), 'Sonnet 5.6 (high, xhigh)');
+  assert.equal(headingOf(sonnetR, []), 'Sonnet 5.6');
+  assert.equal(headingOf(sonnetR, ['x) | injected']), 'Sonnet 5.6', 'only a plain word is shown');
   assert.equal(headingOf(REVIEWERS.find((r) => r.key === 'gemini'), ['high']), 'Gemini');
   const sonnet = sonnetAt(H2, { effort: 'xhigh' });
   const body = renderCar({ pr: 860, head: H2, tests, sonnet, rows: findingsOf({ sonnet }), version: null });
-  assert.match(body, /^\| \| Sonnet 5\.5 \(xhigh\) \|$/m);
+  assert.match(body, /^\| \| Sonnet 5\.6 \(xhigh\) \|$/m);
   assert.doesNotMatch(body, /\(high\)/);
   const train = renderTrain([{ pr: 1, sonnet: { ...ran(), effort: 'xhigh' }, totals: { sonnet: ran() } }, { pr: 2, sonnet: { ...ran(), effort: 'high' }, totals: { sonnet: ran() } }]);
-  assert.match(train, /^\| \| Sonnet 5\.5 \(xhigh, high\) \|/m);
+  assert.match(train, /^\| \| Sonnet 5\.6 \(xhigh, high\) \|/m);
 });
 
 test('the ladder is read before a reviewer starts: no round 4 runs', async () => {

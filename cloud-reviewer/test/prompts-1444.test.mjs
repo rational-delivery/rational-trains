@@ -158,12 +158,12 @@ test("#1444 without the product's facts, the system's prompt alone", () => {
   assert.match(p, /<role>\nYou are an independent senior reviewer giving a second opinion on a pull request\. The working directory is the code as it stands after the change\. The pull request was written/);
   assert.doesNotMatch(p, /known_blind_spots|\{\{|ACME|apps\/web|analytics\.md|session replay/);
   const steps = [...p.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]));
-  assert.deepEqual(steps, [1, 2, 3, 4, 5, 6, 7]);
-  assert.match(p, /^7\. Keep the report under 900 words/m);
+  assert.deepEqual(steps, [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.match(p, /^8\. Keep the report under 900 words/m);
   assert.match(p, /### \[P2\] One-line statement of the defect\nFile: src\/orders\/total\.js:42\nQuote:\n```\n {2}const total/);
   assert.throws(() => buildPrompt({ prLine: 'PR #1', diff: '' }), /needs the product's facts: reviewFacts\(repo, base\), or null for none/);
   const one = buildPrompt({ prLine: 'PR #1', rt: '', diff: '', facts: { calibration: 'Calibrate: money is P1.' } });
-  assert.match(one, /^6\. Report \[P1\][^\n]*\nCalibrate: money is P1\.\n7\. Keep the report/m);
+  assert.match(one, /^7\. A test the change adds or edits [^\n]*\nCalibrate: money is P1\.\n8\. Keep the report/m);
 });
 
 test('#1444 a prompt is filled whole, in one pass', () => {

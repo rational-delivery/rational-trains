@@ -419,6 +419,9 @@ test('#1106 the header names each role as asked for until its transcript reads i
   assert.equal(rolesLine({ conductor: { models: 'opus-5-5', effort: 'xhigh' }, car: none }, asked), 'conductor: opus-5-5 (xhigh) · car asked for: sonnet-5-5 (high)', 'read once its transcript exists');
   assert.equal(rolesLine({ conductor: { models: 'opus-5-5', effort: null }, car: { models: 'sonnet-5-5', effort: 'high' } }, null), 'conductor: opus-5-5 · car: sonnet-5-5 (high)');
   assert.equal(rolesLine({ conductor: none, car: none }, null), '', 'started by hand: nothing asked, nothing said');
+  const codex = { ...roles, developers: { model: 'CODEX_MODEL', effort: 'high' }, executor: 'codex', helpers: 'claude-opus-5-5' };
+  assert.match(rolesLine({ conductor: none, car: none }, codex), / · car asked for: codex CODEX_MODEL, Codex's default \(high\)$/, '#2600');
+  assert.equal(rolesLine({ conductor: { models: 'opus-5-5', effort: null }, car: { models: 'opus-5-5', effort: 'medium' } }, { ...codex, developers: { model: 'gpt-6.3-astra', effort: 'high' } }), 'conductor: opus-5-5 · car asked for: codex gpt-6.3-astra (high) · helpers: opus-5-5 (medium)', "a helper's transcript is no Codex developer's (#2600)");
 });
 
 // protects: a view reaching GitHub, the journal or a heartbeat file for a status the snapshot already carries (#835, #1280)

@@ -99,7 +99,7 @@ test('a static stage under none passes on the system tools and says no baselines
   systemAtBaseline(reportDir, path.join(dir, 'rational-trains/ci/static/system-baseline'));
   const said = run(dir, ['rational-trains/ci/static/ratchet.mjs', '--report', reportDir]);
   assert.equal(said.status, 0, said.stderr);
-  assert.match(said.stdout, /^== static analysis: PASSED: no baselines \(RT_STATIC_BASELINES=none\)$/m);
+  assert.match(said.stdout, /^== static analysis: NOT MEASURED: no tool: no baselines \(RT_STATIC_BASELINES=none\)$/m);
   assert.doesNotMatch(said.stdout, /cannot be read/);
 
   const shown = run(dir, ['rational-trains/lib/product.mjs', '--show']);
@@ -114,7 +114,7 @@ test('a static stage under none passes on the system tools and says no baselines
   assert.match(localLines({ verdict: 'PASSED', seconds: 1, ran: 2, skipped: [], judged: v })[0], /^== static here: PASSED in 1\.0 s: 2 ran; no baselines \(RT_STATIC_BASELINES=none\)$/);
   assert.equal(verdict({ reportDir, baselineDir: SYSTEM_BASELINE_DIR, noBaselines: true, release: true }).verdict, 'PASSED', 'a release lowers nothing and refuses nothing of the product');
   const empty = verdict({ reportDir, baselineDir: [], noBaselines: true });
-  assert.deepEqual([empty.verdict, logLines(empty)[0]], ['PASSED', `== static analysis: PASSED: ${NO_BASELINES}`]);
+  assert.deepEqual([empty.verdict, logLines(empty)[0]], ['NOT MEASURED', `== static analysis: NOT MEASURED: no tool: ${NO_BASELINES}`]);
 
   const green = tmp('rt-1811-report-');
   const vitest = { numTotalTests: 1, numPassedTests: 1, numFailedTests: 0, numPendingTests: 0, numTodoTests: 0, startTime: 1000, testResults: [{ name: '/app/a.test.js', status: 'passed', startTime: 1000, endTime: 2000, assertionResults: [{ fullName: 'a', status: 'passed' }] }] };

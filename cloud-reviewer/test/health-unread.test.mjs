@@ -284,5 +284,5 @@ test('#1487 a stalled journal: the health tool answers in its budget with the pu
   assert.deepEqual(pull.map((n) => n.severity), ['warn'], JSON.stringify(notices));
   assert.ok(notices.some((n) => /the journal cannot be read: the journal gave no answer in 0\.1 s/.test(n.text)));
   const blind = healthOf({ ...base(NOW), ...journalUnread('late') });
-  assert.deepEqual(blind.checked.filter((c) => c.why === 'late').map((c) => c.signal), ['reviewers', 'test_cost', 'nightly_coverage', 'usage', 'journal_rows', 'probe', 'ride_check']);
+  assert.deepEqual(blind.checked.filter((c) => c.why === 'late').map((c) => c.signal), ['reviewers', 'test_cost', 'nightly_coverage', 'nightly_vulnerability', 'usage', 'journal_rows', 'probe', 'ride_check']);
 });
