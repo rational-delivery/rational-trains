@@ -3,20 +3,26 @@
 // node rational-trains/train/machine.mjs --watchdog [--dry-run | --held]  this deployment's watchdog, from this checkout's system folder
 // node rational-trains/train/machine.mjs --state                         the state to ~/.rational-trains, once every writer here is new enough
 // node rational-trains/train/machine.mjs --tw [--dry-run | --held]        tw, every deployment's train-watch in one dashboard, as ~/.local/bin/tw
-// node rational-trains/train/machine.mjs --hub [--dry-run | --held]       the Factory Center hub as this machine's service, from this deployment's dispatcher worktree (#2011)
+// node rational-trains/train/machine.mjs --hub [--dry-run | --held]       the Factory Center hub as this machine's service, from the installed release its deployments run, else the dispatcher's worktree (#2011, #2676)
 // Exit 0 done, 1 a step failed (a refused move, or an activation running, too), 2 usage.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import { firstLine, runner, withUserBus } from './command-result.mjs';
+import { obsoleteOf } from '../lib/deployment-obsolete.mjs';
 import { activationHolder, activationLock, deploymentOf, heldBy, holdActivation, LEGACY_HOME, moveState, named, OWN_STATE, readJson, STATE_HOME, stateRoot } from '../lib/files.mjs';
-import { agentFile, guiDomain, labelOf, loadAgent, renderAgent, unloadAgent } from '../lib/launchd.mjs';
-import { jobEnv, platformOf } from '../lib/platform.mjs';
-import { isDeployment, isMainModule, isNewer, MACHINE_NAMES, OLD_MACHINE_NAMES, primaryCheckout, readIfThere } from '../lib/settings.mjs';
-import { productRoot, SYSTEM_FOLDER, systemPrefix, systemRoot } from '../lib/system-root.mjs';
+import { agentFile, agentState, guiDomain, labelOf, loadAgent, readAgent, renderAgent, unloadAgent } from '../lib/launchd.mjs';
+import { jobEnv, linkedNodeDir, nodeCommand, platformOf } from '../lib/platform.mjs';
+import { compareReleases } from '../lib/release.mjs';
+import { isDeployment, isMainModule, isNewer, MACHINE_NAMES, OLD_MACHINE_NAMES, primaryCheckout, readIfThere, stateFolder } from '../lib/settings.mjs';
+import { productRoot, releasesDir, SYSTEM_FOLDER, systemPrefix, systemRoot } from '../lib/system-root.mjs';
+import { rtVersion } from '../lib/version.mjs';
 import { placesOf } from './dispatch-cron.mjs';
-import { addressFile, ownerOf, SUPERVISED } from './ops/hub-address.mjs';
+import { isLaid } from './fetched-release.mjs';
+import { ownService } from './ops/hub.mjs';
+import { addressFile, FIRST, ownerOf, SUPERVISED } from './ops/hub-address.mjs';
+import { liveCopies } from './release-fetch.mjs';
 import { machineRoot } from './watch/trains-line.mjs';
 
 export const WATCHDOG_FILES = Object.freeze([
@@ -28,8 +34,17 @@ export const WATCHDOG_FILES = Object.freeze([
 /** #2127: the schedule's one reader, which watchdog.mjs imports from beside it as it does in the system folder. */
 export const WATCHDOG_READER = Object.freeze({ name: 'watch/schedule-line.mjs', mode: 0o644 });
 
-/** A release before #2127 has no reader, and its watchdog reads the line itself. @param {string} from */
-const watchdogCopies = (from) => [...(fs.existsSync(path.join(from, 'train', WATCHDOG_READER.name)) ? [WATCHDOG_READER] : []), ...WATCHDOG_FILES];
+/** #2671: bin/rt-node, which watchdog.sh starts from beside it; no deployment, whose folders are here too, has a name with a dot. */
+export const WATCHDOG_NODE = Object.freeze({ name: 'rt-node.sh', from: 'bin/rt-node', mode: 0o755 });
+
+/**
+ * Each copy and its source; what the watchdog's files start or import is laid before them. A release before #2127 has no reader,
+ * whose watchdog reads the line itself, and one before #2671 no rt-node. @param {string} from
+ */
+const watchdogCopies = (from) => {
+  const beside = [{ ...WATCHDOG_READER, src: path.join(from, 'train', WATCHDOG_READER.name) }, { ...WATCHDOG_NODE, src: path.join(from, WATCHDOG_NODE.from) }];
+  return [...beside.filter((f) => fs.existsSync(f.src)), ...WATCHDOG_FILES.map((f) => ({ ...f, src: path.join(from, 'train', f.name) }))];
+};
 
 /** @param {string | null} deployment @param {{ watchdog: string }} [names] */
 export const watchdogTimer = (deployment, names = MACHINE_NAMES) => (deployment == null ? `${names.watchdog}.timer` : `${names.watchdog}@${deployment}.timer`);
@@ -51,7 +66,7 @@ export function watchdogPlaces({ home, deployment, names = MACHINE_NAMES }) {
 export function watchdogFiles({ home, deployment, platform = platformOf() }) {
   const p = watchdogPlaces({ home, deployment });
   const service = platform === 'darwin' ? [agentFile(home, labelOf('watchdog', deployment))] : p.units.map((u) => path.join(p.unitDir, u));
-  return [...[WATCHDOG_READER, ...WATCHDOG_FILES].map((f) => path.join(p.dir, f.name)), ...service];
+  return [...[WATCHDOG_READER, WATCHDOG_NODE, ...WATCHDOG_FILES].map((f) => path.join(p.dir, f.name)), ...service];
 }
 
 /** Renamed into place, so a timer that fires mid-install never runs half a file. @param {string} src @param {string} dst @param {number} mode @param {boolean} dry @returns {string[]} */
@@ -92,8 +107,8 @@ function lineDiff(installed, laid) {
 
 const SECONDS = /** @type {Record<string, number>} */ ({ '': 1, s: 1, sec: 1, m: 60, min: 60, h: 3600, hr: 3600 });
 
-/** The units stay the one source of the agent's arguments, environment and interval: read, never copied. @param {{ from: string, home: string, deployment: string | null, units: string[], names?: typeof MACHINE_NAMES }} o */
-export function unitAgent({ from, home, deployment, units, names = MACHINE_NAMES }) {
+/** The units stay the one source of the agent's arguments, environment and interval: read, never copied. @param {{ from: string, home: string, deployment: string | null, units: string[], names?: typeof MACHINE_NAMES, job?: Record<string, string> }} o  job: every job's PATH and LANG */
+export function unitAgent({ from, home, deployment, units, names = MACHINE_NAMES, job = jobEnv({ home, platform: 'darwin' }) }) {
   const [service, timer] = units.map((u) => fs.readFileSync(path.join(from, 'train', 'systemd', u), 'utf8'));
   const expand = (/** @type {string} */ s) =>
     s.replace(/%(.)/g, (all, c) => {
@@ -109,10 +124,30 @@ export function unitAgent({ from, home, deployment, units, names = MACHINE_NAMES
   return renderAgent({
     label: labelOf('watchdog', deployment),
     program: [path.join(dir, 'watchdog.sh'), ...args],
-    env: { ...env, ...jobEnv({ home, platform: 'darwin' }) },
+    env: { ...env, ...job },
     interval: Number(every[1]) * SECONDS[every[2]],
     log: path.join(home, '.claude', 'logs', `${named('watchdog', deployment)}.log`),
   });
+}
+
+/**
+ * #2703: whether `text` is the agent this machine's installed Node lays, or another Node here does, whose folder jobEnv() puts
+ * after `linked`: that folder is the one difference let through. @param {string} text @param {Parameters<typeof unitAgent>[0]} agent @param {string | null} linked
+ */
+export function laidByANode(text, agent, linked) {
+  const after = readAgent(text)?.env?.PATH?.split(':')[linked ? 2 : 1];
+  // A Node in ~/.local/bin adds no folder of its own.
+  return [linked, after, path.join(agent.home, '.local', 'bin')].some((dir) => {
+    const node = path.join(dir ?? '', 'node');
+    return path.isAbsolute(node) && fs.existsSync(node) && text === unitAgent({ ...agent, job: jobEnv({ home: agent.home, platform: 'darwin', node, linked }) });
+  });
+}
+
+/** #2671: the watchdog's LaunchAgent is byte for byte the one this release lays, the linked Node's folder on its PATH, which an older release leaves out. @param {{ home: string, deployment: string | null }} o */
+export function agentByLink({ home, deployment }) {
+  const text = readIfThere(agentFile(home, labelOf('watchdog', deployment)));
+  const linked = linkedNodeDir(home);
+  return text != null && linked != null && laidByANode(text, { from: systemRoot(), home, deployment, units: watchdogPlaces({ home, deployment }).units }, linked);
 }
 
 /**
@@ -124,7 +159,7 @@ export function installWatchdog({ from, home = os.homedir(), deployment = null, 
   run = withUserBus(run);
   const p = watchdogPlaces({ home, deployment, names });
   const units = p.units.map((u) => ({ src: path.join(from, 'train', 'systemd', u), dst: path.join(p.unitDir, u), mode: 0o644 }));
-  const copies = [...watchdogCopies(from).map((f) => ({ src: path.join(from, 'train', f.name), dst: path.join(p.dir, f.name), mode: f.mode })), ...(platform === 'darwin' ? [] : units)];
+  const copies = [...watchdogCopies(from).map((f) => ({ src: f.src, dst: path.join(p.dir, f.name), mode: f.mode })), ...(platform === 'darwin' ? [] : units)];
   const missing = [...copies, ...units].filter((c) => !fs.existsSync(c.src)).map((c) => c.src);
   if (missing.length) return { ok: false, lines: [`not a system folder, nothing installed: ${[...new Set(missing)].join(', ')} missing`] };
   const lines = [];
@@ -314,8 +349,8 @@ export function hubFiles({ home, platform = platformOf(), unit = hubOwner(home, 
 
 /**
  * @typedef {{ script: string, port: number, products: string[] }} Detached  a hub started by hand, as --relaunch starts it again
- * @typedef {{ deployment: string | null, hub: string, port: number, products: string[], legacy: string | null, detached?: Detached | null, at: string }} HubRecord
- *   the deployment whose dispatcher worktree supplies the machine's one hub; legacy: a hand-made unit's file, kept until an activation's record;
+ * @typedef {{ release?: string, deployment?: string | null, hub: string, port: number, products: string[], legacy: string | null, detached?: Detached | null, at: string }} HubRecord
+ *   release: the installed one that supplies the machine's one hub (#2676); deployment, in its place: whose dispatcher worktree does; legacy: a hand-made unit's file, kept until an activation's record;
  *   detached: the hub this install stopped, for a rollback to start again
  * @typedef {Record<string, { file: boolean, enabled: boolean, active: boolean }>} HubUnits
  * @typedef {{ from: string, port: number, products: string[], node?: string }} HubLaunch
@@ -324,7 +359,23 @@ export function hubFiles({ home, platform = platformOf(), unit = hubOwner(home, 
 /** @param {string} home @returns {HubRecord | null} */
 export const hubRecord = (home) => readJson(hubPlaces(home).record);
 
-/** The system folder of a dispatcher worktree that holds a hub. @param {string} wt */
+/**
+ * #2676: whether the managed hub was laid here and its service is still switched on: one a person switched off is never started.
+ * launchd keeps a switched-off agent's plist, so its own list is asked; throws where the service manager does not answer.
+ * @param {{ home: string, run?: Run, platform?: NodeJS.Platform }} o
+ */
+export function hubLaid({ home, run = runner, platform = platformOf() }) {
+  const p = hubPlaces(home);
+  if (!hubRecord(home) || !fs.existsSync(platform === 'darwin' ? p.agent : p.unit)) return false;
+  if (platform !== 'darwin') {
+    const r = withUserBus(run)('systemctl', ['--user', 'is-enabled', HUB_UNIT]);
+    if (!r.stdout.trim()) throw new Error(`whether ${HUB_UNIT} is switched on is not read: ${firstLine(r)}`);
+    return r.stdout.trim() === 'enabled';
+  }
+  return !agentState({ label: labelOf('hub'), run: /** @type {any} */ (run) }).disabled;
+}
+
+/** The system folder of a dispatcher worktree or an installed release that holds a hub. @param {string} wt */
 const hubSystem = (wt) => [path.join(wt, SYSTEM_FOLDER), wt].find((d) => fs.existsSync(path.join(d, 'train', 'ops', 'hub.mjs'))) ?? null;
 
 /** @param {string} word */
@@ -334,10 +385,13 @@ const unitWord = (word) => {
 };
 
 /** @param {HubLaunch} o */
-const hubArgv = ({ from, port, products, node = process.execPath }) => [node, path.join(from, 'train', 'ops', 'hub.mjs'), '--port', String(port), ...products.flatMap((p) => ['--product', p])];
+const hubArgv = ({ from, port, products, node = nodeCommand() }) => [node, path.join(from, 'train', 'ops', 'hub.mjs'), '--port', String(port), ...products.flatMap((p) => ['--product', p])];
 
-/** The unit as `from` ships it, its ExecStart this hub's. @param {HubLaunch} o */
-export const hubUnit = (o) => fs.readFileSync(path.join(o.from, 'train', 'systemd', HUB_UNIT), 'utf8').replace(/^ExecStart=.*$/m, () => `ExecStart=${hubArgv(o).map(unitWord).join(' ')}`);
+/** The unit as `from` ships it, its ExecStart this hub's, and its PATH every job's where the installer's Node is linked (#2671). @param {HubLaunch & { home?: string }} o */
+export function hubUnit({ home, ...o }) {
+  const text = fs.readFileSync(path.join(o.from, 'train', 'systemd', HUB_UNIT), 'utf8').replace(/^ExecStart=.*$/m, () => `ExecStart=${hubArgv(o).map(unitWord).join(' ')}`);
+  return linkedNodeDir(home) ? text.replace(/^Environment=PATH=.*$/m, () => `Environment=PATH=${unitWord(jobEnv({ home, platform: 'linux' }).PATH)}`) : text;
+}
 
 /** @param {HubLaunch & { home: string }} o */
 export const hubAgent = (o) => renderAgent({ label: labelOf('hub'), program: hubArgv(o), env: { ...jobEnv({ home: o.home, platform: 'darwin' }), [SUPERVISED]: '1' }, log: hubPlaces(o.home).log, runAtLoad: true, keepAlive: true });
@@ -424,11 +478,12 @@ function must(run, what, args, lines) {
 
 /**
  * The last line a hub-address.mjs child printed, read as JSON; undefined where it is none. Its HOME is the machine's the step
- * chose (#2011: RT_TICKS_HOME's, not the profile's), where the address file and a relaunched hub's are.
+ * chose (#2011: RT_TICKS_HOME's, not the profile's), where the address file and a relaunched hub's are. A hub it launches is
+ * `from`'s, so it never takes the product this process was given for its own (#2668).
  * @param {Run} run @param {string} from @param {string} home @param {string[]} args
  */
 function hubAddressSays(run, from, home, args) {
-  const r = run(process.execPath, [path.join(from, 'train', 'ops', 'hub-address.mjs'), ...args], { env: { HOME: home } });
+  const r = run(process.execPath, [path.join(from, 'train', 'ops', 'hub-address.mjs'), ...args], { env: { HOME: home, RT_PRODUCT_ROOT: undefined } });
   try {
     return { r, out: JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '') };
   } catch {
@@ -447,41 +502,69 @@ function write(file, bytes) {
 
 /**
  * @typedef {{ port: number, pid: number, products: string[], supervised: boolean, service?: string | null, script?: string | null, version?: string | null }} Running  the hub hub-address.mjs --running read
- * @typedef {{ from: string, home: string, deployment: string | null, run: Run, platform: NodeJS.Platform, dry: boolean, keep: { port: number, products: string[] } | null, standIn?: boolean, unit?: string | null }} HubAsk
- *   unit: the service that runs the hub, as the caller resolved it (#2217); else the running hub's
+ * @typedef {{ from: string, home: string, deployment: string | null, release: string | null, copy: string, run: Run, platform: NodeJS.Platform, dry: boolean, keep: { port: number, products: string[] } | null, standIn?: boolean, unit?: string | null }} HubAsk
+ *   release: the installed one `from` is, null for a dispatcher worktree's; copy: the system folder whose machine.mjs a person runs; unit: the service that runs the hub, as the caller resolved it (#2217); else the running hub's
  * @typedef {{ kept: [string, Buffer | null][], units: HubUnits, stopped: Running | null }} HubBefore  what a failed install puts back
  */
 
+/** The release of the system folder that holds a hub.mjs. @param {string} hub */
+const versionOver = (hub) => rtVersion(path.resolve(hub, '..', '..', '..', 'VERSION'));
+
+/** #2676: the hub another worktree or release supplies stays, unless `from`, a dispatcher worktree, is known to be newer. @param {HubAsk} o @param {HubRecord | null} record @returns {string | null} */
+function suppliedElsewhere({ from, deployment, release, keep }, record) {
+  if (keep || release || !record || !fs.existsSync(record.hub) || (!record.release && record.deployment === deployment)) return null;
+  const [own, theirs] = [rtVersion(path.join(from, 'VERSION')), versionOver(record.hub)];
+  if (own && theirs && isNewer(own, theirs)) return null;
+  return `the hub: kept, ${record.release ? `the installed release ${record.release}` : `${record.deployment ?? 'the first deployment'}'s dispatcher worktree`} supplies it (${record.hub})`;
+}
+
+/** @param {HubAsk} o */
+const againBy = ({ copy }) => `node ${path.join(copy, 'train', 'machine.mjs')} --hub`;
+
 /** Why no hub is laid here, null where one is; `left` where a later run may lay it (#2217). @param {HubAsk} o @param {HubRecord | null} record @returns {{ ok: boolean, lines: string[], left?: boolean } | null} */
-function hubRefused({ from, deployment, run, platform, dry, keep }, record) {
+function hubRefused(o, record) {
+  const { from, run, platform, dry } = o;
   const template = path.join(from, 'train', 'systemd', HUB_UNIT);
   if (!fs.existsSync(template)) return { ok: false, lines: [`not a system folder with the hub's unit, nothing installed: ${template} missing`] };
   if (platform !== 'linux' && platform !== 'darwin') return { ok: true, lines: [`the hub's service is not installed here: neither systemd nor launchd runs on ${platform}`] };
-  if (!keep && record && record.deployment !== deployment && fs.existsSync(record.hub)) return { ok: true, lines: [`the hub: kept, ${record.deployment ?? 'the first deployment'}'s dispatcher worktree supplies it (${record.hub})`] };
+  const theirs = suppliedElsewhere(o, record);
+  if (theirs) return { ok: true, lines: [theirs] };
   if (platform !== 'linux' || dry) return null;
   const probe = run('systemctl', ['--user', 'show', '--property=Version']);
-  return probe.error || probe.status !== 0 ? { ok: true, left: true, lines: [`the hub's unit's state could not be read here (systemctl --user cannot run: ${firstLine(probe)}); what is left is: node ${path.join(from, 'train', 'machine.mjs')} --hub`] } : null;
+  return probe.error || probe.status !== 0 ? { ok: true, left: true, lines: [`the hub's unit's state could not be read here (systemctl --user cannot run: ${firstLine(probe)}); what is left is: ${againBy(o)}`] } : null;
 }
 
 /** #2217: a LaunchAgent made by hand that runs the hub, which the install cannot stop and put back: refused before any change. @param {HubAsk} o @param {Running | null} running */
-function ownerRefused({ from, home, platform, unit }, running) {
+function ownerRefused(o, running) {
+  const { home, platform, unit } = o;
   const owner = hubService(home, unit === undefined ? running?.service : unit, platform);
   if (platform !== 'darwin' || !owner || owner === labelOf('hub')) return null;
-  return { ok: false, left: true, lines: [`the hub runs under the LaunchAgent ${owner}, made by hand, which this install cannot stop and put back: nothing changed; unload it, then node ${path.join(from, 'train', 'machine.mjs')} --hub`] };
+  return { ok: false, left: true, lines: [`the hub runs under the LaunchAgent ${owner}, made by hand, which this install cannot stop and put back: nothing changed; unload it, then ${againBy(o)}`] };
 }
 
 /**
  * #2374: a running hub newer than `from`'s copy is never replaced with it, whoever asks: left for a run from a newer copy.
  * #2399: its version is its /hub.json's, else its checkout's VERSION; one still unknown is kept as well.
- * @param {HubAsk} o @param {Running | null} running
+ * #2676: so is the one a hub that is down was laid from, and either where `from` says no release. `kept`: nothing is owed for it.
+ * @param {HubAsk} o @param {Running | null} running @param {HubRecord | null} record
  */
-function olderRefused({ from }, running) {
-  if (!running) return null;
-  const own = readIfThere(path.join(from, 'VERSION'))?.trim();
-  const was = running.version || (running.script ? readIfThere(path.resolve(running.script, '..', '..', '..', 'VERSION'))?.trim() : null);
-  if (!was) return { ok: true, left: true, lines: [`the hub (pid ${running.pid}) says no version, nor does its checkout: kept, never replaced with a copy that may be older`] };
-  if (!own || !isNewer(was, own)) return null;
-  return { ok: true, left: true, lines: [`the hub runs ${was}, newer than ${own} in ${from}: kept, never replaced with an older copy`] };
+function olderRefused({ from, keep }, running, record) {
+  const kept = (/** @type {string} */ line) => ({ ok: true, left: true, kept: true, lines: [line] });
+  const script = running ? running.script : record?.hub;
+  const was = running?.version || (script ? versionOver(script) : null);
+  if (keep || (!running && !was)) return null;
+  if (!was) return kept(`the hub (pid ${running?.pid}) says no version, nor does its checkout: kept, never replaced with a copy that may be older`);
+  const own = rtVersion(path.join(from, 'VERSION'));
+  if (own && !isNewer(was, own)) return null;
+  const hub = running ? `the hub runs ${was}` : `the hub, which is down, was laid from ${was}`;
+  return kept(own ? `${hub}, newer than ${own} in ${from}: kept, never replaced with an older copy` : `${hub}, and ${from} says no release: kept, never replaced with a copy that may be older`);
+}
+
+/** #2676: its service's restart ends every process of the service, this one too where the hub or a page of it started it. @param {HubAsk} o */
+function insideRefused(o) {
+  const service = ownService(process.env, o.platform);
+  if (service !== HUB_UNIT && service !== labelOf('hub')) return null;
+  return { ok: true, left: true, lines: [`the hub runs this process, which its move to ${o.from} would end: from a terminal, ${againBy(o)}`] };
 }
 
 /**
@@ -499,7 +582,7 @@ function hubAddressOf({ home, run, keep }, record) {
 }
 
 /** @param {HubAsk} o @param {HubRecord | null} record @param {{ running: Running | null, port: number, products: string[] }} at */
-function hubPlan({ from, home, deployment, platform, unit }, record, { running, port, products }) {
+function hubPlan({ from, home, deployment, release, platform, unit }, record, { running, port, products }) {
   const p = hubPlaces(home);
   const darwin = platform === 'darwin';
   const owner = handMade(home, unit === undefined ? running?.service : unit);
@@ -508,9 +591,9 @@ function hubPlan({ from, home, deployment, platform, unit }, record, { running, 
     p,
     running,
     legacy,
-    next: { deployment, hub: path.join(from, 'train', 'ops', 'hub.mjs'), port, products, legacy: legacy ?? record?.legacy ?? null },
+    next: { ...(release ? { release } : { deployment }), hub: path.join(from, 'train', 'ops', 'hub.mjs'), port, products, legacy: legacy ?? record?.legacy ?? null },
     file: darwin ? p.agent : p.unit,
-    text: darwin ? hubAgent({ from, port, products, home }) : hubUnit({ from, port, products }),
+    text: darwin ? hubAgent({ from, port, products, home }) : hubUnit({ from, port, products, home }),
     where: `http://127.0.0.1:${port}/${products.length ? ` with ${products.join(', ')}` : ''}`,
     detached: running && !running.supervised ? running : null,
   };
@@ -584,28 +667,28 @@ export function relaunchHub({ home, run = runner, hub, from = systemRoot() }) {
 }
 
 /**
- * #2011: the machine's one Factory Center hub as a service, from `from`, a dispatcher worktree's system folder, which every update
- * moves. It keeps the running hub's port and --product checkouts (`keep` gives them instead), stops a hand-made factory-center
+ * #2011: the machine's one Factory Center hub as a service, from `from`: `release`'s installed folder (#2676), or a dispatcher
+ * worktree's system folder, which every update moves. It keeps the running hub's port and --product checkouts (`keep` gives them instead), stops a hand-made factory-center
  * unit that runs a hub (its file kept for retireLegacy) and a hub started detached, then starts its own and waits for it to serve
- * that address; any failure puts the hub back as it was, a detached one started again. Another deployment's hub stays.
+ * that address; any failure puts the hub back as it was, a detached one started again. Another deployment's hub stays where it is no older.
  * #2217: `unit`, the service that runs the hub, stopped, disabled and put back in its place; any other service's hub is refused.
  * `left`: nothing installed, for a later run to do (#2217).
- * @param {{ from: string, home?: string, deployment?: string | null, run?: Run, platform?: NodeJS.Platform, dry?: boolean, keep?: { port: number, products: string[] } | null, standIn?: boolean, unit?: string | null }} o
- * @returns {{ ok: boolean, lines: string[], left?: boolean }}
+ * @param {{ from: string, home?: string, deployment?: string | null, release?: string | null, copy?: string, run?: Run, platform?: NodeJS.Platform, dry?: boolean, keep?: { port: number, products: string[] } | null, standIn?: boolean, unit?: string | null }} o
+ * @returns {{ ok: boolean, lines: string[], left?: boolean, kept?: boolean }}
  */
-export function installHub({ from, home = os.homedir(), deployment = null, run = runner, platform = platformOf(), dry = false, keep = null, standIn = false, unit = undefined }) {
+export function installHub({ from, home = os.homedir(), deployment = null, release = null, copy = from, run = runner, platform = platformOf(), dry = false, keep = null, standIn = false, unit = undefined }) {
   run = withUserBus(run);
   /** @type {HubAsk} */
-  const o = { from, home, deployment, run, platform, dry, keep, standIn, unit };
+  const o = { from, home, deployment, release, copy, run, platform, dry, keep, standIn, unit };
   const record = hubRecord(home);
   const refused = hubRefused(o, record);
   if (refused) return refused;
   const at = hubAddressOf(o, record);
   if ('why' in at) return { ok: false, lines: [String(at.why)] };
-  const wrong = olderRefused(o, at.running) ?? ownerRefused(o, at.running);
+  const wrong = olderRefused(o, at.running, record) ?? ownerRefused(o, at.running);
   if (wrong) return wrong;
   const plan = hubPlan(o, record, at);
-  const kept = hubKept(o, record, plan);
+  const kept = hubKept(o, record, plan) ?? insideRefused(o);
   if (kept) return kept;
   const lines = /** @type {string[]} */ ([]);
   const owner = plan.legacy && path.basename(plan.legacy);
@@ -659,22 +742,42 @@ export function removeHub({ home, run = runner, platform = platformOf(), dry = f
   return lines;
 }
 
-/** #2217: this deployment's dispatcher worktree and its system folder that holds a hub, null where none does. @param {{ home: string, env: NodeJS.ProcessEnv, deployment: string | null }} o */
-export function hubSource({ home, env, deployment }) {
-  const wt = placesOf({ env, home, deployment, checkout: () => env.DISPATCH_CHECKOUT || primaryCheckout(productRoot(env)) || productRoot(env) }).worktree;
-  return { wt, from: fs.existsSync(wt) ? hubSystem(wt) : null };
+/** @typedef {{ wt: string | null, from: string | null, release: string | null, deployment: string | null, copy: string | null, unread: string[] }} HubSource  wt: the caller's own dispatcher worktree; unread: what is not known here, named */
+
+/**
+ * #2676: the folder the machine's hub runs from: the newest release a live deployment here runs, as installed, never merely the
+ * newest installed; where that one is not installed, the dispatcher's worktree that runs it. A deployment whose release is not
+ * read counts for none. `deployment`: the caller's, its worktree counted before the schedule names it; undefined for the machine's.
+ * @param {{ home: string, env: NodeJS.ProcessEnv, deployment?: string | null, run?: Run }} o @returns {HubSource}
+ */
+export function hubSource({ home, env, deployment, run = runner }) {
+  const { copies, unread } = liveCopies({ home, env, run: /** @type {any} */ (run) });
+  const wt = deployment === undefined ? null : placesOf({ env, home, deployment, checkout: () => env.DISPATCH_CHECKOUT || primaryCheckout(productRoot(env)) || productRoot(env) }).worktree;
+  if (wt && fs.existsSync(wt) && !copies.some((c) => c.deployment === deployment) && !obsoleteOf(stateFolder(home, deployment))) {
+    const system = hubSystem(wt);
+    copies.push({ deployment: deployment ?? null, system, version: system && rtVersion(path.join(system, 'VERSION')) });
+  }
+  const said = [...unread, ...copies.filter((c) => !c.version).map((c) => `${c.deployment ?? FIRST}'s release is not read (${c.system ? path.join(c.system, 'VERSION') : 'its folder is not known'}), so it does not move the hub`)];
+  const own = (/** @type {typeof copies[number]} */ c) => Number(c.deployment === deployment);
+  const [newest] = copies.filter((c) => c.version).sort((a, b) => compareReleases(String(b.version), String(a.version)) || own(b) - own(a));
+  const laid = newest?.version && isLaid(home, newest.version) ? hubSystem(path.join(releasesDir(home), newest.version)) : null;
+  if (laid) return { wt, from: laid, release: newest.version, deployment: null, copy: newest.system, unread: said };
+  const there = [newest, copies.find(own)].find((c) => c?.system && fs.existsSync(path.join(c.system, 'train', 'ops', 'hub.mjs')));
+  return { wt, from: there?.system ?? null, release: null, deployment: there?.deployment ?? null, copy: there?.system ?? null, unread: said };
 }
 
 /**
- * #2011 --hub: from this deployment's dispatcher worktree; outside an activation (`held` false) the hand-made unit's file goes to .bak at once.
- * @param {{ home: string, env: NodeJS.ProcessEnv, deployment: string | null, run?: Run, platform?: NodeJS.Platform, dry?: boolean, held?: boolean, unit?: string | null }} o
- * @returns {{ ok: boolean, lines: string[], left?: boolean }}
+ * #2676: the machine's one mover: whoever calls it last leaves the hub on the newest release a deployment here runs. Outside an
+ * activation (`held` false) the hand-made unit's file goes to .bak at once.
+ * @param {{ home: string, env: NodeJS.ProcessEnv, deployment?: string | null, run?: Run, platform?: NodeJS.Platform, dry?: boolean, held?: boolean, unit?: string | null }} o
+ * @returns {{ ok: boolean, lines: string[], left?: boolean, kept?: boolean }}
  */
 export function hubStep({ home, env, deployment, run = runner, platform = platformOf(), dry = false, held = false, unit = undefined }) {
-  const { wt, from } = hubSource({ home, env, deployment });
-  if (!from) return { ok: false, lines: [`no dispatcher worktree with a hub at ${wt}: the schedule installs one (train/dispatch.sh --install)`] };
-  const r = installHub({ from, home, deployment, run, platform, dry, standIn: env.RT_SERVICES_STAND_IN === '1', unit });
-  return r.ok && !r.left && !dry && !held ? { ok: true, lines: [...r.lines, ...retireLegacy({ home, run, platform })] } : r;
+  const { wt, from, copy, unread, ...by } = hubSource({ home, env, deployment, run });
+  if (!from) return { ok: false, lines: [...unread, `no dispatcher worktree with a hub at ${wt ?? 'any deployment here'}: the schedule installs one (train/dispatch.sh --install)`] };
+  const r = installHub({ from, ...by, copy: copy ?? from, home, run, platform, dry, standIn: env.RT_SERVICES_STAND_IN === '1', unit });
+  const retired = r.ok && !r.left && !dry && !held ? retireLegacy({ home, run, platform }) : [];
+  return { ...r, lines: [...unread, ...r.lines, ...retired] };
 }
 
 const USAGE = `usage: node ${systemPrefix()}train/machine.mjs --watchdog [--dry-run | --held] | --state | --tw [--dry-run | --held] | --hub [--dry-run | --held]`;

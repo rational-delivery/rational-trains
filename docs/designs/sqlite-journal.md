@@ -745,7 +745,8 @@ deployment (`RT_DEPLOYMENT=smoke`), so the checkout's own `rational-trains.env` 
 runs `loadSqlite()`'s checks and opens `journalFile()` through `openDatabase()`, as the first write does, so a Node
 the loader refuses (a Node 22 from Homebrew or nvm) is ❌ with the loader's sentence naming Node 24 LTS at the check,
 never at the first write of a night. The same checks then run under the `node` the night runs (#269):
-`dispatch.sh` puts `$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin` first and calls plain `node`, so a
+`dispatch.sh` puts `$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin` first (the installed Node's folder second, where
+it is linked: #2671) and calls plain `node`, so a
 shell on nvm's Node 24 with Ubuntu's Node 22 at `/usr/bin/node` is ❌ with the loader's sentence and that path,
 and no `node` on that PATH is ❌ too. ✅ names SQLite's and Node's versions, the shell's and the night's; a SQLite
 newer than `TESTED_SQLITE`, of either, makes it ⚠️ (#664). It

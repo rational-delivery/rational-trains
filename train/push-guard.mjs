@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { nodeCommand } from '../lib/platform.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 
 // A hook inherits the pusher's RT_PRODUCT_ROOT, which settings.mjs reads as it loads and may not hold this guard: #2546
@@ -112,7 +113,7 @@ const quote = (text) => {
 };
 
 /** The line a hook git does not run from our folder adds at its top: the guard reads git's input from a copy, and the rest of the hook reads it again. */
-export const callLine = (node = process.execPath, guard = SELF) =>
+export const callLine = (node = nodeCommand(), guard = SELF) =>
   `in=$(mktemp) || exit 1; cat > "$in"; ${quote(node)} ${quote(guard)} pre-push "$1" "$2" < "$in" || { rm -f "$in"; exit 1; }; exec < "$in"; rm -f "$in"`;
 
 /** The kept hook is found beside the hook at run time, so a moved checkout keeps it: #2163 @param {{ node: string, installed: string, relative: string }} hook */
@@ -190,7 +191,7 @@ function install({ cwd = process.cwd(), dryRun = false } = {}) {
   }
   const hook = path.join(hooks.dir, 'pre-push');
   const kept = path.join(hooks.dir, 'pre-push.kept');
-  const script = hookScript({ node: process.execPath, installed: SELF, relative: `${systemPrefix()}train/push-guard.mjs` });
+  const script = hookScript({ node: nodeCommand(), installed: SELF, relative: `${systemPrefix()}train/push-guard.mjs` });
   const old = readText(hook);
   const keep = old != null && !old.includes(MARKER);
   if (old === script || (keep && CALLS_GUARD.test(old) && runnable(hook))) return { code: 0, lines: [`push guard: installed in ${hooks.dir} already`] };

@@ -22,13 +22,14 @@ import { runtimeVerdict } from '../lib/runtime.mjs';
 import { COPIED, copyDir, withEntry } from '../lib/session-hook-install.mjs';
 import { ENV_FILE, isNewer, ownVersion, PENDING_NAMES, primaryCheckout, PRODUCT_FILE, readIfThere } from '../lib/settings.mjs';
 import { configFolders } from '../lib/skill-pointers.mjs';
-import { productRoot, systemRoot } from '../lib/system-root.mjs';
+import { commandRoot, productRoot, systemRoot } from '../lib/system-root.mjs';
 import { bridgedDown, bridgeRefusal, keepMigrated, keepRolledBack, ledgerFile, namesOut, rangeArgs, readLedger, restoreOwned, rollbackBridges, valueBridges } from '../lib/update-migrations.mjs';
 import { moveTickMinute, placesOf } from './dispatch-cron.mjs';
 import { isHealthHold, PAUSED } from './dispatch-pause.mjs';
-import { hubFiles, hubRecord, hubUnits, relaunchHub, restoreHubUnits, retireLegacy, watchdogFiles } from './machine.mjs';
+import { hubFiles, hubLaid, hubRecord, hubStep, hubUnits, relaunchHub, restoreHubUnits, retireLegacy, watchdogFiles } from './machine.mjs';
 import { digestOf, pullBack, REFRESH_UNKILLED, TICK_READER } from './update-migrate.mjs';
 import { checkMarks, keepLocally, LOCAL_SETTINGS, localFiles, markLine, MIGRATE, runCommand, settingsStep, smokeStep } from './update-trial.mjs';
+import { readUpgrade } from './upgrade-record.mjs';
 
 const USAGE = 'node train/activate.mjs --tick [--deployment <name>] | --check [--tag v<version>]   (--check activates, as a tick does: it is no dry run)';
 const CANDIDATE = 'candidate';
@@ -243,7 +244,10 @@ export function activate({ caller, inTick = false, run = runCommand, env = proce
 function activateHeld(given, env) {
   const x = passOf(given, env);
   const r = activateOnce(x);
-  if (r.state === 'activated') refreshPlugin(x);
+  if (r.state === 'activated') {
+    refreshPlugin(x);
+    moveHub(x);
+  }
   return { x, r };
 }
 
@@ -512,7 +516,7 @@ function hookFiles(x) {
 /** The candidate's check against the installed one's, a newly red item alone blocking, then its smoke, both on the staged view. @param {Pass} x @param {NodeJS.ProcessEnv} view */
 function validate(x, view) {
   x.step = 'check';
-  const checked = settingsStep(checkMarks(x.wt, x.run, x.env), checkMarks(x.cand, x.run, view), { down: x.down });
+  const checked = settingsStep(checkMarks(x.wt, x.run, x.env), checkMarks(x.cand, x.run, view), { down: x.down, root: x.cand, env: x.env, deployment: x.deployment });
   x.lines.push(...checked.lines);
   if (!checked.ok) throw new Error(checked.blocking.map(markLine).join('; ') || checked.lines[0]);
   x.step = 'smoke';
@@ -613,7 +617,7 @@ export function checkHealth({ wt, run = runCommand, env }) {
 function refreshPlugin(x) {
   // #953: a rollback's refresh is this controller's own, since an older release has none or never moves a plugin down.
   const tool = path.join(x.down ? systemRoot() : path.join(x.wt, systemFolderOf(x.wt)), REFRESH);
-  const again = `node ${tool} --refresh${x.down ? ` --rollback --root ${x.wt}` : ''}`;
+  const again = `node ${x.down ? path.join(commandRoot(), REFRESH) : tool} --refresh${x.down ? ` --rollback --root ${x.wt}` : ''}`;
   if (!fs.existsSync(tool)) return void (x.down && x.left.push(`the plugin's refresh: not run, ${tool} is not there; from a checkout of v${x.installed.version}: ${again}`));
   const profile = rehearsalProfile(x.deployment, x.claude);
   if (REHEARSAL.test(x.deployment ?? '') && !profile) return void x.lines.push(`the plugin's refresh: not run, ${x.deployment} is a rehearsal deployment and this activation runs outside its isolated profile, so no account of this machine follows its pin (#1033)`);
@@ -623,6 +627,23 @@ function refreshPlugin(x) {
   x.lines.push(line);
   if (r.status === 0) x.did.push(line);
   else x.left.push(`${line}: ${again}, once it is fixed`);
+}
+
+/**
+ * #2676: the machine's hub to the newest release a deployment here runs, once this one's is on record: its failure puts the hub back
+ * and undoes no activation. A live rt upgrade moves it itself, after its last deployment.
+ * @param {Pass} x
+ */
+function moveHub(x) {
+  try {
+    if (!hubLaid({ home: x.home, run: x.run })) return;
+    if (readUpgrade(x.home)?.live) return void x.lines.push('the hub: left to the rt upgrade that runs, which moves it at its end');
+    const r = hubStep({ home: x.home, env: { ...x.env, DISPATCH_WORKTREE: x.wt }, deployment: x.deployment, run: x.run });
+    x.lines.push(...r.lines.map((l) => `the hub: ${l}`));
+    if (!r.ok || (r.left && !r.kept)) x.left.push(`the hub: ${r.lines.at(-1)}`);
+  } catch (error) {
+    x.left.push(`the hub: not moved (${messageOf(error)})`);
+  }
 }
 
 /** @param {Pass} x */

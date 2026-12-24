@@ -715,7 +715,15 @@ module.exports = (name) => {
 };
 `;
 
-function cronWorld() {
+/** A kicked tick stays at its end, its lock held, while its home holds the file tick-held. */
+function holdAtItsEnd(script) {
+  const end = '  return "$code"\n}\n';
+  const text = fs.readFileSync(script, 'utf8');
+  assert.ok(text.includes(end), 'the tick ends where it did');
+  fs.writeFileSync(script, text.replace(end, () => `  while [ -n "$kicked" ] && [ -e "$HOME/tick-held" ]; do sleep 0.05; done\n${end}`));
+}
+
+function cronWorld({ heldAtItsEnd = false } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-cron-'));
   const home = path.join(tmp, 'home');
   const primary = path.join(tmp, 'solution', 'primary');
@@ -728,6 +736,7 @@ function cronWorld() {
   git(primary, 'init', '-q', '-b', 'main');
   copySystem(path.join(primary, 'rational-trains'), { skip: (rel) => rel === 'cloud-reviewer/test' });
   standInActivation(path.join(primary, 'rational-trains'));
+  if (heldAtItsEnd) holdAtItsEnd(path.join(primary, 'rational-trains/train/dispatch.sh'));
   fs.chmodSync(path.join(primary, 'rational-trains/train/dispatch.sh'), 0o755);
   fs.writeFileSync(path.join(primary, '.gitignore'), 'rational-trains.env\n');
   fs.writeFileSync(path.join(primary, 'rational-trains.env'), `${Object.entries(NAMES_ENV).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join('\n')}\n`);
@@ -749,6 +758,15 @@ function cronWorld() {
   w.env = { HOME: home, LOGNAME: 'test', SHELL: '/bin/sh', PATH: '/usr/bin:/bin', RT_QUALITY_OFF: '1', DISPATCH_SIGNAL: path.join(bin, 'signal'), DISPATCH_GH: path.join(bin, 'gh'), DISPATCH_TMUX: path.join(bin, 'tmux'), DISPATCH_CLAUDE: path.join(bin, 'claude'), DISPATCH_CRONTAB: path.join(bin, 'crontab'), DISPATCH_START_CHECK_MS: '0' };
   w.script = (where, ...args) => spawnSync(path.join(where, 'rational-trains/train/dispatch.sh'), args, { env: w.env, encoding: 'utf8', timeout: 60_000 });
   w.done = () => fs.rmSync(tmp, { recursive: true, force: true });
+  w.tickLock = path.join(home, '.rational-trains/dispatch-tick.lock');
+  w.tickEnded = (whileHeld = () => {}) => {
+    for (let i = 0; i < 600; i++) {
+      if (spawnSync('flock', ['-n', w.tickLock, 'true']).status === 0) return;
+      whileHeld();
+      spawnSync('sleep', ['0.1']);
+    }
+    assert.fail(`${w.tickLock} is still held: ${w.log().join('\n')}`);
+  };
   return w;
 }
 
@@ -827,10 +845,9 @@ test('in cron’s environment, end to end: install, tick, refusals, pause, unins
     assert.equal(acted(), before);
     assert.equal(w.script(w.wt, '--resume').status, 0);
 
-    const lockFile = path.join(w.home, '.rational-trains/dispatch-tick.lock');
-    const holder = spawn('flock', ['-x', '-o', lockFile, 'sleep', '20'], { stdio: 'ignore', detached: true });
+    const holder = spawn('flock', ['-x', '-o', w.tickLock, 'sleep', '20'], { stdio: 'ignore', detached: true });
     try {
-      for (let i = 0; i < 100 && spawnSync('flock', ['-n', lockFile, 'true']).status === 0; i++) spawnSync('sleep', ['0.05']);
+      for (let i = 0; i < 100 && spawnSync('flock', ['-n', w.tickLock, 'true']).status === 0; i++) spawnSync('sleep', ['0.05']);
       assert.notEqual(w.git(w.primary, 'rev-parse', 'origin/main'), head, 'main is ahead of the worktree');
       assert.equal(w.script(w.wt, '--tick').status, 0);
       assert.match(w.log().at(-1), /\| skipped: the previous tick still runs$/);
@@ -840,7 +857,7 @@ test('in cron’s environment, end to end: install, tick, refusals, pause, unins
       process.kill(-holder.pid);
     }
 
-    for (let i = 0; i < 100 && spawnSync('flock', ['-n', lockFile, 'true']).status !== 0; i++) spawnSync('sleep', ['0.05']);
+    w.tickEnded();
     const quiet = `${Math.floor(Date.now() / 1000) - 20 * 60} 0\n`;
     w.setWorld({ ...w.world(), signal: [5, 'idle: no ready train (the last train, #708 (Cart 0.5.3), has arrived)\n'], states: { 708: 'arrived' }, sessions: ['train-708', 'notes'], windows: { 'train-708': quiet } });
     const dryClose = w.script(w.primary, '--dry-run');
@@ -905,10 +922,9 @@ test('#1013 a retrospective posted, a kick: the next train starts now, not at th
     assert.equal(kick('nine').status, 64, 'a train is a number');
 
     w.setWorld({ ...w.world(), signal: GREEN_988, states: { 972: 'arrived', 988: 'ready' } });
-    const lockFile = path.join(w.home, '.rational-trains/dispatch-tick.lock');
-    fs.mkdirSync(path.dirname(lockFile), { recursive: true });
-    holder = spawn('flock', ['-x', '-o', lockFile, 'sleep', '2'], { stdio: 'ignore', detached: true });
-    for (let i = 0; i < 100 && spawnSync('flock', ['-n', lockFile, 'true']).status === 0; i++) spawnSync('sleep', ['0.05']);
+    fs.mkdirSync(path.dirname(w.tickLock), { recursive: true });
+    holder = spawn('flock', ['-x', '-o', w.tickLock, 'sleep', '2'], { stdio: 'ignore', detached: true });
+    for (let i = 0; i < 100 && spawnSync('flock', ['-n', w.tickLock, 'true']).status === 0; i++) spawnSync('sleep', ['0.05']);
 
     const began = Date.now();
     const asked = kick('972');
@@ -916,6 +932,7 @@ test('#1013 a retrospective posted, a kick: the next train starts now, not at th
     assert.match(asked.stdout, /^kicked: the dispatcher's tick runs now in the background \(pid \d+\), as cron's does, for #972/);
     assert.ok(Date.now() - began < 10_000, 'the conductor does not wait for the tick');
     for (let i = 0; i < 600 && !w.log().some((l) => /STARTED #988/.test(l)); i++) spawnSync('sleep', ['0.1']);
+    w.tickEnded();
     const line = w.log().find((l) => /STARTED #988/.test(l));
     const cronLog = path.join(w.home, '.claude/logs/dispatcher.cron.log');
     assert.ok(line, `no start: ${w.log().join('\n')}\n${fs.existsSync(cronLog) ? fs.readFileSync(cronLog, 'utf8') : ''}`);
@@ -945,7 +962,7 @@ test('#1013 a retrospective posted, a kick: the next train starts now, not at th
 
 // protects: [1781-5e3f66] [1781-f79eb5] back to back, the activation runs between the two trains and the next one starts on main's release; a failed one starts it on the installed release, said on the line
 test('#1781 in cron’s environment, back to back: the tick that frees the lock kicks one that activates main’s release, then starts the next train on it, or on the installed one when it fails', () => {
-  const w = cronWorld();
+  const w = cronWorld({ heldAtItsEnd: true });
   const GREEN_709 = [0, "#709 🟢 green: Cart 0.5.4 may start (Owner's go and all six conditions hold)\n"];
   const command = `${w.wt}/rational-trains/train/dispatch.sh --tick >> ${w.home}/.claude/logs/dispatcher.cron.log 2>&1`;
   const cronLog = path.join(w.home, '.claude/logs/dispatcher.cron.log');
@@ -955,11 +972,14 @@ test('#1781 in cron’s environment, back to back: the tick that frees the lock 
     w.git(w.primary, 'push', '-q', 'origin', 'main');
     return w.git(w.primary, 'rev-parse', 'HEAD').slice(0, 8);
   };
+  const held = path.join(w.home, 'tick-held');
   const tickOn = (n) => {
+    fs.writeFileSync(held, '');
     assert.equal(spawnSync('/bin/sh', ['-c', command], { env: w.env, encoding: 'utf8', timeout: 60_000 }).status, 0);
     for (let i = 0; i < 600 && !w.log().some((l) => l.includes(`STARTED #${n} `)); i++) spawnSync('sleep', ['0.1']);
     const started = w.log().find((l) => l.includes(`STARTED #${n} `));
     assert.ok(started, `no start: ${w.log().join('\n')}\n${fs.existsSync(cronLog) ? fs.readFileSync(cronLog, 'utf8') : ''}`);
+    w.tickEnded(() => fs.rmSync(held, { force: true }));
     return { freed: w.log().find((l) => l.includes(`; #${n} waits for the activation`)), started };
   };
   try {

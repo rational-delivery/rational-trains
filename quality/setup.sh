@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bash setup.sh [--tables | --views [<view> ...]]: the tables (schemas updated in place), then the views (journal-install.mjs --views).
-# --tables touches no view; --views no table, and for a deployment that names itself (RT_DEPLOYMENT) only on a dataset with no row lacking repo.
+# --tables touches no view; --views no table. Whose the views are, and whether this deployment may make them, is journal-install.mjs's to say (exit 2: refused).
 # A schema file's REQUIRED made NULLABLE is RELAXED for good; `bq update` appends a new column at the table's END.
 # Partitioning and clustering cannot be added later: a table's line is right before it is first created.
 # --tables goes before a second deployment's first write; `journal-check.mjs --repos` reads it back.
@@ -28,38 +28,7 @@ for name in ${only[@]+"${only[@]}"}; do
   [ -f "$here/views/$name.sql" ] || { echo "FAIL  no view $name in rational-trains/quality/views/: nothing created"; exit 2; }
 done
 
-deployment=""
-if [ "$tables_only" = 0 ]; then
-  deployment=$(CONFIG_MJS="$config" node --input-type=module -e 'const { config } = await import(process.env.CONFIG_MJS); process.stdout.write(config().deployment ?? "")')
-fi
-
 bq --project_id=$P show --format=none "$P:$D" >/dev/null || { echo "FAIL  dataset $P:$D is not there (or not visible to this account)"; exit 1; }
-
-# The views file a row with no repo under this checkout's repository, so a named deployment makes them only where none is: rt#201
-if [ -n "$deployment" ]; then
-  counts=""
-  for schema in "$here"/schema/*.json; do
-    t=${schema##*/}
-    t=${t%.json}
-    counts="$counts${counts:+ UNION ALL }SELECT '$t' AS t, COUNT(*) AS n FROM \`$P.$D.$t\` WHERE repo IS NULL"
-  done
-  held=$(bq --project_id=$P query --quiet --use_legacy_sql=false --location=EU --format=csv <<< "SELECT CONCAT('held:', IFNULL(STRING_AGG(t, ' '), '')) FROM ($counts) WHERE n > 0") || held=""
-  answer='held:([a-z0-9_ ]*)'
-  if [[ $held =~ $answer ]] && [ -z "${BASH_REMATCH[1]}" ]; then
-    echo "OK    no row of $P:$D lacks repo: its views are this deployment's (RT_DEPLOYMENT=$deployment)"
-  else
-    if [[ $held =~ $answer ]]; then why="holds rows with no repo (in ${BASH_REMATCH[1]})"; else why="could not be counted for rows with no repo (bash rational-trains/quality/setup.sh --tables makes every table first)"; fi
-    version=$(node "$here/../lib/version.mjs" 2>/dev/null || echo "this checkout's")
-    echo "FAIL  this deployment names itself (RT_DEPLOYMENT=$deployment), and $P:$D $why: the views file the first deployment's rows, which carry no repo, under this checkout's repository, so only the first deployment makes them there: the checkout with RT_DEPLOYMENT unset, once its copy of rational-trains is at $version or later (bash rational-trains/quality/setup.sh --tables is anyone's): nothing created"
-    # #2210: the way out of rows with no repo, which was found only by reading the code (#941).
-    if [[ $held =~ $answer ]]; then
-      echo "      the way out: give those rows their repo with the legacy repo backfill, run from the first deployment, whose rows they are (its checkout, RT_DEPLOYMENT unset):"
-      echo "      node rational-trains/quality/journal-install.mjs --tables"
-      echo "      then run bash rational-trains/quality/setup.sh --views here again"
-    fi
-    exit 2
-  fi
-fi
 
 # table <name> <partition column> <clustering columns> <description>
 table() {
@@ -122,5 +91,5 @@ if [ "$tables_only" = 1 ]; then exit 0; fi
 # The token of the account bq runs as here, the operator's, never RT_GCP_ACCOUNT's: #523
 token=$(gcloud auth print-access-token) || token=""
 [ -n "$token" ] || { echo "FAIL  gcloud gave no access token for the account bq runs as here: no view made (gcloud auth login, then bash rational-trains/quality/setup.sh --views)"; exit 1; }
-# Each view owned by the version that made it, never replaced from an older copy's checkout: #932
+# Each view owned by the version that made it, never replaced from an older copy's checkout (#932) or another deployment's (#2681)
 RT_JOURNAL_TOKEN=$token exec node "$here/journal-install.mjs" --views ${only[@]+"${only[@]}"}

@@ -13,6 +13,9 @@ import { runRow } from '../../quality/testRuns.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { copySystem, PRODUCT } from './fixtures/product.mjs';
 
+// The report's links here are the journal's bucket, wherever this run keeps its own report: rt#2495
+delete process.env.REPORTS_BUCKET;
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const RUN_TESTS = fs.readFileSync(path.join(systemRoot(), 'ci/run-tests.sh'), 'utf8');
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -160,6 +163,7 @@ test('#506 no main suite: every summary of a lane is summed, and a lane with non
   assert.deepEqual([runRow(playwright, { runId: 'run-1' }).tests_total, runRow(playwright, { runId: 'run-1' }).tests_passed], [null, null]);
 });
 
+// protects: [2495-18854b] the ci lane passes wherever the run keeps its report
 test('#1547 extra lanes: green passes, red or unreported fails, each on the report', () => {
   const lanes = 'qa=test:qa e2e-smoke=test:smoke';
   const ok = judge(runDir(vitest(0), { qa: ['ℹ pass 4\nℹ fail 0\n', 0], 'e2e-smoke': ['all good\n', 0] }), { PRODUCT_LANES: lanes });

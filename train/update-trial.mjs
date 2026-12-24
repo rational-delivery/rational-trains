@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // @ts-check
-//   node rational-trains/train/update-trial.mjs --to v<version> [--source <owner/repo>] [--keep]
+//   node rational-trains/train/update-trial.mjs --to v<version> [--source <owner/repo>] [--keep] [--root DIR]
 // Lays a release in a fresh worktree of origin/main (at the system's own root, a worktree of the release's tag), then the settings check (a newly red item alone blocks), the new
 // copy's machine step as a dry run (#947) and the smoke; the worktree and its branch are discarded unless --keep. 0 passed, 1 a step failed, 2 usage or refused by the refresh.
 import { spawnSync } from 'node:child_process';
@@ -14,18 +14,21 @@ import { ignoredFiles, SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { compareVersions, fetchRelease, FLOOR, refresh, Refused, SOURCE, TAG } from '../ci/copy-refresh.mjs';
 import { FAILED_MARK, systemFolderOf } from '../ci/system-smoke.mjs';
 import { deploymentOf, named } from '../lib/files.mjs';
+import { globRe } from '../lib/glob.mjs';
+import { labelOf } from '../lib/launchd.mjs';
 import { compareReleases } from '../lib/release.mjs';
 import { runtimeVerdict } from '../lib/runtime.mjs';
+import { entriesByRtNode } from '../lib/session-hook-install.mjs';
 import { ENV_FILE, localFilesOf, machinePath, NONE, ownVersion, parseEnvFile, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../lib/settings.mjs';
-import { productRoot } from '../lib/system-root.mjs';
 import { bridgedDown, bridgeRefusal, migrateText, namesIn, namesOut, rangeArgs, rollbackBridges, sessionsBack, valueBridges } from '../lib/update-migrations.mjs';
 import { quote } from './command-result.mjs';
 import { COPY_VERSION } from './copy-offer.mjs';
+import { agentByLink } from './machine.mjs';
 import { ownedAt, withoutOwned } from './setup/claude-settings.mjs';
 import { CLAUDE_SETTINGS, readClaudeSettings, VERSIONS_ITEM, writeClaudeSettings } from './setup/plugin-settings.mjs';
-import { ownRepository } from './update-changes.mjs';
+import { ownRepository, rootAsked } from './update-changes.mjs';
 
-const USAGE = 'node rational-trains/train/update-trial.mjs --to v<version> [--source <owner/repo>] [--keep]';
+const USAGE = 'node rational-trains/train/update-trial.mjs --to v<version> [--source <owner/repo>] [--keep] [--root DIR]';
 const TRIAL_FOLDER = 'rational-trains-update';
 const CHECK = 'train/deployment.mjs';
 const SMOKE = 'ci/system-smoke.mjs';
@@ -38,6 +41,8 @@ export const CHECK_DIED = 'the deployment check runs';
 const STACK = /^\s+at .+:\d+:\d+\)?$/m;
 const OUT_OF_STEP = /^\d+ things? out of step$/;
 const MARK_LINE = new RegExp(`^\\s*${FAILED_MARK} (.+?)(?:: (.*))?$`);
+/** What a run pushed and opened, for the one that takes it up (#2673): in the trial worktree's own git folder, so it goes with it. */
+const RUN_FILE = 'rational-trains-update.json';
 export const STEPS = Object.freeze({ worktree: 'the trial worktree', refresh: 'laying the release (step 3)', skills: 'the skills sync (step 3)', migrate: 'the settings migration (step 3)', settings: 'the settings check (step 4)', machine: 'the machine step, dry (step 4)', smoke: 'the smoke (step 5)' });
 
 /**
@@ -48,6 +53,11 @@ export const STEPS = Object.freeze({ worktree: 'the trial worktree', refresh: 'l
  * @typedef {keyof typeof STEPS} Step
  * @typedef {{ files: string[], localDir: string | null }} Migrated the tracked files the migration changed, and its copy of ~/.config/rt-train/
  * @typedef {{ ok: boolean, lines: string[], why?: string }} DryMachine
+ * @typedef {{ start: string, head: string, done: boolean }} Repair  a session's (#2678): the update's commit it began at; head: where it left the branch; done: it asked for the update to go on from there
+ * @typedef {{ pr: string | null, url: string, head: string, checked: boolean, released: import('./update-release.mjs').Release | null, local: string | null, pin: boolean, back: boolean,
+ *   before?: string[] | null, branch?: string, made?: boolean, mended?: boolean, repair?: Repair }} Kept
+ *   pr: null for a trial kept by a failure before its pull request; head: the last commit the update made; checked: its tests passed and the baselines are lowered;
+ *   local: the trial's copy of ~/.config/rt-train/; before: the ❌ items of main's own check; branch: the update's own, for a trial kept with no pull request; made: the release step ran; mended: with no pull request, it holds a repair the update took
  */
 
 /** @type {Run} */
@@ -87,12 +97,47 @@ export function trialPlace({ repo, version, deployment = null }) {
 }
 
 /** @param {string} primary @param {string} worktree @param {string} branch */
-export const discardCommands = (primary, worktree, branch) => [`git -C ${quote(primary)} worktree remove --force ${quote(worktree)}`, `git -C ${quote(primary)} branch -D ${quote(branch)}`];
+const discardCommands = (primary, worktree, branch) => [`git -C ${quote(primary)} worktree remove --force ${quote(worktree)}`, `git -C ${quote(primary)} branch -D ${quote(branch)}`];
+
+/** @param {string} primary @param {string} branch */
+export const dropRemote = (primary, branch) => `git -C ${quote(primary)} push origin --delete ${quote(branch)}`;
+
+/** A trial's branch on origin, whoever pushed it: its commit, '' for none, null where that was not read. @param {string} dir @param {string} branch @param {Run} [run] @returns {string | null} */
+export function onOrigin(dir, branch, run = runCommand) {
+  const r = git(run, dir, ['ls-remote', 'origin', `refs/heads/${branch}`]);
+  return r.status === 0 ? r.stdout.split(/\s/)[0] : null;
+}
+
+/** The commands that drop an update, its branch on origin with it unless origin has none: left there, it refuses the next push of the same release. @param {string} primary @param {string} worktree @param {string} branch @param {Run} [run] */
+export const dropCommands = (primary, worktree, branch, run = runCommand) => [...discardCommands(primary, worktree, branch), ...(onOrigin(primary, branch, run) === '' ? [] : [dropRemote(primary, branch)])];
+
+/** Every worktree of the repository, one whose folder is gone too. @param {string} primary @param {Run} run */
+const worktreesOf = (primary, run) => git(run, primary, ['worktree', 'list', '--porcelain']).stdout.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => real(l.slice('worktree '.length)));
 
 /** The trial folder of this repository, the one a 0.7.18 or older update left in the shared folder too: #683 @param {ReturnType<typeof trialPlace>} place @param {Run} [run] */
 export function trialOf(place, run = runCommand) {
-  const listed = git(run, place.primary, ['worktree', 'list', '--porcelain']).stdout.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => real(l.slice('worktree '.length)));
+  const listed = worktreesOf(place.primary, run);
   return [place.worktree, ...place.was].find((w) => fs.existsSync(w) && listed.includes(fs.realpathSync(w))) ?? null;
+}
+
+/** @param {string} worktree @param {Run} run */
+function runFile(worktree, run) {
+  const dir = git(run, worktree, ['rev-parse', '--absolute-git-dir']).stdout.trim();
+  if (!path.isAbsolute(dir)) throw new Error(`${worktree} is no git worktree`);
+  return path.join(dir, RUN_FILE);
+}
+
+/** @param {string} worktree @param {Kept} kept @param {Run} [run] */
+export const keepRun = (worktree, kept, run = runCommand) => fs.writeFileSync(runFile(worktree, run), `${JSON.stringify(kept)}\n`);
+
+/** Null where no run recorded it, or its record is not read. @param {string} worktree @param {Run} [run] @returns {Kept | null} */
+export function keptRun(worktree, run = runCommand) {
+  try {
+    const kept = JSON.parse(readIfThere(runFile(worktree, run)) ?? 'null');
+    return /^[0-9a-f]{40}$/.test(kept?.head) && (kept.pr === null || /^\d+$/.test(kept.pr)) ? kept : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -117,8 +162,13 @@ export function releaseRuntime({ tag, source, from, gh }) {
 export function trialWorktree({ repo, version, deployment = null, run = runCommand, at }) {
   const place = trialPlace({ repo, version, deployment });
   const folder = fs.existsSync(place.worktree) ? place.worktree : trialOf(place, run);
-  const there = [folder && `the folder ${folder}`, git(run, repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${place.branch}`]).status === 0 && `the branch ${place.branch}`].filter(Boolean);
-  if (there.length) throw new Refused([`${there.join(' and ')} from an earlier trial: remove them, then run the trial again`, ...discardCommands(place.primary, folder ?? place.worktree, place.branch).map((c) => `  ${c}`)].join('\n'));
+  const there = [folder && `the folder ${folder}`, git(run, repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${place.branch}`]).status === 0 && `the branch ${place.branch}`];
+  if (there.some(Boolean)) {
+    const listed = worktreesOf(place.primary, run).includes(path.join(real(path.dirname(place.worktree)), path.basename(place.worktree)));
+    // Chained in the outcome's command, one for what is not there would stop the rest.
+    const drop = discardCommands(place.primary, folder ?? place.worktree, place.branch).filter((_, i) => [folder || listed, there[1]][i]);
+    throw new Refused([`${there.filter(Boolean).join(' and ')} from an earlier trial: remove them, then run the trial again`, ...drop.map((c) => `  ${c}`)].join('\n'));
+  }
   const [ref, base] = at ? [`refs/tags/${at}:refs/tags/${at}`, `refs/tags/${at}`] : ['+refs/heads/main:refs/remotes/origin/main', 'origin/main'];
   for (const args of [['fetch', '-q', 'origin', ref], ['worktree', 'add', '-q', '-b', place.branch, place.worktree, base]]) {
     const r = git(run, repo, args);
@@ -159,6 +209,27 @@ const HOOK_SKEW = /^not installed as it should be \(its copy is (\d+(?:\.\d+){2,
 /** #2260: a rollback below 0.8.7 finds the tick at its deployment's minute until the activation moves it back. */
 const TICK_ITEMS = Object.freeze(["the dispatcher's crontab line", "the dispatcher's schedule (LaunchAgent)"]);
 
+/** The words of a release from before bin/rt-node for this one's hook lines and watchdog LaunchAgent, each as its item's one lack (#2671). */
+const HOOK_ENTRY = /^not installed as it should be \(no entry in [^;]+\): /;
+const WATCHDOG_ITEM = "the watchdog's installed copies";
+const AGENT_PATH = /^not the dispatcher worktree's: ([^;,\s]+)\.plist \(its PATH is not this node's, [^;]+: node moved since the install\?\): /;
+
+/** The check prints no value: a setting's name in its note stands for whatever its label holds there. @param {string | undefined} said @param {string} label */
+const labelled = (said, label) => said !== undefined && globRe(said.replace(/RT_(?:DEPLOYMENT|GCP_PROJECT|DATASET)/g, '*')).test(label);
+
+/**
+ * #2671: a rollback to a release from before bin/rt-node, `root` its tree, reads what this one laid here as red until its own
+ * machine step lays it back.
+ * @param {Mark} m @param {{ root: string | null, env: NodeJS.ProcessEnv, deployment: string | null }} o
+ */
+const laidByRtNode = (m, { root, env, deployment }) => {
+  if (!root || fs.existsSync(path.join(root, systemFolderOf(root), 'bin', 'rt-node'))) return false;
+  const here = { ...process.env, ...env };
+  const key = labelKey(m.label);
+  if (key === HOOK_ITEM) return HOOK_ENTRY.test(m.note) && entriesByRtNode(here);
+  return key === WATCHDOG_ITEM && labelled(AGENT_PATH.exec(m.note)?.[1], labelOf('watchdog', deployment)) && agentByLink({ home: here.HOME || os.homedir(), deployment });
+};
+
 /**
  * #909: the copy just laid ahead of a user-scope plugin, which follows it only once the update merges; #936: the hook's copy,
  * which the machine step lays; #953: a rollback's copy behind the plugin, which its machine step moves down.
@@ -173,17 +244,17 @@ const followsCopy = (m, down) => {
 
 /**
  * Only an item ❌ after and not before blocks, the update's own plugin skew never; with `before` unknown every other ❌
- * does, and a new check that dies always does. `down`: the new copy is a rollback's (#953).
- * @param {Marks | null} before @param {Marks | null} after @param {{ down?: boolean }} [o]
+ * does, and a new check that dies always does. `down`: the new copy, in `root`, is a rollback's (#953).
+ * @param {Marks | null} before @param {Marks | null} after @param {{ down?: boolean, root?: string | null, env?: NodeJS.ProcessEnv, deployment?: string | null }} [o]
  * @returns {{ ok: boolean, blocking: Mark[], already: Mark[], skew: Mark[], lines: string[] }}
  */
-export function settingsStep(before, after, { down = false } = {}) {
+export function settingsStep(before, after, { down = false, root = null, env = {}, deployment = null } = {}) {
   if (!after) return { ok: false, blocking: [], already: [], skew: [], lines: [`the new copy has no ${SYSTEM_DIR}/${CHECK}: its settings cannot be checked`] };
   const marks = [...after].map(([label, note]) => ({ label, note }));
   const red = new Set([...(before?.keys() ?? [])].map(labelKey));
   const died = (/** @type {Mark} */ m) => m.label === CHECK_DIED;
   const already = marks.filter((m) => !died(m) && red.has(labelKey(m.label)));
-  const skew = marks.filter((m) => !died(m) && !already.includes(m) && followsCopy(m, down));
+  const skew = marks.filter((m) => !died(m) && !already.includes(m) && (followsCopy(m, down) || (down && laidByRtNode(m, { root, env, deployment }))));
   const blocking = marks.filter((m) => !already.includes(m) && !skew.includes(m));
   const lines = [
     `the settings check: ${blocking.length} newly ${FAILED_MARK}, ${already.length} already ${FAILED_MARK}${skew.length ? `, the plugin ${down ? 'ahead of' : 'behind'} the new copy until the ${down ? 'rollback' : 'update'} merges` : ''}${before ? '' : ` (the old copy's check is unknown: every ${skew.length ? 'other ' : ''}one blocks)`}`,
@@ -410,11 +481,33 @@ function layCopy({ worktree, tag, source, from, gh, run, env, lines }) {
 }
 
 /**
+ * The laid copy proved: its settings migration, its check, its machine step dry and its smoke; asked again of a session's repair (#2678).
+ * @param {{ worktree: string, from: string, to: string, before: Marks | null, bridges?: ReturnType<typeof valueBridges>, deployment: string | null, run: Run, env: NodeJS.ProcessEnv }} o
+ * @returns {{ step: Step | null, lines: string[], migrated: Migrated, refused?: boolean }}
+ */
+export function prove({ worktree, from, to, before, bridges = [], deployment, run, env }) {
+  const migration = migrateStep(worktree, from, to, run, { ...env, RT_DEPLOYMENT: deployment ?? '' });
+  const machineFiles = machineDown({ worktree, bridges, deployment, env, localDir: migration.localDir });
+  const migrated = { files: migration.files, localDir: machineFiles.localDir };
+  const lines = [...migration.lines, ...machineFiles.lines];
+  if (!migration.ok) return { step: 'migrate', lines, migrated, refused: migration.refused };
+  const view = migrated.localDir ? { ...env, [LOCAL_SETTINGS]: migrated.localDir } : env;
+  const settings = settingsStep(before, checkMarks(worktree, run, view), { down: compareVersions(to, from) < 0, root: worktree, env, deployment });
+  lines.push(...settings.lines);
+  if (!settings.ok) return { step: 'settings', lines, migrated };
+  const dry = dryStep(migration.machine);
+  lines.push(...dry.lines);
+  if (!dry.ok) return { step: 'machine', lines, migrated };
+  const smoke = smokeStep(worktree, run, view);
+  return { step: smoke.ok ? null : 'smoke', lines: [...lines, ...smoke.lines], migrated };
+}
+
+/**
  * The trial: nothing committed or pushed, nothing touched outside its worktree and branch. At the system's own root (#949) its
  * worktree is the release tag itself, checked against this checkout: no copy is laid and no skill synced.
  * @param {{ repo: string, tag: string, source?: string, from?: string, gh?: import('../ci/copy-refresh.mjs').Gh, since?: string, deployment?: string | null, run?: Run, env?: NodeJS.ProcessEnv }} o
  *   `since`: the version the update migrates from, else the copy on origin/main (this checkout's own VERSION at the root)
- * @returns {{ ok: boolean, step: Step | null, worktree: string, branch: string, refreshed: ReturnType<typeof refresh> | null, migrated: Migrated, skills: string[], lines: string[], discard: string[], refused?: boolean }}
+ * @returns {{ ok: boolean, step: Step | null, worktree: string, branch: string, refreshed: ReturnType<typeof refresh> | null, migrated: Migrated, skills: string[], lines: string[], discard: string[], before: string[] | null, refused?: boolean }}
  */
 export function trial({ repo, tag, source, from, gh, since, deployment = null, run = runCommand, env = {} }) {
   const version = TAG.exec(tag)?.[1];
@@ -429,8 +522,10 @@ export function trial({ repo, tag, source, from, gh, since, deployment = null, r
   let migrated = { files: [], localDir: null };
   /** @type {string[]} */
   let skills = [];
+  /** @type {Marks | null} */
+  let before = null;
   /** @param {Step | null} step @param {string[]} more */
-  const end = (step, more, refused = false) => ({ ok: step == null, step, worktree, branch, refreshed, migrated, skills, lines: [...lines, ...more], discard, ...(refused ? { refused } : {}) });
+  const end = (step, more, refused = false) => ({ ok: step == null, step, worktree, branch, refreshed, migrated, skills, lines: [...lines, ...more], discard, before: before && [...before.keys()], ...(refused ? { refused } : {}) });
   try {
     trialWorktree({ repo, version, deployment, run, at: start.at });
   } catch (error) {
@@ -439,7 +534,7 @@ export function trial({ repo, tag, source, from, gh, since, deployment = null, r
   lines.push(`the trial worktree: ${worktree} (${branch}) at ${start.at ?? 'origin/main'}`);
   const old = since ?? ownVersion(start.version) ?? FLOOR;
   const onMain = ownVersion(start.version) ?? old;
-  const before = checkMarks(start.checked, run, env);
+  before = checkMarks(start.checked, run, env);
   if (!start.at) {
     const laid = layCopy({ worktree, tag, source, from, gh, run, env, lines });
     ({ refreshed, skills } = laid);
@@ -456,21 +551,9 @@ export function trial({ repo, tag, source, from, gh, since, deployment = null, r
   const sessions = sessionsBack(worktree, { from: onMain, to: version, ignores: (paths) => ignoredFiles(worktree, paths), copyOnly });
   const allow = rollbackAllow({ worktree, at: start.at, from: onMain, to: version, run });
   lines.push(...bridged.lines, ...ownEnv, ...newer.lines, ...sessions.steps.map((l) => `the rollback's entry file: ${l}`), ...allow.lines);
-  const migration = migrateStep(worktree, old, version, run, { ...env, RT_DEPLOYMENT: deployment ?? '' });
-  lines.push(...migration.lines);
-  const machineFiles = machineDown({ worktree, bridges: values, deployment, env, localDir: migration.localDir });
-  lines.push(...machineFiles.lines);
-  migrated = { files: [...new Set([...migration.files, ...bridged.files, ...newer.files, ...sessions.files, ...allow.files])], localDir: machineFiles.localDir };
-  if (!migration.ok) return end('migrate', [], migration.refused);
-  const view = migrated.localDir ? { ...env, [LOCAL_SETTINGS]: migrated.localDir } : env;
-  const settings = settingsStep(before, checkMarks(worktree, run, view), { down: compareVersions(version, old) < 0 });
-  lines.push(...settings.lines);
-  if (!settings.ok) return end('settings', []);
-  const dry = dryStep(migration.machine);
-  lines.push(...dry.lines);
-  if (!dry.ok) return end('machine', []);
-  const smoke = smokeStep(worktree, run, view);
-  return end(smoke.ok ? null : 'smoke', smoke.lines);
+  const proved = prove({ worktree, from: old, to: version, before, bridges: values, deployment, run, env });
+  migrated = { files: [...new Set([...proved.migrated.files, ...bridged.files, ...newer.files, ...sessions.files, ...allow.files])], localDir: proved.migrated.localDir };
+  return end(proved.step, proved.lines, proved.refused);
 }
 
 /** @param {{ repo: string, worktree: string, branch: string, run?: Run }} o @returns {{ ok: boolean, lines: string[] }} */
@@ -482,10 +565,10 @@ export function discard({ repo, worktree, branch, run = runCommand }) {
 }
 
 if (isMain(import.meta.url)) {
-  /** @type {{ to?: string, source?: string, keep?: boolean } | null} */
+  /** @type {{ to?: string, source?: string, keep?: boolean, root?: string } | null} */
   let a;
   try {
-    ({ values: a } = parseArgs({ options: { to: { type: 'string' }, source: { type: 'string' }, keep: { type: 'boolean' } } }));
+    ({ values: a } = parseArgs({ options: { to: { type: 'string' }, source: { type: 'string' }, keep: { type: 'boolean' }, root: { type: 'string' } } }));
   } catch {
     a = null;
   }
@@ -493,10 +576,11 @@ if (isMain(import.meta.url)) {
     console.error(USAGE);
     process.exit(2);
   }
-  const repo = productRoot();
+  let repo;
   let result;
   try {
-    result = trial({ repo, tag: a.to, source: a.source, deployment: deploymentOf() });
+    repo = rootAsked(a.root);
+    result = trial({ repo, tag: a.to, source: a.source, deployment: deploymentOf(process.env, repo) });
   } catch (error) {
     console.error(`update-trial: ${firstLine(messageOf(error))}`);
     process.exit(2);

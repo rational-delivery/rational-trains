@@ -1928,6 +1928,7 @@ carries (`systemName`, #470) as `RT_SYSTEM_NAME` for its title. From a checkout 
 install -D -m 755 rational-trains/train/watchdog.sh ~/.local/lib/rt-train/watchdog.sh
 install -D -m 644 rational-trains/train/watchdog.mjs ~/.local/lib/rt-train/watchdog.mjs
 install -D -m 755 rational-trains/train/notify.sh ~/.local/lib/rt-train/notify.sh
+install -D -m 755 rational-trains/bin/rt-node ~/.local/lib/rt-train/rt-node.sh
 cp rational-trains/train/systemd/rt-train-watchdog.* ~/.config/systemd/user/
 # The second channel, WATCHDOG_NOTIFY_CMD, is set in the .service file: notify.sh (#984, below)
 systemctl --user daemon-reload
@@ -1953,7 +1954,7 @@ systemctl --user enable --now rt-train-watchdog.timer
   this release (exit 1). Run it after `--watchdog`: the move refuses an older
   watchdog copy (#163).
 - **On macOS, a LaunchAgent** (#191): the same command, its platform from
-  `lib/platform.mjs`, lays the three copies and loads
+  `lib/platform.mjs`, lays the copies and loads
   `~/Library/LaunchAgents/software.omicron.rational-trains.watchdog.plist`
   (`.<deployment>` after a named one's label) in place of the units. The
   units stay its one source: their `ExecStart` arguments, `Environment=` lines
@@ -1967,7 +1968,7 @@ systemctl --user enable --now rt-train-watchdog.timer
   shows the next run, and `~/.local/lib/rt-train/watchdog.sh --dry-run`
   prints what it would send now, without sending.
 - **Remove it:** `systemctl --user disable --now rt-train-watchdog.timer`,
-  then delete the two unit files and the three copies in
+  then delete the two unit files and the copies in
   `~/.local/lib/rt-train/` (not a second deployment's folder there, below).
 - **A second deployment's watchdog** (#1636): a deployment that names itself
   (`RT_DEPLOYMENT`, [Train dispatcher](train-dispatcher.md#two-dispatchers-on-one-machine-1636))
@@ -1982,6 +1983,7 @@ systemctl --user enable --now rt-train-watchdog.timer
   install -D -m 755 rational-trains/train/watchdog.sh ~/.local/lib/rt-train/<deployment>/watchdog.sh
   install -D -m 644 rational-trains/train/watchdog.mjs ~/.local/lib/rt-train/<deployment>/watchdog.mjs
   install -D -m 755 rational-trains/train/notify.sh ~/.local/lib/rt-train/<deployment>/notify.sh
+  install -D -m 755 rational-trains/bin/rt-node ~/.local/lib/rt-train/<deployment>/rt-node.sh
   cp rational-trains/train/systemd/rt-train-watchdog@.* ~/.config/systemd/user/
   systemctl --user daemon-reload
   systemctl --user enable --now rt-train-watchdog@<deployment>.timer
@@ -2239,6 +2241,7 @@ the conductor's own transcript:
 | the verifier | `rational-trains/lib/execution-identity.mjs` (`executionOf`, its host adapters, `recordAuthor`, `authorsOf`), `rational-trains/cloud-reviewer/verify-findings.mjs`, `rational-trains/cloud-reviewer/lib/ladder.mjs` (`verifierHold`, `couldBeSame`) | each verdict's verifier and model kept with it through the store, the rounds and the car report; a verdict an author could have given holds the merge, naming that session (#1574) |
 | the touches check | `rational-trains/train/release-queue.mjs` (`touchesCheck`, `--allow-overlap`), `rational-trains/train/queue-order.mjs` | a car's real files against the moving cars' PRs, branches or planned touches; holds an overlap with a car In Progress, releases first over a Ready one, and reads docs pages and baselines as info (#1873) |
 | the held car's lane | `rational-trains/train/queue-held.mjs`, `rational-trains/train/lease.mjs` (`queueLanes`) | a car the queue stopped frees its lane after one beat, one the tripwire holds at once (#2167), and takes one again through the cap (#1873) |
+| the merged tree's settings | `rational-trains/train/queue-bring-in.mjs` (`readMergedSettings`) | right after the target is brought in, when that moved a settings file or `lib/`: the merged tree's own code judges its settings files, so a name no tree knows stops the queue before the tests, and the queue, which runs the car's code, reads by the merged registry from then on (#2702) |
 | the merge's wait | `rational-trains/train/release-queue.mjs` (`waitForHead`) | after the push, waits up to 2 minutes for GitHub to show the PR at the pushed commit (#652), then reads the target again: moved since the tests, nothing is merged (#727) |
 | the wait on a candidate's CI | `rational-trains/train/queue-ci.mjs` (`treeTests`, `publishHead`) | with `RT_TEST_SOURCE=ci:<file>.json`, the candidate pushed to the PR's head branch, then the product's CI read on that SHA alone within its declared minutes; anything but passed stops the queue, the candidate kept and named ([Product seams](product-seams.md#the-queues-wait-on-a-candidates-ci-1194), #1194) |
 | reports kept fresh | `rational-trains/cloud-reviewer/car-report.mjs` (`freshThroughMerges`) | `--train` counts a report whose PR moved on only by git's own merges of the base |

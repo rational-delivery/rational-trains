@@ -8,6 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { failedGatesOf, summarise, summaryLines, renderReport } from '../report.mjs';
 
+// The report's links here are the journal's bucket, wherever this run keeps its own report: rt#2495
+delete process.env.REPORTS_BUCKET;
+
 const runDir = (vitest) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'report-'));
   if (vitest) fs.writeFileSync(path.join(dir, 'vitest.json'), JSON.stringify(vitest));
@@ -57,6 +60,7 @@ test('PASSED needs every lane green and a vitest report', () => {
   assert.match(renderReport(absent), /not on this branch/);
 });
 
+// protects: [2495-18854b] the ci lane passes wherever the run keeps its report
 test('the report escapes everything a run produced', () => {
   const html = renderReport(summarise(runDir(vitest), env));
   assert.doesNotMatch(html, /<img src=x>|<b>1<\/b>/);

@@ -1,5 +1,5 @@
-# The Factory Center hub, every project of this machine on one address (#2011), from a deployment's dispatcher worktree,
-# which every update moves: on new code the hub exits non-zero and systemd starts it again.
+# The Factory Center hub, every project of this machine on one address (#2011), from an installed release (#2676), else from a
+# dispatcher worktree, which every update moves: on new code there the hub exits non-zero and systemd starts it again.
 # Laid by node rational-trains/train/machine.mjs --hub [--dry-run], which writes ExecStart's node, hub, port and checkouts.
 [Unit]
 Description=Rational Trains Factory Center hub: every project of this machine on one address

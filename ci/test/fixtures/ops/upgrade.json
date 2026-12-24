@@ -1,0 +1,239 @@
+{
+ "hop": {
+  "source": "example-owner/example-system",
+  "from": "0.9.2",
+  "to": "0.9.3",
+  "latest": "0.9.3",
+  "current": false,
+  "releases": [
+   "0.9.3"
+  ],
+  "unpublished": 0,
+  "more": 14,
+  "changelog": "https://github.com/example-owner/example-system/blob/v0.9.3/CHANGELOG.md",
+  "you": [
+   {
+    "id": "update",
+    "text": "Update the copy to v0.9.3",
+    "command": "node rational-trains/train/update.mjs --to v0.9.3",
+    "button": true
+   },
+   {
+    "id": "checks-off",
+    "text": "Run the deployment check: a train no longer starts with a check off and no decision of yours (#2602)",
+    "command": "node rational-trains/train/deployment.mjs --check --deployment example",
+    "button": false
+   }
+  ],
+  "system": [
+   {
+    "id": "activation",
+    "text": "The next tick activates v0.9.3"
+   }
+  ],
+  "new": [
+   {
+    "id": "n1",
+    "text": "The setting `RT_AN_OLD_NAME_THAT_IS_LONG_ENOUGH_TO_WRAP` is renamed (#13)",
+    "breaking": true
+   },
+   {
+    "id": "n2",
+    "text": "A faster queue (#10)",
+    "breaking": false
+   }
+  ]
+ },
+ "unread": null,
+ "read_at": "2026-11-17T11:58:00.000Z",
+ "runs": {},
+ "running": null,
+ "dir": "/home/example/solution/a folder with a long name/example-product",
+ "catch_up": {
+  "id": "catch-up",
+  "text": "Press Finish update: it brings this checkout and the plugin to 0.9.3 and lists each open session to reconnect; this page restarts",
+  "command": "cd '/home/example/solution/a folder with a long name/example-product' && node /home/example/.rational-trains/worktrees/example-dispatcher/rational-trains/train/catch-up.mjs --to 0.9.3",
+  "button": true,
+  "label": "Finish update",
+  "to": "0.9.3"
+ },
+ "commands": {
+  "checkout": null,
+  "plugin": null
+ },
+ "machine": {
+  "to": "0.9.3",
+  "laid": true,
+  "own": "example",
+  "start": null,
+  "failure": null,
+  "owed": [],
+  "sessions": null,
+  "deployments": [
+   {
+    "id": "example",
+    "version": "0.9.3",
+    "behind": false
+   },
+   {
+    "id": "other",
+    "version": "0.9.2",
+    "behind": true
+   },
+   {
+    "id": "shop",
+    "version": "0.9.2",
+    "behind": true
+   },
+   {
+    "id": "a-deployment-with-a-long-name",
+    "version": "0.9.2",
+    "behind": true
+   },
+   {
+    "id": "docs",
+    "version": "0.9.3",
+    "behind": false
+   }
+  ],
+  "run": {
+   "to": "0.9.3",
+   "by": "person",
+   "process": null,
+   "startedAt": "2026-11-17T11:00:00.000Z",
+   "endedAt": "2026-11-17T11:40:00.000Z",
+   "live": false,
+   "deployments": {
+    "example": {
+     "state": "updated",
+     "stage": null,
+     "since": "2026-11-17T11:20:00.000Z",
+     "from": "0.9.2",
+     "to": "0.9.3",
+     "by": "person",
+     "waits": null,
+     "pr": {
+      "number": 41,
+      "url": "https://github.com/example-owner/example-product/pull/41"
+     },
+     "why": null,
+     "command": null,
+     "note": "its journal's views are example-owner/other's, this journal's first deployment, which alone replaces them",
+     "log": "/home/example/.rational-trains/upgrade.log",
+     "tail": null,
+     "trial": null,
+     "session": null
+    },
+    "other": {
+     "state": "waiting",
+     "stage": "merge",
+     "since": "2026-11-17T11:20:00.000Z",
+     "from": "0.9.2",
+     "to": "0.9.3",
+     "by": "person",
+     "waits": {
+      "for": "owner",
+      "what": "your merge of PR #7",
+      "train": null
+     },
+     "pr": {
+      "number": 7,
+      "url": "https://github.com/example-owner/other/pull/7"
+     },
+     "why": "PR #7: the merge is withheld with nobody at the terminal, by origin/main's RT_AUTOPILOT=soft",
+     "command": "rt upgrade --deployment other",
+     "note": null,
+     "log": "/home/example/.rational-trains/upgrade.log",
+     "tail": null,
+     "trial": null,
+     "session": null
+    },
+    "shop": {
+     "state": "waiting",
+     "stage": null,
+     "since": "2026-11-17T11:20:00.000Z",
+     "from": "0.9.2",
+     "to": "0.9.3",
+     "by": "person",
+     "waits": {
+      "for": "run",
+      "what": "train #12",
+      "train": 12
+     },
+     "pr": null,
+     "why": null,
+     "command": "rt upgrade --deployment shop",
+     "note": null,
+     "log": "/home/example/.rational-trains/upgrade.log",
+     "tail": null,
+     "trial": null,
+     "session": null
+    },
+    "a-deployment-with-a-long-name": {
+     "state": "failed",
+     "stage": "checks",
+     "since": "2026-11-17T11:20:00.000Z",
+     "from": "0.9.2",
+     "to": "0.9.3",
+     "by": "person",
+     "waits": null,
+     "pr": {
+      "number": 1204,
+      "url": "https://github.com/example-owner/a-deployment-with-a-long-name/pull/1204"
+     },
+     "why": "the cloud tests failed: 2 of 1184 files, the first of them ci/test/an-unusually-long-file-name-that-does-not-fit-a-phone.test.mjs",
+     "command": "gh pr merge 1204 --merge --match-head-commit 0123456789abcdef0123456789abcdef01234567 -R example-owner/a-deployment-with-a-long-name",
+     "note": null,
+     "log": "/home/example/.rational-trains/deployments/a-deployment-with-a-long-name/upgrade.log",
+     "tail": null,
+     "trial": {
+      "path": "/home/example/solution/rational-trains-update-a-deployment-with-a-long-name",
+      "branch": "rational-trains/v0.9.3"
+     },
+     "session": {
+      "id": "00000000-0000-4000-8000-000000000000",
+      "since": "2026-11-17T11:41:00.000Z",
+      "pid": 4242,
+      "start": "1",
+      "attach": "tmux -L rt-upgrade-a-deployment-with-a-long-name attach -t upgrade-a-deployment-with-a-long-name",
+      "said": "The first failing file needs the setting RT_AN_OLD_NAME_THAT_IS_LONG_ENOUGH_TO_WRAP, which is yours to rename in rational-trains.product.conf.\nI changed src/a-folder/an-unusually-long-file-name-that-does-not-fit-a-phone.mjs and pushed it; the second file passes now.",
+      "endedAt": "2026-11-17T11:52:00.000Z",
+      "live": false
+     }
+    },
+    "docs": {
+     "state": "stopped",
+     "stage": "journal-tables",
+     "since": "2026-11-17T11:20:00.000Z",
+     "from": "0.9.2",
+     "to": "0.9.3",
+     "by": "person",
+     "waits": null,
+     "pr": {
+      "number": 3,
+      "url": "https://github.com/example-owner/docs/pull/3"
+     },
+     "why": null,
+     "command": null,
+     "note": null,
+     "log": "/home/example/.rational-trains/upgrade.log",
+     "tail": null,
+     "trial": null,
+     "session": {
+      "id": "00000000-0000-4000-8000-000000000000",
+      "since": "2026-11-17T11:41:00.000Z",
+      "pid": 4242,
+      "start": "1",
+      "attach": "tmux -L rt-upgrade-docs attach -t upgrade-docs",
+      "said": null,
+      "endedAt": null,
+      "live": true
+     }
+    }
+   }
+  },
+  "offered": [
+   "a-deployment-with-a-long-name"
+  ]
+ }
+}

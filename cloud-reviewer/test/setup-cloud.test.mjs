@@ -1,4 +1,4 @@
-import { NAMES_ENV } from '../../lib/test-names.mjs';
+import { NAMES_ENV, REPO } from '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -112,7 +112,8 @@ function cloud(world, { policies = true } = {}) {
     if (args.includes('describe')) return world.there.has(keyOf(after('describe'))) ? ok('name\n') : { status: 1, stdout: '', stderr: 'ERROR: NOT_FOUND: 404' };
     return assert.fail(`not a command of the step: ${[file, ...args].join(' ')}`);
   };
-  return { run, calls, writes: () => calls.filter((c) => c[0] === 'bash' || c.some((a) => WRITES.includes(a))) };
+  const reading = (file, args) => (/'legacy_repo'/.test(args.at(-1)) ? ok(JSON.stringify([world.legacy].filter(Boolean).map((value) => ({ value })))) : run(file, args));
+  return { run: reading, calls, writes: () => calls.filter((c) => c[0] === 'bash' || c.some((a) => WRITES.includes(a))) };
 }
 
 // #556: an unset account is written by the step; these tests read the cloud alone.
@@ -225,7 +226,7 @@ test('#201 the journal and the lock bucket without a test runner; then a project
 // protects: the wizard's readback passing cost views that read another bill than RT_BILLING_EXPORT's, or an export no one can read
 test('#1986 the views read back as RT_BILLING_EXPORT says: none, a table read, and a table not read', async () => {
   const table = `${P}.cost_export.gcp_billing_export_v1_0A`;
-  const env = (/** @type {string | null} */ billing) => ({ RT_GCP_PROJECT: P, RT_DATASET: D, RT_GCP_ACCOUNT: N.agent, ...(billing ? { RT_BILLING_EXPORT: billing } : {}) });
+  const env = (/** @type {string | null} */ billing) => ({ RT_GCP_PROJECT: P, RT_DATASET: D, RT_GCP_ACCOUNT: N.agent, RT_REPO_OWNER: NAMES_ENV.RT_REPO_OWNER, RT_REPO_NAME: NAMES_ENV.RT_REPO_NAME, ...(billing ? { RT_BILLING_EXPORT: billing } : {}) });
   const lineOf = async (/** @type {any} */ world, /** @type {string | null} */ billing, /** @type {RegExp} */ what) => {
     const w = wizard(world, { env: env(billing) });
     await w.run([]);
@@ -245,6 +246,10 @@ test('#1986 the views read back as RT_BILLING_EXPORT says: none, a table read, a
   assert.match(await lineOf(unread, table, /the billing export your settings name/), /^❌ .*: missing: the bill's table is made by Google Cloud's billing export .* or set `RT_BILLING_EXPORT=none`/);
   assert.match(await lineOf(unread, table, views), /^✅ /, 'its views say the cost is not read, as setup.sh makes them');
   assert.match(await lineOf({ ...unread, billViews: `SELECT * FROM \`${table}\`` }, table, views), /^❌ /, 'views that read a table no one reads');
+
+  const shared = { ...everything(), billViews: `SELECT * FROM \`${table}\``, legacy: 'example-owner/first-product' };
+  assert.match(await lineOf(shared, 'none', views), /^✅ /, "#2681: another deployment's views read its bill, not this one's");
+  assert.match(await lineOf({ ...shared, legacy: REPO }, 'none', views), /^❌ /, 'its own views are held to its own setting');
 });
 
 // protects: a policy this account cannot read is never taken for a missing grant
@@ -604,16 +609,15 @@ function setupSh() {
     'const args = process.argv.slice(2);',
     'fs.appendFileSync(process.env.BQ_LOG, JSON.stringify([args, input]) + "\\n");',
     "if (args.includes('show') && args.some((a) => a.includes('billing_export'))) process.exit(1);",
-    "if (args.includes('query') && input.includes(\"'held:'\")) process.stdout.write('f0_\\nheld:' + (process.env.BQ_HELD || '') + '\\n');",
   ].join('\n');
   fs.writeFileSync(path.join(dir, 'bq'), `${bq}\n`, { mode: 0o755 });
-  const run = (args, held) => {
+  const run = (args, unstamped) => {
     fs.rmSync(log, { force: true });
-    const journal = standIn(fs.mkdtempSync(path.join(dir, 'journal-')), { tables: {} });
-    const env = { ...process.env, ...NAMES_ENV, ...journal.env, RT_DEPLOYMENT: 'pilot', BQ_HELD: held, BQ_LOG: log, PATH: `${dir}:${process.env.PATH}` };
+    const journal = standIn(fs.mkdtempSync(path.join(dir, 'journal-')), { tables: {}, unstamped });
+    const env = { ...process.env, ...NAMES_ENV, ...journal.env, RT_DEPLOYMENT: 'pilot', BQ_LOG: log, PATH: `${dir}:${process.env.PATH}` };
     const r = spawnSync('bash', [path.join(systemRoot(), 'quality/setup.sh'), ...args], { env, encoding: 'utf8', timeout: 120_000 });
     const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
-    return { ...r, calls, views: journal.made() };
+    return { ...r, calls, views: journal.made(), counts: journal.requests().filter((q) => q.method === 'POST' && q.table === null).map((q) => q.body.query) };
   };
   return { run, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
@@ -622,23 +626,23 @@ function setupSh() {
 test('#201 setup.sh --views under RT_DEPLOYMENT: made on a dataset with no repo-less row, refused on one with such rows', () => {
   const sh = setupSh();
   try {
-    const refused = sh.run(['--views'], 'cars test_runs');
+    const refused = sh.run(['--views'], ['cars', 'test_runs']);
     assert.equal(refused.status, 2, refused.stdout + refused.stderr);
-    assert.match(refused.stdout, /FAIL {2}this deployment names itself \(RT_DEPLOYMENT=pilot\), and example-project:example_dataset holds rows with no repo \(in cars test_runs\)[\s\S]*only the first deployment makes them/);
+    assert.match(refused.stdout, /REFUSE the journal's views in `example_dataset`: none made: this deployment names itself \(RT_DEPLOYMENT=pilot\), and the journal holds rows with no repo \(in cars test_runs\)[^\n]*only the first deployment makes them/);
     assert.deepEqual(refused.views, []);
-    const count = refused.calls.find(([args]) => args.includes('query'))[1];
+    const [count] = refused.counts;
     for (const t of TABLES) assert.ok(count.includes(`FROM \`example-project.example_dataset.${t}\` WHERE repo IS NULL`), t);
 
-    const made = sh.run(['--views'], '');
+    const made = sh.run(['--views'], []);
     assert.equal(made.status, 0, made.stdout + made.stderr);
-    assert.match(made.stdout, /OK {4}no row of example-project:example_dataset lacks repo/);
+    assert.match(made.stdout, /OK {4}no row of `example_dataset` lacks repo/);
     assert.match(made.stdout, /PLAN {2}the cost views say the cost is not read: RT_BILLING_EXPORT is unset\n/);
     assert.doesNotMatch(made.stdout, /SKIP /);
     const later = ['v_dora_deploys', 'v_dora_lead_time', 'v_dora_change_failure', 'v_review_latency', 'v_cost_per_car', 'v_car_size_effect', 'v_rt_versions'];
     assert.deepEqual(made.views.slice(-later.length), later);
     assert.deepEqual([...made.views].sort(), [...VIEWS]);
 
-    const named = sh.run(['--views', 'v_costs'], '');
+    const named = sh.run(['--views', 'v_costs'], []);
     assert.equal(named.status, 0, named.stdout + named.stderr);
     assert.doesNotMatch(named.stdout, /FAIL/);
   } finally {

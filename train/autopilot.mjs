@@ -15,7 +15,7 @@ export const AUTOPILOT_SAID = Object.freeze({
 
 const EFFECT = Object.freeze({
   soft: "a fix car added after the go asks the owner's fresh go, and every trip is held unless the go expected it",
-  full: 'a routine fix car added after the go rides with no fresh go while the cars added and moved out stay within half of those the go approved; a trip with no security change is journalled done; a security change still waits for the owner unless the go expected it',
+  full: 'a routine fix car added after the go rides with no fresh go while the cars added and moved out stay within half of those the go approved; a trip with no security change is journalled done; a security change still waits for the owner unless the go expected it; once the owner has recorded this choice, an update started with nobody at the terminal merges its own pull request',
 });
 
 /** How every autopilotLine opens. */
@@ -54,6 +54,12 @@ function decisionSaid(s) {
 
 /** @param {AutopilotState} s */
 export const autopilotLine = (s) => `${AUTOPILOT}${s.mode} (${sourceSaid(s)}; the factory's default is ${s.factory ?? 'not read'}; ${decisionSaid(s)}): ${s.effect}`;
+
+/**
+ * Whether an update merges its own pull request with nobody at the terminal, and why (#2673): only a full the owner's
+ * recorded decision names allows it. @param {AutopilotState} s @returns {{ allowed: boolean, why: string }}
+ */
+export const unattendedMerge = (s) => ({ allowed: s.mode === 'full' && s.valid, why: `RT_AUTOPILOT=${s.mode} (${sourceSaid(s)}; ${decisionSaid(s)})` });
 
 /** The line and, with no valid decision, the command that asks for one. @param {AutopilotState} s @param {string} [from] what leads to the system's folder, from the product's root by default */
 export const autopilotSaid = (s, from = `node ${systemPrefix()}`) => `${autopilotLine(s)}${s.valid ? '' : `; ask the owner: \`${from}train/setup/wizard.mjs --only product\``}`;

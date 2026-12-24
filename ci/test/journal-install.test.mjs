@@ -275,9 +275,9 @@ test("#932 a table under a view's name stops the views after it, each named, wit
 test('#932 a named deployment makes no view while a row of the journal lacks repo, and makes them once none does', async () => {
   const held = fakeTables({}, { unstamped: ['cars', 'test_runs'] });
   const r = await viewsOf(held, { deployment: 'pilot' });
-  assert.deepEqual([r.ok, held.requests.map((q) => [q.method, q.table])], [true, [['POST', null]]], 'one count, and no view read or written');
+  assert.deepEqual([r.ok, r.refused, held.requests.map((q) => [q.method, q.table])], [true, true, [['GET', IDENTITY], ['POST', null]]], 'whose the views are, one count, and no view read or written');
   assert.deepEqual(r.left, ["the journal's views in `example_dataset`: none made: this deployment names itself (RT_DEPLOYMENT=pilot), and the journal holds rows with no repo (in cars test_runs): the views file them under this checkout's repository, so only the first deployment makes them there (rt#201)"]);
-  for (const t of journalTables()) assert.ok(held.requests[0].body.query.includes(`SELECT '${t}' AS t, COUNT(*) AS n FROM \`example-project.example_dataset.${t}\` WHERE repo IS NULL`), t);
+  for (const t of journalTables()) assert.ok(held.requests[1].body.query.includes(`SELECT '${t}' AS t, COUNT(*) AS n FROM \`example-project.example_dataset.${t}\` WHERE repo IS NULL`), t);
   const free = fakeTables({});
   const lines = [];
   const made = await viewsOf(free, { deployment: 'pilot', names: ['cars_latest'], log: (l) => lines.push(l) });

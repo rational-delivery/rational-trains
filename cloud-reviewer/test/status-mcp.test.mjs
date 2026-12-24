@@ -599,7 +599,7 @@ test('#834 launched from a plugin cache into two products: each its own snapshot
 test('#1102 the plugin names its root and the project as Claude Code substitutes them, with no `:-` default', () => {
   const mcp = JSON.parse(fs.readFileSync(path.join(ROOT, '.mcp.json'), 'utf8'));
   for (const server of Object.values(mcp.mcpServers)) for (const value of [server.command, ...(server.args ?? [])]) assert.doesNotMatch(value, /\$\{CLAUDE_(PLUGIN_ROOT|PROJECT_DIR):-/, value);
-  assert.match(mcp.mcpServers.trains.args[0], /^\$\{CLAUDE_PLUGIN_ROOT\}\//);
+  assert.deepEqual(mcp.mcpServers.trains.args.map((/** @type {string} */ a) => a.startsWith('${CLAUDE_PLUGIN_ROOT}/')), [true, true, false, false]);
 });
 
 // protects: a tool that writes, calls the tracker, or a registration the plugin does not ship
@@ -607,7 +607,7 @@ test('#834 the server\'s own code writes nothing (its one write is say.mjs\'s, #
   const source = fs.readFileSync(SERVER, 'utf8');
   assert.doesNotMatch(source, /\bgh\b|github|writeFile|appendFile|mkdir|rename|unlink|rmSync|child_process/i);
   const mcp = JSON.parse(fs.readFileSync(path.join(ROOT, '.mcp.json'), 'utf8'));
-  assert.deepEqual(mcp.mcpServers.trains.args, ['${CLAUDE_PLUGIN_ROOT}/train/status/mcp-server.mjs', '--product', '${CLAUDE_PROJECT_DIR}']);
+  assert.deepEqual([mcp.mcpServers.trains.command, ...mcp.mcpServers.trains.args], ['sh', '${CLAUDE_PLUGIN_ROOT}/bin/rt-node', '${CLAUDE_PLUGIN_ROOT}/train/status/mcp-server.mjs', '--product', '${CLAUDE_PROJECT_DIR}']);
   const settings = path.join(ROOT, '.claude', 'settings.json');
   if (fs.existsSync(path.join(ROOT, '.claude-plugin'))) assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')).disabledMcpjsonServers, ['trains']);
 });

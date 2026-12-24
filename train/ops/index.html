@@ -41,13 +41,19 @@ header .prodline .logo{width:22px;height:13px;flex:0 0 auto}
 header .prodline .comp.ok{color:var(--green)} header .prodline .comp.warn{color:var(--amber);font-weight:600}
 .cstrip{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 10px;padding:8px 12px;border:1px solid var(--amber);border-radius:8px;background:color-mix(in srgb,var(--amber) 16%,var(--panel))}
 .cstrip[hidden]{display:none} .cstrip .ctext{flex:1 1 240px}
-#upNarrow{display:none} @media (max-width:1280px){#upNarrow:not([hidden]){display:inline-flex;flex:0 0 auto;font-size:12.5px;font-weight:600;color:var(--accent);white-space:nowrap}}
+#upNarrow{display:none} @media (max-width:1280px){#upNarrow:not([hidden]){display:inline-flex;flex:0 0 auto;font-size:12.5px;font-weight:600;color:var(--accent);white-space:nowrap}} @media (max-width:520px){#upNarrow:not([hidden]){display:none}}
 header .prodline a.upl{color:inherit;text-decoration:none} header .prodline a.upl.up{color:var(--accent);font-weight:600} header .prodline a.upl:hover{text-decoration:underline}
 #upgrade h3{font-size:13.5px;margin:16px 0 6px} #upgrade .ccmd{display:flex;align-items:center;gap:8px;margin-top:4px;overflow-wrap:anywhere}
 .usteps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px} .ulist{margin:0;padding-left:18px} .ulist li{margin:3px 0}
 .ustep{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:8px} .ubody{flex:1 1 auto;min-width:0}
 .ustate{flex:0 0 72px;font-size:11.5px;font-weight:600;color:var(--mute)} .st-done .ustate{color:var(--green)} .st-refused .ustate{color:var(--red)} .st-running .ustate{color:var(--accent)}
 .st-refused{border-color:var(--red)} .uwhy{white-space:pre-line;overflow-wrap:anywhere}
+.uone{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:14px 0} .uone .btn{flex:0 0 auto} .uone .btn.primary{font-size:15px;font-weight:600;padding:9px 18px} .uone .faint{color:var(--mute);flex:1 1 200px;min-width:0;overflow-wrap:anywhere} .ubad{color:var(--red)}
+.ulines{list-style:none;margin:12px 0;padding:0;display:flex;flex-direction:column;gap:8px} .uline{padding:10px 12px;border:1px solid var(--line);border-radius:8px;min-width:0;overflow-wrap:anywhere} .uline.u-failed,.uline.u-stopped{border-color:var(--red)}
+.uhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px} .uright{margin-left:auto;font-size:12px;color:var(--mute)} .unext{margin-top:4px} .uline .uwhy{margin-top:4px} #upgrade .ccmd .copy{flex:0 0 auto;white-space:nowrap} .uline .ccmd code,.uline .uwhy{min-width:0;overflow-wrap:anywhere} .usaid{white-space:pre-line}
+.ustages{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:6px 8px} .ustage{display:flex;gap:6px;color:var(--faint)} .ustage.u-done,.ustage.u-updated{color:var(--ink)} .ustage .umark{font-weight:700} .ustage:not(:last-child)::after{content:'→';color:var(--faint)}
+.u-done .umark{color:var(--green)} .ustage.u-running,.ustage.u-running b{color:var(--accent)} .ustage.u-waiting,.ustage.u-queued{color:var(--ink)} .ustage.u-waiting b,.ustage.u-waiting .umark{color:var(--amber)} .ustage.u-failed,.ustage.u-stopped{color:var(--red)}
+.uhid{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap} .unews{margin-top:16px;overflow-wrap:anywhere} .unews summary{color:var(--accent)}
 .cstrip .cstop{flex:1 1 100%;display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere} .cstrip .ccmd{display:flex;align-items:center;gap:8px}
 header h1 .tm{font-size:.5em;font-weight:600;vertical-align:super;margin-left:1px;color:var(--mute)}
 header .meta .tm{font-size:.7em;vertical-align:super;margin-left:1px}
@@ -91,7 +97,7 @@ header .srcs{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
   .topbar{padding-top:8px} header{margin-bottom:8px} header .hright{gap:8px}
   .tabfresh .tfleft{line-height:18px}
 }
-@media (max-width:520px){ #usage .gauge .g{width:22px} #usage .gauge{gap:4px} #usage.usage{column-gap:10px} #prjNow .pw{display:none} }
+@media (max-width:520px){ #usage .gauge .g{width:22px} #usage:has(> .gauge):has(> .faint) .g{display:none} #usage .gauge{gap:4px} #usage.usage{column-gap:10px} #usage:has(> .gauge):has(> .faint){column-gap:4px;font-size:11px} #hrLogo{min-width:70px} #prjNow .pw{display:none} }
 header .mcp{position:relative}
 header .mcp summary{list-style:none;cursor:pointer}
 header .mcp summary::-webkit-details-marker{display:none}
@@ -666,7 +672,7 @@ import { STAR_HIDDEN_KEY, starPill } from './core/star.mjs';
 import { adopt, exportState, importState, keyOf as stateKey, LEGACY_KEY, moveLegacy, readState, touches, writeState } from './core/browser-state.mjs';
 import { components, liveReadings, serverGap, stripOf, withLive } from './core/components.mjs';
 import { partLine, partsBehind } from './core/components.mjs';
-import { pollsOn, readAfter, STATE_SAID, upgradeOf } from './core/upgrade.mjs';
+import { linesOf, pollsOn, readAfter, screenOf, STATE_SAID, stepsLeft, upgradeOf } from './core/upgrade.mjs';
 import { actOnFinding, awaited, canSend, offLine, posted, probes, receipts, refusedReport, replyLink, sendMessage, toTell } from './core/messages.mjs';
 
 const $ = (s) => document.querySelector(s);
@@ -754,7 +760,11 @@ $('#compStrip').addEventListener('click', async (e) => {
 const upLinkSaid = (U, behind) => (U ? { due: true, title: `Upgrade: ${U.title}` } : behind ? { due: true, title: `Upgrade: ${behind} part${behind === 1 ? '' : 's'} behind` } : { due: false, title: 'Upgrade: all is current; the upgrade screen' });
 const framed = (w) => w.top !== w;
 const UPGRADE = { read: null, parts: [], timer: 0 };
-const upgradeNow = () => upgradeOf({ hop: UPGRADE.read?.hop ?? null, unread: UPGRADE.read?.unread ?? null, activation: V?.line.meta.activation ?? null, parts: UPGRADE.parts, runs: UPGRADE.read?.runs ?? {}, catchUp: UPGRADE.read?.catch_up ?? null, dir: UPGRADE.read?.dir ?? null });
+function upgradeNow() {
+  const read = { hop: UPGRADE.read?.hop ?? null, unread: UPGRADE.read?.unread ?? null, activation: V?.line.meta.activation ?? null, parts: UPGRADE.parts, runs: UPGRADE.read?.runs ?? {}, catchUp: UPGRADE.read?.catch_up ?? null, dir: UPGRADE.read?.dir ?? null };
+  const machine = UPGRADE.read?.machine;
+  return machine ? screenOf({ ...read, machine, partsAt: V?.line.meta.snapshot_at ?? null }) : upgradeOf(read);
+}
 async function readUpgrade(fresh = false) {
   const r = await fetch(`upgrade.json${fresh ? '?fresh=1' : ''}`, { cache: 'no-store', signal: AbortSignal.timeout(150_000) }).then((x) => (x.ok ? x.json() : { unread: `its server answered HTTP ${x.status}` })).catch((e) => ({ unread: `its server did not answer (${e.message})` }));
   UPGRADE.read = readAfter(UPGRADE.read, r);
@@ -767,15 +777,41 @@ const upText = (t, source) => esc(t).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').re
 const stepHtml = (s, source) => `<li class="ustep st-${esc(s.state)}" data-key="u:${esc(s.id)}"><span class="ustate">${esc(STATE_SAID[s.state])}</span><div class="ubody"><div>${upText(s.text, source)}</div>${s.button
   ? `<div class="ccmd"><button class="btn primary" data-step="${esc(s.id)}" type="button" title="${esc(`Runs ${s.command}`)}"${s.state === 'running' || UPGRADE.read?.running ? ' disabled' : ''}>${esc(s.label ?? (s.state === 'done' ? 'Run again' : 'Run'))}</button>${s.label ? `<code>${esc(s.command)}</code><button class="copy" data-copy="${esc(s.command)}" title="Copy the command">⧉ Copy</button>` : ''}</div>`
   : s.command ? `<div class="ccmd"><code>${esc(s.command)}</code><button class="copy" data-copy="${esc(s.command)}" title="Copy the command">⧉ Copy</button></div>` : ''}${s.why ? `<div class="faint uwhy">${upText(s.why).replace(/https:\/\/[^\s<]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`)}</div>` : ''}</div></li>`;
+// #2677: where a release is installed, one button for the whole machine and a line for each deployment.
+const cmdHtml = (c) => (c ? `<div class="ccmd"><code>${esc(c)}</code><button class="copy" data-copy="${esc(c)}" title="Copy the command">⧉ Copy</button></div>` : '');
+const STAGE_MARK = { done: '✓', updated: '✓', running: '●', queued: '○', ahead: '○', waiting: '◷', failed: '✕', stopped: '✕' };
+const outLink = (url, html) => (url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${html}</a>` : html);
+const stageHtml = (s) => `<li class="ustage u-${esc(s.state)}" data-key="s:${esc(s.id)}"><span class="umark" aria-hidden="true">${STAGE_MARK[s.state]}</span><span>${outLink(s.id === 'pull-request' ? s.url : null, esc(s.label))}${s.said && s.state !== 'done' ? ` <b>${outLink(s.state === 'waiting' ? s.url : null, esc(s.said))}</b>` : s.said ? '<span class="uhid"> done</span>' : '<span class="uhid"> not begun</span>'}</span></li>`;
+const lineSaid = (l) => (l.state === 'updated' ? 'updated' : l.state === 'queued' ? 'queued' : `${l.state}, since ${hm(l.since)}`);
+const lineHtml = (l) => `<li class="uline u-${esc(l.state)}" data-key="d:${esc(l.id)}"><div class="uhead"><b>${esc(nameOf(l.id))}</b> <span class="faint">${l.from && l.from !== l.to ? `${esc(l.from)} → ${esc(l.to)}` : esc(l.to)}</span><span class="uright">${esc(lineSaid(l))}</span></div>
+  <ol class="ustages">${l.stages.map(stageHtml).join('')}</ol>${l.why ? `<div class="uwhy">${esc(l.why)}</div>` : ''}${sessionHtml(l.session)}${handHtml(l)}${l.next ? `<div class="unext">${esc(l.next)}</div>` : ''}${cmdHtml(l.command)}${l.note ? `<div class="faint uwhy">${esc(l.note)}</div>` : ''}${l.log ? `<div class="faint uwhy">Its log: ${esc(l.log)}</div>` : ''}</li>`;
+// #2678: a failed stage's own button, and the session that has it in hand or its last words.
+const handHtml = (l) => (l.hand ? `<div class="uone" data-key="h:${esc(l.id)}"><button class="btn" data-hand="${esc(l.id)}" type="button"${UPGRADE.read?.running ? ' disabled' : ''}>Hand to a session</button><span class="faint">a Claude session finds the cause, repairs the update's own branch and lets it go on; it cannot merge</span></div>` : '');
+const sessionHtml = (s) => (!s ? '' : s.live
+  ? `<div class="unext">A session works on it since ${esc(hm(s.since))}. To watch it, run:</div>${cmdHtml(s.attach)}`
+  : `<div class="uwhy">${s.said ? `The last session, begun at ${esc(hm(s.since))}, ended with: <span class="usaid">${esc(s.said)}</span>` : `The last session, begun at ${esc(hm(s.since))}, ended with no word`}</div>`);
+const linesHtml = (lines) => (lines.length ? `<ul class="ulines">${lines.map(lineHtml).join('')}</ul>` : '');
+const newsHtml = (n, source) => `<details class="unews" data-key="u:news"><summary>What's new in ${esc(n.version)}</summary>${n.rows.length ? `<ul class="ulist">${n.rows.map((x) => `<li>${x.breaking ? '<b>Breaking:</b> ' : ''}${upText(x.text, source)}</li>`).join('')}</ul>` : ''}<div class="sub">${n.more ? `And ${n.more} smaller change${n.more === 1 ? '' : 's'}: ` : ''}${n.changelog ? urlLink(n.changelog, 'the full changelog') : ''}</div></details>`;
+const buttonHtml = (b) => `<div class="uone" data-key="u:one"><button class="btn primary" data-step="${esc(b.id)}" type="button"${b.busy ? ' disabled' : ''}>${esc(b.label)}</button>${b.moves.length ? `<span class="faint">${b.id === 'fetch' ? 'downloads it, and changes nothing yet; then one press updates' : 'updates'} ${b.moves.map((d) => `${esc(nameOf(d.id))}${d.version ? ` (on ${esc(d.version)})` : ''}`).join(', ')}</span>` : ''}</div>${b.why ? `<div class="uwhy ubad">${esc(b.why)}</div>` : ''}`;
+const finishHtml = (f) => `<div class="uone" data-key="u:finish"><button class="btn" data-step="${esc(f.id)}" type="button"${f.state === 'running' ? ' disabled' : ''}>${esc(f.state === 'running' ? 'Finishing…' : f.label)}</button><span class="faint">${esc(f.text)}</span></div>${f.why ? `<div class="faint uwhy">${esc(f.why)}</div>` : ''}`;
+const leftHtml = (left, source) => (left.length ? `<h3>What is left for you</h3><ul class="ulines">${left.map((x) => `<li class="uline" data-key="l:${esc(x.id)}"><div>${upText(x.text, source)}</div>${cmdHtml(x.command)}</li>`).join('')}</ul>` : '');
+const screenHtml = (U, r) => `<h2>${esc(U.title)}</h2><div class="sub">${U.unread ? `What is new could not be read: ${esc(U.unread)}. ` : ''}${r.read_at ? `Read ${ago(r.read_at)}. ` : ''}<button class="btn" id="upRead" type="button">↻ Read again</button></div>
+  ${U.button ? buttonHtml(U.button) : ''}${linesHtml(U.lines)}${U.reading ? '<div class="faint">Reading what this machine runs now…</div>' : ''}${U.finish ? finishHtml(U.finish) : ''}
+  ${leftHtml(U.left, U.source)}
+  ${U.itself.length ? `<div class="faint">The system brings these up by itself: ${esc(U.itself.join(', '))}.</div>` : ''}${U.news ? newsHtml(U.news, U.source) : ''}`;
 function renderUpgrade() {
   const U = upgradeNow(), r = UPGRADE.read;
-  if (!U) { morph($('#upgrade'), `<h2>Upgrade</h2><div class="sub">${r?.unread ? `The newest release could not be read: ${esc(r.unread)}` : r ? `Nothing to upgrade: this deployment is on ${esc(r.hop?.to ?? 'its source\'s newest release')}, and every part runs it.` : 'Reading the newest release…'}</div>`); return; }
+  if (!U) { morph($('#upgrade'), `<h2>Upgrade</h2><div class="sub">${r?.unread ? `The newest release could not be read: ${esc(r.unread)}` : r ? `Nothing to upgrade: this deployment is on ${esc(r.hop?.to ?? 'its source\'s newest release')}, and every part runs it.` : 'Reading the newest release…'}</div>${r?.machine ? linesHtml(linesOf(r.machine)) + leftHtml(stepsLeft({ steps: r.machine.owed, dir: r.dir }), r.hop?.source) : ''}`); return; }
+  if (r?.machine) { morph($('#upgrade'), screenHtml(U, r)); return offButtons(); }
   const list = (rows) => (rows.length ? `<ul class="ulist">${rows.map((x) => `<li>${x.breaking ? '<b>Breaking:</b> ' : ''}${upText(x.text, U.source)}</li>`).join('')}</ul>` : '<div class="faint">Nothing.</div>');
   morph($('#upgrade'), `<h2>${esc(U.title)}</h2><div class="sub">${U.source ? `From ${esc(U.source)}. ` : ''}${U.unread ? `The newest release could not be read: ${esc(U.unread)}. ` : ''}${r?.read_at ? `Read ${ago(r.read_at)}. ` : ''}<button class="btn" id="upRead" type="button">↻ Read again</button></div>
     <h3>What you need to do</h3>${U.you.length ? `<ol class="usteps">${U.you.map((s) => stepHtml(s, U.source)).join('')}</ol>` : '<div class="faint">Nothing waits on you.</div>'}
     <h3>What the system does itself</h3>${list(U.system)}
     <h3>What's new</h3>${list(U.new)}${U.more || U.changelog ? `<div class="sub">${U.more ? `And ${U.more} smaller change${U.more === 1 ? '' : 's'}: ` : ''}${U.changelog ? urlLink(U.changelog, 'the full changelog') : ''}</div>` : ''}`);
-  if (OFF.has('upgrade')) for (const b of $('#upgrade').querySelectorAll('button[data-step]')) { b.disabled = true; b.title = offSaid(); }
+  offButtons();
+}
+function offButtons() {
+  if (OFF.has('upgrade')) for (const b of $('#upgrade').querySelectorAll('button[data-step], button[data-hand]')) { b.disabled = true; b.title = offSaid(); }
 }
 $('#upgrade').addEventListener('click', async (e) => {
   if (e.target.closest('#upRead')) return void readUpgrade(true);
@@ -785,6 +821,18 @@ $('#upgrade').addEventListener('click', async (e) => {
   const p = await posted((u, i) => fetch(u, i), 'upgrade', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: b.dataset.step }) });
   if (!p.ok && p.off) turnOff([{ action: 'upgrade', ...p }]);
   if (!p.ok) toast(`The step was not run: ${esc(p.body?.refused ?? p.why)}`, { bad: true, ms: 10000 });
+  void readUpgrade();
+});
+// #2678: the deployment's id alone; the start is watched to the session's input box, so it takes some seconds.
+$('#upgrade').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-hand]');
+  if (!b || OFF.has('upgrade')) return;
+  b.disabled = true;
+  b.textContent = 'Starting a session…';
+  const p = await posted((u, i) => fetch(u, i), 'upgrade', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deployment: b.dataset.hand }) });
+  if (!p.ok && p.off) turnOff([{ action: 'upgrade', ...p }]);
+  if (!p.ok) toast(`No session was started: ${esc(p.body?.refused ?? p.why)}`, { bad: true, ms: 10000 });
+  else if (p.body.why) toast(esc(p.body.why), { bad: true, ms: 20000 });
   void readUpgrade();
 });
 
@@ -2168,6 +2216,7 @@ async function readProjects() {
   if (L.legacy?.owner === PID && readState(LS, LEGACY_KEY)) { save(); if (moveLegacy(LS, PID, { owner: PID }).moved) return reloadKept(); }
   renderProjects();
   renderKeep();
+  if (V) renderUpgrade();
 }
 /** #2091: the picker by the logo says why it lists nothing, never hides. */
 function projectsUnread(said) {

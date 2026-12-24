@@ -2,7 +2,7 @@
 
 > **Status:** approved · **Issue:** #2441
 >
-> **Built so far:** nothing yet. Approved by the owner on 2026-12-14 after the grill of that day; built in steps #2442 to #2446.
+> **Built so far:** steps 1 and 2, whole. Step 1: what the installer reads from a release (#2667), the installer, `install.sh` (#2669), the launcher, `rt` (#2670), the installed Node for everything a host starts (#2671), and `rt setup` (#2672). Step 2: an update that merges with nobody at the terminal, where the owner allowed it (#2673), `rt check` (#2674), `rt upgrade` (#2675), the hub from the installed release (#2676), the one-button upgrade screen (#2677), a failed stage handed to a session (#2678), the launcher's own update and `rt prune` (#2679). `ci/test/one-line-smoke-2680.test.mjs` walks both, from an empty home to two updated deployments (#2680). Steps 3 to 5 are not built. Approved by the owner on 2026-12-14 after the grill of that day; built in steps #2442 to #2446.
 
 The owner's direction of 2026-12-14: installing and updating the factory becomes one command, read from the
 release, with no administrator rights, as Orca installs and updates itself. It covers Linux and macOS, Claude Code
@@ -11,8 +11,8 @@ from a binary "would be the more adequate way". The principle "the system instal
 with it ([What changes in the principles](#what-changes-in-the-principles)).
 
 This page is the design. It is built in five steps, each an issue of epic #2441
-([The steps](#the-steps-cheapest-first)). Until a step is built, [Updating Rational Trains](updating.md) and
-[The setup wizard](setup-wizard.md) say how it works today.
+([The steps](#the-steps-cheapest-first)). How an update works today, step by step, is in
+[Updating Rational Trains](updating.md), and the setup's questions are in [The setup wizard](setup-wizard.md).
 
 ## Why the update is hard today
 
@@ -47,9 +47,11 @@ mechanism, for three reasons:
 ```
 ~/.local/bin/rt                                  the launcher: POSIX sh, rarely changes
 ~/.local/share/rational-trains/
+  versions/0.8.5/manifest.json                   its manifest, which names its Node
   versions/0.8.5/rational-trains/                a release's copy artifact, checked
   versions/0.8.6/rational-trains/                side by side; installing one changes no deployment
   runtimes/node-24.x.y/                          the official Node it runs on, checked
+  node -> runtimes/node-24.x.y                   the Node scheduled jobs, hooks and MCP servers start on
 ~/.rational-trains/                              the state folder, as now (machine-state.md)
 
 a product's repository:
@@ -65,9 +67,9 @@ a product's repository:
   the copy tarball, `manifest.json` and `SHA256SUMS`. The bytes are the same ones a copy refresh lays today
   ([A copy refresh installs from the artifact](updating.md#a-copy-refresh-installs-from-the-artifact-944)).
 - **Node is not rebuilt.** The manifest names the Node release a copy runs on, with the sha256 of each platform's
-  official archive (linux-x64, linux-arm64, darwin-arm64, darwin-x64), read from nodejs.org's `SHASUMS256.txt` when
-  the artifact is built. The launcher fetches that archive and checks it, so the factory ships no compiled code of
-  its own and builds nothing per platform.
+  official archive (linux-x64, linux-arm64, darwin-arm64, darwin-x64), from the committed `lib/node-release.json`
+  ([What the installer reads](#what-the-installer-reads-2667)). The launcher fetches that archive and checks it, so the
+  factory ships no compiled code of its own and builds nothing per platform.
 - **Why not one executable file.** Node's single executable applications and `bun build --compile` would mean
   bundling the whole system into one file. But the system starts its own `.mjs` and `.sh` files by path, its gate and
   dispatcher are bash, and its journal opens `node:sqlite`, which Bun lacks. A folder of the release beside the
@@ -98,6 +100,42 @@ running Node's folder out on Linux, and `.mcp.json` starts a bare `node`. So ste
 Node and records it for the scheduled jobs, the watchdog, the hooks and the MCP launchers. Its acceptance covers a
 fresh login, a scheduled tick and an MCP start on a machine with no Node of its own. <!-- the grill of 2026-12-14, verified -->
 
+### The launcher as built (#2670)
+
+`bin/rt` is laid as `~/.local/bin/rt` and `~/.local/bin/rational-trains`. It needs a shell and `sed`, `sort`, `tail` and
+`cat`: no Node and no `git`.
+
+```
+$ rt version
+launcher  1
+release   0.8.9 (this checkout's copy)  /home/<you>/code/product/rational-trains
+node      24.24.0  /home/<you>/.local/share/rational-trains/runtimes/node-24.24.0/bin/node
+$ rt doctor
+```
+
+- **The rules it follows today** are 1, 2, 4 and 5 above; the pin's, 3, comes with step 3. The checkout is the first
+  folder upwards that holds git's `.git`, a file or a folder with its `HEAD`, so a linked worktree is a checkout of its
+  own. The system's own checkout, and a copy, are told by `lib/system-root.mjs`.
+- **`rt version`** is the shell's own answer. It fetches and starts nothing, and exits 0 with no release or no Node too,
+  saying what is missing. `launcher` is the file's own number, not a release's.
+- **`setup`, `check`, `upgrade` and `prune` are the machine's**: they run the newest installed release wherever they are
+  called, since a copy may be older than they are. `RT_VERSION` wins for them too.
+- **A release `RT_VERSION` names that is not installed** is laid first, by the newest installed release's own
+  `bin/install.sh --release-only`; what it says goes to the error output. Where another install holds the lock, it stops
+  and says to run the command again once that one ends.
+- **The Node**, the first of these that is laid and is at least the tree's `engines.node`, and never under 24:
+  1. the one its `lib/node-release.json` names;
+  2. the one the manifest of the installed release of its version names;
+  3. the newest installed release's, for a copy from before the record, and for one whose own Node is not laid;
+  4. the `PATH`'s.
+
+  With none it starts nothing and prints the install line. The Node's folder goes first on the `PATH` of what it starts.
+- **What it starts** is the tree's `train/rt.mjs [--checkout=<dir>] <command> [arguments]`, the checkout given wherever
+  there is one. A launcher and a release of different versions meet there, so that call does not change. `train/rt.mjs`
+  holds the table of commands; one it does not know prints the list and exits 2.
+- **A copy or a release from before `train/rt.mjs`** answers `rt doctor`, by its own `train/doctor.mjs`, and nothing else.
+- **The doctor** warns where another program named `rt` comes first on the `PATH` ([The doctor](doctor.md#the-checks)).
+
 ## The install (step 1, #2442)
 
 ```
@@ -111,43 +149,171 @@ cd <your product> && rt setup
   1. Reads the newest release, or the one `RT_VERSION` names.
   2. Downloads the copy tarball, the manifest, `SHA256SUMS` and the platform's Node archive.
   3. Checks every sha256 before it unpacks anything.
-  4. Lays each into a scratch folder, then renames it into place, so a broken download leaves nothing half laid.
-  5. Writes `~/.local/bin/rt`, and says how to add `~/.local/bin` to `PATH` where it is missing.
-- **It needs only** `curl`, `tar`, and `sha256sum` or `shasum`, each of which Linux and macOS have.
+  4. Unpacks each into a scratch folder, then renames it into place, so a broken download leaves nothing half laid.
+  5. Links `~/.local/share/rational-trains/node` to the newest installed release's Node and writes `~/.local/bin/rt`. Where
+     `~/.local/bin` or the link's folder, `~/.local/share/rational-trains/node/bin`, is missing from `PATH`, it prints the one
+     line that adds both ([The installed Node's link](machine-state.md#the-installed-nodes-link-2671)).
+- **It needs only** `curl`, `tar` with `gzip`, and `sha256sum` or `shasum`, which Linux and macOS have.
 - **`--dry-run`** prints every step and writes nothing. A second run is a no-op.
 - **What the factory needs beyond that stays as it is:** `git`, `gh`, `tmux`, bash 4 on a Mac, and `claude` or
   `codex`. `rt doctor` checks them and prints each one's install line ([The doctor](doctor.md)).
-- **`rt setup`** runs `bootstrap.mjs` and then the wizard ([The setup wizard](setup-wizard.md)) from the installed
-  release. In step 1 the copy is still committed into the product, as today; only the checkout of the system goes
-  away. The `rt-setup` skill offers `rt setup` where it finds neither a copy nor a checkout of the system.
+- **`rt setup`** runs `bootstrap.mjs` from the installed release, then the wizard from the copy it laid
+  ([as built](#rt-setup-2672)). In step 1 the copy is still committed into the product, as today; only the checkout of the system goes
+  away. The `rt-setup` skill offers `rt setup` where it finds neither a copy nor the plugin's bootstrap.
 - **On macOS**, a file `curl` downloads carries no quarantine mark, and Node's official binaries are signed and
   notarized by their authors. So nothing needs our own notarization while we ship no compiled code.
+
+### How to install (#2669)
+
+```
+curl -fsSL https://github.com/rational-delivery/rational-trains/releases/latest/download/install.sh | sh
+```
+
+It lays everything under `~/.local`, needs no `sudo`, and says where each part goes. Where `~/.local/bin` or the
+installed Node's folder is not on your `PATH`, it prints the line to add to your shell's profile; it never edits the profile itself. Run it again at any time:
+what is there stays as it is, and what is missing is laid.
+
+To read the script first, run `curl -fsSLO https://github.com/rational-delivery/rational-trains/releases/latest/download/install.sh`, read `install.sh`, then run `sh install.sh`.
+
+To see the steps first, or to pass an option, download the script and run it, or hand the option to `sh`:
+
+```
+curl -fsSL https://github.com/rational-delivery/rational-trains/releases/latest/download/install.sh | sh -s -- --dry-run
+```
+
+| Option or variable | What it does |
+|---|---|
+| `--dry-run` | reads the release's sums and manifest, prints each step and writes nothing |
+| `--release-only` | lays the release and its Node, and leaves the launcher and the Node link alone; `rt`, `rt check` and `rt upgrade` fetch a release with it |
+| `--link-node` | points the Node link, and nothing else, at the Node of the installed release `RT_VERSION` names; `rt upgrade` moves it so after an activation |
+| `--newest` | prints the newest release's version alone |
+| `RT_VERSION=0.8.9` | lays that release in place of the newest |
+| `RT_NODE_MIRROR=<address>` | takes Node's archive from a mirror laid out as `https://nodejs.org/dist`; its sha256 is still the manifest's |
+
+It exits 0 when everything is laid or was there already, 1 when it stopped, and 2 on an unknown option.
+
+**When it stops, it says why in one line, and nothing is half laid.** The two downloads are checked and unpacked in a
+scratch folder first; after that only renames are left, the Node first, then the release, then the launcher.
+
+- **A sha256 differs**, or an entry of the tarball lies outside `rational-trains/`: the file is named and nothing is laid.
+- **Another install is running:** it stops and names the lock, `~/.local/share/rational-trains/install.lock`. The lock of an
+  install that was killed is taken over, with what it left.
+- **Another system than Linux or macOS, or another processor than x64 or arm64:** nothing is laid.
+- **The Node it laid does not start**, as on a Linux too old for it: nothing is laid.
+- **The release carries no launcher**, as every release before 0.8.9: nothing is laid, since nothing could run it.
+  `--release-only` lays it.
+
+**On musl** (Alpine), or for a release whose manifest names no Node, the release is laid without one, and the script says
+that the machine's own Node 24 runs it.
+
+**The launcher is laid twice, as `rt` and as `rational-trains`.** A program that is already there under one of the names
+and is not ours, such as Request Tracker's `rt`, stays as it is, and the launcher takes the other name alone. Ours is
+told by one whole line that `bin/rt` must hold, and without which a release counts as carrying no launcher:
+
+```
+# @rt-launcher@
+```
+
+The launcher is the newest installed release's: laying an older release beside a newer one does not put its launcher back.
+
+An installed release is `versions/<v>/`, with the release's `manifest.json` beside its `rational-trains/`; a folder without
+that file is not an installed release. Its own `rational-trains/bin/install.sh` runs too: it reads `release-source.sh` from
+its own copy.
+
+### `rt setup` (#2672)
+
+```
+cd <your product>
+rt setup
+```
+
+It takes the next step by what the checkout holds, so it can be run again at any point:
+
+| What is there | What it does |
+|---|---|
+| no copy | runs the installed release's `bootstrap.mjs` on this checkout, with `--to` that release: the first copy, in one commit on a branch of its own. It prints the push, the pull request and the way back to `main`, and ends with `rt setup` |
+| a copy | starts the wizard from that copy, whichever release it is of |
+| the install branch, still checked out after its pull request merged | the same: the wizard's own first line offers the way back to `main` (#656) |
+| `main`, not pulled since the merge, with that release's install branch still here | refuses, and names the pull |
+| the system's own checkout, or no git checkout | says why in one sentence, exits 2 and writes nothing |
+
+- **Its options are those of what it starts**: `--dry-run` for both, `--label <name>`, `--yes labels`, `--to` and `--source`
+  for the first copy ([Install into your product](setup-wizard.md#install-into-your-product)), `--quick` and `--only <step>`
+  for the wizard. `--root <dir>` names another checkout than the one it is called in, and the line to go on with names it too.
+- **The first copy is fetched from the release source through `gh`** and checked, as every copy is, so `gh` is signed in first.
+- **No line it prints, and no file it lays, names a path in the releases' folder**, since `rt prune` may remove that release.
+  Where a copy is too old for the wizard and must be reinstalled, the line clones the system beside the product.
+
+### What the installer reads (#2667)
+
+A release's files are on [Updating Rational Trains](updating.md#a-releases-artifact-942). Three things in them are a
+contract between `train/release-artifact.mjs`, which writes them, and `install.sh` and `rt`, which read them with no Node:
+
+- **The marker line.** `bin/install.sh` holds this line once, alone and with nothing before or after it on the line:
+
+  ```
+  # @release-source@
+  ```
+
+  The build puts the whole of `release-source.sh`, in `lib/code-host/github/`, in its place, so the asset `install.sh` is one
+  self-contained file. A tag whose script holds the line nowhere or twice, or that lacks the release source, is not
+  built. The line is `SOURCE_LINE` in `train/release-artifact.mjs`, and it never changes: a later release's code rebuilds
+  an earlier tag to verify it.
+- **The Node record.** `manifest.json`'s `node`, between `assets` and `files`:
+
+  ```json
+  "node": {
+    "version": "24.24.0",
+    "archives": {
+      "node-v24.24.0-linux-x64.tar.gz": "<sha256>",
+      "node-v24.24.0-linux-arm64.tar.gz": "<sha256>",
+      "node-v24.24.0-darwin-arm64.tar.gz": "<sha256>",
+      "node-v24.24.0-darwin-x64.tar.gz": "<sha256>"
+    }
+  },
+  ```
+
+  Each archive's name is nodejs.org's own, `node-v<version>-<platform>.tar.gz`, at
+  `https://nodejs.org/dist/v<version>/<name>`; gzip, since every `tar` reads it. Each is one line of the file, so a
+  shell finds a platform's name and sha256 by that line alone. The manifest's first `"version"` is the release's, not
+  Node's. A release from before the record has no `node`.
+- **The sums.** `SHA256SUMS` names `install.sh`, the two tarballs and `manifest.json`; Node's archive is named in the
+  manifest alone.
+
+**The Node record is a committed file, `lib/node-release.json`, never a read of nodejs.org at the build.** Two builds of
+one tag are byte-identical, and the verify rebuilds the tag and compares, so a web page read at the build would break
+both. `train/node-release.mjs --write <version>` writes it when Node is raised, and `--check` holds it to `engines.node`
+and the four platforms.
 
 ## The update (step 2, #2443)
 
 **What Clear Upgrade (0.8.5) already built, and step 2 reuses rather than rewrites:**
 
 - the hop as data, `update-changes.mjs --hop` (#2208);
-- the upgrade screen at `#upgrade`, with its three sections and its **Run** buttons through `POST /upgrade`
+- the upgrade screen at `#upgrade`, then with three sections and **Run** buttons through `POST /upgrade`
   ([The upgrade screen](operations-center.md#the-upgrade-screen-2209), #2209);
 - the wait for a gap between trains, with the operator told (#2213);
 - the sessions behind reloading themselves (#2212);
 - one way to bring the machine up to date, `catch-up.mjs`, with its hub (#2211, #2217, #2399);
 - the publish to the public source as a release step (#2344).
 
-What that work does not do, and step 2 adds:
+What that work did not do, and step 2 added:
 
-- it fetches nothing before the operator asks;
-- it acts on one deployment, the one whose page is open;
-- it needs a checkout and a Node 24 to run.
+- it fetched nothing before the operator asked;
+- it acted on one deployment, the one whose page was open;
+- it needed a checkout and a Node 24 to run.
 
 1. **Fetched before anyone asks.** `rt check`, run by the hub on its schedule and by hand, reads the newest release.
    Where it is newer than every deployment's on this machine, it installs that release beside the others. An
    installed release that nothing pins changes nothing, so this needs no one's yes. A failed fetch is one line, and
    it is tried again later.
-2. **One place to start it.** The upgrade screen (#2209) keeps its sections and its **Run** buttons, and gains one
-   machine-wide action beside **Finish update**: "Update every deployment to <v>", run through
-   `POST /upgrade` as its steps are. The same action is one command, `rt upgrade`. Claude Code's status line, and at step 5 Orca's status bar, shows "<v> ready".
+2. **One place to start it.** The upgrade screen is one button for the machine, **Update to `<v>`** (#2677), in place of
+   the steps and **Run** buttons it had. It starts `rt upgrade --all` through `POST /upgrade`, apart from the page's server,
+   and until the release is installed it reads **Fetch `<v>`**. Under it, each deployment has a line: its stage, what it
+   waits for, and, where a stage failed, the command that goes on and **Hand to a session** (#2678).
+   **Finish update** shows only while the checkout or the plugin is still behind after the run
+   ([One button for the machine](operations-center.md#one-button-for-the-machine-2677)). A machine with no installed release
+   keeps the steps. Claude Code's status line, and at step 5 Orca's status bar, shows "<v> ready".
 3. **Every deployment, by the new release's own updater.** `rt upgrade [--deployment <name> | --all]` runs, for each
    deployment the schedule names, the new release's `update.mjs --to v<v>`: its trial, its migrations, its pull
    request, and after the merge `catch-up.mjs` (#2211) from the new release. The pull request is merged under the
@@ -171,6 +337,135 @@ What that work does not do, and step 2 adds:
 
 **What is never done:** an update while a train runs in that deployment, a merge the deployment's autonomy does not
 allow, or anything written outside the person's home.
+
+### The next release, fetched before anyone asks (#2674)
+
+```
+$ rt check
+fetching 0.8.10
+0.8.10 is ready: it is installed beside the others, and no deployment changed
+```
+
+- **`rt check`** reads the newest release with `bin/install.sh --newest`. Where it is newer than the copy of every live
+  deployment on this machine, `bin/install.sh --release-only` lays it and its Node beside the others. No deployment, no
+  launcher and no Node link changes. The deployments are the ones the schedule names, as the hub finds them; one marked
+  obsolete is left out. It exits 0 once it checked, 1 when it failed, and 2 on an argument.
+- **The hub runs it by itself**, one minute after its start and then every six hours, with up to half an hour added at
+  random. It runs one at a time, as a child, and never while a release runs on the machine; a train that runs does not
+  hold it. After a failed check the hub writes one line in its log and tries again in an hour, a restart included.
+- **`RT_RELEASE_FETCH=off`** keeps the hub from it, in the environment or in the `rational-trains.env` of any one
+  deployment here: one word holds for the machine. Settings that cannot be read hold it too, and the log says so.
+  `rt check` by hand fetches either way.
+- **Another install that holds the lock** makes the check a failed one, tried again later.
+
+**The record** is `~/.rational-trains/release-fetch.json`. `rt check` alone writes it, and no reader of it fetches:
+
+```json
+{
+  "newest": "0.8.10",
+  "checkedAt": "2026-12-24T08:01:00.000Z",
+  "installed": true,
+  "failure": null
+}
+```
+
+| Field | What it holds |
+|---|---|
+| `newest` | the newest release, as the last check that passed read it; null before the first one |
+| `checkedAt` | when that check read it |
+| `installed` | whether `newest` was installed here at the end of that check |
+| `failure` | null when the last check passed; else `{ "at", "why", "version" }`: when it failed, why in one line, and the release that was not laid, null where the newest was not read. The other three fields stay as they were |
+
+Read it through `train/fetched-release.mjs`: `readRecord()` gives these fields, each one null or false where it does not
+read, and `readyRelease()` the release that may be called ready. That one asks the disk too, so a release removed since is
+not ready.
+
+**Where it is said.** Once the release is installed and newer than the deployment's copy, the train pane says
+`⬆ Rational Trains 0.8.10 ready` with a link to the upgrade screen, and the status line `⬆ 0.8.10 ready`. Until then the
+pane says it is available, as before, and a deployment that is on it shows nothing
+([The plugin](plugin-ui.md#6-a-new-version)).
+
+### Every deployment in one command (#2675)
+
+```
+$ rt upgrade --all
+fetching 0.8.10
+shop: trial
+shop: pull-request
+…
+shop: updated, on 0.8.10
+blog: waiting for train #12; once it has ended a running hub goes on by itself, or run: rt upgrade --deployment blog
+```
+
+- **`rt upgrade [--deployment <name> | --all] [--to v<version>] [--dry-run]`** moves the deployments the schedule names to
+  the newest release, or to the one `--to` names, one after another. In a product's checkout with neither flag it takes that
+  deployment; anywhere else it asks for one of the two. The first deployment's name is `first`.
+- **The release does the work, not the copy it replaces.** Where the release is not installed it is fetched first, by
+  `bin/install.sh --release-only`. An older `rt upgrade` then hands over to that release's own, through its launcher.
+- **The terminal and the page run the same command.** A server starts it with `startUpgrade()` (`train/upgrade-start.mjs`):
+  detached, and under systemd in a scope of its own, because a unit's restart ends every process of its control group. The
+  run moves the hub at its end, which restarts it, and the run goes on.
+- **It exits** 0 when no deployment failed (one that waits is no failure), 1 when one failed, the hub's move did, or the run could not start, 2
+  on a wrong option, and 3 where another run is live.
+
+What it does for each deployment, what it leaves for you, and the record it keeps are in
+[Every deployment of this machine](updating.md#every-deployment-of-this-machine-2675).
+
+**Which Node the link names.** Two rules, by who moved it last:
+
+| What ran last | The link names the Node of |
+|---|---|
+| `install.sh`, a full install | the newest **installed** release, whatever a deployment runs |
+| `rt upgrade`, after a deployment's activation | the newest release that is installed **and run by a deployment here**, which may be an older one |
+
+`rt check`, `--release-only` and an update that failed leave it as it was.
+
+### The launcher's own update, and old releases removed (#2679)
+
+At its end `rt upgrade` does two more things. Neither is ever the upgrade's failure: what stops one is a line.
+
+- **The launcher.** After a run that passed, `~/.local/bin/rt` and `~/.local/bin/rational-trains` are replaced by the
+  release's `bin/rt` where its number (`launcher=` in the file, `launcher` in `rt version`) is higher: written beside, then
+  renamed, so a shell that is running the old file reads on in it. A file without the launcher's marker line, a link, and a
+  name that is not there are left alone.
+- **`rt prune`**, after a run in which no deployment failed. It removes the installed releases and Nodes that nothing on this
+  machine uses. Run it by hand at any time; `--dry-run` names what would go, and why each other one stays.
+
+```
+$ rt prune --dry-run
+kept release 0.8.9: before shop's 0.8.10
+kept release 0.8.10: shop runs it
+kept Node 24.24.0: release 0.8.9 names it
+would remove release 0.8.8 (/home/<you>/.local/share/rational-trains/versions/0.8.8)
+--dry-run: nothing was removed
+```
+
+**What it keeps:**
+
+| Kept | Read from |
+|---|---|
+| the release each scheduled deployment runs, and the Node its copy names | its dispatcher's worktree |
+| the one before it: the release that ran before, and the newest installed one older than what runs now, which a rollback goes to | `rt upgrade`'s [record](updating.md#the-record). Where the record does not say what ran before, as after an update by hand, **every** older release stays until the next `rt upgrade` |
+| both releases of every upgrade on record, so one that waits, failed or was stopped can go on | the same record |
+| the newest installed release | `versions/` |
+| the one the Factory Center's hub runs from | `factory-hub-service.json` ([Where the hub runs from](machine-state.md#where-the-hub-runs-from-2676)) |
+| the release and the Node `rt prune` itself runs from | its own process |
+| every Node a kept release names, and the one the `node` link leads to | each `manifest.json`, the link |
+| a folder a live process has as its working directory or its program, or that one of its arguments leads to, through a link too; and a release it names, as `--to v0.8.9` does | `/proc`, or `lsof` and `ps` on macOS |
+
+**Unknown is never unused.** A deployment's release, the link, a manifest, a record or the process list that cannot be read
+stops the prune with nothing removed, names it, and exits 1. A process that the system does not let its own user read, such as
+`systemd --user` or an `ssh-agent`, is judged by its command line: a Node or a shell among them stops the prune, and any
+other is passed over, so a working directory of such a program is not seen.
+
+**How it removes.** It holds `upgrade.lock`, the activation's lock and the installer's `install.lock`, so it never meets an
+upgrade, an activation, an install or a fetch; where one runs, it removes nothing and says so. Each folder is renamed into
+`~/.local/share/rational-trains/pruned/` first. Then the processes are read again, a folder that one of them has just begun to
+use goes back with its Node, and the rest is deleted. The next prune finishes what a killed one left in `pruned/`, by the same
+rule (`half-<name>` there is a folder whose deletion had begun, which never goes back), and takes over the lock of an install or a prune that is gone.
+
+Only real folders with the names the install lays (`versions/<release>/` with its `manifest.json`, `runtimes/node-<version>/`
+with its `bin/node`) are looked at. Anything else there, a link included, stays as it is.
 
 ## The pin replaces the committed copy (step 3, #2444)
 

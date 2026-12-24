@@ -291,8 +291,11 @@ export function create(c, count, versions) {
   return ok(`${free.length} repositories`);
 }
 
-/** @param {string} version */
-const filesOf = (version) => [...assetNames(version), ARTIFACT, SUMS];
+/** The artifact's files in `dir`: the ones every release has, and what its own SHA256SUMS names beside them. @param {string} dir @param {string} version */
+export const filesOf = (dir, version) => [...new Set([...assetNames(version), ARTIFACT, ...sumsIn(dir).keys(), SUMS])];
+
+/** @param {string} dir */
+const sumsIn = (dir) => sumsOf(tried(() => fs.readFileSync(path.join(dir, SUMS), 'utf8')) ?? '');
 
 /** @param {string} file */
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -344,7 +347,7 @@ function releases(c, name, { initial, target, candidate, source, walk = [] }) {
 }
 
 /**
- * Each tag pushed and released with its four files. @param {Ctx} c @param {string} full @param {string} dir @param {string[][]} notes each `[version, what]`
+ * Each tag pushed and released with its artifact's files. @param {Ctx} c @param {string} full @param {string} dir @param {string[][]} notes each `[version, what]`
  * @param {(version: string) => string} out @returns {string | null} why not
  */
 function publish(c, full, dir, notes, out) {
@@ -353,7 +356,7 @@ function publish(c, full, dir, notes, out) {
     if (r.status !== 0) return `git ${args[0]} of the rehearsal's releases: ${lastLine(r)}`;
   }
   for (const [version, what] of notes) {
-    const r = gh(c, ['release', 'create', `v${version}`, '--repo', full, '--verify-tag', '--title', `Rational Trains ${version}`, '--notes', `The rehearsal's ${what}.`, ...filesOf(version).map((f) => path.join(out(version), f))]);
+    const r = gh(c, ['release', 'create', `v${version}`, '--repo', full, '--verify-tag', '--title', `Rational Trains ${version}`, '--notes', `The rehearsal's ${what}.`, ...filesOf(out(version), version).map((f) => path.join(out(version), f))]);
     if (!r.ok) return `gh release create v${version} in ${full}: ${r.out}`;
   }
   return null;
@@ -418,10 +421,10 @@ function previous(c, { version, source, dir, out }) {
   const digest = /digest sha256:([0-9a-f]{64})/.exec(verified.stdout)?.[1];
   if (verified.status !== 0 || !digest) return `${tag} of ${source}: its published artifact does not verify (${lastLine(verified)}); N is the system's own release, never a relabelled candidate`;
   fs.mkdirSync(out, { recursive: true });
-  const got = gh(c, ['release', 'download', tag, '--repo', source, '--dir', out, ...filesOf(version).flatMap((f) => ['--pattern', f])]);
+  const got = gh(c, ['release', 'download', tag, '--repo', source, '--dir', out]);
   if (!got.ok) return `gh release download ${tag} of ${source}: ${got.out}`;
-  const sums = sumsOf(tried(() => fs.readFileSync(path.join(out, SUMS), 'utf8')) ?? '');
-  const off = filesOf(version).filter((f) => f !== SUMS && (tried(() => sha256(path.join(out, f))) !== sums.get(f) || (f === ARTIFACT && sums.get(f) !== digest)));
+  const sums = sumsIn(out);
+  const off = filesOf(out, version).filter((f) => f !== SUMS && (tried(() => sha256(path.join(out, f))) !== sums.get(f) || (f === ARTIFACT && sums.get(f) !== digest)));
   if (off.length) return `${tag} of ${source}, as downloaded, is not the artifact the verify read: ${off.join(', ')}`;
   const fetched = c.io.run('git', ['-C', dir, 'fetch', '-q', '--no-tags', releaseRepo(source), `+refs/tags/${tag}:refs/tags/${tag}`]);
   if (fetched.status !== 0) return `git fetch ${tag} of ${source}: ${lastLine(fetched)}`;

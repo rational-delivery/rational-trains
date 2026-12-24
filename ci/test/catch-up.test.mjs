@@ -300,7 +300,7 @@ test("the upgrade screen offers Finish update as one button and its command, aft
 test("the strip and the part's move for a status MCP behind point at the catch-up and its list of sessions", () => {
   const C = components([R('copy', '0.8.5'), { ...R('mcp', '0.8.4'), label: 'the status MCP of 1 open session' }]);
   const s = stripOf({ gap: null, since: null, now: 0, hub: true, list: C.list, reference: C.reference, seen: () => false });
-  assert.deepEqual([s?.text, s?.upgrade], ['The status MCP of 1 open session runs 0.8.4, the copy is 0.8.5: Finish update, on the upgrade screen, lists each session behind and what it needs, a reconnect that keeps the conversation.', true]);
+  assert.deepEqual([s?.text, s?.upgrade], ['The status MCP of 1 open session runs 0.8.4, the copy is 0.8.5: the upgrade screen says what each session behind needs, a reconnect that keeps the conversation.', true]);
   assert.doesNotMatch(MOVES.mcp.text, /new session|Rewind/);
   assert.match(MOVES.mcp.text, /Finish update/);
   assert.match(PAGE, /\$\{s\.upgrade \? ' <a class="upl" href="#upgrade">Open the upgrade screen<\/a>' : ''\}/);
@@ -311,7 +311,7 @@ test("POST /upgrade is one of the probed actions, page-only as Say and Close, an
   assert.equal(ACTIONS.upgrade, "an upgrade step's Run");
   assert.equal(offLine(new Map([['upgrade', { why: 'HTTP 405' }]]), ['refresh', 'upgrade'], '/<action>'), "Behind this proxy: an upgrade step's Run is off (HTTP 405); Refresh works. The view updates by itself; the rest work on the machine, or once the proxy passes POST /<action>.");
   assert.match(PAGE, /^const SHOWN = PID == null \? \['refresh', 'say', 'train-quality', 'finding', 'upgrade'\] : \['refresh', 'say', 'restart', 'train-quality', 'finding', 'upgrade'\];$/m);
-  assert.match(PAGE, /if \(OFF\.has\('upgrade'\)\) for \(const b of \$\('#upgrade'\)\.querySelectorAll\('button\[data-step\]'\)\) \{ b\.disabled = true; b\.title = offSaid\(\); \}/);
+  assert.match(PAGE, /if \(OFF\.has\('upgrade'\)\) for \(const b of \$\('#upgrade'\)\.querySelectorAll\('button\[data-step\], button\[data-hand\]'\)\) \{ b\.disabled = true; b\.title = offSaid\(\); \}/);
   assert.match(PAGE, /if \(!p\.ok && p\.off\) turnOff\(\[\{ action: 'upgrade', \.\.\.p \}\]\);/);
   const server = fs.readFileSync(path.join(systemRoot(), 'train', 'ops', 'server.mjs'), 'utf8');
   assert.match(server, /if \(\['say', 'finding', 'upgrade'\]\.includes\(action\) && !fromPage\(req\)\) return json\(res, 403/);

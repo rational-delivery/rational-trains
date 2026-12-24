@@ -303,17 +303,17 @@ test('#1415 a rollback trial below the bridge takes RT_SYSTEM_NAME out of the pr
   }
 });
 
-test("#181 an earlier trial's folder or branch is refused with the two commands that remove them, and kept", () => {
+test("#181 an earlier trial's folder or branch is refused with the commands that remove what is there, and kept", () => {
   const repo = product();
   const folder = path.join(path.dirname(repo), trialFolder(repo));
   fs.mkdirSync(folder);
   const r = tryIt(repo, stub().run);
   assert.deepEqual([r.ok, r.step], [false, 'worktree']);
-  assert.equal(r.lines[0], `the folder ${folder} from an earlier trial: remove them, then run the trial again\n  git -C ${repo} worktree remove --force ${folder}\n  git -C ${repo} branch -D rational-trains/v0.2.0`);
+  assert.equal(r.lines[0], `the folder ${folder} from an earlier trial: remove them, then run the trial again\n  git -C ${repo} worktree remove --force ${folder}`);
   assert.ok(fs.existsSync(folder));
   fs.rmdirSync(folder);
   git(repo, 'branch', 'rational-trains/v0.2.0');
-  assert.match(tryIt(repo, stub().run).lines[0], /^the branch rational-trains\/v0\.2\.0 from an earlier trial/);
+  assert.equal(tryIt(repo, stub().run).lines[0], `the branch rational-trains/v0.2.0 from an earlier trial: remove them, then run the trial again\n  git -C ${repo} branch -D rational-trains/v0.2.0`);
   assert.equal(fs.existsSync(folder), false);
 });
 

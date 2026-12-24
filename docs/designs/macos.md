@@ -213,7 +213,15 @@ FAIL stops only the stages that need it:
 - `agents`, under a scratch HOME: `dispatch.sh --install` for the scratch
   deployment, its LaunchAgent loaded, linted and kicked into one tick line,
   the watchdog loaded, both listed and then unloaded.
+- `release` (#2680), with no Node on the `PATH`: this checkout's own release, built and served from a local folder, then
+  installed by its `install.sh` through a pipe into a home of its own in the scratch folder. Its Node is the one the release
+  names, fetched from nodejs.org with its sha256 checked. Then `rt version`, a tick on the schedule's own `PATH` (it ends at
+  its first line: an installed release lives in no product) and the plugin's MCP server. It passes only where every Node
+  that ran is the installed one.
 - `local`: SKIP until #208's rehearsal (0.7.13).
+
+**The `release` stage has not been run on a Mac.** It was written on Linux, where its test runs its commands with a local
+folder in place of nodejs.org. Its first run on a Mac is the owner's, at the close-out of train #2453.
 
 **It never touches** an existing LaunchAgent (it loads, kicks and boots out
 only labels ending in `rtcheck-<pid>`), a Keychain item (read only: attributes and exit
@@ -253,4 +261,5 @@ the run's own labels after a stage throws, a planted change in a guarded
 folder, a fake token and the scratch HOME kept out of the report, and #339's
 three: the scratch product on `main` after bootstrap, the login stage's
 filtered environment, and a smoke label the `tests` stage left loaded booted
-out, one loaded before it kept.
+out, one loaded before it kept. #2680's runs the `release` stage whole on Linux, on
+a release of this tree, and again on one whose Node reaches nothing, which fails.

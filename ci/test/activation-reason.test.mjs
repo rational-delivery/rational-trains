@@ -16,6 +16,7 @@ import { allViews } from '../../train/ops/core/model.mjs';
 import { build } from '../../train/snapshot.mjs';
 import { healthOf, journalUnread, snapshotReads } from '../../train/status/health-view.mjs';
 import { bandOf, barOf, linesOf } from '../../train/watch/trains-line.mjs';
+import { standIn } from './fixtures/bigquery-tables.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = systemRoot();
@@ -130,33 +131,31 @@ test("[2210-c20c24] the page's strip shows the reason whole, a Copy per command,
   assert.match(page, /renderStrip\(C, m\.activation\)/, 'the header hands the stop to the strip');
 });
 
-/** setup.sh in a copy, its config and bq made up: this deployment named, and the dataset holding rows with no repo. */
-function setupRun(held) {
+/** setup.sh --views as a named deployment's, bq, gcloud and the journal stood in. @param {Record<string, unknown>} state */
+function setupRun(state) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-2210-'));
-  fs.mkdirSync(path.join(dir, 'quality/schema'), { recursive: true });
-  fs.mkdirSync(path.join(dir, 'lib'));
-  fs.mkdirSync(path.join(dir, 'bin'));
-  fs.copyFileSync(path.join(ROOT, 'quality/setup.sh'), path.join(dir, 'quality/setup.sh'));
-  fs.writeFileSync(path.join(dir, 'quality/schema/probe_runs.json'), '[]\n');
-  fs.writeFileSync(path.join(dir, 'lib/config.mjs'), "export const config = () => ({ deployment: 'second' });\nif (process.argv[2]) process.stdout.write(process.argv[2] === 'project' ? 'example-project' : 'example_dataset');\n");
-  fs.writeFileSync(path.join(dir, 'bin/bq'), `#!/bin/sh\ncase "$*" in *query*) cat >/dev/null; echo '${held}';; esac\nexit 0\n`, { mode: 0o755 });
-  const r = spawnSync('bash', [path.join(dir, 'quality/setup.sh'), '--views'], { encoding: 'utf8', env: { ...process.env, PATH: `${path.join(dir, 'bin')}:${process.env.PATH}` } });
-  fs.rmSync(dir, { recursive: true, force: true });
-  return r;
+  try {
+    fs.writeFileSync(path.join(dir, 'bq'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, 'gcloud'), '#!/bin/sh\necho operator-token\n', { mode: 0o755 });
+    return spawnSync('bash', [path.join(ROOT, 'quality/setup.sh'), '--views'], { encoding: 'utf8', env: { ...process.env, ...standIn(dir, state).env, RT_DEPLOYMENT: 'second', PATH: `${dir}:${process.env.PATH}` } });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 // protects: [2210-dcadf4] setup.sh --views, refusing on rows with no repo, names the backfill and where it runs
 test("[2210-dcadf4] setup.sh --views's refusal on rows with no repo names the legacy repo backfill and that it runs from the first deployment", () => {
-  const r = setupRun('held:probe_runs');
+  const r = setupRun({ tables: {}, unstamped: ['probe_runs'] });
   assert.equal(r.status, 2, r.stdout + r.stderr);
-  const out = r.stdout.split('\n');
-  assert.match(out[0], /^FAIL {2}this deployment names itself \(RT_DEPLOYMENT=second\), and example-project:example_dataset holds rows with no repo \(in probe_runs\)/);
+  const out = r.stdout.split('\n').slice(r.stdout.split('\n').findIndex((l) => l.startsWith('REFUSE ')));
+  assert.match(out[0], /this deployment names itself \(RT_DEPLOYMENT=second\), and the journal holds rows with no repo \(in probe_runs\)/);
   assert.deepEqual(out.slice(1, 4).map((l) => l.trim()), [
     'the way out: give those rows their repo with the legacy repo backfill, run from the first deployment, whose rows they are (its checkout, RT_DEPLOYMENT unset):',
     'node rational-trains/quality/journal-install.mjs --tables',
     'then run bash rational-trains/quality/setup.sh --views here again',
   ]);
-  const uncounted = setupRun('no answer');
-  assert.equal(uncounted.status, 2);
-  assert.doesNotMatch(uncounted.stdout, /journal-install/, 'a count that failed names --tables, not the backfill');
+  const uncounted = setupRun({ tables: {}, rows: {}, denied: 'WHERE repo IS NULL' });
+  assert.equal(uncounted.status, 1, uncounted.stdout + uncounted.stderr);
+  assert.match(uncounted.stdout, /could not be counted .*setup\.sh --tables makes every table first/);
+  assert.doesNotMatch(uncounted.stdout, /the way out/, 'a count that failed names --tables, not the backfill');
 });

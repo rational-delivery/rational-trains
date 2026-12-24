@@ -11,13 +11,14 @@ import { activationHolder, activationLock, holdActivation, readJson, stateDir, t
 import { probe, tryHold } from '../../lib/lock.mjs';
 import { COPIED, copyDir } from '../../lib/session-hook-install.mjs';
 import { PENDING_NAMES } from '../../lib/settings.mjs';
-import { systemRoot } from '../../lib/system-root.mjs';
+import { releasesDir, systemRoot } from '../../lib/system-root.mjs';
 import { inversesOf, ledgerFile, readLedger, updateId, writeLedger } from '../../lib/update-migrations.mjs';
 import { activate, activationFile, readActivation } from '../../train/activate.mjs';
-import { hubPlaces, main as machineMain } from '../../train/machine.mjs';
+import { HUB_UNIT, hubPlaces, hubRecord, main as machineMain } from '../../train/machine.mjs';
 import { SCHEDULE, TAG } from '../../train/dispatch-cron.mjs';
 import { adoptInstalled, installMachine, TICK_READER } from '../../train/update-migrate.mjs';
 import { runCommand } from '../../train/update-trial.mjs';
+import { beginUpgrade } from '../../train/upgrade-record.mjs';
 import { formatLine, waitsOf } from '../../train/watch/rt-version.mjs';
 import { copySystem } from './fixtures/product.mjs';
 
@@ -148,6 +149,43 @@ test('#2537 the activation tells the machine step it starts that its check reads
   const r = go(deployed(PRODUCT), { smoke: null, intercept: (_cmd, args, options) => (args.includes('--machine') && told.push(options?.env?.[TICK_READER]), null) });
   assert.equal(r.code, 0, r.text);
   assert.deepEqual(told, ['1']);
+});
+
+// protects: [2676-09bfc6] a tick's activation leaving the hub on the release before, taking it back from a newer one, moving it in the middle of an rt upgrade, or undone by the hub's failure (integration)
+test("#2676 an activation moves the machine's hub to its installed release once it is on record, never back, and never under a live rt upgrade", () => {
+  const activated = ({ runs = V0, serves = true, live = false, bus = true } = {}) => {
+    const m = deployed(PRODUCT);
+    const p = hubPlaces(m.home);
+    const hub = path.join(m.wt, m.sys, 'train/ops/hub.mjs');
+    const release = path.join(releasesDir(m.home), V1);
+    fs.cpSync(path.join(m.wt, m.sys, 'train'), path.join(release, 'rational-trains/train'), { recursive: true });
+    fs.writeFileSync(path.join(release, 'rational-trains/VERSION'), `${V1}\n`);
+    fs.writeFileSync(path.join(release, 'manifest.json'), '{}\n');
+    for (const f of [p.unit, p.record]) fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(p.unit, `[Service]\nExecStart=node ${hub} --port 8799\n`);
+    const was = { deployment: null, hub, port: 8799, products: [], legacy: null };
+    fs.writeFileSync(p.record, JSON.stringify(was));
+    if (live) beginUpgrade(m.home, { to: V1, by: 'person', queued: {}, kept: [] });
+    const says = (out) => ({ status: 0, stdout: `${typeof out === 'string' ? out : JSON.stringify(out)}\n`, stderr: '' });
+    const answers = { '--running': { port: 8799, pid: 2 ** 30, products: [], supervised: true, service: HUB_UNIT, script: hub, version: runs }, '--served': serves ? { ok: true, pid: 7 } : { ok: false, why: 'nothing answers' } };
+    const intercept = (cmd, args) => (cmd === 'systemctl' && !bus ? { status: 1, stdout: '', stderr: 'Failed to connect to bus: No medium found' } : cmd === 'systemctl' ? says(args[1] === 'is-enabled' ? 'enabled' : '') : String(args[0]).endsWith('hub-address.mjs') ? says(answers[args[1]]) : null);
+    const r = go(m, { smoke: null, intercept });
+    assert.deepEqual([r.state, m.head()], ['activated', m.c1], r.text);
+    return { text: r.text, left: r.left.filter((l) => l.startsWith('the hub: ')), release: hubRecord(m.home).release, stays: JSON.stringify(hubRecord(m.home)) === JSON.stringify(was) };
+  };
+  const moved = activated();
+  assert.deepEqual([moved.release, moved.left], [V1, []], moved.text);
+  const newer = activated({ runs: '9.9.9' });
+  assert.deepEqual([newer.stays, newer.left], [true, []]);
+  assert.match(newer.text, /^the hub: the hub runs 9\.9\.9, newer than 0\.9\.1 in .*: kept/m);
+  const later = activated({ live: true });
+  assert.deepEqual([later.stays, later.left], [true, []]);
+  assert.match(later.text, /^the hub: left to the rt upgrade that runs/m);
+  const failed = activated({ serves: false });
+  assert.deepEqual([failed.stays, failed.left], [true, ['the hub: the hub is put back as it was: nothing answers']]);
+  const loggedOut = activated({ bus: false });
+  assert.deepEqual([loggedOut.stays, loggedOut.left.length], [true, 1]);
+  assert.match(loggedOut.left[0], /^the hub: not moved \(.*is not read: .*No medium found/);
 });
 
 // protects: a release switched to before its migration and check passed, or a candidate checkout left behind

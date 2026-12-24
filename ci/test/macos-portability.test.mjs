@@ -9,7 +9,7 @@ import { callLine, hookScript } from '../../train/push-guard.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
-/** Every .sh file and every bash script, by the side it runs on: a user-side one is held to macOS's bash 3.2 and BSD tools. */
+/** Every .sh file and every shell script, by the side it runs on: a user-side one is held to macOS's bash 3.2 and BSD tools. */
 const SIDES = Object.freeze([
   { glob: 'train/*.sh', side: 'user', why: "the dispatcher, the gate, the push and the watchdog run on the person's machine" },
   { glob: 'train/watch/train-watch', side: 'user', why: "the person's view of a train" },
@@ -27,6 +27,10 @@ const SIDES = Object.freeze([
   { glob: 'quality/setup.sh', side: 'user', why: "a person's setup of the journal" },
   { glob: 'quality/probe.sh', side: 'user', why: "a person deploys the probe's job from their machine" },
   { glob: 'quality/telemetry/deploy.sh', side: 'user', why: "a person deploys the telemetry receiver from their machine" },
+  { glob: 'bin/install.sh', side: 'user', why: "a person's install, before anything else of ours is on their machine (#2669)" },
+  { glob: 'bin/rt', side: 'user', why: "the launcher a person and every host call, before any Node of ours runs (#2670)" },
+  { glob: 'bin/rt-node', side: 'user', why: "what a host starts the plugin's server, the session hook and the watchdog with (#2671)" },
+  { glob: 'lib/code-host/github/release-source.sh', side: 'user', why: 'part of install.sh (#2669)' },
   { glob: 'ci/test/fixtures/stub.sh', side: 'user', why: "the tests' stand-in tools, on a Mac too" },
   { glob: 'ci/e2e-run.sh', side: 'image', why: 'runs in the Linux runner image' },
   { glob: 'ci/sweep-*.sh', side: 'image', why: 'runs in the Linux runner image' },
@@ -74,6 +78,7 @@ const ALLOWED = Object.freeze([
   { file: 'train/watch/train-watch', pattern: /date -d .*\|\| date -[jr] /, why: 'GNU date first, then BSD date -j or -r' },
   { file: 'train/watch/train-watch', pattern: /\/proc\/loadavg|nproc|free -m/, why: "inside [ -r /proc/loadavg ]; macOS takes node's os.loadavg in its else branch" },
   { file: 'ci/cloud-test.sh', pattern: /command -v sha256sum .*shasum -a 256/, why: 'sha256sum where it is there, else shasum -a 256' },
+  { file: 'bin/install.sh', pattern: /command -v sha256sum .*shasum -a 256|neither sha256sum nor shasum/, why: 'sha256sum where it is there, else shasum -a 256' },
   { file: 'ci/run-tests.sh', pattern: /timeout -k 10/, why: 'a local run defines timeout() as lib/timeout.mjs above it (rt#211)' },
 ]);
 
@@ -115,10 +120,13 @@ function firstLine(/** @type {string} */ file) {
   }
 }
 
-const scripts = () => tracked().filter((f) => f.endsWith('.sh') || (fs.lstatSync(path.join(ROOT, f)).isFile() && /^#!.*\bbash\b/.test(firstLine(f))));
+const SHEBANG = /^#!.*\b(?:ba)?sh\b/;
+/** A test's one-line sh stand-ins are no script a person runs. */
+const standIn = (/** @type {string} */ file) => file.startsWith('ci/test/fixtures/');
+const scripts = () => tracked().filter((f) => f.endsWith('.sh') || (!standIn(f) && fs.lstatSync(path.join(ROOT, f)).isFile() && SHEBANG.test(firstLine(f))));
 const read = (/** @type {string} */ file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
 
-test('#193 every .sh file and every bash script is listed as user-side or image-side, and every entry names one', () => {
+test('#193 every .sh file and every shell script is listed as user-side or image-side, and every entry names one', () => {
   const found = scripts();
   assert.deepEqual(found.filter((f) => !sideOf(f)), [], 'a script with no side: add it to SIDES with its reason');
   assert.deepEqual(SIDES.filter((s) => !found.some((f) => globRe(s.glob).test(f))).map((s) => s.glob), [], 'an entry that names no script');

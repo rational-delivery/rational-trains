@@ -187,7 +187,7 @@ test('[1865-52adb7] the strip comes once per pair of versions: after the hub had
 
 test('[1865-f4e564] a session\'s status MCP behind gets what helps and no button', () => {
   const C = components([R('copy', '0.7.46'), R('mcp', '0.7.45', { label: 'the status MCP of 2 open sessions' })]);
-  assert.deepEqual(stripOf({ gap: null, since: null, now: 0, hub: true, list: C.list, reference: C.reference, seen: () => false }), { key: 'mcp:0.7.45>0.7.46', text: 'The status MCP of 2 open sessions runs 0.7.45, the copy is 0.7.46: Finish update, on the upgrade screen, lists each session behind and what it needs, a reconnect that keeps the conversation.', button: null, upgrade: true });
+  assert.deepEqual(stripOf({ gap: null, since: null, now: 0, hub: true, list: C.list, reference: C.reference, seen: () => false }), { key: 'mcp:0.7.45>0.7.46', text: 'The status MCP of 2 open sessions runs 0.7.45, the copy is 0.7.46: the upgrade screen says what each session behind needs, a reconnect that keeps the conversation.', button: null, upgrade: true });
   assert.equal(stripOf({ gap: null, since: null, now: 0, hub: true, list: C.list, reference: C.reference, seen: () => true }), null);
   const fixture = tmp('mcp');
   try {

@@ -6,7 +6,7 @@ import { claudeCli, desktopCliDir } from '../../lib/config.mjs';
 import { managedFiles } from '../../lib/managed-settings.mjs';
 import { runtimeVerdict } from '../../lib/runtime.mjs';
 import { API_KEY, claudeAccess, ENV_FILE, overridesOf, PRODUCT_FILE } from '../../lib/settings.mjs';
-import { systemPrefix } from '../../lib/system-root.mjs';
+import { productGiven, systemPrefix } from '../../lib/system-root.mjs';
 import { folderVerdict, sleepVerdict } from '../deployment.mjs';
 import { namesNotifySh, PUSH_ON, pushesOffWhy, sendersVerdict } from '../push-verdict.mjs';
 import { conductorPush, deploymentIn } from '../push-handoff.mjs';
@@ -112,11 +112,18 @@ function claudeCheck(io) {
   return ok(cli.desktop ? `${version ? `${version}, ` : ''}${whose}` : (version ?? at));
 }
 
-/** @param {Io} io @returns {Result} */
+/** This run's Node, then the one bin/rt-node starts the plugin's server and the session hook on (#2671). @param {Io} io @returns {Result} */
 function nodeCheck(io) {
-  const v = runtimeVerdict({ tree: io.system, node: io.node, run: io.run });
-  if (!v.ok) return fail(String(v.reason), String(v.fix));
-  return v.warn ? warn(v.line.replace(/^runtime: /, ''), installOf(io, 'node')) : ok(io.node);
+  const start = path.join(io.system, 'bin', 'rt-node');
+  const asked = io.run('sh', [start, '-p', 'process.versions.node']);
+  const hosts = asked.status === 0 ? asked.stdout.trim() : '';
+  const own = runtimeVerdict({ tree: io.system, node: io.node, run: io.run });
+  if (own.ok && !hosts) return fail(`${io.node} runs this check, but the plugin's server and the session hook get none: ${asked.stderr.trim().split('\n')[0] || 'bin/rt-node gave no answer'}`, installOf(io, 'node'));
+  const v = own.ok && hosts !== io.node ? runtimeVerdict({ tree: io.system, node: hosts, run: (_, args) => io.run('sh', [start, ...args]) }) : own;
+  const whose = v === own ? '' : "the plugin's server and the session hook: ";
+  if (!v.ok) return fail(`${whose}${v.reason}`, String(v.fix));
+  if (v.warn) return warn(`${whose}${v.line.replace(/^runtime: /, '')}`, installOf(io, 'node'));
+  return ok(v === own ? io.node : `${io.node}; ${whose}${hosts}`);
 }
 
 /** @param {Io} io @returns {Result} */
@@ -201,9 +208,12 @@ function announceCheck(io) {
   return seen.rows.map((r) => (r.ok ? ok(r.found) : warn(r.found, String(r.fix))));
 }
 
+/** Whether a row about a product has one to read: rt doctor on an installed release, called outside any checkout, has none (#2680). @param {Io} io */
+const forProduct = (io) => Boolean(io.root) || productGiven(io.env);
+
 /** #2549: whether the conductor host loads the plugin's interface, rendered as it reports it; a host with no such probe has no row, nor has the system's own repository, which never loads the plugin (#2557). @param {Io} io @returns {Result | null} */
 function interfaceCheck(io) {
-  if (io.root && path.resolve(io.root) === path.resolve(io.system)) return null;
+  if (!forProduct(io) || (io.root && path.resolve(io.root) === path.resolve(io.system))) return null;
   const { env, home, platform, run, list, exists } = io;
   const seen = (io.conductorHost ?? CLAUDE_HOST).pluginInterface?.({ root: io.checkout, env, home, platform, run, list, exists, where: (name) => where(io, name), tilde: (file) => tilde(file, home) });
   if (!seen) return null;
@@ -222,8 +232,9 @@ function listingCheck(io) {
   return twice.map((a) => warn(`${tilde(a.dir, io.home)} (${a.name}) lists ${a.twice.join(', ')} twice here, a copy or a pointer beside ${a.prefix}:<name>, so every session pays for each description twice`, `node ${systemPrefix()}lib/skills.mjs --sync writes the overrides into ${CLAUDE_SETTINGS} where it turns the plugin on; where ${tilde(accountSettings(a.dir), io.home)} turns it on, put "skillOverrides": { "<name>": "off", "${a.prefix}:<name>": "on" } there for each`));
 }
 
-/** checkSettings run once: its own lines say what each item needs, and it prints no value. @param {Io} io @returns {Result} */
+/** checkSettings run once: its own lines say what each item needs, and it prints no value. @param {Io} io @returns {Result | null} */
 function settingsCheck(io) {
+  if (!forProduct(io)) return null;
   const { lines, status } = io.checkSettings();
   if (!status) return ok('no required group missing');
   const groups = lines.map((l) => /^(\S.*?): missing, required \(/.exec(l)?.[1]).filter(Boolean);
@@ -292,6 +303,23 @@ function scheduleCheck(io) {
   return ok(`${read} deployment${read === 1 ? '' : 's'} read`);
 }
 
+/** The whole line that tells our launcher from another program named rt, as bin/install.sh reads it (#2669). */
+const LAUNCHER_LINE = '# @rt-launcher@';
+
+/** #2670: another program that `rt` starts in place of the launcher laid here; nothing where none is laid, or no rt is on the PATH. @param {Io} io @returns {Result | null} */
+function launcherCheck(io) {
+  const ours = (/** @type {string} */ file) => Boolean(io.read(file)?.split('\n').includes(LAUNCHER_LINE));
+  const bin = path.join(io.home, '.local', 'bin');
+  const laid = ['rt', 'rational-trains'].filter((name) => ours(path.join(bin, name)));
+  const at = where(io, 'rt');
+  if (!laid.length || !at) return null;
+  if (ours(at)) return ok(tilde(at, io.home));
+  const first = `put ${tilde(bin, io.home)} before ${tilde(path.dirname(at), io.home)} on your PATH`;
+  const other = `call the launcher as ${tilde(path.join(bin, 'rational-trains'), io.home)}`;
+  const fix = [laid.includes('rt') ? first : '', laid.includes('rational-trains') ? other : ''].filter(Boolean).join(', or ');
+  return warn(`${tilde(at, io.home)} comes first on the PATH, and is another program`, fix);
+}
+
 /**
  * #2375: each of this deployment's conductor servers (its tmux socket's) by the cgroup it sits in: one in a session's scope
  * or another user service ends with it; nothing where no server runs or its cgroup is not read. @param {Io} io @returns {Result[] | null}
@@ -323,6 +351,7 @@ export const CORE = Object.freeze([
   tool('tmux'),
   tool('curl'),
   { id: 'tool.claude', label: 'claude installed', required: true, platforms: ['any'], run: claudeCheck },
+  { id: 'launcher', label: 'rt starts the launcher', required: false, platforms: ['any'], run: launcherCheck },
   tool('crontab', ['linux']),
   tool('flock', ['linux']),
   { id: 'claude.login', label: 'Claude Code signed in', required: true, setup: true, platforms: ['any'], run: loginCheck },

@@ -5,8 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { agentFile, labelOf, renderAgent } from '../../lib/launchd.mjs';
+import { jobEnv } from '../../lib/platform.mjs';
 import { checkDeployment, JOB_COMMANDS, MARK } from '../../train/deployment.mjs';
 import { unitAgent, WATCHDOG_FILES, watchdogPlaces } from '../../train/machine.mjs';
+import { settingsStep } from '../../train/update-trial.mjs';
 import { systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 
 const BLANK_PRODUCT = fs.readFileSync(path.join(systemRoot(), 'ci/test/fixtures/blank-product/rational-trains.product.conf'), 'utf8');
@@ -15,11 +17,14 @@ const COMMANDS = `the commands the scheduled jobs find (${JOB_COMMANDS.join(', '
 const LOGIN_ITEMS = 'switched off in System Settings → General → Login Items ("Allow in the Background"): switch it on';
 const PMSET = (ac) => `Battery Power:\n lidwake              1\n sleep                1\n displaysleep         2\nAC Power:\n Sleep On Power Button 1\n displaysleep         10\n sleep                ${ac}\n standby              0\n`;
 
+const placeOf = ({ deployment = null }) => (deployment ? { deployment, folder: `rt-dispatcher-${deployment}`, named: { RT_DEPLOYMENT: deployment } } : { deployment, folder: 'rt-dispatcher', named: {} });
+
 /**
  * A Mac stood in on any kernel: a scratch home and checkout, and an io that answers each probe the "This machine" items make.
- * @param {{ watchdog?: (agent: string) => string, agentMode?: number, standIn?: string, folder?: string[], script?: string, loaded?: string[], disabled?: string[], missing?: string[], signedIn?: boolean, pmset?: string | null, claudeAt?: string, shellPath?: string, rootEnv?: string, local?: Record<string, string>, files?: string[] }} [o]
+ * @param {{ watchdog?: (agent: string) => string, agentMode?: number, standIn?: string, folder?: string[], script?: string, loaded?: string[], disabled?: string[], missing?: string[], signedIn?: boolean, pmset?: string | null, claudeAt?: string, shellPath?: string, rootEnv?: string, local?: Record<string, string>, files?: string[], deployment?: string }} [o]
  */
 function macDeployment(o = {}) {
+  const { deployment, folder, named } = placeOf(o);
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'check-macos-192-')));
   const home = path.join(dir, 'home');
   const checkout = path.join(home, ...(o.folder ?? ['code']), 'checkout');
@@ -41,13 +46,14 @@ function macDeployment(o = {}) {
     return dirs.split(':').includes(claudeAt) ? `${claudeAt}/claude\n` : null;
   };
   fs.writeFileSync(path.join(checkout, 'rational-trains.product.conf'), BLANK_PRODUCT);
-  const dispatcher = labelOf('dispatcher');
-  const script = path.join(path.dirname(checkout), 'rt-dispatcher', `${systemPrefix()}train/dispatch.sh`);
+  const dispatcher = labelOf('dispatcher', deployment);
+  const worktree = path.join(path.dirname(checkout), folder);
+  const script = path.join(worktree, `${systemPrefix()}train/dispatch.sh`);
   fs.mkdirSync(path.dirname(agentFile(home, dispatcher)), { recursive: true });
   fs.writeFileSync(agentFile(home, dispatcher), renderAgent({ label: dispatcher, program: ['/bin/bash', o.script ?? script, '--tick'], minutes: [4, 24, 44] }));
   if (o.watchdog) {
-    const from = path.join(path.dirname(checkout), 'rt-dispatcher', systemPrefix());
-    const p = watchdogPlaces({ home, deployment: null });
+    const from = path.join(worktree, systemPrefix());
+    const p = watchdogPlaces({ home, deployment });
     for (const f of [...WATCHDOG_FILES.map((w) => w.name), ...p.units.map((u) => path.join('systemd', u))]) {
       fs.mkdirSync(path.dirname(path.join(from, 'train', f)), { recursive: true });
       fs.copyFileSync(path.join(systemRoot(), 'train', f), path.join(from, 'train', f));
@@ -57,8 +63,9 @@ function macDeployment(o = {}) {
       fs.copyFileSync(path.join(from, 'train', w.name), path.join(p.dir, w.name));
       fs.chmodSync(path.join(p.dir, w.name), w.mode);
     }
-    fs.writeFileSync(agentFile(home, labelOf('watchdog')), o.watchdog(unitAgent({ from, home, deployment: null, units: p.units })));
-    fs.chmodSync(agentFile(home, labelOf('watchdog')), o.agentMode ?? 0o644);
+    const agent = agentFile(home, labelOf('watchdog', deployment));
+    fs.writeFileSync(agent, o.watchdog(unitAgent({ from, home, deployment, units: p.units }), home));
+    fs.chmodSync(agent, o.agentMode ?? 0o644);
   }
   const loaded = o.loaded ?? ['dispatcher', 'watchdog'];
   const answers = {
@@ -76,7 +83,7 @@ function macDeployment(o = {}) {
     throw new Error(`${what}: not asked here`);
   };
   const io = {
-    env: { HOME: home, RT_PLATFORM_STANDIN: o.standIn ?? 'darwin', ...(o.shellPath ? { PATH: o.shellPath } : {}) },
+    env: { HOME: home, ...named, RT_PLATFORM_STANDIN: o.standIn ?? 'darwin', ...(o.shellPath ? { PATH: o.shellPath } : {}) },
     root: checkout,
     home,
     codeRoot: dir,
@@ -164,6 +171,85 @@ test("#396 a Mac compares the watchdog's copies and its LaunchAgent with the dis
   const moved = await copies((agent) => agent.split(path.dirname(process.execPath)).join('/a/moved/node/bin'));
   assert.ok(moved.startsWith(`${MARK.bad} the watchdog's installed copies: not the dispatcher worktree's: ${labelOf('watchdog')}.plist (its PATH is not this node's, `), moved);
   assert.ok(moved.endsWith(`${path.join('rt-dispatcher', systemPrefix(), 'train', 'machine.mjs')} --watchdog`), moved);
+});
+
+// protects: an update on a Mac stopped by the watchdog's agent laid before the installer linked its Node, or an agent changed in another way passing for one
+test("#2671 a watchdog's agent from before the installed Node's link is a warning with its command, and any other difference stays ❌", async () => {
+  const linking = (change) => (agent, home) => {
+    const bin = path.join(home, '.local/share/rational-trains/node/bin');
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, 'node'), '');
+    return change(agent);
+  };
+  const item = async (watchdog, agentMode) => (await machineLines({ watchdog: linking(watchdog), agentMode })).lines.find((l) => l.includes(" the watchdog's installed copies")) ?? 'no line';
+  const label = labelOf('watchdog');
+  const before = await item((agent) => agent);
+  assert.ok(before.startsWith(`${MARK.warn} the watchdog's installed copies: ${label}.plist, its PATH without the installed Node's folder, `) && before.endsWith('machine.mjs --watchdog adds it'), before);
+  assert.ok((await item((agent) => agent, 0o666)).startsWith(`${MARK.bad} the watchdog's installed copies: not mode 644: ${label}.plist`));
+  for (const [was, now] of [['<integer>600</integer>', '<integer>60</integer>'], [path.dirname(process.execPath), '/a/moved/node/bin']]) {
+    const other = await item((agent) => agent.split(was).join(now));
+    assert.ok(other.startsWith(`${MARK.bad} the watchdog's installed copies: not the dispatcher worktree's: ${label}.plist`), other);
+  }
+});
+
+/** A Node in a folder of its own. @param {string} bin */
+const nodeAt = (bin) => {
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'node'), '');
+  return path.join(bin, 'node');
+};
+const linkedAt = (/** @type {string} */ home) => path.join(home, '.local/share/rational-trains/node/bin');
+/** The watchdog's agent as `node` lays it. */
+const laidBy = (/** @type {{ home: string, node: string, deployment?: string | null, linked?: string | null }} */ { home, node, deployment = null, linked = linkedAt(home) }) =>
+  unitAgent({ from: systemRoot(), home, deployment, units: watchdogPlaces({ home, deployment }).units, job: jobEnv({ home, platform: 'darwin', node, linked }) });
+
+// protects: a Mac with a Node of the person's own whose check and its own fix alternate for ever, or an agent changed in another way let through (integration)
+test("#2703 the watchdog's agent passes whichever Node of the Mac laid it and whichever checks it, and any other difference stays ❌", async (t) => {
+  const item = async (/** @type {(home: string) => string} */ laid) =>
+    (await machineLines({ watchdog: (/** @type {string} */ _, /** @type {string} */ home) => (nodeAt(linkedAt(home)), laid(home)) })).lines.find((l) => l.includes(" the watchdog's installed copies")) ?? 'no line';
+  const [good, red] = [`${MARK.ok} the watchdog's installed copies`, `${MARK.bad} the watchdog's installed copies: not the dispatcher worktree's: ${labelOf('watchdog')}.plist`];
+  const installed = (/** @type {string} */ home) => laidBy({ home, node: path.join(linkedAt(home), 'node') });
+  const another = (/** @type {string} */ home) => laidBy({ home, node: nodeAt(path.join(home, 'nvm/bin')) });
+  assert.equal(await item(installed), good, 'laid by the installed Node, checked by this one');
+  assert.equal(await item(another), good, 'laid by a third');
+  assert.ok((await item((home) => laidBy({ home, node: nodeAt(path.join(home, 'nvm/bin')), linked: null }))).startsWith(`${MARK.warn} `), 'laid by a third, before the link');
+  // This machine's own Node in a standard folder would answer for the one the case is about.
+  const exists = fs.existsSync;
+  const hidden = t.mock.method(fs, 'existsSync', (/** @type {string} */ file) => !['/usr/local/bin/node', '/opt/homebrew/bin/node'].includes(file) && exists(file));
+  const inLocalBin = await item((home) => laidBy({ home, node: nodeAt(path.join(home, '.local/bin')), linked: null }));
+  assert.ok(inLocalBin.startsWith(`${MARK.warn} `), `laid before the link by a Node in ~/.local/bin: ${inLocalBin}`);
+  hidden.mock.restore();
+  for (const laid of [installed, another]) {
+    for (const [was, now] of [['<integer>600</integer>', '<integer>60</integer>'], ['/usr/sbin:', ''], ['node/bin:', 'node/bin:/elsewhere/bin:']]) {
+      const other = await item((home) => laid(home).replace(was, now));
+      assert.ok(other.startsWith(red), `${now}: ${other}`);
+    }
+  }
+});
+
+// protects: a named deployment on a Mac that cannot go back a release, the check's note naming its agent by the setting (integration)
+test("#2703 a rollback goes on over the check's own words for a named deployment's agent, and only over the agent this release laid", async () => {
+  for (const env of ['', 'RT_GCP_PROJECT=shop-eu\nRT_DATASET=shop_quality\n']) {
+    const m = macDeployment({ deployment: 'shop-eu', rootEnv: env, watchdog: (/** @type {string} */ _, /** @type {string} */ home) => laidBy({ home, deployment: 'shop-eu', node: path.join(linkedAt(home), 'node') }) });
+    try {
+      // With no link laid, this check reads the agent as the release before the link does.
+      const said = lineOf((await checkDeployment(m.io)).lines.map((l) => l.trim()), "the watchdog's installed copies");
+      assert.match(said, env ? /watchdog\.RT_GCP_PROJECT\.plist \(its PATH is not this node's, / : /watchdog\.RT_DEPLOYMENT\.plist \(its PATH is not this node's, /);
+      const note = said.slice(said.indexOf(': ') + 2);
+      const older = path.join(m.home, 'older');
+      fs.mkdirSync(path.join(older, 'rational-trains'), { recursive: true });
+      const goesOn = (deployment = 'shop-eu') => settingsStep(new Map(), new Map([["the watchdog's installed copies", note]]), { down: true, root: older, deployment, env: { HOME: m.home } }).ok;
+      assert.equal(goesOn(), false, 'no link');
+      nodeAt(linkedAt(m.home));
+      assert.equal(goesOn(), true, note);
+      assert.equal(goesOn('kiosk'), false, "another deployment's");
+      const agent = agentFile(m.home, labelOf('watchdog', 'shop-eu'));
+      fs.writeFileSync(agent, fs.readFileSync(agent, 'utf8').replace('<integer>600</integer>', '<integer>60</integer>'));
+      assert.equal(goesOn(), false, 'an agent changed in another way');
+    } finally {
+      m.done();
+    }
+  }
 });
 
 // protects: a platform the system refuses passing the check, or reading as a Mac

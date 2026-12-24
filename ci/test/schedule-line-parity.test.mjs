@@ -8,6 +8,7 @@ import path from 'node:path';
 
 import { stateWriters } from '../../lib/files.mjs';
 import { agentFile, labelOf, readAgent, renderAgent } from '../../lib/launchd.mjs';
+import { jobEnv } from '../../lib/platform.mjs';
 import { hookPlan } from '../../lib/session-hook-install.mjs';
 import { dispatcherSystems, pointerPlan } from '../../lib/skill-pointers.mjs';
 import { systemPrefix, systemRoot } from '../../lib/system-root.mjs';
@@ -385,4 +386,26 @@ test('[2127-2cdb6b] the machine step installs and refreshes schedule-line.mjs be
   assert.equal(twState({ from: RT, home: h }), 'current');
   const r = spawnSync(p.link, ['schedule'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: h, DISPATCH_CRONTAB: home('tw-run', ENV).env.DISPATCH_CRONTAB } });
   assert.deepEqual([r.status, r.stdout], [0, `shop\t${B}\n`], r.stderr);
+});
+
+// protects: a live machine's schedule moved to other folders by a link it does not have, or jobEnv and dispatch.sh naming two (process)
+test("[2671-f89a26] jobEnv and dispatch.sh give the PATH they gave before where no Node is linked, and the same folder after ~/.local/bin where one is", () => {
+  const brew = fs.existsSync('/opt/homebrew/bin') ? '/opt/homebrew/bin:' : '';
+  for (const linked of [false, true]) {
+    const h = path.join(dir, `path-${linked}`);
+    const bins = [path.join(h, '.local/bin'), path.join(h, '.local/share/rational-trains/node/bin')];
+    const node = '#!/bin/sh\nif [ "$2" = --name ]; then echo "$RT_PLATFORM_STANDIN"; else echo "$PATH"; fi\n';
+    for (const bin of linked ? bins : bins.slice(0, 1)) {
+      fs.mkdirSync(bin, { recursive: true });
+      fs.writeFileSync(path.join(bin, 'node'), node, { mode: 0o755 });
+    }
+    const own = `${linked ? bins.join(':') : bins[0]}`;
+    const shell = (/** @type {string} */ platform, /** @type {string} */ PATH) => spawnSync('bash', [path.join(RT, 'train/dispatch.sh'), '--status'], { encoding: 'utf8', env: { HOME: h, PATH, RT_PLATFORM_STANDIN: platform } }).stdout.trim();
+    const linux = jobEnv({ home: h, platform: 'linux' }).PATH;
+    assert.equal(linux, `${own}:/usr/local/bin:/usr/bin:/bin`);
+    if (os.platform() === 'linux') assert.equal(shell('linux', '/usr/bin:/bin'), `${linux.replace('/usr/bin', `${brew}/usr/bin`)}:/usr/bin:/bin`);
+    const mac = jobEnv({ home: h, platform: 'darwin', node: '/n/bin/node' }).PATH;
+    assert.equal(mac, `${own}:/n/bin:${brew}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`);
+    assert.ok(shell('darwin', mac).startsWith(`${mac}:${own}:/usr/local/bin:`), 'the LaunchAgent leads');
+  }
 });

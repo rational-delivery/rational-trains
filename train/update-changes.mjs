@@ -17,7 +17,7 @@ import { COPY_FILE, SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { systemFolderOf } from '../ci/system-smoke.mjs';
 import { deploymentOf, dispatcherWorktree } from '../lib/files.mjs';
 import { googleCloudOff, loadSettings, ownVersion, parseRemote, primaryCheckout, PRODUCT_FILE } from '../lib/settings.mjs';
-import { productRoot } from '../lib/system-root.mjs';
+import { noProduct, productGiven, productRoot } from '../lib/system-root.mjs';
 import { due, ledgerFile, movedSource, readLedger, sourceMoves } from '../lib/update-migrations.mjs';
 import { ghText } from '../quality/gh.mjs';
 import { changelogAt, copyOf, eligibleTarget, offerStep, publishLine, releasesOf, releaseSource } from './copy-offer.mjs';
@@ -40,6 +40,23 @@ export const ROLLBACK_FLOOR = '0.7.24';
 
 /** The system at the root, in no product's folder: the factory's own checkout, or a fixture of it (#949). @param {string} root */
 export const ownRepository = (root) => systemFolderOf(root) === '' && ![COPY_FILE, PRODUCT_FILE].some((f) => fs.existsSync(path.join(path.dirname(path.resolve(root)), f)));
+
+/** The product this code serves; refused where an installed release is given none (#2668). */
+const ownProduct = () => {
+  if (!productGiven()) throw new Refused(noProduct());
+  return productRoot();
+};
+
+/**
+ * `--root` for a tool that writes in the checkout: an installed release takes any product; every other copy only the one that
+ * holds it, whose settings its modules have loaded (#2668). @param {string | undefined} given @returns {string}
+ */
+export function rootAsked(given) {
+  if (given !== undefined && !fs.existsSync(given)) throw new Refused(`--root ${given}: no such folder`);
+  const root = ownProduct();
+  if (given !== undefined && fs.realpathSync(given) !== root) throw new Refused(`--root ${given} is not ${root}, the checkout this copy serves: run that product's own copy, or an installed release`);
+  return root;
+}
 
 /** @param {string} root @returns {{ state: 'absent' } | { state: 'own' } | Copy} */
 export function installedCopy(root) {
@@ -96,7 +113,7 @@ function backAcross(source, { copy, to, back, given }) {
 export function whereItStands({ root, gh, to, from: given, back = true, source, systemRepo, home, deployment, env = process.env }) {
   const found = installedCopy(root);
   if (found.state === 'absent') throw new Refused(`no ${COPY_FILE} under ${root}: nothing is installed to update (a first copy is copy-refresh.mjs --to v<version> --source <owner/repo>)`);
-  const copy = found.state === 'own' ? ownInstalled({ root, home: home ?? (env.HOME || os.homedir()), deployment: deployment === undefined ? deploymentOf(env) : deployment, env }) : found;
+  const copy = found.state === 'own' ? ownInstalled({ root, home: home ?? (env.HOME || os.homedir()), deployment: deployment === undefined ? deploymentOf(env, root) : deployment, env }) : found;
   const src = copy.state === 'own' ? (source ?? originOf(root)) : backAcross(releaseSource({ copy, given: source, ...(systemRepo ? { systemRepo } : {}) }), { copy, to, back, given: source });
   if (!src) throw new Refused(`${root}'s origin names no GitHub repository, whose release tags it moves to: give --source <owner/repo>`);
   const releases = releasesOf(gh, src);
@@ -456,7 +473,8 @@ export function hopOf(stand, ctx, { notes = HOP_NOTES, cap = NEW_CAP } = {}) {
   const own = stand.copy.state === 'own';
   const head = { source, from, to, latest, current, releases: stand.releases.filter((v) => compareVersions(v, from) > 0 && compareVersions(v, to) <= 0), unpublished: stand.changes.releases.filter((v) => !stand.releases.includes(v)).length, changelog: `https://github.com/${source}/blob/v${to}/CHANGELOG.md` };
   if (current || stand.down) return { ...head, you: [], system: [], new: [], more: 0 };
-  if (own && to !== latest) throw new Refused(`this deployment's dispatcher activates origin/main, v${latest}, never another release: its hop ends there, not at v${to}`);
+  // One it runs already is past, not a plan: rt upgrade reads its steps after the activation, a newer release out or not (#2675).
+  if (own && to !== latest && to !== /** @type {Own} */ (stand.copy).version) throw new Refused(`this deployment's dispatcher activates origin/main, v${latest}, never another release: its hop ends there, not at v${to}`);
   const activation = own ? `The dispatcher's next tick with no train on its way activates origin/main, v${to}, then runs the steps below` : `Once the update's pull request is merged, the dispatcher's next tick with no train on its way activates v${to} and runs the steps below`;
   /** @type {Fact[]} */
   const facts = [
@@ -540,7 +558,7 @@ if (isMain(import.meta.url)) {
     process.exit(2);
   }
   try {
-    const root = a.root ? path.resolve(a.root) : productRoot();
+    const root = a.root ? path.resolve(a.root) : ownProduct();
     const tag = (/** @type {string | undefined} */ v) => (v ? TAG.exec(v)?.[1] : undefined);
     const stand = whereItStands({ root, gh: (args) => ghText(args), to: tag(a.to), from: tag(a.from), back: !a.hop, source: a.source });
     const ctx = contextOf(root, a.source);

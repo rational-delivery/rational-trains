@@ -14,7 +14,10 @@ import { allViews } from '../train/ops/core/model.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OPS = path.join(ROOT, 'train', 'ops');
 export const FIXTURE = path.join(ROOT, 'ci', 'test', 'fixtures', 'ops', 'raw.json');
-export const TABS = Object.freeze(['dispatcher', 'triage', 'todo', 'inbox', 'telemetry']);
+/** GET /upgrade.json's answer after a run that left a deployment in each state (#2677). */
+const UPGRADE = path.join(ROOT, 'ci', 'test', 'fixtures', 'ops', 'upgrade.json');
+/** The upgrade screen is no tab of its row, and is measured as one (#2677); Telemetry stays last, where the checks after the sweep read it. */
+export const TABS = Object.freeze(['dispatcher', 'triage', 'todo', 'inbox', 'upgrade', 'telemetry']);
 export const WIDTHS = Object.freeze([1440, 1280, 1024]);
 /** At this width and below the top is one small panel, pinned whole at every scroll, at most PINNED_MAX px tall (#1537). */
 export const NARROW = 1280;
@@ -28,7 +31,7 @@ export const DAYS = 21;
 /** A tab's row the check opens before it measures, its view switched first (#1381). */
 /** The train whose detail the check opens on Telemetry (DETAILS), its Findings table long enough to pass under the pinned top (#1690). */
 export const FINDINGS_TRAIN = 9104;
-export const DETAILS = Object.freeze({ telemetry: Object.freeze({ view: '#v-quality', row: `tr.qrow[data-q="${FINDINGS_TRAIN}"] td:nth-child(2)`, open: 'tr.qopen' }) });
+export const DETAILS = Object.freeze({ upgrade: Object.freeze({ view: '#v-upgrade', row: 'details.unews > summary', open: 'details.unews[open]' }), telemetry: Object.freeze({ view: '#v-quality', row: `tr.qrow[data-q="${FINDINGS_TRAIN}"] td:nth-child(2)`, open: 'tr.qopen' }) });
 const PX = 1;
 /** The hub's list as the page reads it (#1424): the page under `/d/<project>/` draws its switcher from it. */
 const PROJECTS = Object.freeze({ deployments: [
@@ -51,6 +54,7 @@ export const BUGS = Object.freeze({
   "the reviews table's long head on a narrow card": '.ctab .rv-sh { display: none !important } .ctab .rv-lg, .ctab .rvm { display: inline !important }',
   "the outer frame's head copied over a nested table's": Object.freeze({ from: '{ hit = w; row = r; }', to: '{ hit = w; row = r; break; }' }),
   'no head copy for a table that fits its frame': Object.freeze({ from: '      const r = headOf(w);\n', to: '      if (w.scrollWidth <= w.clientWidth + 1) continue;\n      const r = headOf(w);\n' }),
+  "the upgrade screen's stages in one row that never wraps": '.ustages { flex-wrap: nowrap !important } .ustage { flex: 0 0 auto !important; white-space: nowrap !important }',
   'the event stream left closed after a 503': Object.freeze({ from: ' if (es.readyState === EventSource.CLOSED) setTimeout(listen, 3000);', to: '' }),
 });
 /** The journal read as the server pushes it (#1537): one under way, then none. */
@@ -330,14 +334,16 @@ const withBug = (text, bug) => (typeof bug !== 'string' ? text.replace(bug.from,
 /** #2091's probe answered as train/ops/server.mjs's canPost answers it: 204 for an action, 400 for any other word. @param {URL} url @param {http.ServerResponse} res */
 const probeAnswer = (url, res) => (Object.hasOwn(ACTIONS, url.searchParams.get('action') ?? '') ? res.writeHead(204, { 'cache-control': 'no-store' }).end() : res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: `action is one of ${Object.keys(ACTIONS).join(', ')}` })));
 
-/** The page and its core, the fixture's views pushed as the server pushes them; a refresh pushes them again, `journal` a read's state. @param {object} raw @param {string | { from: string, to: string }} [bug] */
-export function fixtureServer(raw, bug = '') {
+/** The page and its core, the fixture's views pushed as the server pushes them; a refresh pushes them again, `journal` a read's state. @param {object} raw @param {string | { from: string, to: string }} [bug] @param {object} [upgrade] */
+export function fixtureServer(raw, bug = '', upgrade = JSON.parse(fs.readFileSync(UPGRADE, 'utf8'))) {
+  const answers = new Map([['/deployments.json', PROJECTS], ['/upgrade.json', upgrade]]);
   const clients = new Set();
   let version = 0;
   const payload = (extra = {}) => JSON.stringify({ version: ++version, at: new Date().toISOString(), views: allViews(raw), changed: [], ...extra });
   const server = http.createServer((req, res) => {
     const url = new URL(String(req.url).replace(/^\/d\/[a-z0-9-]+\//, '/'), 'http://127.0.0.1');
-    if (url.pathname === '/deployments.json') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(PROJECTS));
+    const answer = answers.get(url.pathname);
+    if (answer) return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
     if (url.pathname === '/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
       res.write(`event: view\ndata: ${payload()}\n\n`);

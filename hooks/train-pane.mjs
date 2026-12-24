@@ -1,8 +1,9 @@
+import { compareReleases, isRelease } from '../lib/release.mjs';
 import { allViews, lineView } from '../train/ops/core/model.mjs';
 import { starPill, starView } from '../train/ops/core/star.mjs';
 import { failPending, mergeHeavy, refreshHeavy, refreshQuick } from '../train/ops/core/refresh.mjs';
 import { carsBlock } from './train-cars.mjs';
-import { esc, factoryOf, nodeJson, readHub, tag } from './ui-kit.mjs';
+import { esc, factoryOf, hubHref, nodeJson, readHub, tag } from './ui-kit.mjs';
 
 export const PANE = 'trains-dispatcher';
 /** The Telemetry pane of a plugin before #1649, closed into the Train pane on its next draw. */
@@ -527,10 +528,21 @@ export function starBox($, E, star, health) {
   return box([ask.press ? press : E.Link({ href: ask.url, label: STAR_LABEL }), E.Text({ size: 'footnote', dimColor: true, children: 'everything runs without it, though' }), ...failed]);
 }
 
-/** `⬆ Rational Trains 0.7.38 is available · you run 0.7.37`, only for a newer release; offline or current, nothing. @param {any} E @param {Release} rel */
-export function releaseBox(E, rel) {
-  const r = rel.data;
-  if (r?.state !== 'newer') return null;
+/** #2674: the installed release a deployment is not on yet, and the way to its upgrade screen; `outside` is the plugin's release's, so it is said of a deployment on that one alone. @param {any} E @param {any} r @param {{ here: string, href: string | null }} o */
+function readyBox(E, r, { here, href }) {
+  const same = r.latest === r.ready;
+  return E.Box({ key: 'release', flexDirection: 'column', borderStyle: 'round', borderColor: 'subtle', paddingX: 1, children: [
+    E.Text({ weight: 'semibold', children: `⬆ Rational Trains ${r.ready} ready · this deployment runs ${here}` }),
+    ...(same && r.summary ? [E.Text({ size: 'footnote', children: r.summary })] : []),
+    ...(same && r.outside && here === r.running ? [E.Text({ size: 'footnote', color: 'warning', children: `⚠ ${r.outside}` })] : []),
+    E.Text({ size: 'footnote', dimColor: true, children: 'It is on this machine; trains keep running, update between trains' }),
+    ...(same && r.whatsNew ? [E.Link({ href: r.whatsNew, label: "What's new ↗" })] : []),
+    href ? E.Link({ href: `${href}#upgrade`, label: 'Open the upgrade screen ↗' }) : E.Text({ size: 'footnote', dimColor: true, children: 'To update: the upgrade screen of the Factory Center, once it runs' }),
+  ] });
+}
+
+/** `⬆ Rational Trains 0.7.38 is available · you run 0.7.37`. @param {any} E @param {any} r */
+function availableBox(E, r) {
   const whatsNew = r.whatsNew ? E.Link({ href: r.whatsNew, label: "What's new ↗" }) : E.Text({ size: 'footnote', dimColor: true, children: "What's new: the marketplace is not on GitHub, so its changelog is not linked" });
   const update = r.update ? (E.Code ? E.Code({ source: r.update, language: 'bash' }) : E.Text({ mono: true, children: r.update })) : E.Text({ size: 'footnote', dimColor: true, children: `To update: the product pins it at ${r.pinned}, and its copy refresh moves it` });
   return E.Box({ key: 'release', flexDirection: 'column', borderStyle: 'round', borderColor: 'subtle', paddingX: 1, children: [
@@ -542,6 +554,20 @@ export function releaseBox(E, rel) {
     update,
     ...(r.update ? [E.Text({ size: 'footnote', dimColor: true, children: 'then restart Claude' })] : []),
   ] });
+}
+
+const reaches = (/** @type {unknown} */ here, /** @type {unknown} */ v) => isRelease(here) && isRelease(v) && compareReleases(here, v) >= 0;
+
+/**
+ * Only for a newer release; offline or current, nothing. Once it is installed here it is ready, or nothing where the deployment
+ * (`own`, its copy's release) is on it (#2674). @param {any} E @param {Release} rel @param {{ own?: string | null, hub?: import('./ui-kit.mjs').Hub | null }} [o]
+ */
+export function releaseBox(E, rel, { own = null, hub = null } = {}) {
+  const r = rel.data;
+  const here = own ?? r?.running;
+  if (r?.ready && isRelease(here) && !reaches(here, r.ready)) return readyBox(E, r, { here, href: hub && hubHref(hub) });
+  const onIt = r?.ready && reaches(here, r.latest);
+  return r?.state === 'newer' && !onIt ? availableBox(E, r) : null;
 }
 
 /** `🔔 Notifications: important / all / off` at the pane's foot, always, `🔕` when off (#1651). @param {any} $ @param {any} E @param {Bell} bell */
@@ -732,7 +758,7 @@ async function paneTree($, E, { views, cols, s, hub, links }) {
   void readBell($, s.bell, now).catch(() => undefined);
   void readEvery($, s.release, now, { script: 'train/watch/release-check.mjs', ms: 20_000 }).catch(() => undefined);
   void readEvery($, s.star, now, { script: STAR_SCRIPT, ms: STAR_READ_MS }).catch(() => undefined);
-  return trainPane($, E, { views, cols, now, error: s.error, unread: s.unread, hub, links, bell: bellRow($, E, s.bell), release: releaseBox(E, s.release), star: starBox($, E, s.star, views.health) });
+  return trainPane($, E, { views, cols, now, error: s.error, unread: s.unread, hub, links, bell: bellRow($, E, s.bell), release: releaseBox(E, s.release, { own: views.line.meta.versions?.rt, hub }), star: starBox($, E, s.star, views.health) });
 }
 
 /** @param {any} $ @param {any} e @param {any} s @param {(E: any, views: any, cols: number) => any} treeOf */

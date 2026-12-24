@@ -19,6 +19,8 @@ import { runner } from '../command-result.mjs';
 import { linesOf, readSchedule, TAG } from '../dispatch-cron.mjs';
 import { codeLabel, codeOf } from './code.mjs';
 import { redOf } from './core/model.mjs';
+import { fetcher, LOOK_MS } from './hub-fetch.mjs';
+import { resumer } from './hub-upgrade.mjs';
 import { addressFile, claimAddress, FIRST, ownerOf, removeAddress, SUPERVISED } from './hub-address.mjs';
 
 const ADDRESS = /Factory Center on http:\/\/127\.0\.0\.1:(\d+)\//;
@@ -52,7 +54,7 @@ export const ours = (req, port) => {
 };
 
 /** A child's settings are its own files': every setting and every path that moves them is dropped, the platform's names kept. @param {NodeJS.ProcessEnv} env */
-const childEnv = (env) => Object.fromEntries(Object.entries(env).filter(([name]) => !SETTINGS.has(name)));
+export const childEnv = (env) => Object.fromEntries(Object.entries(env).filter(([name]) => !SETTINGS.has(name)));
 
 /** The checkout a dispatcher runs from, at `origin/main`: its copy is the project's released one, its settings the primary's. @param {string} system @param {typeof runner} run */
 function checkoutOf(system, run) {
@@ -552,7 +554,6 @@ export function serve(hub, port) {
     server.listen(port, '127.0.0.1', () => {
       const at = /** @type {import('node:net').AddressInfo} */ (server.address()).port;
       hub.legacy = taken(hub.record, at);
-      log(`Factory Center hub on http://127.0.0.1:${at}/ (${[...projectsOf(hub).keys()].join(', ') || 'no project'})`);
       resolve({ server, port: at });
     });
   });
@@ -702,6 +703,20 @@ export function endChildren(hub) {
   for (const { proc } of hub.kids.values()) proc.kill('SIGTERM');
 }
 
+/** Every live deployment's checkout here, found again: one scheduled since has its say too (#2674). @param {Hub} hub @param {number} [now] */
+export const checkoutsOf = (hub, now) => [...projectsOf(hub, now).values()].flatMap((p) => (p.state === 'obsolete' || !p.checkout ? [] : [p.checkout]));
+
+/** What the hub does by itself every LOOK_MS, each with the words for a look that failed. @param {ReturnType<typeof hubOf>} hub @returns {[() => Promise<void>, string][]} */
+export function looksOf(hub) {
+  const bare = childEnv(hub.env);
+  // As discovered: a --product of the same name stands in its place among the pages, and is on the schedule all the same.
+  const known = () => (projectsOf(hub), [...hub.found.values()].flatMap((p) => (p.state !== 'obsolete' && p.from === 'schedule' ? [p.id] : [])));
+  return [
+    [fetcher({ home: hub.home, env: hub.env, bare, checkouts: () => checkoutsOf(hub), log }), 'the next release not checked'],
+    [resumer({ home: hub.home, bare, known, log }), 'an upgrade that waited is not started'],
+  ];
+}
+
 async function main() {
   const { products, port } = argsOf(process.argv.slice(2));
   const hub = hubOf({ home: os.homedir(), env: process.env, asked: await Promise.all(products.map((p) => productOf(p))), supervised: process.env[SUPERVISED] === '1', service: ownService() });
@@ -713,18 +728,23 @@ async function main() {
   process.on('exit', () => endChildren(hub));
   setInterval(() => void restartStale(hub).catch((error) => log(`stale servers not checked: ${error instanceof Error ? error.message : error}`)), 60_000).unref();
   if (hub.supervised) setInterval(() => void restartSelf(hub).catch((error) => log(`the hub's own code not checked: ${error instanceof Error ? error.message : error}`)), SELF_CHECK_MS).unref();
+  for (const [look, not] of looksOf(hub)) setInterval(() => void look().catch((error) => log(`${not}: ${error instanceof Error ? error.message : error}`)), LOOK_MS).unref();
   for (const signal of /** @type {const} */ (['SIGINT', 'SIGTERM'])) process.on(signal, () => process.exit(0));
-  await advertise(addressFile(hub.home), served.port);
+  const not = await advertise(addressFile(hub.home), served.port);
+  // hub-address.mjs's launch() takes this line as started, and what it returns to reads the address: #2680
+  log(`Factory Center hub on http://127.0.0.1:${served.port}/ (${[...projectsOf(hub).keys()].join(', ') || 'no project'})`);
+  if (not) log(not);
 }
 
-/** The first live hub keeps the file: its port's browser state is the person's (#1643). @param {string} file @param {number} port */
+/** The first live hub keeps the file: its port's browser state is the person's (#1643). @param {string} file @param {number} port @returns {Promise<string | null>} why the file does not name this hub */
 async function advertise(file, port, pid = process.pid) {
   try {
     const held = await claimAddress(file, { port, pid });
-    if (held) return log(`${file} names the hub on ${held.url} (pid ${held.pid}), which answers: left as it is`);
+    if (held) return `${file} names the hub on ${held.url} (pid ${held.pid}), which answers: left as it is`;
     process.on('exit', () => removeAddress(file, pid));
+    return null;
   } catch (error) {
-    log(`${file} not written: ${error instanceof Error ? error.message : error}`);
+    return `${file} not written: ${error instanceof Error ? error.message : error}`;
   }
 }
 

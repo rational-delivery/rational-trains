@@ -37,7 +37,7 @@ function box({ fail = '', withSystemctl = true } = {}) {
   };
 }
 
-test("the first deployment's install lays three copies with their modes and two units, then reloads and enables its timer", () => {
+test("the first deployment's install lays its copies with their modes and two units, then reloads and enables its timer", () => {
   const b = box();
   const r = installWatchdog({ from: systemRoot(), home: b.home, deployment: null, run: b.run, platform: 'linux' });
   assert.equal(r.ok, true, r.lines.join('\n'));
@@ -50,10 +50,10 @@ test("the first deployment's install lays three copies with their modes and two 
   assert.deepEqual(WATCHDOG_FILES.map((f) => [f.name, f.mode.toString(8)]), [['watchdog.sh', '755'], ['watchdog.mjs', '644'], ['notify.sh', '755']]);
   assert.deepEqual(filesUnder(path.join(b.home, '.config/systemd/user')).sort(), ['rt-train-watchdog.service', 'rt-train-watchdog.timer']);
   assert.deepEqual(b.calls(), ['--user show --property=Version', '--user daemon-reload', '--user enable --now rt-train-watchdog.timer']);
-  assert.deepEqual(r.lines.filter((l) => l.endsWith(': installed')).length, 6);
+  assert.deepEqual(r.lines.filter((l) => l.endsWith(': installed')).length, 7);
 
   const again = installWatchdog({ from: systemRoot(), home: b.home, deployment: null, run: b.run, platform: 'linux' });
-  assert.deepEqual(again.lines.slice(0, 6).map((l) => l.split(': ').pop()), Array(6).fill('unchanged'));
+  assert.deepEqual(again.lines.slice(0, 7).map((l) => l.split(': ').pop()), Array(7).fill('unchanged'));
 
   put(path.join(p.dir, 'watchdog.mjs'), 'an older copy');
   const changed = installWatchdog({ from: systemRoot(), home: b.home, deployment: null, run: b.run, platform: 'linux' });
@@ -67,7 +67,7 @@ test('a named deployment, through the command, gets its own folder and its insta
   put(first, 'the first deployment’s copy');
   const r = spawnSync(process.execPath, [MACHINE, '--watchdog'], { env: { ...process.env, ...b.env, HOME: b.home, RT_DEPLOYMENT: 'acme' }, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.deepEqual(filesUnder(path.join(b.home, '.local/lib/rt-train/acme')).sort(), ['notify.sh', 'watch/schedule-line.mjs', 'watchdog.mjs', 'watchdog.sh']);
+  assert.deepEqual(filesUnder(path.join(b.home, '.local/lib/rt-train/acme')).sort(), ['notify.sh', 'rt-node.sh', 'watch/schedule-line.mjs', 'watchdog.mjs', 'watchdog.sh']);
   assert.equal(fs.readFileSync(first, 'utf8'), 'the first deployment’s copy');
   assert.ok(fs.existsSync(path.join(b.home, '.config/systemd/user/rt-train-watchdog@.timer')));
   assert.equal(b.calls().at(-1), '--user enable --now rt-train-watchdog@acme.timer');
@@ -86,7 +86,7 @@ test('--dry-run writes nothing and runs no systemctl, naming each step', () => {
   assert.deepEqual(filesUnder(path.join(b.home, '.local')), []);
   assert.deepEqual(filesUnder(path.join(b.home, '.config')), []);
   assert.deepEqual(b.calls(), []);
-  assert.equal(said.filter((l) => l.includes('would be installed (mode ')).length, 6);
+  assert.equal(said.filter((l) => l.includes('would be installed (mode ')).length, 7);
   assert.deepEqual(said.slice(-2), ['would run: systemctl --user daemon-reload', 'would run: systemctl --user enable --now rt-train-watchdog.timer']);
 });
 
@@ -97,7 +97,7 @@ test("where systemctl --user cannot run, the copies are laid and the line says t
   ]) {
     const r = installWatchdog({ from: systemRoot(), home: b.home, deployment: null, run: b.run, platform });
     assert.equal(r.ok, true);
-    assert.deepEqual(filesUnder(path.join(b.home, '.local/lib/rt-train')).sort(), ['notify.sh', 'watch/schedule-line.mjs', 'watchdog.mjs', 'watchdog.sh']);
+    assert.deepEqual(filesUnder(path.join(b.home, '.local/lib/rt-train')).sort(), ['notify.sh', 'rt-node.sh', 'watch/schedule-line.mjs', 'watchdog.mjs', 'watchdog.sh']);
     const last = r.lines.at(-1);
     assert.match(last, /^the timer rt-train-watchdog\.timer's state could not be read here \(/);
     assert.match(last, why);

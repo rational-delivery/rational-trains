@@ -1,7 +1,7 @@
 # Getting started: install, and a first train
 
 This page walks you from nothing to your first train: what Rational Trains
-needs, the plugin, the setup wizard step by step, and the proof train that
+needs, the install, the setup wizard step by step, and the proof train that
 ends the install. The [README](../README.md) says the same in brief.
 
 ## 1. What it needs from you first
@@ -9,7 +9,7 @@ ends the install. The [README](../README.md) says the same in brief.
 | what | check it with |
 |---|---|
 | a Linux or macOS machine (on Windows, WSL) | |
-| Node.js 24 or newer | `node --version` |
+| Node.js 24 or newer, which the install line brings with it | `node --version` |
 | git, with your name and email set | `git config user.name`, `git config user.email` |
 | tmux | `tmux -V` |
 | Claude Code, signed in with your Claude subscription (or an Anthropic API key where you have none) | `claude auth status` |
@@ -27,10 +27,37 @@ Nothing has to be perfect before you start: the wizard's first step checks
 each of these, and a doctor reads the machine before any question, each
 problem with the command that fixes it.
 
-## 2. Add the plugin
+## 2. Install
 
-Open Claude Code at your product repository's root and type these two lines in
-its prompt, not in a shell:
+In a terminal, one line, with no administrator rights:
+
+```sh
+curl -fsSL https://github.com/rational-delivery/rational-trains/releases/latest/download/install.sh | sh
+```
+
+To read the script first, run `curl -fsSLO https://github.com/rational-delivery/rational-trains/releases/latest/download/install.sh`, read `install.sh`, then run `sh install.sh`.
+It lays everything under `~/.local`, the Node it runs on included. Where it
+prints a line for your shell's profile, add that line and open a new terminal.
+Then, in your product's folder:
+
+```sh
+rt setup
+```
+
+It shows what it adds to your repository and commits it on a branch of its
+own; `rt setup --dry-run` shows it and writes nothing. The name every train of
+your product will carry comes from your repository's; `--label <name>` chooses
+another, once. It then prints what is next, one command at a time: the push,
+the pull request, and, once you have merged it, the way back to `main`. Then
+open Claude Code in the folder and say *"install Rational Trains here"*, or run
+`rt setup` again, which starts the wizard in the terminal, and go on at
+part 4, Answer the wizard.
+
+### The second way: the plugin
+
+This way starts in Claude Code and needs no `rt`. Open Claude Code at your
+product repository's root and type these two lines in its prompt, not in a
+shell:
 
 ```text
 /plugin marketplace add rational-delivery/rational-trains
@@ -55,7 +82,7 @@ then pins your project. After `claude plugin install` from a shell, a session
 already open does not see the plugin: type `/reload-plugins` there, or better
 open a new session, which also starts the plugin's MCP server `trains`.
 
-## 3. Start the setup
+## 3. Start the setup from the plugin
 
 Say *"install Rational Trains here"* in Claude Code, or run
 `/rational-trains:rt-setup`. Your agent talks you through it in your language;
@@ -133,9 +160,9 @@ Its steps, in order:
     reviewed and merged by the trains (below).
 
 **The manual path.** Whoever wants every step in their own hands runs the
-wizard on a terminal, from the product's root:
-`node rational-trains/train/setup/wizard.mjs` asks each question itself, and
-`--quick` asks only the ones that matter. Both paths run the same steps.
+wizard on a terminal, from the product's root: `rt setup`, or without the
+installed release `node rational-trains/train/setup/wizard.mjs`, asks each
+question itself, and `--quick` asks only the ones that matter. Both paths run the same steps.
 
 ## 5. The first train: the proof
 

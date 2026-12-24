@@ -178,7 +178,7 @@ function pushGuard({ env, dry = false }) {
 }
 
 /**
- * #2011: the hub as this machine's service, from this deployment's dispatcher worktree; a failure puts the hub back and fails the
+ * #2011: the hub as this machine's service, from where hubSource finds it (#2676); a failure puts the hub back and fails the
  * step. Under the activation's lock (`held`): the hand-made unit's file waits for the record. #2217: an install that could not run
  * here (no user bus, from cron) is left, never applied.
  * @param {{ home: string, deployment: string | null, env: NodeJS.ProcessEnv, run?: Run, held?: boolean }} o

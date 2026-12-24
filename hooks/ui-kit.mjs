@@ -45,10 +45,13 @@ async function startHub($, hub) {
   }
 }
 
+/** #1646: Desktop sends a link only for https: or http://localhost, and draws the hub's 127.0.0.1 as plain text. Null with no hub to open. @param {Hub} hub */
+export const hubHref = ({ link }) => (link.state === 'ready' && link.url ? link.url.replace(/^http:\/\/127\.0\.0\.1(?=[:/])/, 'http://localhost') : null);
+
 /** Never a dead link: the hub's address, a Start button with no hub, or why there is none. @param {any} $ @param {any} E @param {Hub} hub */
 export function factoryOf($, E, hub) {
-  // #1646: Desktop sends a link only for https: or http://localhost, and draws the hub's 127.0.0.1 as plain text.
-  if (hub.link.state === 'ready' && hub.link.url) return E.Link({ href: hub.link.url.replace(/^http:\/\/127\.0\.0\.1(?=[:/])/, 'http://localhost'), label: 'Factory Center ↗' });
+  const href = hubHref(hub);
+  if (href) return E.Link({ href, label: 'Factory Center ↗' });
   if (hub.link.state === 'no-hub') {
     const start = E.Button({ key: 'start', label: hub.starting ? 'Starting Factory Center…' : 'Start Factory Center', onPress: () => void startHub($, hub).catch(() => undefined) });
     if (!hub.failed || hub.starting) return start;

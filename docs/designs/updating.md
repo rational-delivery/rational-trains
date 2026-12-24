@@ -3,12 +3,33 @@
 > **Status:** built · **Issue:** #183
 
 For a person whose repository holds a copy of Rational Trains (a `rational-trains/` folder and a
-`rational-trains.copy` file at its root). One command updates it to a release of the system, through a pull
-request of its own. Every command below runs from your product's checkout, on Linux or macOS (on Windows, WSL).
+`rational-trains.copy` file at its root). One command updates every deployment on your machine to the newest release:
+
+```bash
+rt upgrade --all
+```
+
+- **Each product gets a pull request of its own.** It is merged for you only where you allowed that
+  ([With nobody at the terminal](#with-nobody-at-the-terminal-2673)). Otherwise the command ends with `waiting for your merge
+  of PR #N`: merge it, then run the command that line names.
+- **A deployment with a train running waits**, and the next one goes on. A failed one is named with its log and the command
+  that goes on. Run again, it takes only what is left.
+- `rt upgrade --all --dry-run` first says what it would do. In a product's checkout, `rt upgrade` takes that product alone.
+- The Factory Center's **Update to `<v>`** button runs the same command
+  ([One button for the machine](operations-center.md#one-button-for-the-machine-2677)).
+
+What it does in each deployment is in [Every deployment of this machine](#every-deployment-of-this-machine-2675). With no
+`rt` on the machine, install it with one line ([How to install](binary-install.md#how-to-install-2669)).
+
+**The rest of this page is what `rt upgrade` runs in each deployment**: `update.mjs`, which you can also run by hand for one
+product, with no `rt`. Every `node rational-trains/…` command below runs from your product's checkout, on Linux or macOS (on
+Windows, WSL).
 A copy older than 0.7.9 has no `update.mjs`: reinstall it, or remove the system, by
 [Removing or reinstalling Rational Trains](removing.md).
 
 ## Before you start
+
+For `update.mjs` by hand. `rt upgrade` waits for a running train by itself and brings its own Node.
 
 - No train runs and no release runs on this machine. `node rational-trains/lib/files.mjs --what-runs` says
   `nothing runs here: no tick, no train, no release` when you may go.
@@ -223,6 +244,35 @@ A refusal can also name SQLite (`the SQLite journal needs Node 24 LTS: its SQLit
 that Node is built on an older system SQLite, as some Linux packages are. Node 24 from nvm, Homebrew or
 nodejs.org carries its own.
 
+## The code's root and the product's root (#2668)
+
+A tool of the system has two roots: **the code's**, the folder that holds its own files, and **the product's**, the
+checkout it reads and changes. In a product's copy and in the system's own checkout the second is found from the
+first, so no command here names it. An **installed release**, code under
+`~/.local/share/rational-trains/versions/<version>/rational-trains/`
+([the install](binary-install.md#the-model)), lives in no product, so it is told:
+
+```bash
+node ~/.local/share/rational-trains/versions/<version>/rational-trains/train/update.mjs --check --root <your checkout>
+```
+
+| What | From which root |
+|---|---|
+| the modules that run, the system's defaults (`settings.defaults.conf`), the releases it knows | the code's |
+| `rational-trains.product.conf`, `rational-trains.env`, the deployment (`RT_DEPLOYMENT`) and the machine files it names | the product's |
+| the installed version, the copy an update replaces, the trial's folder beside the checkout | the product's |
+| the Factory Center `train/catch-up.mjs` moves the hub to | the installed release that is the newest a deployment here runs (#2676); where it is not installed, the product's own copy or its dispatcher's worktree |
+| every command printed for you | the product's: its own copy, `node rational-trains/…`, never the releases' folder |
+
+- **The product is `--root <checkout>`, else `RT_PRODUCT_ROOT`** (`train/catch-up.mjs`: `--repo`, else
+  `RT_PRODUCT_ROOT`). The folder you stand in is never taken for it, nor a repository above the release, such as a
+  home folder kept in git.
+- **With neither, a tool that needs a product refuses**, names both and writes nothing: exit 2 from `update.mjs`,
+  `update-changes.mjs`, `update-trial.mjs` and `catch-up.mjs`.
+- **One installed release serves several products**, one a run: each has its own version, settings and deployment.
+- **A product's own copy serves that product alone**: `update.mjs` and `update-trial.mjs` in it refuse a `--root`
+  that is another checkout.
+
 ## See what an update would do
 
 ```bash
@@ -302,7 +352,8 @@ line with the full changelog's link.
 node rational-trains/train/update.mjs
 ```
 
-This goes to the latest release; `--to v<version>` picks a release. In order, it:
+This goes to the latest release; `--to v<version>` picks a release. Run again for the same release, it goes on from
+where the last run stopped ([Run it again](#run-it-again-2673)). In order, it:
 
 1. **Refuses a target your copy is too old for** (from 0.8.0's updater on: [Which releases an update
    reaches](#which-releases-an-update-reaches-1982)), then **refuses while something runs** (a dispatcher's tick, a
@@ -362,7 +413,8 @@ This goes to the latest release; `--to v<version>` picks a release. In order, it
 6. **Releases it through your own queue.** Where your product keeps static baselines, it first runs
    `rational-trains/ci/cloud-test.sh` at the PR's head, up to 90 minutes with its output shown, then lowers your
    baselines to that run and pushes them, since a release into `main` leaves no slack. Then it asks
-   `Release PR #<n> through the queue now? [y/N]` (answer `y`, or pass `--yes`) and runs
+   `Release PR #<n> through the queue now? [y/N]` (answer `y`, or pass `--yes`; `--unattended` asks nobody:
+   [With nobody at the terminal](#with-nobody-at-the-terminal-2673)) and runs
    `rational-trains/train/release-queue.mjs --pr <n>` in the trial folder: the queue takes the next free version,
    runs the release's cloud tests, merges, and waits for production, as for any release of yours. It holds the
    machine's release lock for 10 to 40 minutes. The update never merges the PR itself. Under
@@ -397,7 +449,8 @@ This goes to the latest release; `--to v<version>` picks a release. In order, it
    or a checkout whose deployment runs on another machine, it skips this step and says why, as in
    `the machine: skipped, this checkout is not a deployment here (no rational-trains.env)`. It still removes the
    trial folder and its branch, and nothing else on the machine changes. Once the PR is merged, the trial goes
-   however step 7 ends, a wait for something that runs included (#665). Every `git` command of that cleanup runs
+   however step 7 ends, a wait for something that runs included (#665), unless someone changed it
+   ([Run it again](#run-it-again-2673)). Every `git` command of that cleanup runs
    from your checkout, never from the trial it removes, so `--machine` may run from the trial folder: it then
    says `cd <your checkout>`.
 8. **Finish the update on your checkout** (#666, #2541): your checkout is still on its branch with the old copy, and its
@@ -424,6 +477,238 @@ An update that finished also says how far your trains run on their own (`RT_AUTO
 the owner's choice is recorded, else under what is left for you, with the command that asks for it. While `RT_TEST_ONE` is
 unset, what is left for you says that the [locked tests' A/B](locked-tests.md#an-empty-arm-speaks-2598) has an empty arm.
 The commands to run later start with `cd <your checkout> &&`, so each runs as printed from any folder.
+
+### With nobody at the terminal (#2673)
+
+```bash
+node rational-trains/train/update.mjs --unattended --json
+```
+
+`--unattended` asks no question. Whether it may merge is the deployment's merge permission, `RT_AUTOPILOT` with the
+owner's recorded decision (`RT_AUTOPILOT_DECIDED`), read from `rational-trains.product.conf` on `origin/main` right
+before the merge. Your checkout's copy of that file is not read: it may be behind `main`, or hold an edit nobody merged.
+
+| `origin/main` says | The merge |
+|---|---|
+| `full`, and the owner's decision for `full` is recorded | allowed |
+| `soft` | withheld |
+| `full` with no decision recorded, or one that names another mode | withheld |
+| nothing that could be read | withheld |
+
+The line says which and why, as it happens and in the summary: `the merge: allowed with nobody at the terminal, by
+origin/main's RT_AUTOPILOT=full (…)`, or `the merge is withheld with nobody at the terminal, by origin/main's …`. Withheld, the
+pull request stays open and the exit code is 0.
+
+The permission stands in for your yes and for nothing else. The merge is the one step 6 makes: your release queue, with
+its tripwire and its checks, or `gh pr merge` for a product with no version file. A rollback's rules pull request waits
+for the same permission. `--yes` still means a person said yes, and the two together are a usage error.
+
+### Run it again (#2673)
+
+A run for the same release takes up the pull request an earlier run opened, and never opens a second:
+
+| The earlier pull request | This run |
+|---|---|
+| open, and every commit on it the update's | goes on: a commit it made and could not push is pushed, then the checks of step 6 if they have not passed yet, then the merge, asked or permitted as above |
+| merged, by the queue or by hand | goes to step 7, your checkout pulled or not; its trial stays where someone changed it (below) |
+| closed | leaves it closed, says so, and names the commands that drop the update, its branch on `origin` with it, so that this release's next update can push (exit 2) |
+| open, but its branch moved on by a commit that is not the update's, or its folder holds a file nobody committed, a new one too | leaves it to you, and says which (exit 2) |
+| open, from an updater that kept no record of what it pushed (before 0.8.9) | leaves it to you (exit 2) |
+| its state cannot be read | changes nothing (exit 1) |
+| open, and a session's completed repair is on its branch ([below](#a-failed-stage-handed-to-a-session-2678)) | verifies the repair, checks the copy again, and goes on as in the first row; a repair it does not accept stops it |
+| none: the update failed before it opened one, and kept its trial (`--unattended` only) | goes on from a session's completed repair; with none, removes that trial, its branch on `origin` too, and starts a fresh one. So does a trial that an update to another release kept. One that someone else changed, here or on `origin`, or another release's with a session's repair in it, is left as it is, and the summary names the commands that drop it |
+
+What the update pushed is recorded in the trial folder's own git folder (`rational-trains-update.json`), so it goes when
+the trial goes. The commits the release queue makes on the branch count as the update's. A trial of another release is
+refused as before, with the commands that remove it. The rules pull request that goes before a rollback under `none`
+([Roll back](#roll-back-953), 3) is taken up the same way. `--check` takes nothing up.
+
+**The trial of a merged update is removed only where nobody changed it** (#2703), whichever run finds it merged. With a file
+nobody committed, a new one too, or a commit the update did not record, in the folder or on its branch on `origin` (GitHub's
+**Update branch** makes one), step 7 runs as ever, the trial and its branch stay, and the summary names them with the
+command that removes them. The queue's commits and a session's recorded repair are no such change. A rollback waits for
+the folder of its rules pull request that way. A trial of an updater from before 0.8.9, which kept no record, is held to
+what was last pushed from it.
+
+### The outcome as data (#2673)
+
+With `--json` the last line of the output is one JSON object, whatever happened before it:
+
+```json
+{"state":"waiting","stage":"merge","pr":7,"why":"PR #7: the merge is withheld …","command":"cd … && node …"}
+```
+
+| Field | What it holds |
+|---|---|
+| `state` | `updated`: the merge was read back, this machine's activation reports the release, and its health check did not fail. `waiting`: nothing failed, and it waits for a merge, a train or the owner. `failed`: a step failed or refused |
+| `stage` | the stage it ended in: `trial`, `pull-request`, `checks`, `merge` or `activation` |
+| `pr` | the pull request's number, or `null` |
+| `why` | one line; `null` when updated |
+| `command` | what goes on from here, or `null` where no command does. After a failed health check it is `dispatch.sh --resume` only where that check paused the dispatcher; where the pause is its owner's, the update again (#2703) |
+
+Each stage is also printed as it begins, `stage: <name>`, with or without `--json`. `checks` begins only where your product
+keeps static baselines; the queue's own checks are part of `merge`. A stage already behind an update that is run again is
+not printed. A wrong option prints the usage and no JSON.
+
+`updated` is stricter than exit 0. A checkout that is no deployment here ends `waiting` at `activation`, since the machine
+that runs it has still to activate the release, and a failed health check ends `failed` at `activation`; both exit 0, as
+they did. A queue that merged and then failed ends `failed` at `merge` with the command that verifies the release.
+
+## Every deployment of this machine (#2675)
+
+```bash
+rt upgrade --all
+```
+
+`rt` is the installed launcher ([Install and update from the release](binary-install.md#every-deployment-in-one-command-2675)).
+`--dry-run` first names each deployment's plan and changes nothing. A deployment marked obsolete is left out, and said.
+
+For each deployment, in the schedule's order:
+
+1. **On the release already, or on a newer one:** nothing runs. `rt upgrade` never takes a deployment back; a rollback is
+   `update.mjs --to` ([Roll back](#roll-back-953)). Where the checkout holds a newer release than the target and the dispatcher
+   has not activated it yet, the deployment waits for that tick, since the updater would read the target as a rollback.
+2. **Something runs there** (a tick, a train, or a release on this machine): it waits, what runs is named, and the next
+   deployment goes on.
+3. **The update**, by the release's own `update.mjs --root <checkout> --to v<version> --unattended --json`
+   ([With nobody at the terminal](#with-nobody-at-the-terminal-2673)). The merge is the deployment's own permission, never
+   this command's. How it ended is read from its last line, never from its exit code.
+4. **The Node link** moves to the newest release a deployment here runs
+   ([Which Node the link names](binary-install.md#every-deployment-in-one-command-2675)).
+5. **The journal's steps of the hop**, the tables and then the views, from the deployment's own copy, which the activation has
+   just moved. They run only where the journal is BigQuery and the [hop](#the-hop-as-one-list-2208) from what ran before to what
+   runs now names them. The views of a shared journal are its first deployment's: for another deployment they are said, not run
+   (`quality/views-owner.mjs`, #2681).
+6. **The catch-up**, `catch-up.mjs --repo <checkout>` of the release: the primary checkout, the Factory Center, the plugin.
+
+After the last one, whatever each ended in, the Factory Center's hub moves once, to the newest release a deployment here runs
+([Where the hub runs from](machine-state.md#where-the-hub-runs-from-2676)). Its line is printed; a move that failed puts the hub
+back as it was and makes the command exit 1. Run the command again to retry it.
+
+It ends with one line per deployment:
+
+| The line | What to do |
+|---|---|
+| `updated, on 0.8.10` | nothing |
+| `waiting for train #12` | nothing: a running hub goes on once the train has ended. Or run the command yourself |
+| `waiting for your merge of PR #7 (<link>)` | merge it, then run the command it names |
+| `waiting: <why>` | what it says, then the command |
+| `failed at checks: <why>; its log: <path>` | the command it names; the log holds everything the step said |
+
+### Run it again, and the hub
+
+Run again, it takes each deployment where its record and its pull request stand. An update cut short starts its updater again,
+which finds its own pull request ([Run it again](#run-it-again-2673)). One stopped after its activation goes on at that step,
+with the hop still counted from the release that ran before. A deployment that waited, and that a tick has activated by itself
+since, is taken too: what follows an activation is still owed there.
+
+**One run at a time.** A run holds `upgrade.lock` in the state root. A second one starts nothing, names the live run and
+exits 3. Each step a run starts holds the lock too, so where a run is killed over a step, the step ends in peace and the next
+run is refused until it has.
+
+**The hub** looks every half minute (`train/ops/hub-upgrade.mjs`). Where a person's run left a deployment waiting for
+something that runs, and nothing runs there any more, it starts `rt upgrade --deployment <name>` for the same release. It
+never does so for a merge that is the owner's, for a failure, or for what its own run left waiting: those are yours to start.
+
+### A failed stage handed to a session (#2678)
+
+A stage that failed can be handed to a Claude session, which finishes that one update: it reads the log, repairs the update's own
+branch and lets the update go on. The button is on the [upgrade screen](operations-center.md#one-button-for-the-machine-2677); from a
+terminal it is
+
+```bash
+RT_PRODUCT_ROOT=<checkout> node <release>/rational-trains/train/upgrade-session.mjs --deployment <name>
+```
+
+where `<release>` is the installed folder of the release the update goes to. `--check` says whether a session could start, and starts
+none. The last line is `{ ok, why, attach }`.
+
+**Where it works.** In the update's own trial, on its branch, and only there. An update with `--unattended` that fails in the trial, at
+the push, at the pull request, at the checks or at the merge keeps the trial, with all it laid committed on the branch; `trial` in the
+record names it. Before a session starts, the trial is compared with what the update, or the last session in it, recorded: its branch, its
+last commit, no file nobody committed.
+
+| The failure | What is offered |
+|---|---|
+| in the trial once the copy is laid, at the push, the pull request, the checks or the merge | a session, in the kept trial |
+| before the trial stands (its worktree, the lay), a trial the updater refuses, or a commit a hook of yours refuses | the instruction and its command: nothing is left to repair in |
+| after the merge (the activation, the journal's steps, the catch-up) | the instruction and its command: the trial has gone with the merge |
+| no `tmux`, no Claude account signed in, or Claude Code does not trust the checkout yet | the instruction and its command |
+
+**What it may do.** The limits are Claude Code's own permission rules, given to the command (`--settings`, `--permission-mode dontAsk`,
+`--restricted`), with nobody asked: what no rule allows is refused. The prompt (`prompts/upgrade/finish.txt`) says the same and holds nothing up.
+
+| Allowed | Refused, and so is all that is not named |
+|---|---|
+| reading the trial and the update's log | writing outside the trial, the log and `~/.claude` among it |
+| changing the product's own files, `git add`, `git commit -m`, and `git push origin <the update's branch>` exactly | any other push, `gh`, `git merge`, the release queue, the updater itself, `--yes` |
+| the new copy's smoke and check, and one test file alone (`one-test-run.mjs`) | the owner's paths: `rational-trains.product.conf`, `rational-trains.env`, `rational-trains.copy`, `rational-trains/`, `.claude/`, `.github/`, the migrations folder, `RT_TRIPWIRE_PATHS` and `RT_CHECK_DECISIONS` |
+| `rt upgrade --deployment <name> --to v<version>` exactly, which goes on with the update | a database, production, another checkout |
+
+A permission rule sees a file and no key in it, so the whole product file is the owner's. The rules bound the session's tools. They do not
+bound a test or a git hook it runs, which is your product's own code and runs as you do, as it does when you run it. What reaches `main`
+is bounded again below.
+
+**How its repair is taken.** The trial's record keeps the commit the session starts from (`repair.start`), the one it left the branch at
+(`repair.head`), and whether it asked for the update to go on from there, by its own `rt upgrade` (`repair.done`). While a session works,
+what is committed in its trial counts as its own. The resumed update goes on only where the branch is at that commit, it stands on the
+update's own last commit, `origin` holds nothing else, nothing is left uncommitted, and none of the owner's paths changed in between. It
+then runs the settings migration, the settings check, the machine step dry and the smoke again, and owes the checks of step 6 again. Any
+other movement of the branch stops it, as in [Run it again](#run-it-again-2673). The merge stays the resumed update's, under the deployment's
+[own permission](#with-nobody-at-the-terminal-2673), through its queue: no session merges, and none answers for you. Where the update takes a
+repair and then fails again, the same session may commit the next one, and the trial keeps what was taken for the run after it.
+
+**One session.** It runs in `tmux` on a server of its own (`rt-upgrade`), on the account and by the start a train's conductor has, and goes on
+when the page's server or the hub restarts. While it lives, `rt upgrade` and the hub leave that deployment to it, also while its own run
+waits for a tick, a train or a release here; `rt upgrade` says so with the command that attaches to it, and exits 3 where nothing else was asked. When its turn ends, its last words stay beside a stage that is still failed, and its `tmux`
+session ends unless you are attached. An unfinished repair is never removed: the next session goes on from it, and the update names the two
+commands that drop it. A session that was killed never said where it left the branch, so its last commits count as someone else's: look at
+them yourself.
+
+### The record
+
+The record is the name `upgrade` in the machine's `state.db` ([Machine state](machine-state.md#statedb)). The run that holds
+the lock alone writes it, each change in one transaction. The hub, the screen and a repair session read it through one reader,
+`readUpgrade()` (`train/upgrade-record.mjs`), and any file made from it is a copy to throw away.
+
+| Field | What it holds |
+|---|---|
+| `to`, `by` | the last run's release, and who started it: `person` or `hub` |
+| `process` | that run's `{ pid, start }`, `null` once it ended; `start` tells it from a later process with the same pid |
+| `startedAt`, `endedAt` | its times; `endedAt` is `null` until it ends |
+| `live` | the reader's own: whether that process is there |
+| `deployments` | an entry for each deployment, by the hub's id (`first` for the first one). A run writes the ones it takes and keeps the others'; one that left the schedule goes |
+
+An entry:
+
+| Field | What it holds |
+|---|---|
+| `state`, `stage`, `since` | below; `since` is when this state and stage began |
+| `from`, `to` | the release that ran before, which the journal's steps count from, and the one it goes to |
+| `by` | who started the run that wrote this entry |
+| `waits` | while `waiting`: `{ for, what, train }`. `for` is `run` (a tick, a train, a release), `owner` (a merge) or `other`; `train` is the train's number, or `null` |
+| `pr` | its pull request, `{ number, url }`, or `null`; `url` is `null` where the updater printed none |
+| `why`, `command` | why it waits or failed, in one line, and the command that comes first; after it, `rt upgrade --deployment <name>` |
+| `note` | what was left to another deployment: a shared journal's views |
+| `log`, `tail` | the log's path, `upgrade.log` in the deployment's state folder, and its last lines at the last change |
+| `trial` | the trial a failure kept for a repair, `{ path, branch }`, else `null` (#2678) |
+| `session` | the Claude session that has it, or the last one's words: `{ id, since, pid, start, attach, said, endedAt }`, else `null`. `live` is the reader's own, as above; `said` is `null` until it ends, and `attach` is the command that shows it (#2678) |
+
+A record written before 0.8.9 has neither of the last two, and reads as `null`. `session` is the one field that changes outside a run: the
+session's start and its end write it, each holding `upgrade.lock`.
+
+The stages, in order: `trial`, `pull-request`, `checks`, `merge`, `activation` (the updater's, as it says them), then
+`node-link`, `journal-tables`, `journal-views`, `catch-up`. `stage` is `null` until one begins, and once updated. The two
+journal stages are passed over where the journal is local.
+
+| `state` | It means | It becomes |
+|---|---|---|
+| `queued` | taken by the live run, its turn not come; a `stage` here is where it goes on | `running`, `waiting`, `updated`, `failed` |
+| `running` | `stage` is under way | `running` at a later stage, `waiting`, `updated`, `failed` |
+| `waiting` | it stopped with nothing failed; `waits` says for what | `queued`, by the next run |
+| `failed` | `stage` failed, or, with no stage, its copy could not be read | `queued`, by the next run |
+| `updated` | every stage is done | `queued`, by a run to a later release |
+| `stopped` | never written: the reader's word for `queued` or `running` when the run's process is gone | `queued`, by the next run |
 
 ## Which releases an update reaches (#1982)
 
@@ -769,8 +1054,9 @@ decision 7 of #444), and **so does a setting a deployment needs to work as inten
   shape, under the same lock, makes each view of the copy through the journal's adapter, labelled with the copy's
   version: a view a newer copy labelled is kept, an unchanged one is sent nothing, any other is made or replaced, and
   only while it is still as the step read it, so a machine on an older copy never replaces a newer one's views
-  ([The views owned by version](quality-metrics.md#the-views-owned-by-version-932)). A deployment that names itself
-  makes none while the shared journal holds rows with no `repo` (#201), and says so in one line.
+  ([The views owned by version](quality-metrics.md#the-views-owned-by-version-932)). On a journal several deployments
+  share, only the repository recorded as `legacy_repo` replaces views; any other keeps every view already there and
+  makes only a missing one (#2681, [whose the views are](second-deployment.md#4a-what-only-the-first-deployment-does-395)).
 - **The journal never holds an installation back** (D2 of #961): a refusal is one line of what is left, and so is a
   read or a write that failed (a 403 on the dataset, gcloud signed out), with the command to run once it is fixed;
   the machine step goes on and passes. A column only the journal has may be a newer installation's (expand, then
@@ -848,7 +1134,9 @@ decision 7 of #444), and **so does a setting a deployment needs to work as inten
   leaves names what it could not do.
 - **0.7.24 makes the journal's views itself** (#932), after the tables, so a release's changed view is no
   `setup.sh --views` by hand. Its first run replaces every view once, since none carries a version label yet; a copy
-  older than 0.7.24 still replaces them all, unlabelled, when someone runs its `setup.sh --views`.
+  older than 0.7.24 still replaces them all, unlabelled, when someone runs its `setup.sh --views`. From 0.8.9 on, a
+  deployment whose repository is not the shared journal's `legacy_repo` replaces none of them
+  ([whose the views are](second-deployment.md#4a-what-only-the-first-deployment-does-395)).
 - **0.8.4 lets the product file set the team's keys** (#2158): every key says whose it is, the team's or a machine's
   ([the settings page](rational-trains-settings.md#whose-a-key-is)), and the deployment's facts (`RT_REPO_OWNER`,
   `RT_REPO_NAME`, `RT_GCP_PROJECT`, `RT_DATASET`, `RT_BOARD_NUMBER`, `RT_TODO_LIST` and the like) and the keys that
@@ -878,15 +1166,15 @@ its tables, then its views (#932). Nothing in it names BigQuery: it goes through
 | call | what it does |
 |---|---|
 | `node rational-trains/quality/journal-install.mjs --tables [--diff]` | the step, under `<state root>/journal.lock`; `--diff` prints the plan, applies nothing and takes no lock. Its last line is one JSON object, `{ ok, store, plan: { changes, refused }, did, left, held?, off? }`; exit 0 done, 1 a read or a write failed, 2 usage |
-| `node rational-trains/quality/journal-install.mjs --views [--diff] [<view> ...]` | the views' step, the same lock, flags and last line: every view of `VIEWS`, or the ones named (one that is no view is usage, nothing made), in `VIEWS`' order. `setup.sh --views` runs it after its own checks, handing it the operator's token as `RT_JOURNAL_TOKEN` (#999); unset, the system's (`RT_GCP_ACCOUNT`'s) |
+| `node rational-trains/quality/journal-install.mjs --views [--diff] [<view> ...]` | the views' step, the same lock, flags and last line: every view of `VIEWS`, or the ones named (one that is no view is usage, nothing made), in `VIEWS`' order; [another deployment's](second-deployment.md#4a-what-only-the-first-deployment-does-395) are kept, only a missing one made. `setup.sh --views` runs it after its own checks, handing it the operator's token as `RT_JOURNAL_TOKEN` (#999); unset, the system's (`RT_GCP_ACCOUNT`'s) |
 | `installTables({ diff, env, log, token, fetchImpl, project, dataset, dir })` | the same in process, `RT_QUALITY_OFF=1` (the tests' switch) applying nothing |
 | `installViews({ diff, names, env, log, version, deployment, pause, token, fetchImpl })` | the views' step in process: `version` the copy's `VERSION` by default, `deployment` `RT_DEPLOYMENT`'s, `pause` the wait between tries |
 | `planTables({ token, fetchImpl, project, dataset, dir })` | one `tableMeta` per schema file, each table's plan `{ table, create, patch, changes, refused }`: `create` the new table's spec, `patch` the whole field list to send, every live column in it |
 | `planTable(table, fields, meta, descriptions)` | that plan for one table, from its schema file's fields and its metadata (`null`: no such table) |
 | `applyTables(plans, target, log)` | the creates and patches, one at a time, a refusal never sent: `{ applied, failed }` |
-| `planViews({ names, version, token, fetchImpl })` | each view's file rendered (`renderTemplate`, the query after its `CREATE` line) and its `tableMeta`, or `skip` where it reads a billing export the project lacks |
-| `planView(view, sql, meta, version)` | that plan for one view, `{ view, sql, action, etag, line }`: `action` one of `create`, `replace`, `keep` (a newer label), `same`, `refuse` (a table under its name) |
-| `applyViews(plans, { version, log, pause, token, fetchImpl })` | the writes in order, three tries ten seconds apart, each after the first reading the view again; the first view not made stops the rest: `{ made, kept, same, skipped, failed, rest }` |
+| `planViews({ names, version, legacy, billing, token, fetchImpl })` | each view's plan: its file rendered (`renderTemplate`, the query after its `CREATE` line) against its `tableMeta`. With `legacy` (the `legacy_repo` recorded) another repository than this one, a view that is there is `keep`, whatever its version, and only a missing one `create` ([whose the views are](second-deployment.md#4a-what-only-the-first-deployment-does-395)). A billing view says the cost is not read where the export is not there |
+| `planView(view, sql, meta, version)` | that plan for one view of this deployment's own, by version alone, `{ view, sql, action, etag, line }`: `action` one of `create`, `replace`, `keep` (a newer label), `same`, `refuse` (a table under its name) |
+| `applyViews(plans, { version, log, pause, token, fetchImpl })` | the writes in order, three tries ten seconds apart, each after the first reading the view again; the first view not made stops the rest: `{ made, kept, same, failed, rest, owner }` |
 | `VIEWS` | the views in the order they read each other |
 | `tableDescriptions(text?)` | `setup.sh`'s `table` lines, each table's description; their partition and clustering are `INDEXES`' |
 
@@ -930,8 +1218,13 @@ released. `train/release-artifact.mjs` builds it from the tag (fetched through g
 |---|---|
 | `rational-trains-<version>-copy.tar.gz` | the files a copy refresh lays (`copiedFiles`: no `test/` folder, none of the system repository's own entries such as `docs/` and the root `LICENSE`), under `rational-trains/`. Its terms ride as `lib/licenses/LICENSE`, which the release's own `ci/copy-integrity.mjs --write` lays as `rational-trains/LICENSE` before it writes the record, so every refresh and bootstrap, an older release's updater included, installs the licence (#2059) |
 | `rational-trains-<version>-plugin.tar.gz` | the tree the marketplace serves at the tag (its `source: ./`, every file but a `test/` folder), under `rational-trains/` |
-| `manifest.json` | the version, the tag, the commit, each tarball's name, size and sha256, and every copied file's sha256 as `rational-trains.copy` records it |
-| `SHA256SUMS` | the two tarballs' and the manifest's sha256, the lines `sha256sum -c SHA256SUMS` reads |
+| `install.sh` (#2667), where the tag holds `bin/install.sh` | the install script as one self-contained file: `release-source.sh` of `lib/code-host/github/` in place of its marker line ([What the installer reads](binary-install.md#what-the-installer-reads-2667)) |
+| `manifest.json` | the version, the tag, the commit, each other asset's name, size and sha256, `node` where the tag holds `lib/node-release.json` (the Node release a copy runs on, with each platform's archive and its sha256, #2667), and every copied file's sha256 as `rational-trains.copy` records it |
+| `SHA256SUMS` | every other asset's sha256, the lines `sha256sum -c SHA256SUMS` reads |
+
+**What a release holds is read from its tag, never from the version of the code that builds it** (#2667): a tag from
+before `bin/install.sh` and `lib/node-release.json` builds the four files it always did, so publishing an earlier release
+late and verifying one published long ago both still pass.
 
 The manifest's own sha256 is the artifact's **digest**, printed `sha256:<hex>`. Each tarball is `git archive` of the
 tag (its commit's time on every entry), then `gzip -n`, with no person's or machine's git or gzip config, so two
@@ -939,9 +1232,9 @@ builds of one tag on one machine are byte-identical.
 
 | call | what it does |
 |---|---|
-| `node rational-trains/train/release-artifact.mjs --build --tag v<x> --out <folder>` | the four files into the folder; nothing is published |
-| `node rational-trains/train/release-artifact.mjs --publish --tag v<x>` | builds, then `gh release create v<x> --verify-tag` with the four files. A release already there that holds this build's four files and passes the verify's checks against it: nothing to do, its own digest printed. One with other assets or contents, or a draft: refused, never edited |
-| `node rational-trains/train/release-artifact.mjs --verify --tag v<x>` | downloads the release's assets into a scratch folder and checks each against `SHA256SUMS` and `manifest.json`, then against a fresh build from the tag: the manifest's version, tag, commit and files, and each tarball's tar |
+| `node rational-trains/train/release-artifact.mjs --build --tag v<x> --out <folder>` | the release's files into the folder; nothing is published |
+| `node rational-trains/train/release-artifact.mjs --publish --tag v<x>` | builds, then `gh release create v<x> --verify-tag` with those files. A release already there that holds this build's files and passes the verify's checks against it: nothing to do, its own digest printed. One with other assets or contents, or a draft: refused, never edited |
+| `node rational-trains/train/release-artifact.mjs --verify --tag v<x>` | downloads the release's assets into a scratch folder and checks each against `SHA256SUMS` and `manifest.json`, then against a fresh build from the tag: the manifest's version, tag, commit, Node and files, `install.sh`, and each tarball's tar |
 
 Each takes `--repo <owner/repo>` (by default the system's own repository: a copy's record names it, the system's own
 checkout is it) and `--from <url|path>`, the git seam a test or a local source takes (by default
@@ -962,6 +1255,10 @@ adapter a test stubs.
 - **A tarball another machine's gzip compressed otherwise passes the verify** when it unpacks to a fresh build's tar,
   and the line says so; its bytes still match the release's own `SHA256SUMS`, and a publish from that machine leaves
   the release as it is.
+- **The Node it names is a committed file** (#2667), `lib/node-release.json`, so a rebuild of the tag gives the same bytes.
+  To raise Node, run `node rational-trains/train/node-release.mjs --write <version>`: it takes the four platforms' sha256
+  from nodejs.org's `SHASUMS256.txt` for that version, and writes nothing where one is missing or the version is below
+  `engines.node`. `--check` says the same of the file as it is, and the system's own tests run it.
 - **A copy refresh installs from it**, and checks it first
   ([A copy refresh installs from the artifact](#a-copy-refresh-installs-from-the-artifact-944)).
 
@@ -1085,7 +1382,8 @@ stays, to enter), 2 usage or refused. In process: `reproduce({ tag, snapshot, di
 The summary's "What is left for you" names the command. The exit code says which kind of stop it was: 0 done or
 nothing to do, 1 a step failed, 2 refused (or a wrong option), 3 something runs. A stop before the PR merges leaves
 your old version in place, and it keeps working. A stop after the merge (in step 7) leaves `main` on the new
-release: finish with `node rational-trains/train/update.mjs --machine` once the cause is fixed.
+release: finish with `node rational-trains/train/update.mjs --machine` once the cause is fixed, or run the same update
+again ([Run it again](#run-it-again-2673)).
 
 - **The activation fails** (exit 1, `the machine: FAILED at <step> (…); <version> (<commit>) stays installed`, #934):
   the controller's lines above it name the step and why, and the dispatcher's worktree, this machine's files and the
@@ -1134,8 +1432,9 @@ release: finish with `node rational-trains/train/update.mjs --machine` once the 
   repeatable, and nothing it recorded can be restored), then run again.
 - **The smoke fails** (exit 1, `FAILED at the smoke`, `the new copy does not start`): report it, with the lines
   it printed, as an issue in the system's repository. Keep working on the old version.
-- **You said no, or the queue stopped before the merge** (exit 0 or 1): the PR stays open and the trial folder
-  stays. The summary names what is left: `cd <the trial folder> && GH_REPO=<owner/repo>
+- **You said no, the merge was withheld, or the queue stopped before the merge** (exit 0 or 1, or 3 where another release
+  held the release lock): the PR stays open and the trial folder
+  stays. Run the update again to go on with that PR, or do it by hand: the summary names what is left: `cd <the trial folder> && GH_REPO=<owner/repo>
   node rational-trains/train/release-queue.mjs --pr <n>`, your product's repository pinned, then `node rational-trains/train/update.mjs --machine`. The queue's own lines above say why it
   stopped. Fix what its `release stopped at` line names on the PR's branch, in the trial folder, first, as the
   summary's first step says: run as it stands, the queue stops the same way. Where the cloud run at the PR's head
@@ -1151,8 +1450,8 @@ release: finish with `node rational-trains/train/update.mjs --machine` once the 
 - **The merge was refused (exit 1), or you said no (exit 0), for a product with no version file**: the PR stays
   open, and the summary names it. Merge it on GitHub, then run `node rational-trains/train/update.mjs --machine`
   to do step 7.
-- **The trial folder is already there** (from an earlier update): if that update's PR is open, merge it and run
-  `--machine`. Otherwise remove the folder and branch with the two `git` commands it prints, and run again. A trial
+- **The trial folder is already there** (from an earlier update to another release): if that
+  update's PR is open, merge it and run `--machine`. Otherwise remove the folder and branch with the `git` commands it prints, and run again. A trial
   0.7.18 or older left in the shared `rational-trains-update` folder is still found by `--machine` when it is
   this checkout's.
 - **macOS:** the watchdog runs as a LaunchAgent, loaded with `launchctl`. Where it does not load, the update stops
@@ -1179,13 +1478,16 @@ release: finish with `node rational-trains/train/update.mjs --machine` once the 
 - It never merges around your release: with a version file, or under `RT_COPY_UPDATE_RELEASE=none`, only your
   queue merges the PR. An update to a release
   older than 0.7.15, whose copy has no `update-release.mjs`, leaves the PR open for you to release.
+- It never merges with nobody at the terminal unless `main` records the owner's decision for `RT_AUTOPILOT=full`, and never
+  takes up a PR that a person closed or moved on (#2673).
 - It never updates while a train or a release runs.
 - It never touches another deployment's dispatcher or watchdog: only your checkout's own, and only on the machine
   that runs it.
 - From 0.7.14, it never lays a release this machine's Node does not run: the runtime is checked before a file
   changes.
 - It never leaves the old version broken: a failure before the merge leaves `main` as it was. One before the PR
-  is opened removes the trial; once the PR is open, the trial is kept for the fix, and the summary says what is
+  is opened removes the trial, or keeps it for a session with `--unattended`
+  ([A failed stage handed to a session](#a-failed-stage-handed-to-a-session-2678)); once the PR is open, the trial is kept for the fix, and the summary says what is
   left (above). Where a removal fails, the summary prints the `git` command to run by hand.
 
 ## Roll back (#953)

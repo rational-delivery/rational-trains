@@ -113,7 +113,7 @@ test('the stand-in says it is stood in each time, and a refused one exits 3', ()
 });
 
 test("jobEnv gives Linux's PATH and LANG byte for byte, and darwin's with node's folder and Homebrew only where it is", () => {
-  assert.deepEqual(jobEnv({ home: '/home/a', platform: 'linux', node: '/opt/homebrew/bin/node', exists: () => true }), { PATH: '/home/a/.local/bin:/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8' });
+  assert.deepEqual(jobEnv({ home: '/home/a', platform: 'linux', node: '/opt/homebrew/bin/node', exists: (d) => d === '/opt/homebrew/bin' }), { PATH: '/home/a/.local/bin:/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8' });
   assert.deepEqual(jobEnv({ home: '/Users/a', platform: 'darwin', node: '/opt/homebrew/bin/node', exists: (d) => d === '/opt/homebrew/bin' }), { PATH: '/Users/a/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8' });
   assert.equal(jobEnv({ home: '/Users/a', platform: 'darwin', node: '/Users/a/.nvm/versions/node/v24.11.0/bin/node', exists: () => false }).PATH, '/Users/a/.local/bin:/Users/a/.nvm/versions/node/v24.11.0/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin');
 });

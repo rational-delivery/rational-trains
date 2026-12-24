@@ -146,13 +146,14 @@ it.
 - **The journal's tables carry `repo`** (#1638): `bash rational-trains/quality/setup.sh --tables`, anyone's
   step, adds the column in place and changes no row. A named deployment's writes are refused until it is there.
 - **The views key by repository** (#1639): `bash rational-trains/quality/setup.sh --views`, **the first
-  deployment's step** on a dataset that holds its rows (a named deployment's `setup.sh --views` stops there: it
-  would file the first product's rows under its own name; on its own dataset, with no row lacking `repo`, it makes them, #201).
+  deployment's step** on a dataset it shares: another deployment makes a missing view there and replaces none
+  (§4a, #2681). On its own dataset, with no row lacking `repo`, a named deployment makes them all (#201).
   Every view but the two totals (`reviewer_discounts`, `v_gemini_reconcile`), and the billing export's
   `v_costs` only where the dataset has it.
-- **The billing export's view** (`v_costs`, #202): ✅ "counted with the views" where the dataset has it; ➖ "no
-  billing export (README step 3)" where it does not, since `setup.sh --views` makes it only on a project with
-  the export.
+- **The billing export's views** (`v_costs`, `v_gemini_reconcile`, #1986): ✅ where they read `RT_BILLING_EXPORT`'s
+  table, ➖ where it is `none` and they say the cost is not read, ❌ where they are made otherwise. Where the views
+  are another deployment's (§4a), they are ➖ whatever this deployment's `RT_BILLING_EXPORT` says, with the owner and
+  its command, and ❌ only where one is missing (#2681).
 - **The Gemini job** `gemini-reviewer` exists: one job for every deployment, each run naming its repository
   (#1645). Its redeploy after train #1647's release is the manual tail's (`deploy.sh gemini`, in manual mode).
 - **The nightly coverage build**, if the deployment wants one: `rational-trains/ci/coverage-daily.sh schedule`,
@@ -178,14 +179,22 @@ A named deployment may write to the first deployment's dataset (`RT_DATASET`, it
 Two steps of a shared dataset then stay the first deployment's, the checkout that leaves `RT_DEPLOYMENT` unset
 (the first product's); another deployment's attempt says so before it changes anything (#392 items 1.1 and 1.7):
 
-- **The views.** `bash rational-trains/quality/setup.sh --views` files a row with no `repo`, which only the first
-  deployment wrote, under the repository of the checkout it runs from. From a named deployment it stops while the
-  dataset holds such a row, and its refusal names the first deployment and the copy it needs: that checkout's copy
-  of the system at this checkout's `VERSION` or later. On a dataset of its own, with no row lacking `repo`, a named
-  deployment makes its views (#201); `--tables` is anyone's. Since #941 the first deployment stamps its own rows too,
-  and its machine step records whose older rows carry none (`journal_identity`'s `legacy_repo`), after which every
-  machine step sets them, once; when no row lacks `repo`, a named deployment's machine step makes the views by itself
-  ([Quality metrics](quality-metrics.md#the-first-deployments-own-stamp-and-the-one-backfill-941)).
+- **The views** (#2681). A shared dataset holds one set of views, made from one deployment's settings (its time
+  zone, its billing export), and every deployment's figures read them. They belong to the first deployment: the
+  repository `journal_identity` records as `legacy_repo`, which its machine step writes (#941).
+  - **Who makes them.** The first deployment's activation, or `bash rational-trains/quality/setup.sh --views` in its
+    checkout, makes and replaces them. Another repository's activation, `setup.sh --views` or `rt upgrade` keeps
+    every view that is there, whatever its version or query, and says so in one line with the owner and that
+    command; it makes only a view that is missing, a row with no `repo` filed under `legacy_repo`.
+  - **What the others see until then.** The views as the first deployment last made them: days and weeks in its time
+    zone, the bill of its `RT_BILLING_EXPORT`, and no column a newer release adds until it updates. A view another
+    deployment made because it was missing carries that deployment's settings until the first one's next step at that
+    version or later.
+  - **With no `legacy_repo` recorded, or one that cannot be read**, the guard before it holds: a named deployment makes
+    no view while the dataset holds a row with no `repo` (exit 2), and makes them all once none does (#201). `--tables`
+    is anyone's ([Quality metrics](quality-metrics.md#the-first-deployments-own-stamp-and-the-one-backfill-941)).
+  - **The owner is matched by repository**, not by `RT_DEPLOYMENT`: a first deployment whose repository was renamed
+    no longer matches its `legacy_repo` and keeps its views as another would.
 - **The probe.** `bash rational-trains/quality/probe.sh deploy` is a product's: it deploys from the checkout whose
   `rational-trains.product.conf` names `RT_PROBE_TARGETS`, its production's pages. A checkout that names none says
   whose the probe is and deploys nothing; this repository's deployment (`RT_DEPLOYMENT=rational-trains`) has none,
@@ -231,7 +240,8 @@ close-out's step 0c (`.github/ISSUE_TEMPLATE/train-close-out.md`).
   [Train lanes](train-lanes.md#installing-the-watchdog-between-trains-by-hand)). The installed copies are
   compared byte for byte with the dispatcher worktree's own (#396, `installWatchdog`'s dry run): on Linux the
   three files and the two units, on macOS the three files and the LaunchAgent rendered from that worktree's units
-  (its PATH carries node's folder, so a node moved since the install reads as a difference, named so). Each
+  (its PATH carries node's folder, so a node moved since the install reads as a difference, named so; with the
+  installer's Node linked, the folder of whichever Node laid it is none, while that Node is there, #2703). Each
   missing or differing file is named, with the worktree's own command,
   `node <dispatcher worktree>/rational-trains/train/machine.mjs --watchdog`: a bare `machine.mjs --watchdog`
   installs from the checkout it runs in, and a product's primary checkout is stale on purpose.
@@ -365,7 +375,7 @@ Two checks take their place, each a gate of the run (`system-smoke`, `copy-integ
   **An update is tried before it is laid** (#181): from the product's checkout,
 
   ```bash
-  node rational-trains/train/update-trial.mjs --to v<version> [--source <owner/repo>] [--keep]
+  node rational-trains/train/update-trial.mjs --to v<version> [--source <owner/repo>] [--keep] [--root DIR]
   ```
 
   adds a fresh worktree of `origin/main` (the old version: a person's checkout may be stale on purpose) beside the
@@ -385,7 +395,7 @@ Two checks take their place, each a gate of the run (`system-smoke`, `copy-integ
   **An update is one command** (#182): from the product's checkout,
 
   ```bash
-  node rational-trains/train/update.mjs [--check] [--to v<version>] [--source <owner/repo>] [--yes] [--machine]
+  node rational-trains/train/update.mjs [--check] [--to v<version>] [--source <owner/repo>] [--yes | --unattended] [--machine] [--json] [--root DIR]
   ```
 
   runs the steps above in order and stops at the first failure, the old version still in place. It reads where the
@@ -397,7 +407,8 @@ Two checks take their place, each a gate of the run (`system-smoke`, `copy-integ
   product has a version file, the commit carries its next version and both notes (`update-release.mjs`; none with
   `RT_COPY_UPDATE_RELEASE=none`), and it asks `Release PR #N through the queue now? [y/N]` and releases it through
   the release queue; otherwise it asks `Merge PR #N now? [y/N]` and merges with a merge commit. Either asks on a
-  terminal (`--yes` answers yes; no terminal is no). Not merged, it prints the PR
+  terminal (`--yes` answers yes; no terminal is no; `--unattended` asks nobody and follows the deployment's recorded
+  merge permission, [Updating](updating.md#with-nobody-at-the-terminal-2673)). Not merged, it prints the PR
   and `after it merges: node rational-trains/train/update.mjs --machine`. After the merge, or alone with `--machine`
   (refused while the trial branch's PR is not merged), the machine step runs only for a checkout that is a
   deployment on this machine (#394): its `rational-trains.env` there, its dispatcher worktree there, and that

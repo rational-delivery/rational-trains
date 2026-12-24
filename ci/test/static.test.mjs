@@ -38,6 +38,9 @@ import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs
 import { inApp } from '../../lib/product.mjs';
 import { notHeld, readProduct } from './fixtures/product.mjs';
 
+// The report's links here are the journal's bucket, wherever this run keeps its own report: rt#2495
+delete process.env.REPORTS_BUCKET;
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = productRoot();
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -66,9 +69,8 @@ const FOUND = { version: '9.9.9', findings: FINDINGS, metrics: { 'duplication-pc
 
 const made = [];
 function scratch(prefix) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  made.push(dir);
-  return dir;
+  made.push(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  return made.at(-1);
 }
 after(() => {
   for (const dir of made) fs.rmSync(dir, { recursive: true, force: true });
@@ -611,6 +613,7 @@ test('findings are counted exactly, or refused', () => {
   assert.throws(() => shape(null), /returned nothing/);
 });
 
+// protects: [2495-18854b] the ci lane passes wherever the run keeps its report
 test('the report page has a Static analysis section, and the summary a short entry per tool', async () => {
   const hostile = [{ rule: '<img src=x onerror=alert(1)>', severity: '<b>high</b>', file: 'src/<i>.js', line: 1 }, ...FINDINGS];
   const s = stage({

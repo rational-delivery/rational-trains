@@ -18,6 +18,7 @@ const ROOT_PATHS = Object.freeze({
   'skills/': "the skills' sources (#1423)",
   'instructions/': "the rules each role reads on demand (#1443)",
   'prompts/': "the words the system's roles are given (#1444)",
+  'bin/': "the runtime: the release's install script and the launcher it lays (#2667)",
   'train/': 'the runtime: the trains, the setup and the release',
   'lib/': 'the runtime: the settings and the shared modules',
   'ci/': 'the runtime: the test runs and the static analysis',

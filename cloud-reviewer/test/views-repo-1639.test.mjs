@@ -176,14 +176,14 @@ test('#1639 setup.sh makes the views only for the first deployment', () => {
     const log = path.join(dir, 'log.jsonl');
     const stand = `#!${process.execPath}\nconst fs = require('fs');\nlet input = '';\ntry { input = fs.readFileSync(0, 'utf8'); } catch {}\nfs.appendFileSync(process.env.BQ_LOG, JSON.stringify([process.argv.slice(2), input]) + '\\n');\n`;
     fs.writeFileSync(path.join(dir, 'bq'), stand, { mode: 0o755 });
-    const setup = (args, extra = {}) => {
+    const setup = (args, extra = {}, unstamped = []) => {
       fs.rmSync(log, { force: true });
-      const journal = standIn(fs.mkdtempSync(path.join(dir, 'journal-')), { tables: {} });
+      const journal = standIn(fs.mkdtempSync(path.join(dir, 'journal-')), { tables: {}, unstamped });
       const env = { ...process.env, ...NAMES_ENV, ...journal.env, BQ_LOG: log, PATH: `${dir}:${process.env.PATH}`, ...extra };
       if (!('RT_DEPLOYMENT' in extra)) delete env.RT_DEPLOYMENT;
       const r = spawnSync('bash', [path.join(systemRoot(), 'quality/setup.sh'), ...args], { env, encoding: 'utf8', timeout: 60_000 });
       const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
-      return { ...r, calls, asked: journal.requests() };
+      return { ...r, calls, asked: journal.requests(), views: journal.made() };
     };
     const first = setup(['--views', 'cars_latest']);
     assert.equal(first.status, 0, first.stdout + first.stderr);
@@ -192,15 +192,11 @@ test('#1639 setup.sh makes the views only for the first deployment', () => {
     assert.ok(sent.body.view.query.includes(`COALESCE(repo, '${REPO}')`), 'rendered with the configured repository');
 
     const made = ([args, sql]) => /CREATE OR REPLACE VIEW/.test(sql) || args.includes('mk') || args.includes('update');
-    const named = setup(['--views', 'cars_latest'], { RT_DEPLOYMENT: 'pilot' });
-    assert.equal(named.status, 2);
-    assert.match(named.stdout, /FAIL {2}this deployment names itself \(RT_DEPLOYMENT=pilot\)[\s\S]*only the first deployment makes them/);
-    const version = fs.readFileSync(path.join(systemRoot(), 'VERSION'), 'utf8').trim();
-    assert.ok(named.stdout.includes(`the checkout with RT_DEPLOYMENT unset, once its copy of rational-trains is at ${version} or later`), `#395 the refusal names the first deployment and the copy it needs: ${named.stdout}`);
-    assert.deepEqual([named.calls.filter(made), named.asked], [[], []], 'no table or view went out');
-    const whole = setup([], { RT_DEPLOYMENT: 'pilot' });
-    assert.equal(whole.status, 2, 'the whole run too: it makes the views');
-    assert.deepEqual([whole.calls.filter(made), whole.asked], [[], []]);
+    const named = setup(['--views', 'cars_latest'], { RT_DEPLOYMENT: 'pilot' }, ['cars']);
+    assert.equal(named.status, 2, named.stdout + named.stderr);
+    assert.match(named.stdout, /REFUSE .*this deployment names itself \(RT_DEPLOYMENT=pilot\)[\s\S]*only the first deployment makes them/);
+    assert.match(named.stdout, /run from the first deployment, whose rows they are \(its checkout, RT_DEPLOYMENT unset\)/, '#395 the refusal names the first deployment');
+    assert.deepEqual([named.calls.filter(made), named.views], [[], []], 'no table or view went out');
 
     const tables = setup(['--tables'], { RT_DEPLOYMENT: 'pilot' });
     assert.equal(tables.status, 0, tables.stdout + tables.stderr);

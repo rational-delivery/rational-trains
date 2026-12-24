@@ -221,13 +221,15 @@ test('the update step carries the --source the hop was read from, and only that 
   assert.equal(JSON.parse(run(['--root', product('0.1.0'), '--hop', '--json']).stdout).you[0].command, 'node rational-trains/train/update.mjs --to v0.4.0');
 });
 
-// protects: #2208 C2 a hop for the system's own deployment that names a release its tick never activates
+// protects: #2208 C2 a hop for the system's own deployment that names a release its tick never activates; #2675 its journal's steps refused once a newer release is out
 test("the system's own deployment hops only to what its tick activates, origin/main's release", () => {
   const changes = cumulativeChanges(CHANGELOG, '0.1.0', '0.3.0');
   const stand = { copy: { state: 'own', version: '0.1.0', read: 'x' }, source: SYSTEM, from: '0.1.0', to: '0.3.0', latest: '0.4.0', current: false, down: false, changes, releases: ['0.1.0', '0.3.0', '0.4.0'] };
   assert.throws(() => hopOf(/** @type {any} */ (stand), { system: '', cloud: null }), /activates origin\/main, v0\.4\.0, never another release: its hop ends there, not at v0\.3\.0/);
   const latest = hopOf(/** @type {any} */ ({ ...stand, to: '0.4.0', changes: cumulativeChanges(CHANGELOG, '0.1.0', '0.4.0') }), { system: '', cloud: null });
   assert.match(latest.system[0].text, /activates origin\/main, v0\.4\.0/);
+  const there = hopOf(/** @type {any} */ ({ ...stand, copy: { ...stand.copy, version: '0.3.0' } }), { system: '', cloud: null });
+  assert.deepEqual([there.from, there.to], ['0.1.0', '0.3.0'], 'one it runs already is read, whatever is newest');
 });
 
 // protects: #2208 C3 the journal's kind read from the runner's product file instead of the one under --root

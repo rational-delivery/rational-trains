@@ -13,9 +13,11 @@ main() {
     HOME=$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory | sed 's/^NFSHomeDirectory: //')
   fi
   export HOME
-  local brew="" incoming="${PATH:-}" fallback
+  local brew="" installed="$HOME/.local/share/rational-trains/node/bin" incoming="${PATH:-}" fallback
   if [ -d /opt/homebrew/bin ]; then brew=":/opt/homebrew/bin"; fi
-  fallback="$HOME/.local/bin:/usr/local/bin$brew:/usr/bin:/bin"
+  # #2671: lib/platform.mjs's linkedNodeDir, copied: a test holds the two equal.
+  if [ -e "$installed/node" ]; then installed=":$installed"; else installed=""; fi
+  fallback="$HOME/.local/bin$installed:/usr/local/bin$brew:/usr/bin:/bin"
   export PATH="$fallback${incoming:+:$incoming}"
   # macOS: the LaunchAgent's or the kick's PATH (jobEnv's, node's folder before Homebrew) leads, the probe's node included (#332).
   if [ "$(uname -s)" = Darwin ]; then export PATH="${incoming:+$incoming:}$fallback"; fi

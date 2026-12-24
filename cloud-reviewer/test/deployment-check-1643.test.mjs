@@ -200,6 +200,22 @@ test('a complete first deployment: every item ✅ but the SQLite journal, exit 0
   for (const v of VALUES) assert.ok(!lines.join('\n').includes(v), `printed ${v}`);
 });
 
+// protects: #2681 the first deployment's billing views judged by the second's RT_BILLING_EXPORT, or a missing one passed as kept
+test("#2681 another deployment's billing views are its own, whatever this one's RT_BILLING_EXPORT; a missing one is still this check's ❌, and its own views are held to its setting", async () => {
+  const verdictOf = async (/** @type {string[]} */ identity, views = BILLING_VIEWS) => {
+    const { io } = deploymentOf({ billed: BILLED, product: `${PRODUCT}RT_BILLING_EXPORT=none\n` });
+    const query = io.query;
+    io.query = async (sql) => (sql.includes('.journal_identity`') ? identity.map((value) => ({ value })) : (await query(sql)).filter((/** @type {any} */ r) => !BILLING_VIEWS.includes(r.table_name) || views.includes(r.table_name)));
+    return markOf((await checkDeployment(io)).lines, "the billing export's views");
+  };
+  const others = await verdictOf(['example-owner/first-product']);
+  assert.equal(others.mark, '➖', others.line);
+  assert.match(others.line, /kept as they are, example-owner\/first-product's, this journal's first deployment, .*bash rational-trains\/quality\/setup\.sh --views in its checkout; they read that deployment's RT_BILLING_EXPORT, not this one's$/);
+  const missing = await verdictOf(['example-owner/first-product'], ['v_costs']);
+  assert.match(missing.line, /❌ .*: v_gemini_reconcile not made: bash \S*quality\/setup\.sh --views$/);
+  for (const identity of [[REPO], []]) assert.match((await verdictOf(identity)).line, /❌ .*not made as RT_BILLING_EXPORT says/, String(identity));
+});
+
 // protects: #1415 a check that hides where the trains' name comes from, or says nothing where no file names it
 test("#1415 the name the trains go by: the product file's, a machine's own over it, a warning where nothing names it", () => {
   const at = (level) => ({ sourceOf: () => (level ? { level, file: level === 'env' ? null : `/p/${level}`, line: level === 'env' ? null : 1, text: '' } : null) });

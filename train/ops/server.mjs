@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// node train/ops/server.mjs [--product DIR] [--port 8787] [--hub PID]   the Factory Center on http://127.0.0.1:<port>/, read-only (#1260) but for POST /say (#1940), POST /finding (#2207) and POST /upgrade (#2209, its catch-up #2211)
+// node train/ops/server.mjs [--product DIR] [--port 8787] [--hub PID]   the Factory Center on http://127.0.0.1:<port>/, read-only (#1260) but for POST /say (#1940), POST /finding (#2207) and POST /upgrade (#2209, its catch-up #2211, the machine's update #2677, a failed one handed to a session #2678)
 // Only node: builtins at the top: the product is settled before any setting module loads, as the status server does.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -442,15 +442,13 @@ async function upgradeAsked(url, res) {
   json(res, 200, await upgrade.view(url.searchParams.has('fresh')));
 }
 
-/** #2209: a hop step's button, from this page's own Origin; the request names the step's id alone. */
+/** #2209: a button of the upgrade screen, from this page's own Origin; the request names a step's id alone, or a deployment's (#2678). */
 async function stepAsked(req, res) {
   if (!fromPage(req)) {
     req.resume();
     return json(res, 403, { refused: "a step is run from this page's own address only" });
   }
-  const body = await bodyOf(req);
-  if (typeof body?.id !== 'string') return json(res, 400, { refused: 'the body is JSON with the step: {"id": "…"}' });
-  const { status, body: answer, after } = await upgrade.start(body.id);
+  const { status, body: answer, after } = await upgrade.asked(await bodyOf(req));
   json(res, status, answer);
   await after();
 }

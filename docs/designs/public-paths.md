@@ -41,6 +41,10 @@ Discovery reads, and never guesses from a mention:
 - the four path-built spawn targets: `lib/files.mjs` and `lib/settings.mjs` (spawned by `train/watchdog.mjs`'s
   `deploymentOf` and `notifyCommand`, and `notify.sh`: a missing file silently costs the watchdog its push channel),
   `lib/config.mjs` and `lib/product.mjs` (spawned by `ci/flag-context.mjs`);
+- the launcher's side (#2670): `bin/rt`, which a person and every host call as `~/.local/bin/rt`, and the two files an
+  installed launcher of any release starts by path, `bin/install.sh` and `train/rt.mjs`;
+- `bin/rt-node` (#2671), which the plugin's `.mcp.json` and the session hook's installed lines start, and which the
+  watchdog's installed copy holds as `rt-node.sh`;
 - the units: `WATCHDOG_FILES`, `train/dispatch.sh`, and the image's `entrypoint.sh`, `review.mjs` and
   `lib/comment.mjs`.
 

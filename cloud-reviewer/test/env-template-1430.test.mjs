@@ -51,6 +51,7 @@ const NOT_SETTINGS = {
   RT_HUB_SUPERVISED: "the Factory Center hub's unit and LaunchAgent hand the hub they start its supervision through it (#2011): the service's, never configured",
   RT_SERVICES_STAND_IN: "a release check's machine hands update.mjs and its machine step its stand-in services through it (#2062): one run's, never configured",
   RT_GITHUB_ALERTS_TOKEN:"the cloud test builds', from Secret Manager (ci-github-alerts-token, #1756), handed to the static stage alone: on a developer's machine `gh auth token` stands in",
+  RT_UPGRADE_SESSION: "upgrade-session.mjs hands the session it starts its own id, which the rt upgrade that session runs reads (#2678): one session's, never configured",
   RT_EXECUTION: 'verify-findings.mjs hands the car report it starts the fresh session it launched (#1574): a launcher sets it on its child, never configured',
   RT_EXECUTION_MODEL: 'verify-findings.mjs hands the car report it starts the model that answered (#1574): a launcher sets it on its child, never configured',
   RT_TEST_REACH: "run-tests.sh names a full run's records folder to the lane it traces (#1511): never configured",

@@ -39,7 +39,7 @@ asks for the road's state read and changed in one transaction.
 home. It is its own key, not tied to Google Cloud: SQLite holds the runs' state on every installation, the cloud
 one included.
 
-- **`files`**, the system's default (`settings.defaults.conf`): nothing changes, and no `state.db` is made.
+- **`files`**, the system's default (`settings.defaults.conf`): nothing changes, and no `state.db` is made for it.
 - **`sqlite`**: each tenant below reads and changes its row in `state.db`.
 - **A new installation is set to `sqlite`** by the wizard's deployment step (`train/setup/steps/30-deployment.mjs`),
   one more line it writes into `rational-trains.env`; a value the file has already is kept, so a second run never
@@ -72,6 +72,12 @@ Every gate of every lane reads the shared usage reading and merges its account i
 - `GATE_USAGE_CACHE`, a test's file, keeps the file whatever the setting.
 
 `readCache` gives the same `{ c, age }` for the same writes from either store (`usage-state-db-220.test.mjs`).
+
+## The tenant `upgrade` (#2675)
+
+What `rt upgrade` did and does, for the hub, the screen and a repair session. It is a row under either `RT_STATE_STORE`, so the
+first `rt upgrade` makes `state.db` where there is none. Its schema and transitions:
+[Updating, The record](updating.md#the-record).
 
 ## leases.db stays apart
 
@@ -111,6 +117,9 @@ left the live leases behind in `~/.gstack`.
 | `gh-limit/` | `quality/gh/limit.mjs`, one file per host and resource, by rename (#2288); beside them `rest-turns-<UTC day>.jsonl`, a line a call REST answered once GraphQL had not, appended, kept 30 days (#2289) | the health tool (`train/status/health-view.mjs`) | files | one file per limit, so two tools refused at once never rewrite one file; the turns appended, so two tools never lose one |
 | `gate-waits/` | `train/gate-row.mjs`, one file per car's wait | `train/gate-row.mjs` | files | one file per car, made with `wx` and removed by that car's gate |
 | `journal.db`, `-wal`, `-shm` | `quality/journal.mjs` | the journal's readers | SQLite | the journal, in the deployment's state folder ([The SQLite journal](sqlite-journal.md)) |
+| `upgrade.lock`, the root's only | `train/upgrade.mjs`, and each step it starts, which inherits it | the same; `uninstall.mjs` | file | a kernel lock, the machine's one `rt upgrade` at a time (#2675); its holder's note is its content, as `activation.lock`'s |
+| `upgrade.log` | the steps of `train/upgrade.mjs`, each for its deployment | `readUpgrade()`'s readers, by the path in the record | file | a log, started again with each update and appended when one goes on (#2675) |
+| `upgrade-run.log`, the root's only | a run a server started (`train/upgrade-start.mjs`) | a person | file | the last such run's own lines (#2675) |
 | `state.db`, `-wal`, `-shm` | `lib/state-db.mjs` | its tenants | SQLite | this page |
 | `leases.db`, `-wal`, `-shm` | `train/lease.mjs` | `train/lease.mjs` | SQLite | above |
 | `deployments/` | every named deployment | | folders | each named deployment's own state folder |
@@ -282,6 +291,88 @@ activation's own machine step is `--held` and records nothing: only the controll
 `dispatch.sh --install` move the worktree only through the controller (#934:
 [Which code a tick runs](train-dispatcher.md#which-code-a-tick-runs)), so it guards every update from 0.7.25 on.
 
+## Where the hub runs from (#2676)
+
+The machine has one Factory Center hub, a service that serves every deployment's page. Its unit, or its LaunchAgent, runs
+
+`~/.local/share/rational-trains/versions/<version>/rational-trains/train/ops/hub.mjs`
+
+where `<version>` is the newest release a live deployment here runs, not the newest installed. Where that one is not installed,
+the hub runs from the dispatcher's worktree that runs it. `<stateRoot()>/factory-hub-service.json` records it:
+
+| field | what it holds |
+|---|---|
+| `release` | the installed release the hub runs from |
+| `deployment` | in its place, the deployment whose dispatcher worktree supplies the hub, `null` for the first one; every record from before #2676 has it |
+| `hub`, `port`, `products` | the `hub.mjs` the unit starts, its port and its `--product` checkouts, which each move keeps |
+| `legacy`, `detached` | a hand-made unit's file, kept until an activation's record; the detached hub the install stopped, for a rollback to start again |
+| `at` | when it was written |
+
+`hubStep()` of `train/machine.mjs` alone writes it for a move, and an uninstall of the deployment it names. Who calls it, and when:
+[Operations center](operations-center.md), "Who moves it". An installed release that this record names must not be removed.
+
+## The installed Node's link (#2671)
+
+`bin/install.sh` lays each release's Node as `~/.local/share/rational-trains/runtimes/node-<version>/`, a folder an
+update replaces. What has to outlive that folder names the Node by one link beside it:
+
+`~/.local/share/rational-trains/node -> runtimes/node-<version>`
+
+**Who moves it.** `bin/install.sh` alone, in two cases:
+
+- **a full install**: to the Node of the newest installed release, whichever release that run lays;
+- **`--link-node`**, which `rt upgrade` runs after a deployment's activation (#2675): to the Node of the newest release that is
+  installed and that a deployment here runs, an older one than the newest installed too.
+
+`--release-only`, which the background check, the launcher and `rt upgrade` fetch with, never moves it, and neither does an
+update that failed. It is replaced by a rename, so no reader finds it missing. A machine with no official Node build
+(musl) gets no link, and a folder or a file of that name stops the install before anything is laid.
+
+**Who reads it.** Each takes the link only where `node/bin/node` is there; with no link, each does what it did
+before, byte for byte.
+
+| reader | what it does |
+|---|---|
+| `jobEnv()` (`lib/platform.mjs`) and `train/dispatch.sh` | `node/bin` right after `~/.local/bin` on a scheduled job's `PATH`; a test holds the two equal |
+| `nodeCommand()` (`lib/platform.mjs`) | the link's Node where the running one is an installed runtime, else the running one: for the hub's unit, the push guard, the nightly line (its `PATH` too), the journal's pull and macOS's `jobEnv()` |
+| `bin/rt-node` | starts a script on the link's Node, `node/bin` last on its children's `PATH`, so a product's command keeps the person's own Node; else on the `PATH`'s `node`; else exit 127 with the install line |
+| the hub's unit (`train/machine.mjs`) | its `Environment=PATH=` is `jobEnv()`'s; its `ExecStart` runs the hub of an installed release ([Where the hub runs from](#where-the-hub-runs-from-2676)) |
+| the deployment check's night Node | asks for `node` on the same `PATH` as the dispatcher |
+
+**What starts through `bin/rt-node`**, since a host or a timer starts it with whatever `PATH` it has, each on the copy
+beside it, through `sh`, so nothing depends on `~/.local/bin` or on a file's mode:
+
+- the plugin's MCP server (`.mcp.json`), from the plugin's own folder;
+- the session hook's two lines, from the hook's own copy (`~/.rational-trains/session-hook/bin/rt-node`);
+- `train/watchdog.sh`, from its installed copy (`~/.local/lib/rt-train/[<deployment>/]rt-node.sh`), else its system folder's.
+
+Both copies are laid by their installers, looked for by their checks and kept by the activation's snapshot. A hook line of the older form,
+`node '…/lib/session-hook.mjs' …`, is found by its mark and replaced.
+
+**A rollback to a release from before `bin/rt-node`.** That release's check wants its own hook line, and on macOS its own
+`PATH` in the watchdog's LaunchAgent, so it reads both as newly red, though its machine step lays them back. The rollback's
+settings check (`settingsStep`, `train/update-trial.mjs`) lets each pass only as its item's one lack, only on a rollback to such a
+release, and only where this machine holds exactly what this release wrote: both hook lines in every Claude folder; the
+LaunchAgent byte for byte, with the link's folder in its `PATH`. A missing hook, or any other difference, still stops it.
+
+**An agent laid before the link**, on macOS: by an older release, or by this one before `install.sh` ran. The deployment check
+reads a watchdog LaunchAgent that lacks only the link's folder as ⚠️ with the command that adds it, never ❌: an update's trial
+would read a ❌ as a new one and stop, and its own machine step lays the agent again.
+
+**The doctor's Node row** judges the Node that runs the doctor, then the one `bin/rt-node` finds, where it is another.
+
+**A session a person starts, and its skills, call a bare `node`.** For them the installer prints one line, whenever
+`~/.local/bin` or the link's `bin` is missing from `PATH`:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH:$HOME/.local/share/rational-trains/node/bin"
+```
+
+Put it in the shell's profile and open a new shell **before** starting Claude Code, or another host, from it: a host
+passes the `PATH` it was started with to every skill. The trains' conductors start through a login shell, which reads
+`~/.profile` (or `~/.bash_profile`), not `~/.bashrc`. The Node's folder is last, so a `node` of the person's own stays first for their other
+work; where that one is too old for the system, put the folder before `$PATH`.
+
 ## The machine's own names (#494)
 
 The folders, units, socket and worktree the system makes on a machine carry its own short name, `rt-`, never a
@@ -295,6 +386,7 @@ does everywhere (#1636).
 | the watchdog's units | `rt-train-watchdog.service`, `.timer` | `rt-train-watchdog@<deployment>.timer`, from the template |
 | the conductors' tmux socket | `rt-trains` | `rt-trains-<deployment>` |
 | the dispatcher's worktree, beside the primary checkout | `rt-dispatcher` | `rt-dispatcher-<deployment>` |
+| the installed Node's link | `~/.local/share/rational-trains/node` ([below](#the-installed-nodes-link-2671)) | the same one, the machine's |
 
 Until 0.7.18 they were `OLD_MACHINE_NAMES.dir`, `OLD_MACHINE_NAMES.watchdog`, `OLD_MACHINE_NAMES.socket` and `OLD_MACHINE_NAMES.dispatcher`
 (`OLD_MACHINE_NAMES`). **For one release every reader takes both names**, the new one first; #496 retires the old:

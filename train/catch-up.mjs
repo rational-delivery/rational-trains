@@ -2,10 +2,11 @@
 // @ts-check
 // node train/catch-up.mjs [--dry-run] [--repo DIR] [--to X.Y.Z]   brings this machine to origin/main's release (#2211), in order,
 //   each step saying what it did or why not: the primary checkout, fast-forward only; this project's Factory Center, restarted
-//   through the hub; the hub itself, by who launched it (#2217); the plugin in every scope it is installed in, by the refresh plan
+//   through the hub; the hub itself, to the newest release a deployment here runs, by who launched it (#2217, #2676); the plugin in every scope it is installed in, by the refresh plan
 //   the upgrade screen shows (#2417); the open sessions whose status MCP is behind, listed by name with what each needs, never
 //   stopped or restarted. A refused move stops it before the restart. --dry-run fetches, moves, restarts and removes nothing. --to: the release it is asked for, which main may not hold yet.
 //   --in-page: the page's own server runs it, and the hub restarts that server once it ends.
+//   An installed release (#2668) brings up the checkout --repo or RT_PRODUCT_ROOT names, never the folder it is started in.
 //   Exit 0 done, 1 a step not done, 2 a usage error, 3 done but origin/main holds no --to yet.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,12 +19,13 @@ import { platformOf } from '../lib/platform.mjs';
 import { isRelease } from '../lib/release.mjs';
 import { busyRunner, gitRunner, isDeploymentRepo, moveCheckout, moveSettings, primaryOf, servedCopy, startAfterMove, startRefresh } from '../lib/session-hook.mjs';
 import { ConfigError, isMainModule, isNewer, stateFolder, stateRoot } from '../lib/settings.mjs';
-import { SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
+import { commandRoot, installedRelease, noProduct, productGiven, productRoot, SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
 import { runner, withUserBus } from './command-result.mjs';
-import { HUB_UNIT, hubService, hubSource, hubStep } from './machine.mjs';
+import { HUB_UNIT, hubLaid, hubService, hubSource, hubStep } from './machine.mjs';
 import { codeLabel, codeOf } from './ops/code.mjs';
 import { FIRST, handOver, hubAddress, runningHub, servedHub } from './ops/hub-address.mjs';
 import { cwdOf, sessionsBehind, sessionsFolder, startOf } from './status/mcp-sessions.mjs';
+import { readUpgrade } from './upgrade-record.mjs';
 
 const USAGE = 'usage: node train/catch-up.mjs [--dry-run] [--repo DIR] [--to X.Y.Z]';
 /** Exit 3: done, while origin/main holds an older release than the one asked for. */
@@ -63,19 +65,27 @@ async function restartServer({ home, id, dryRun, inPage, hub, post }) {
 
 /**
  * #2217: what the hub step does to the machine, each a seam; `restart` answers null when the service took it, else why not;
- * `source`, the dispatcher worktree's system folder the hub's install lays the hub from.
- * @typedef {{ running: typeof runningHub, served: typeof servedHub, handOver: typeof handOver, install: (unit: string) => { ok: boolean, lines: string[], left?: boolean }, restart: (service: string) => string | null, source: () => string | null }} HubOps
+ * `source`, the folder the hub's install lays the hub from (#2676); `laid`, whether one was laid here and is still switched on.
+ * @typedef {Pick<import('./machine.mjs').HubSource, 'from' | 'release' | 'unread'>} Source
+ * @typedef {{ ok: boolean, lines: string[], left?: boolean }} Installed
+ * @typedef {{ running: typeof runningHub, served: typeof servedHub, handOver: typeof handOver, install: (unit?: string) => Installed | Promise<Installed>, restart: (service: string) => string | null, source: () => Source, laid: () => boolean }} HubOps
  * @typedef {NonNullable<Awaited<ReturnType<typeof runningHub>>>} Running
  */
 
-/** @param {{ home: string, env: NodeJS.ProcessEnv, primary: string, deployment: string | null }} o @returns {HubOps} */
-export const hubOps = ({ home, env, primary, deployment }) => ({
-  source: () => hubSource({ home, env: { ...env, RT_PRODUCT_ROOT: primary }, deployment }).from,
+/**
+ * A hub handed over reads the tree that holds it (#2668). `primary` and `deployment`: the checkout whose dispatcher is asked, none
+ * for the whole machine; waitMs: how long an activation that runs is waited for.
+ * @param {{ home: string, env: NodeJS.ProcessEnv, primary?: string, deployment?: string | null, waitMs?: number }} o @returns {HubOps}
+ */
+export const hubOps = ({ home, env, primary, deployment, waitMs = 0 }) => ({
+  source: () => hubSource({ home, env: { ...env, RT_PRODUCT_ROOT: primary }, deployment }),
+  laid: () => hubLaid({ home }),
   running: runningHub,
   served: servedHub,
-  handOver,
-  install: (unit) => {
-    const hold = holdActivation({ home });
+  handOver: (o) => handOver({ ...o, env: { ...env, RT_PRODUCT_ROOT: undefined } }),
+  install: async (unit) => {
+    let hold = holdActivation({ home });
+    for (const end = Date.now() + waitMs; !hold && Date.now() < end; hold = holdActivation({ home })) await new Promise((r) => setTimeout(r, 500));
     if (!hold) return { ok: false, lines: [`an activation runs (it holds ${activationLock(home)}): run this again once it ends`] };
     try {
       return hubStep({ home, env: { ...env, RT_PRODUCT_ROOT: primary }, deployment, unit });
@@ -90,16 +100,54 @@ export const hubOps = ({ home, env, primary, deployment }) => ({
   },
 });
 
+/** @typedef {{ home: string, at: string, copy: string, own: import('./ops/code.mjs').Code, source: Source, dryRun: boolean, inPage: boolean, primary?: string, ops: HubOps }} Bring */
+
+/** @param {Source} source */
+const placeOf = ({ from, release }) => (release ? `the installed release ${release} (${from})` : `the dispatcher's worktree ${from}`);
+
+/** #2676: the copy the hub is measured against, and a detached one goes to: the installed release, else the newer of the caller's own and the dispatcher's worktree. @param {Source} source @param {string | undefined} primary */
+function copyFor({ from, release }, primary) {
+  if (release || !primary) return from ?? systemRoot();
+  const own = commandRoot(primary);
+  const [there, here] = [from && codeOf(from).version, codeOf(own).version];
+  return from && there && here && isNewer(there, here) ? from : own;
+}
+
+/** @param {Pick<Bring, 'copy' | 'source'>} o */
+const copyName = ({ copy, source }) => (copy === source.from ? placeOf(source) : 'this copy');
+
+/** What ends this page's server is not run under it. @param {string | undefined} primary */
+const fromTerminal = (primary) => `ends this page's server, so it runs from a terminal: node ${path.join(commandRoot(primary), 'train', 'catch-up.mjs')}`;
+
+/** #2676: a copy newer than what serves is one no deployment here has activated. @param {import('./ops/code.mjs').Code} own @param {string | null | undefined} version */
+const aheadOf = (own, version) => (own.version && version && isNewer(own.version, version) ? `; no deployment here runs this copy's ${own.version} yet: the hub moves to it once one does` : '');
+
+/** #2676: whether a supervised hub leaves its folder: for the installed release, or a dispatcher's worktree that holds a newer one. @param {string | null} root @param {string | null | undefined} version @param {Source} source */
+function movesFrom(root, version, { from, release }) {
+  if (!from || (root && real(root) === real(from))) return false;
+  const there = codeOf(from).version;
+  return Boolean(release) || Boolean(there && version && isNewer(there, version));
+}
+
 /**
- * #2217: a hub its service manager starts again, restarted through it (or by its own restart on new code where no service is
- * named), then verified to serve its checkout's code; a checkout still behind this copy is said.
- * @param {Running} was @param {{ at: string, own: import('./ops/code.mjs').Code, dryRun: boolean, inPage: boolean, ops: HubOps }} o @returns {Promise<Step>}
+ * #2217: a hub its service manager starts again: moved by the hub's install where another folder supplies it now (#2676), else
+ * restarted through its service (or by its own restart on new code where none is named), then verified to serve its checkout's code.
+ * @param {Running} was @param {Bring} o @returns {Promise<Step>}
  */
-async function supervisedHub(was, { at, own, dryRun, inPage, ops }) {
+async function supervisedHub(was, o) {
+  const { at, source, dryRun, inPage, primary } = o;
   const root = was.script ? path.resolve(was.script, '..', '..', '..') : null;
   const disk = root ? codeOf(root) : null;
+  if (!movesFrom(root, disk?.version, source)) return restartedHub(was, root, disk, o);
+  if (dryRun) return { ok: true, line: `${at}: would move it to ${placeOf(source)}` };
+  if (inPage) return { ok: false, line: `${at}: its move to ${placeOf(source)} ${fromTerminal(primary)}` };
+  return installedHub(was, undefined, o);
+}
+
+/** @param {Running} was @param {string | null} root @param {import('./ops/code.mjs').Code | null} disk its checkout and that one's code @param {Bring} o @returns {Promise<Step>} */
+async function restartedHub(was, root, disk, { at, own, dryRun, inPage, ops }) {
   if (!root || !disk?.version || !disk.code) return { ok: false, line: `${at}: its checkout is not read (${root ?? 'no hub.mjs among its arguments'}), so it is left as it is` };
-  const note = own.version && isNewer(own.version, disk.version) ? `; its checkout ${root} holds ${disk.version}, so it still needs updating to ${own.version}: the update of the deployment whose dispatcher worktree it is moves it` : '';
+  const note = aheadOf(own, disk.version);
   if (disk.version === was.version && disk.code === was.code) return { ok: true, line: `${at}, its checkout's code: nothing to restart${note}` };
   const by = was.service ? `its service ${was.service}` : 'its own restart on new code';
   if (dryRun) return { ok: true, line: `${at}, its checkout ${codeLabel(disk)}: would restart it through ${by}${note}` };
@@ -112,58 +160,68 @@ async function supervisedHub(was, { at, own, dryRun, inPage, ops }) {
 }
 
 /**
- * #2217: the hub itself on new code by who launched it: a supervised one through its service, one a hand-made unit runs by the
- * hub's install, a detached one handed over to this copy; one whose launch is not read is left. A newer hub is never replaced.
- * Nothing is said where no hub runs: the Factory Center's line says so. `pending`: the release a dry run's checkout would move to,
- * which this copy does not hold yet, so the step is decided after that move.
- * @param {{ home: string, dryRun: boolean, inPage: boolean, pending?: string | null, ops: HubOps }} o @returns {Promise<Step | null>}
+ * #2676: the machine's one hub, brought to the newest release a live deployment here runs, by who launched it (#2217): a supervised
+ * one through its service, one a hand-made unit runs by the hub's install, a detached one handed over; one whose launch is not read
+ * is left. A newer hub is never replaced, and nothing is said where no hub runs and none was laid. `primary`: the checkout whose
+ * copy a detached hub goes to where no release is installed; `pending`: the release a dry run's checkout would move to, which this
+ * copy does not hold yet, so the step is decided after that move.
+ * @param {{ home: string, dryRun: boolean, inPage: boolean, pending?: string | null, primary?: string, ops: HubOps }} o @returns {Promise<Step | null>}
  */
-export async function bringHub({ home, dryRun, inPage, pending = null, ops }) {
+export async function bringHub({ home, dryRun, inPage, pending = null, primary, ops }) {
   const was = await ops.running({ home });
-  if (!was) return null;
-  const own = codeOf(systemRoot());
-  const at = `the hub (pid ${was.pid}, port ${was.port}) runs ${codeLabel(was)}`;
+  if (!was && !ops.laid()) return null;
+  const at = was ? `the hub (pid ${was.pid}, port ${was.port}) runs ${codeLabel(was)}` : 'the hub does not answer';
   if (pending) return { ok: true, line: `${at}: decided once the checkout holds ${pending}, which this dry run does not move it to` };
-  if (was.version && own.version && isNewer(was.version, own.version)) return { ok: true, line: `${at}, newer than this copy's ${own.version}: kept, never replaced with an older copy` };
-  return was.supervised ? supervisedHub(was, { at, own, dryRun, inPage, ops }) : launchedHub(was, { home, at, own, dryRun, inPage, ops });
+  const source = ops.source();
+  const copy = copyFor(source, primary);
+  const step = await broughtHub(was, { home, at, copy, own: codeOf(copy), source, dryRun, inPage, primary, ops });
+  return { ...step, line: [step.line, ...source.unread.filter((l) => !step.line.includes(l))].join('; ') };
+}
+
+/** @param {Running | null} was @param {Bring} o @returns {Promise<Step>} */
+async function broughtHub(was, o) {
+  const { at, copy, own, source, dryRun, ops } = o;
+  if (!was) return dryRun ? { ok: true, line: `${at}: would lay its service again` } : installedHub(null, undefined, o);
+  if (!own.code) return { ok: false, line: `${at}: left running, ${copy} holds no Factory Center to move it to` };
+  if (was.version && own.version && isNewer(was.version, own.version)) return { ok: true, line: `${at}, newer than ${copyName(o)}'s ${own.version}: kept, never replaced with an older copy` };
+  return was.supervised ? supervisedHub(was, o) : launchedHub(was, o);
 }
 
 /**
  * #2217: a hub no service manager starts again: one a hand-made unit runs moves by the hub's install, a detached one is handed over.
- * @param {Running} was @param {{ home: string, at: string, own: import('./ops/code.mjs').Code, dryRun: boolean, inPage: boolean, ops: HubOps }} o @returns {Promise<Step>}
+ * @param {Running} was @param {Bring} o @returns {Promise<Step>}
  */
-async function launchedHub(was, { home, at, own, dryRun, inPage, ops }) {
+async function launchedHub(was, o) {
+  const { home, at, copy, own, source, dryRun, inPage, primary } = o;
   if (was.version === own.version && was.code === own.code) return { ok: true, line: `${at}, this copy's code: nothing to do` };
   const owner = hubService(home, was.service);
   if (owner === undefined) return { ok: false, line: `${at}, and what started it is not read here: left running; restart it where it was started` };
-  const how = owner ? `the hub's install, which moves it from ${owner} to ${HUB_UNIT}` : 'a handover to this copy';
+  const how = owner ? `the hub's install, which moves it from ${owner} to ${HUB_UNIT}` : `a handover to ${copyName(o)}`;
   if (dryRun) return { ok: true, line: `${at}: would bring it to ${codeLabel(own)} by ${how}` };
-  if (inPage) return { ok: false, line: `${at}: ${how} ends this page's server, so it runs from a terminal: node ${path.join(systemRoot(), 'train', 'catch-up.mjs')}` };
-  return owner ? installedHub(was, owner, { home, at, own, ops }) : handedHub({ home, at, own, ops });
+  if (inPage) return { ok: false, line: `${at}: ${how} ${fromTerminal(primary)}` };
+  return owner ? installedHub(was, owner, o) : handedHub(o, copy);
 }
 
 /**
- * #2217: a hub a hand-made unit runs, moved by the hub's install from the dispatcher's worktree, never one older than it runs,
- * and said where that worktree is still behind this copy.
- * @param {Running} was @param {string} owner @param {{ home: string, at: string, own: import('./ops/code.mjs').Code, ops: HubOps }} o @returns {Promise<Step>}
+ * #2217: the hub moved by its install, never to an older one than it runs. @param {Running | null} was @param {string | undefined} owner
+ * the hand-made unit that runs it @param {Bring} o @returns {Promise<Step>}
  */
-async function installedHub(was, owner, { home, at, own, ops }) {
-  const from = ops.source();
-  const there = from ? codeOf(from).version : null;
-  if (there && was.version && isNewer(was.version, there)) return { ok: true, line: `${at}: kept, the dispatcher's worktree ${from} holds ${there}, older: never replaced with an older copy` };
-  const r = ops.install(owner);
+async function installedHub(was, owner, { home, at, own, source, ops }) {
+  const there = source.from ? codeOf(source.from).version : null;
+  if (there && was?.version && isNewer(was.version, there)) return { ok: true, line: `${at}: kept, ${placeOf(source)} holds ${there}, older: never replaced with an older copy` };
+  const r = await ops.install(owner);
   if (!r.ok || r.left) return { ok: false, line: `${at}: ${r.lines.join('; ')}` };
   const now = await ops.running({ home });
-  const behind = now?.version && own.version && isNewer(own.version, now.version) ? `; the hub now runs ${now.version}, from ${from}, which still needs updating to ${own.version}: its deployment's update moves it` : '';
-  return { ok: true, line: `${at}: ${r.lines.join('; ')}${behind}` };
+  return { ok: true, line: `${at}: ${r.lines.join('; ')}${aheadOf(own, now?.version)}` };
 }
 
-/** #2217: a detached hub handed over to this copy, then checked to report its code. @param {{ home: string, at: string, own: import('./ops/code.mjs').Code, ops: HubOps }} o @returns {Promise<Step>} */
-async function handedHub({ home, at, own, ops }) {
-  const r = await ops.handOver({ home });
+/** #2217: a detached hub handed over to `copy`, then checked to report its code. @param {Bring} o @param {string} copy @returns {Promise<Step>} */
+async function handedHub({ home, at, own, source, ops }, copy) {
+  const to = copyName({ copy, source });
+  const r = await ops.handOver({ home, script: path.join(copy, 'train', 'ops', 'hub.mjs') });
   if (!r.started) return { ok: false, line: `${at}: not handed over: ${r.why}` };
   const now = await ops.running({ home });
-  if (now?.version === own.version && now.code === own.code) return { ok: true, line: `${at}: handed over to this copy, the hub (pid ${now.pid}) serves ${r.url} with ${codeLabel(now)}` };
+  if (now?.version === own.version && now.code === own.code) return { ok: true, line: `${at}: handed over to ${to}, the hub (pid ${now.pid}) serves ${r.url} with ${codeLabel(now)}` };
   return { ok: false, line: `${at}: handed over, but the hub on ${r.url} reports ${now ? codeLabel(now) : 'nothing'}, not ${codeLabel(own)}` };
 }
 
@@ -199,14 +257,24 @@ function needsOf(s, copy, { primary, run }) {
 }
 
 /**
- * The sessions' lines: each open session whose status MCP is behind the copy on main, by its name where it has one, with what it needs.
+ * Each open session of a state folder whose status MCP is behind `copy`, by its name where it has one, with what it needs.
+ * @param {{ home: string, env: NodeJS.ProcessEnv, state: string, copy: string, alive?: (pid: number) => string | null, where?: (pid: number) => string | null, primary: string, run?: Run }} o
+ */
+export const sessionsLeft = ({ home, env, state, copy, alive = startOf, where = cwdOf, primary, run = gitRunner(env) }) =>
+  sessionsBehind(sessionsFolder(home, env), state, copy, { start: alive, where }).map((s) => ({
+    said: `${s.name ? `${JSON.stringify(s.name)} (pid ${s.pid})` : `pid ${s.pid}`}${s.version ? `, on ${s.version}` : ''}`,
+    needs: needsOf(s, copy, { primary, run }),
+  }));
+
+/**
+ * The sessions' lines: each one behind the copy on main, with what it needs.
  * @param {{ home: string, env: NodeJS.ProcessEnv, deployment: string | null, copy: string | null, alive: (pid: number) => string | null, where: (pid: number) => string | null, primary: string, run: Run }} o
  */
 function sessionLines({ home, env, deployment, copy, alive, where, primary, run }) {
   if (!copy) return ["the sessions: the copy's version on origin/main is not read, so none is listed"];
-  const behind = sessionsBehind(sessionsFolder(home, env), stateFolder(home, deployment), copy, { start: alive, where });
+  const behind = sessionsLeft({ home, env, state: stateFolder(home, deployment), copy, alive, where, primary, run });
   if (!behind.length) return [`the sessions: no open session's status MCP is behind ${copy}`];
-  return [`the sessions whose status MCP is behind ${copy}: ${behind.length}`, ...behind.map((s) => `  ${s.name ? `${JSON.stringify(s.name)} (pid ${s.pid})` : `pid ${s.pid}`}${s.version ? `, on ${s.version}` : ''}: ${needsOf(s, copy, { primary, run })}`)];
+  return [`the sessions whose status MCP is behind ${copy}: ${behind.length}`, ...behind.map((s) => `  ${s.said}: ${s.needs}`)];
 }
 
 /** @typedef {(argv: string[]) => Step} Refresh the plugin's refresh by the plan's words, after its file */
@@ -244,6 +312,9 @@ const shortOf = (copy, to) => (to && (!copy || isNewer(to, copy)) ? [`origin/mai
 /** @param {import('../lib/session-hook.mjs').Moved} moved */
 const movedSaid = (moved) => (moved.state === 'current' ? 'holds origin/main already' : moved.state === 'refused' ? `not moved to origin/main: ${moved.why}` : moved.text);
 
+/** #2676: a live rt upgrade, whose own step this may be, moves the hub once, after its last deployment. @param {Parameters<typeof bringHub>[0]} o */
+const hubTurn = async (o) => (readUpgrade(o.home)?.live ? { ok: true, line: 'left to the rt upgrade that runs, which moves it at its end' } : bringHub(o).catch((error) => ({ ok: false, line: `not moved (${firstLine(error)})` })));
+
 /**
  * The catch-up's steps in order: the lines said and the exit. Every effect comes in through `o`, so a test runs it whole.
  * @param {{ env: NodeJS.ProcessEnv, cwd: string, dryRun?: boolean, inPage?: boolean, to?: string | null, run?: Run, busy?: ReturnType<typeof busyRunner>, start?: typeof startAfterMove, refresh?: typeof startRefresh, hub?: HubAt, post?: typeof fetch, alive?: (pid: number) => string | null, where?: (pid: number) => string | null, ops?: Partial<HubOps>, plugin?: Refresh }} o
@@ -274,7 +345,7 @@ export async function catchUp({ env, cwd, dryRun = false, inPage = false, to = n
   const server = await restartServer({ home, id, dryRun, inPage, hub, post });
   const copy = copyOnMain(primary, run);
   const pending = moved.state === 'would' ? (copy ?? "origin/main's release") : null;
-  const itself = await bringHub({ home, dryRun, inPage, pending, ops: { ...hubOps({ home, env, primary, deployment }), ...seams.ops } });
+  const itself = await hubTurn({ home, dryRun, inPage, pending, primary, ops: { ...hubOps({ home, env, primary, deployment }), ...seams.ops } });
   const plugin = pluginStep({ primary, copy, dryRun, pending, refresh: seams.plugin ?? pluginRefresh(there) });
   const short = shortOf(copy, to);
   const lines = [said, `this project's Factory Center (${id}): ${server.line}`, ...(itself ? [`the Factory Center hub: ${itself.line}`] : []), plugin.line, ...sessionLines({ home, env, deployment, copy, alive, where, primary, run }), ...short];
@@ -300,8 +371,12 @@ if (isMainModule(import.meta.url)) {
   if (!o) {
     console.error(USAGE);
     process.exitCode = 2;
+  } else if (!o.repo && !productGiven()) {
+    console.error(`catch-up: ${noProduct('--repo')}`);
+    process.exitCode = 2;
   } else {
-    const { code, lines } = await catchUp({ env: process.env, cwd: o.repo ?? process.cwd(), dryRun: o.dryRun, inPage: o.inPage, to: o.to });
+    const product = installedRelease() ? path.resolve(o.repo ?? productRoot()) : null;
+    const { code, lines } = await catchUp({ env: product ? { ...process.env, RT_PRODUCT_ROOT: product } : process.env, cwd: product ?? o.repo ?? process.cwd(), dryRun: o.dryRun, inPage: o.inPage, to: o.to });
     for (const line of lines) console.log(line);
     process.exitCode = code;
   }

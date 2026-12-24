@@ -31,11 +31,12 @@ const tmp = (/** @type {string} */ name) => {
 const read = (/** @type {string} */ f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
 const ok = (/** @type {unknown} */ out) => ({ status: 0, stdout: `${typeof out === 'string' ? out : JSON.stringify(out)}\n`, stderr: '', error: null });
 
-/** A dispatcher worktree whose copy ships the hub and its unit. @param {string} wt */
+/** A dispatcher worktree whose copy, at 0.8.0, ships the hub and its unit. @param {string} wt */
 function worktree(wt) {
   const sys = path.join(wt, 'rational-trains');
   fs.mkdirSync(path.join(sys, 'train', 'ops'), { recursive: true });
   fs.mkdirSync(path.join(sys, 'train', 'systemd'), { recursive: true });
+  fs.writeFileSync(path.join(sys, 'VERSION'), '0.8.0\n');
   fs.writeFileSync(path.join(sys, 'train', 'ops', 'hub.mjs'), '');
   fs.copyFileSync(path.join(systemRoot(), 'train', 'systemd', HUB_UNIT), path.join(sys, 'train', 'systemd', HUB_UNIT));
   return { wt, sys, hub: path.join(sys, 'train', 'ops', 'hub.mjs') };
@@ -64,7 +65,7 @@ function machine({ running = null, served = { ok: true, pid: 4242, why: null }, 
     calls.push(node ? `${path.basename(args[0])} ${args.slice(1).join(' ')}` : `${cmd} ${args.join(' ')}`);
     if (node) homes.push(options.env?.HOME);
     if (cmd === 'systemctl') return ok(systemctl(state, args));
-    if (cmd === 'launchctl') return ok('');
+    if (cmd === 'launchctl' || cmd === 'crontab') return ok('');
     if (cmd === 'kill') return (process.kill(Number(args[1]), 'SIGTERM'), ok(''));
     if (node && args[1] === '--running') return ok(running);
     if (node && args[1] === '--served') return { ...ok(served), status: served.ok ? 0 : 1 };
@@ -98,7 +99,7 @@ test('[2011-2a370b] machine.mjs --hub lays the unit from the dispatcher worktree
   assert.deepEqual([...new Set(m.homes)], [home], 'each hub-address.mjs child reads the machine home the step chose, not the profile\'s');
   assert.match(unit, /^Environment=RT_HUB_SUPERVISED=1$/m);
   assert.equal(/^ExecStart=(.*)$/m.exec(unit)?.[1], `${process.execPath} ${w.hub} --port 8799 --product /work/a --product /work/b`);
-  const changed = m.calls.filter((c) => !/ (show|is-enabled|is-active) /.test(c));
+  const changed = m.calls.filter((c) => !/ (show|is-enabled|is-active|-l)( |$)/.test(c));
   assert.deepEqual(changed, [
     'hub-address.mjs --running',
     'systemctl --user disable --now factory-center.service',

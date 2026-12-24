@@ -56,9 +56,10 @@ function release() {
   done();
 }
 
-/** @param {{ repo: string, head: string, state: string }} pr @param {() => void} save */
-function pull(pr, save) {
-  if (a[1] === 'view') done(`${pr.state}\n`);
+/** @param {{ repo: string, head: string, state: string }} pr @param {number} number @param {() => void} save */
+function pull(pr, number, save) {
+  if (a[1] === 'view' && a.includes('--jq')) done(`${pr.state}\n`);
+  if (a[1] === 'view') done(JSON.stringify({ number, state: pr.state, url: `https://github.com/${pr.repo}/pull/${number}`, headRefOid: git(pr.repo, 'rev-parse', pr.head).trim() }));
   if (a[1] !== 'merge') return;
   const at = fs.mkdtempSync(path.join(hub, 'merge-'));
   execFileSync('git', ['clone', '-q', bare(pr.repo), at]);
@@ -68,6 +69,22 @@ function pull(pr, save) {
   pr.state = 'MERGED';
   save();
   done();
+}
+
+/** As gh's own: the pull requests of the repository named, by number or by branch. */
+function pullRequest() {
+  const pulls = path.join(hub, 'pulls.json');
+  const list = json(pulls, []);
+  const named = ['-R', '--repo'].find((n) => a.includes(n));
+  const repo = named && opt(named);
+  if (a[1] === 'create') {
+    list.push({ repo, head: opt('--head'), title: opt('--title'), state: 'OPEN' });
+    write(pulls, list);
+    done(`https://github.com/${repo}/pull/${list.length}\n`);
+  }
+  const at = list.findIndex((p, i) => (!repo || p.repo === repo) && (String(i + 1) === a[2] || p.head === a[2]));
+  if (at >= 0) pull(list[at], at + 1, () => write(pulls, list));
+  if (a[1] === 'view') fail(`no pull requests found for branch "${a[2]}"`);
 }
 
 function gh() {
@@ -80,15 +97,7 @@ function gh() {
   if (empty != null) done(empty);
   if (a[0] === 'release') release();
   if (a[0] === 'label' && a[1] === 'list') done('[]\n');
-  const pulls = path.join(hub, 'pulls.json');
-  const list = json(pulls, []);
-  if (a[0] === 'pr' && a[1] === 'create') {
-    list.push({ repo: opt('-R'), head: opt('--head'), title: opt('--title'), state: 'OPEN' });
-    write(pulls, list);
-    done(`https://github.com/${opt('-R')}/pull/${list.length}\n`);
-  }
-  const pr = a[0] === 'pr' ? list.find((p, i) => String(i + 1) === a[2] || p.head === a[2]) : null;
-  if (pr) pull(pr, () => write(pulls, list));
+  if (a[0] === 'pr') pullRequest();
   fail(`the fake gh has no ${a.join(' ')}`);
 }
 

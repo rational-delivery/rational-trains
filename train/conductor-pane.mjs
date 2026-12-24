@@ -292,16 +292,19 @@ export function standingAt(text, before) {
   return s.state === 'still' && s.stand === before.stand ? { line: before.key, question: null, first: before.key, stand: s.stand, permission: null, kept: { startup: true } } : null;
 }
 
+/** A train's conductor, watched as watchStart says. @param {any} c @param {any} run @param {number} n @param {{ sleep: (ms: number) => void, from: number, until: number }} o */
+export const observeStart = (c, run, n, o) => watchStart(() => run(c.tmux, ['-L', socketFor(c, n), 'capture-pane', '-p', '-t', `=${sessionOf(n)}:`], { timeout: 30_000 }), o);
+
 /**
  * #2308: Claude's side of a start's watch, from its first check (`from` ms after the launch) to `until`: `ready` at the input box,
  * `dialog` at a screen that stands without it, else `slow`, a pane it cannot read too. `at` is when it was read, in ms after the launch.
- * @param {any} c @param {any} run @param {number} n @param {{ sleep: (ms: number) => void, from: number, until: number }} o
+ * @param {() => { status: number | null, stdout: string }} capture @param {{ sleep: (ms: number) => void, from: number, until: number }} o
  */
-export function observeStart(c, run, n, { sleep, from, until }) {
+export function watchStart(capture, { sleep, from, until }) {
   let last = null;
   let count = 0;
   for (let at = from; ; at += WATCH_EVERY_MS) {
-    const pane = run(c.tmux, ['-L', socketFor(c, n), 'capture-pane', '-p', '-t', `=${sessionOf(n)}:`], { timeout: 30_000 });
+    const pane = capture();
     if (pane.status !== 0) return { applicable: true, state: 'slow', at };
     const seen = startupState(pane.stdout);
     if (seen.state === 'ready') return { applicable: true, state: 'ready', at };

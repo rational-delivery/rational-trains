@@ -611,6 +611,7 @@ place, `lib/system-root.mjs`:
 | The docs links a person follows | `quality/train-reviews.mjs` (the metrics page), `quality/history.mjs` (the locked tests), `train/setup/steps/95-proof.mjs` (the glossary) | public source |
 | The star on the Factory Center | `train/ops/node/star-source.mjs` | public source |
 | A release's commit, its tag and its artifact, from the export (#1971) | `move/publish.mjs` | public source |
+| The addresses the Mac check answers from a local folder, as it installs its own release (#2680) | `ci/macos-check.mjs` `release` | public source |
 | The system's own issues, where a train's record and its references go | `train/deployment.mjs` `SYSTEM_ISSUES` | factory |
 | The rules' decisions, cited in a product's instructions | `lib/instructions.mjs` (#1294, #1578), `train/setup/templates.mjs` (#1100) | factory |
 | The system's own deployment, whose update releases itself | `train/update.mjs` `receiverDeploy` | factory |

@@ -22,11 +22,11 @@ import { RAISE_TRAILER, isApproval, openRaises, raiseReason, raisesOf as raisesI
 import { notComparable, parseReading, readingOf } from './reading.mjs';
 import { isProfile, isWord, scoreSaid } from '../../lib/seams/mutation.mjs';
 import { NOT_RUN, causeOf, productAdapters, recordOf, registryProblems } from './registry.mjs';
-import { NOT_GATED, gateOn, loadSettings } from '../../lib/settings.mjs';
-import { copyPrefix, inCopy, productRoot, systemPrefix } from '../../lib/system-root.mjs';
+import { NOT_GATED, REPO_ROOT, gateOn, loadSettings } from '../../lib/settings.mjs';
+import { copyPrefix, inCopy, noProduct, productGiven, systemPrefix } from '../../lib/system-root.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const ROOT = productRoot();
+export const ROOT = REPO_ROOT;
 /** The old place, beside this file: the first product's counts until #878, a folder that holds no baseline since. */
 export const OLD_BASELINE_DIR = path.join(HERE, 'baseline');
 
@@ -45,7 +45,7 @@ export function productBaselines(facts = productFacts(), copy = copyPrefix(), ol
   return path.resolve(dir) === path.resolve(old) && !toolsIn(dir).length ? { dir: null, note: EMPTY_OLD_PLACE } : { dir, note: null };
 }
 /** PRODUCT_NOTE: why the product lists no tool, or null; the run and the report say it. */
-export const { dir: BASELINE_DIR, note: PRODUCT_NOTE } = productBaselines();
+export const { dir: BASELINE_DIR, note: PRODUCT_NOTE } = productGiven() ? productBaselines() : { dir: null, note: noProduct() };
 /** The system's own baselines: the tools over rational-trains/ itself. */
 export const SYSTEM_BASELINE_DIR = path.join(HERE, 'system-baseline');
 /** The system's folder relative to ROOT, where its tools and their configs are: `.` in a repository of its own. */

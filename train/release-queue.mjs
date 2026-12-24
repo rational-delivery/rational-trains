@@ -14,7 +14,7 @@ import { readStatus } from '../quality/statuses.mjs';
 import { queueExec, sleepSync } from './gh-bounded.mjs';
 import { productFacts, REPO_ROOT } from '../lib/product.mjs';
 import { githubHost } from '../lib/code-host/github/pr.mjs';
-import { systemPrefix } from '../lib/system-root.mjs';
+import { productGiven, systemPrefix } from '../lib/system-root.mjs';
 import { copyAlone, mainStart, verifyCopyMerge } from './copy-update.mjs';
 import { config, timeZone } from '../lib/config.mjs';
 import { CHANGELOG_ANCHOR, releaseFiles, shortName, withManifestVersion } from './release-files.mjs';
@@ -25,6 +25,7 @@ import { missingOnly } from '../ci/static/ratchet.mjs';
 import { carLastRun, cloudRunCache, skipIfPassed } from './queue-skip.mjs';
 import { crapGate, crapHeld } from './queue-crap.mjs';
 import { viewsStep } from './queue-views.mjs';
+import { mergeTarget, readMergedSettings } from './queue-bring-in.mjs';
 import { checkReviews } from './queue-reviews.mjs';
 import { checkDoneIds } from './queue-done-ids.mjs';
 import { checkLockedTests } from './queue-locked-tests.mjs';
@@ -51,7 +52,7 @@ export { issueOfBranch, issueOfPr, issueOfTitle, PR_HEAD_FIELDS } from './queue-
 /** The queue's lock: machine-wide and shared by every deployment on this machine, on purpose (#1637): one box, one release. */
 export const LOCK = path.join(stateRoot(), 'release.lock');
 /** What a car into a train branch may not change, and what the release writes. */
-export const RELEASE_FILES = [...releaseFiles().list];
+export const RELEASE_FILES = productGiven() ? [...releaseFiles().list] : [];
 
 /** Into main a release run (`--release`), whose static analysis also fails on slack below a baseline. */
 export const cloudTestArgs = (target) => (target === 'main' ? ['--release', 'release-queue'] : ['release-queue']);
@@ -102,7 +103,7 @@ export async function crapStep({ target, step, sh, head, log, held = crapHeld, g
 
 /** Null when the product names none; its old place beside this script under RT_PRODUCT_FACTS=off. */
 export const HOT_FILES = (() => {
-  const rel = productFacts().calibrationPlace('hotFiles');
+  const rel = productGiven() ? productFacts().calibrationPlace('hotFiles') : null;
   return rel ? path.join(REPO_ROOT, rel) : null;
 })();
 
@@ -627,7 +628,7 @@ async function releaseSteps({ pr, target = 'main', train = null, dryRun = false,
 
   await step(`bring origin/${target} in`, async () => {
     sh('git', ['fetch', 'origin', target]);
-    const merged = spawnMerge(sh, target);
+    const merged = mergeTarget(sh, target);
     if (merged.ok) return;
     // Whatever stops the merge from here is aborted, so the next run can start.
     try {
@@ -668,6 +669,7 @@ async function releaseSteps({ pr, target = 'main', train = null, dryRun = false,
     }
   });
   run.made = sh('git', ['rev-parse', 'HEAD']).trim();
+  await step("read the merged tree's settings", () => readMergedSettings({ sh, from: carHead }));
 
   let version = null;
   if (versioned) {
@@ -797,19 +799,6 @@ async function releaseSteps({ pr, target = 'main', train = null, dryRun = false,
 }
 
 export const retitle = (title, version) => (/^v\d+\.\d+\.\d+(\.\d+)? /.test(title) ? title.replace(/^v\d+\.\d+\.\d+(\.\d+)? /, `v${written(version)} `) : `v${written(version)} ${title}`);
-
-/** In diff3 style, whatever the machine's git says, so each block carries its base side. */
-function spawnMerge(sh, target) {
-  try {
-    sh('git', ['-c', 'merge.conflictStyle=diff3', 'merge', '--no-edit', `origin/${target}`]);
-    return { ok: true, conflicts: [] };
-  } catch (error) {
-    const conflicts = sh('git', ['diff', '--name-only', '--diff-filter=U']).split('\n').filter(Boolean);
-    const said = String(error?.stderr ?? error?.message ?? '').split('\n').map((l) => l.trim()).find(Boolean);
-    if (!conflicts.length) throw new Error(`the merge failed without a conflict${said ? ` (${said.slice(0, 160)})` : ''}`);
-    return { ok: false, conflicts };
-  }
-}
 
 /** EPERM is one that runs as someone else. */
 export function running(pid, kill = (p, s) => process.kill(p, s)) {

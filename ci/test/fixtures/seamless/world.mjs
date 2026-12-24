@@ -32,9 +32,9 @@ const next = (/** @type {string} */ v) => v.replace(/\d+$/, (d) => String(Number
 
 /**
  * #929: N+1 retires GONE through RETIRED, as a release does; #2073: with stand-ins, N+1 also renames STAND_IN.old and adds
- * STAND_IN.added. @param {string} at @param {(cwd: string, ...args: string[]) => string} git @param {{ versions: string[], standIns: boolean }} o
+ * STAND_IN.added. @param {string} at @param {(cwd: string, ...args: string[]) => string} git @param {{ versions: string[], standIns: boolean, each?: (at: string, version: string) => void }} o
  */
-function system(at, git, { versions, standIns }) {
+function system(at, git, { versions, standIns, each }) {
   copySystem(at, { tests: false });
   fs.copyFileSync(path.join(BLANK, 'rational-trains.product.conf'), path.join(at, 'rational-trains.product.conf'));
   fs.appendFileSync(path.join(at, 'rational-trains.product.conf'), DECIDED);
@@ -49,14 +49,15 @@ function system(at, git, { versions, standIns }) {
     edit(path.join(at, 'lib/update-migrations.mjs'), (t) => t.replace(/^export const MIGRATIONS = .*$/m, `export const MIGRATIONS = Object.freeze(${JSON.stringify(entries)});`));
     fs.writeFileSync(path.join(at, 'VERSION'), `${version}\n`);
     fs.writeFileSync(path.join(at, 'CHANGELOG.md'), `# Changelog\n\n## ${version} — 2026-11-12\n\n- **Release ${version}** (#960).\n`);
+    each?.(at, version);
     git(at, 'add', '-A');
     git(at, 'commit', '-qm', version);
     git(at, 'tag', '-a', `v${version}`, '-m', version);
   }
 }
 
-/** @param {{ versions?: string[], standIns?: boolean }} [o] versions: N's and N+1's; standIns: #2073's */
-export function world({ versions = [N, N1], standIns = false } = {}) {
+/** @param {{ versions?: string[], standIns?: boolean, each?: (at: string, version: string) => void }} [o] versions: N's and N+1's; standIns: #2073's; each: a version's tree just before its commit */
+export function world({ versions = [N, N1], standIns = false, each } = {}) {
   const [n, n1] = versions;
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'seamless-')));
   const [hub, bin] = ['hub', 'bin'].map((n) => path.join(dir, n));
@@ -68,7 +69,7 @@ export function world({ versions = [N, N1], standIns = false } = {}) {
   const base = { ...kept, PATH: `${bin}${path.delimiter}${process.env.PATH}`, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', SEAMLESS_HUB: hub, DISPATCH_CRONTAB: path.join(bin, 'crontab'), RT_NOTIFY_ENV: path.join(dir, 'notify.env') };
   const git = (/** @type {string} */ cwd, /** @type {string[]} */ ...args) => execFileSync('git', args, { cwd, env: base, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   const sys = path.join(dir, 'system');
-  system(sys, git, { versions, standIns });
+  system(sys, git, { versions, standIns, each });
   git(dir, 'clone', '-q', '--bare', sys, path.join(hub, `${SOURCE}.git`));
   for (const v of versions) buildArtifact({ tag: `v${v}`, out: path.join(hub, `${SOURCE}.releases`, `v${v}`), from: sys });
   const cat = catalog();

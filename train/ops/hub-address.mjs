@@ -155,7 +155,7 @@ function linesSince(file, from) {
   }
 }
 
-/** The hub's own line once it listens (hub.mjs serve). */
+/** The hub's own line once it listens and its address is written, or known not to be (hub.mjs main). */
 const LISTENING = 'Factory Center hub on http://';
 
 /**

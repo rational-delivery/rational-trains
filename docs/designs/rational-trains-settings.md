@@ -67,7 +67,7 @@ The update moves no value into the product file: an operator moves one by a pull
 release that let the product file set a key takes its line out and keeps its
 value in `rational-trains.env` where no local file sets one.
 
-## Every key (216)
+## Every key (217)
 
 Marks after a key: *secret*, shown as (set) by --show, never on this page and never committed; *calibration*, measured from the project's own
 runs, not chosen; *environment only*, read by a CLI from the environment alone (a file holds it for `--check`
@@ -271,6 +271,7 @@ and for a shell that exports it); *lookup*, found by a lookup when no level sets
 | `RT_PRIMARY_BUSY_COMMAND` | env, local, project | none | a command run in the primary checkout before the session hook moves it, its exit 0 meaning the checkout is in use and stays as it is (the product's own check, #428), or none; rational-trains.env wins over rational-trains.product.conf; unset: none | `./lib/session-hook.mjs`, `./lib/session-hook-install.mjs`, `./train/setup/steps/60-machine-install.mjs` | team |
 | `RT_PRIMARY_AFTER_MOVE_COMMAND` | env, local, project | none | a command run in the background in the primary checkout after the session hook moved it, its log primary-after-move.log in the deployment's state folder (the product's own, #428), or none; rational-trains.env wins over rational-trains.product.conf; unset: none | `./lib/session-hook.mjs`, `./lib/session-hook-install.mjs`, `./train/setup/steps/60-machine-install.mjs` | team |
 | `RT_STATE_STORE` | env, local, system | `files` (system) | where the machine's state the runs share is kept: files, the state folder's JSON files, or sqlite, the state folder's state.db (its first tenant the gate's usage cache); the wizard writes sqlite for a new installation | `./train/usage.mjs`, `./train/setup/steps/30-deployment.mjs` | machine |
+| `RT_RELEASE_FETCH` | env, local, system | `on` (system) | whether the Factory Center's hub fetches the next release by itself (#2674), one minute after its start and then every six hours: on, or off, which keeps the whole machine from it, whichever of its deployments says so; `rt check` by hand fetches either way | `./train/ops/hub-fetch.mjs` | machine |
 | `RT_SUPABASE_TOKEN_FILE` | env, local, project, system | `supabase/supabase-token.env` (system) | the Supabase Management API token's file, in the checkout (gitignored; a worktree reads the primary checkout's) | `./quality/migration-ledger.mjs` | machine |
 | `RT_HOT_FILES` *calibration* | env, project | none | the hot shared files the lanes plan around, and where the cars met on them (#704), or none (#1811) | `./train/release-queue.mjs` | team |
 | `RT_STATIC_BASELINES` *calibration* | env, project | none | the product's static analysis baselines, one <tool>.json each (#670), read as ratchet.mjs's BASELINE_DIR (#1550), or none: no product tool is listed, run or held (#1811) | `./ci/static/ratchet.mjs` | team |
@@ -298,7 +299,7 @@ Invisible to a reader of the repository, so each is named here with the command 
 
 ### `rational-trains.env`, in the primary checkout (gitignored; a worktree with none of its own reads it)
 
-- **Holds:** this developer's keys: the deployment's names, the services' keys, any override of a default (140 keys may be set here)
+- **Holds:** this developer's keys: the deployment's names, the services' keys, any override of a default (141 keys may be set here)
 - **Read:** `node ./lib/settings.mjs --show` (each key's value and level, a secret as set or not set); `node ./lib/config.mjs --check` (which keys are present)
 - **Set:** edit it, from `rational-trains.env.example`; then `node ./lib/settings.mjs --show`, which refuses a misspelt name with its line
 - **From the repository:** `rational-trains.env.example`
@@ -401,7 +402,7 @@ Invisible to a reader of the repository, so each is named here with the command 
 - **Set:** the board's own settings (a new field: `gh project field-create`, then its id in `./quality/board.mjs`'s FIELD_IDS)
 - **From the repository:** `./quality/board.mjs`, `./quality/project-fields.mjs`, `./quality/statuses.mjs`
 
-## Read from the environment, and not settings (193)
+## Read from the environment, and not settings (195)
 
 No file of any level sets these, and the loader refuses one there. Each group says why.
 
@@ -427,6 +428,7 @@ A switch, `RT_<name>` for each of `QUALITY_OFF`, `LEDGER_OFF`, `LEASES_OFF`, `TE
 | step | `RT_INSTALL_ID` | the install's id, from its state folder's install.json (lib/files.mjs), handed by cloud-test.sh and the nightly builds to a cloud build, which has no state folder: its rows' stamp and its inbox's prefix carry it (#674) |
 | step | `RUN_SOURCE_GET`, `RUN_SOURCE_OCI`, `RUN_SOURCE_REGISTRY_CONFIG`, `RUN_REPORT_PUT`, `RUN_TEST_ENV`, `RUN_IMAGE_APP`, `RUN_REPORTS_AT`, `RUN_REPORT_BY` | a run elsewhere's handles, from its launcher to the bootstrap the executor starts (#2226): the presigned GET of its source bundle, or its OCI artifact by digest and the registry login mounted for it (#2227), the presigned PUT of each part's report, the product's test-environment descriptor, the image's installed root, /app unless its executor says otherwise, the launcher's reports place the report's links name, and that the launcher keeps the report, so run-tests.sh puts it nowhere |
 | step | `NODE_OPTIONS`, `NODE_TEST_CONTEXT` | set by mutator's adapter on the mutator it starts and every test under it (#744): Node's options that keep a test run through a link in the overlay, and Node's test-runner context, dropped so a nested `node --test` runs its files |
+| step | `RT_VERSION`, `RT_NODE_MIRROR` | a person's word to one run of the install script, bin/install.sh, or of the launcher, bin/rt, before any checkout or settings file is read: the release it lays or runs, and a mirror in place of https://nodejs.org/dist (#2669, #2670) |
 | step | `RT_TEST_WORKERS` | a lane's test budget, from its brief's line (train/lane-budget.mjs), which the product's Vite config narrows its workers to (#964) |
 | step | `RT_SEAM_INVOCATION`, `RT_SEAM_RESULT` | set by lib/seams/validate.mjs on the seam adapter it invokes, which ci/static/declare.mjs --run is for the factory's static adapters: the invocation's file and the result's, the seam's contract (#454, #455) |
 | step | `RT_HUB_SUPERVISED` | set by the Factory Center hub's unit and LaunchAgent (train/machine.mjs --hub) on the hub they start, so it alone exits on its checkout's new code, to be started again (#2011) |

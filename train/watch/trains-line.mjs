@@ -2,7 +2,7 @@
 // @ts-check
 // node trains-line.mjs [--json] [--folder <folder>]   a line per deployment from its snapshot.json, as ui-settings.mjs's status line says; read only, no network
 //   🚅 #16 v0.1.3 ▰▰▰▱▱▱ 7/16        --json: [{ line, blink, holds, variant }], what the plugin turns between reads
-//   --folder in a product's checkout: that product's line alone, the other deployments' waits one mark, `🚅 #16 ▰▱▱▱▱▱ 7/16 +1 👉` (#2012)
+//   --folder in a product's checkout: that product's line alone, the other deployments' waits one mark, `🚅 #16 ▰▱▱▱▱▱ 7/16 +1 👉` (#2012), and `⬆ 0.8.9 ready` once a release newer than its own is installed (#2674)
 // node trains-line.mjs --name <folder>   the display name of the product whose checkout holds the folder, nothing with none
 // node trains-line.mjs --band <folder>   that product's train as the band above the prompt draws it (#1646), JSON, null with none
 // node trains-line.mjs --arrivals <folder>   that product's arrivals of the last week, each congratulated until seen (#2310), JSON, null with none
@@ -14,6 +14,7 @@ import path from 'node:path';
 import { isMain } from '../../cloud-reviewer/lib/main.mjs';
 import { kernelOf } from '../../lib/platform.mjs';
 import { byVersion, iconOf } from '../ops/core/base.mjs';
+import { isBehind, readyRelease } from '../fetched-release.mjs';
 import { HOMES, LETS_THROUGH, machineRoot, readUi } from './ui-settings.mjs';
 
 export { machineRoot };
@@ -333,15 +334,33 @@ export function linesOf(snapshots, now = new Date(), mode = 'auto') {
   return shown.map(([s, st]) => rowOf(s, /** @type {State} */ (st), now, { named: snapshots.length > 1 }));
 }
 
+/** The snapshot of the product whose checkout holds the folder. @param {string | null} folder @param {Record<string, any>[]} snapshots */
+const ownOf = (folder, snapshots) => {
+  const name = folder ? productName(folder) : null;
+  return name ? (snapshots.find((s) => namesOf(s).includes(name)) ?? null) : null;
+};
+
+/** How many other deployments wait for the person. @param {Record<string, any>} own @param {Record<string, any>[]} snapshots @param {Date} now @param {string} mode */
+const waitsBeside = (own, snapshots, now, mode) => linesOf(snapshots.filter((s) => s !== own), now, mode).filter((r) => r.holds).length;
+
+/**
+ * #2674: in a product's folder, the installed release newer than its copy: a row after linesAt's, which turns with the train's and
+ * yields to any deployment's wait for the person. @param {string | null} folder @param {Record<string, any>[]} snapshots @param {{ now?: Date, mode?: string, ready: string | null }} o
+ */
+export function readyAt(folder, snapshots, { now = new Date(), mode = 'auto', ready }) {
+  const own = mode === 'off' ? null : ownOf(folder, snapshots);
+  if (!own || waitsBeside(own, snapshots, now, mode)) return [];
+  return isBehind(own.status?.deployment?.versions?.rt, ready) ? [{ line: `⬆ ${ready} ready`, blink: null, holds: false, variant: 'release' }] : [];
+}
+
 /**
  * #2012: in a product's folder its own line alone, unnamed, the other deployments' lines that hold for the person one mark
  * with their count; outside any product's folder, linesOf's. @param {string | null} folder @param {Record<string, any>[]} snapshots @param {Date} [now] @param {string} [mode]
  */
 export function linesAt(folder, snapshots, now = new Date(), mode = 'auto') {
-  const name = folder ? productName(folder) : null;
-  const own = name ? snapshots.find((s) => namesOf(s).includes(name)) : null;
+  const own = ownOf(folder, snapshots);
   if (!own || mode === 'off') return linesOf(snapshots, now, mode);
-  const waits = linesOf(snapshots.filter((s) => s !== own), now, mode).filter((r) => r.holds).length;
+  const waits = waitsBeside(own, snapshots, now, mode);
   const mark = waits ? `+${waits} 👉` : '';
   const st = stateOf(own, now, mode);
   if (!st) return mark ? [{ line: `${iconOf('standard')} ${mark}`, blink: null, holds: false, variant: 'others' }] : [];
@@ -532,7 +551,8 @@ else if (isMain(import.meta.url) && process.argv[2] === '--band') process.stdout
 else if (isMain(import.meta.url) && process.argv[2] === '--events') process.stdout.write(`${JSON.stringify(eventsOf(process.argv[3] ?? '.', keyedOn(), LETS_THROUGH[readUi().notifications]))}\n`);
 else if (isMain(import.meta.url)) {
   const folder = process.argv.includes('--folder') ? (process.argv[process.argv.indexOf('--folder') + 1] ?? null) : null;
-  const rows = process.argv[2] === '--name' ? null : linesAt(folder, snapshotsOn(), new Date(), readUi().status_line);
+  const [snaps, mode] = [snapshotsOn(), readUi().status_line];
+  const rows = process.argv[2] === '--name' ? null : [...linesAt(folder, snaps, new Date(), mode), ...readyAt(folder, snaps, { mode, ready: readyRelease() })];
   const said = rows ? rows.map((r) => r.line).join('\n') : productName(process.argv[3] ?? '.');
   if (process.argv[2] === '--json') process.stdout.write(`${JSON.stringify(rows)}\n`);
   else if (said) process.stdout.write(`${said}\n`);

@@ -38,7 +38,7 @@ export const stopComment = (pr, message, after, evidence = null) =>
 /** The step a queue stopped at, one closed word: fields.json's queue_<step> codes (#956 G13); a step not named here is other. */
 export const QUEUE_STOPS = Object.freeze(/** @type {const} */ ([
   ['start', /^start$/],
-  ['bring_in', /^bring origin\/\S+ in$/],
+  ['bring_in', /^(?:bring origin\/\S+ in|read the merged tree's settings)$/],
   ['version', /^take the next free version$/],
   ['generated', /^regenerate the generated files$/],
   ['copy', /^the copy update is the copy alone$/],

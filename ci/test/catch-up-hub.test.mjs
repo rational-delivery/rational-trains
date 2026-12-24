@@ -47,7 +47,7 @@ function checkout(version) {
 
 /**
  * The hub step's effects as stand-ins, every call kept; `running` answers in turn.
- * @param {{ running?: object[], served?: { ok: boolean, pid: number | null, why: string | null }, handed?: object, installed?: object, restarted?: string | null, source?: string | null }} o
+ * @param {{ running?: object[], served?: { ok: boolean, pid: number | null, why: string | null }, handed?: object, installed?: object, restarted?: string | null, source?: string | null }} o  source: a dispatcher worktree's system folder
  */
 function ops({ running = [], served = { ok: true, pid: 9, why: null }, handed = { started: true, url: 'http://127.0.0.1:8787/', products: [], why: null }, installed = { ok: true, lines: ['installed'] }, restarted = null, source = null }) {
   const calls = /** @type {unknown[][]} */ ([]);
@@ -60,13 +60,14 @@ function ops({ running = [], served = { ok: true, pid: 9, why: null }, handed = 
       handOver: async () => (calls.push(['handOver']), /** @type {any} */ (handed)),
       install: (/** @type {string} */ unit) => (calls.push(['install', unit]), /** @type {any} */ (installed)),
       restart: (/** @type {string} */ service) => (calls.push(['restart', service]), restarted),
-      source: () => source,
+      laid: () => false,
+      source: () => ({ from: source, release: null, unread: [] }),
     },
   };
 }
 
 const HUB = (/** @type {object} */ o = {}) => ({ port: 8799, pid: 4242, products: ['/work/a'], supervised: false, service: null, version: '0.0.1', code: 'old', script: null, ...o });
-const bring = (/** @type {ReturnType<typeof ops>} */ o, more = {}) => bringHub({ home: tmp('home'), dryRun: false, inPage: false, ops: /** @type {any} */ (o.ops), ...more });
+const bring = (/** @type {ReturnType<typeof ops>} */ o, more = {}) => bringHub({ home: tmp('home'), dryRun: false, inPage: false, primary: systemRoot(), ops: /** @type {any} */ (o.ops), ...more });
 
 // protects: [2217-2ea0f7] a supervised hub killed or handed over instead of restarted by its service, or a restart said done that never brought its checkout's code
 test("[2217-2ea0f7] a supervised hub is restarted through its own service, or its own restart on new code, and counts only once it serves its checkout's code", async () => {
@@ -117,10 +118,12 @@ test('[2217-fb2ca0] a detached hub is handed over to this copy and checked to re
   assert.equal(await bring(ops({ running: [] })), null, 'no hub: the Factory Center line says so');
 });
 
+const BEHIND = `; no deployment here runs this copy's ${OWN.version} yet: the hub moves to it once one does`;
+
 // protects: [2217-89bcbe] a restart said to bring new code when the hub's own checkout still holds the old release
-test("[2217-89bcbe] a supervised hub whose own checkout is behind this copy is said so, with what moves that checkout", async () => {
+test("[2217-89bcbe] a supervised hub whose own checkout is behind this copy is said so, with what moves the hub", async () => {
   const c = checkout('0.0.2');
-  const note = `; its checkout ${c.sys} holds 0.0.2, so it still needs updating to ${OWN.version}: the update of the deployment whose dispatcher worktree it is moves it`;
+  const note = BEHIND;
   const current = ops({ running: [HUB({ supervised: true, service: HUB_UNIT, script: c.script, ...c.code })] });
   assert.deepEqual(await bring(current), { ok: true, line: `the hub (pid 4242, port 8799) runs 0.0.2 (${c.code.code}), its checkout's code: nothing to restart${note}` });
   assert.deepEqual(current.calls, [['running']]);
@@ -134,6 +137,7 @@ function worktree(wt) {
   const sys = path.join(wt, 'rational-trains');
   fs.mkdirSync(path.join(sys, 'train', 'ops'), { recursive: true });
   fs.mkdirSync(path.join(sys, 'train', 'systemd'), { recursive: true });
+  fs.writeFileSync(path.join(sys, 'VERSION'), '0.8.0\n');
   fs.writeFileSync(path.join(sys, 'train', 'ops', 'hub.mjs'), '');
   fs.copyFileSync(path.join(systemRoot(), 'train', 'systemd', HUB_UNIT), path.join(sys, 'train', 'systemd', HUB_UNIT));
   return { wt, sys, hub: path.join(sys, 'train', 'ops', 'hub.mjs') };
@@ -185,7 +189,7 @@ test('[2217-b5ddb7] a hub a hand-made unit runs, under any name, moves by the hu
   assert.equal((await bring(ops({ running: [HUB({ service: 'factory-center.service' })], installed: { ok: true, left: true, lines: ['not installed here'] } }), { home: unitHome }))?.ok, false, 'an install refused is no step done');
   const lagging = checkout('0.0.3');
   const behind = ops({ running: [HUB({ service: 'factory-center.service' }), HUB({ version: '0.0.3' })], source: lagging.sys });
-  assert.deepEqual(await bring(behind, { home: unitHome }), { ok: true, line: `${at}: installed; the hub now runs 0.0.3, from ${lagging.sys}, which still needs updating to ${OWN.version}: its deployment's update moves it` });
+  assert.deepEqual(await bring(behind, { home: unitHome }), { ok: true, line: `${at}: installed${BEHIND}` });
   const older = ops({ running: [HUB({ service: 'factory-center.service', version: '0.0.4' })], source: lagging.sys });
   assert.deepEqual(await bring(older, { home: unitHome }), { ok: true, line: `the hub (pid 4242, port 8799) runs 0.0.4 (old): kept, the dispatcher's worktree ${lagging.sys} holds 0.0.3, older: never replaced with an older copy` });
   assert.deepEqual(older.calls, [['running']]);

@@ -32,7 +32,7 @@ test('#1261 the layout rules: a card holding more than itself, a row out of step
   ]);
   assert.deepEqual(headerFaults([{ at: 'Usage', w: 300 }, { at: 'Data', w: 200 }], [{ at: 'Usage', w: 300.5 }, { at: 'Data', w: 230 }], 'h'), ["h: the header's Data box is 200 px wide before a refresh, 230 px after"]);
   assert.deepEqual(headerFaults([{ at: 'Usage', w: 300 }], [], 'h'), ["h: the header's Usage box is 300 px wide before a refresh, gone after"]);
-  assert.deepEqual(Object.keys(BUGS).length, 13, 'each bug, put back by its own CSS or page text');
+  assert.deepEqual(Object.keys(BUGS).length, 14, 'each bug, put back by its own CSS or page text');
 });
 
 // protects: on a narrow screen the whole panel stays pinned at every scroll, under its bound, with the heads under it

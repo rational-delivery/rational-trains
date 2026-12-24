@@ -21,10 +21,11 @@ import { gcloudEnv, gcloudToken, RUNTIME_PERMISSIONS, SERVICE_ACCOUNT, signInFix
 import { installId, journalRepo, named, stateDir } from '../lib/files.mjs';
 import { hookVerdict } from '../lib/session-hook-install.mjs';
 import { conductorsVerdict } from '../lib/conductor-worktree.mjs';
+import { jobEnv, linkedNodeDir, nodeCommand } from '../lib/platform.mjs';
 import { openDatabase, SqliteRefused, untestedSqlite } from '../lib/sqlite.mjs';
 import { placesOf, staleLine, taggedLines } from './dispatch-cron.mjs';
 import { scheduleVerdict } from './journal-pull-schedule.mjs';
-import { installWatchdog, unitAgent, watchdogPlaces, watchdogTimer } from './machine.mjs';
+import { installWatchdog, laidByANode, unitAgent, watchdogPlaces, watchdogTimer } from './machine.mjs';
 import { CODEX_MIN_VERSION, CODEX_UPGRADE, codexTooOld, codexVersionOf } from '../cloud-reviewer/codex-train.mjs';
 import { sandboxRow, sandboxVerdict } from '../cloud-reviewer/lib/codex-sandbox.mjs';
 import { autopilotSaid, autopilotState } from './autopilot.mjs';
@@ -39,6 +40,7 @@ import { journalFile } from '../quality/sqlite-schema.mjs';
 import { readsVerdict } from '../quality/sqlite-reads.mjs';
 import { BOARD_FIELDS } from '../quality/board-fields.mjs';
 import { BILLING_VIEWS, installedBill } from '../quality/billing.mjs';
+import { identitySql, ownerIn, ownersViews } from '../quality/views-owner.mjs';
 import { ORDER as STATUS_ORDER } from '../quality/statuses.mjs';
 import { FACTORY_REPO, systemPrefix, systemRoot } from '../lib/system-root.mjs';
 import { defaultAccount } from './usage.mjs';
@@ -476,14 +478,20 @@ function itemsOf(c, io) {
       label: 'the views key by repository',
       needs: ['cloud'],
       notMine: offCloud,
-      check: journalItem(() => KEYED_VIEWS, 'views', `bash ${RT}quality/setup.sh --views, which a named deployment runs while no table of its dataset holds a row with no repo (${SYSTEM_ISSUES}#201)`),
+      check: journalItem(() => KEYED_VIEWS, 'views', `bash ${RT}quality/setup.sh --views, which a named deployment runs while no table of its dataset holds a row with no repo (${SYSTEM_ISSUES}#201), and which leaves a view already there to the journal's first deployment (${SYSTEM_ISSUES}#2681)`),
     },
     {
       group: 'Google Cloud',
       label: `the billing export's views (${BILLING_VIEWS.join(', ')})`,
       needs: ['cloud'],
       notMine: offCloud,
-      check: () => installedBill({ project: String(c.project), dataset: String(c.dataset), raw: settings.get('billingExport'), query: (sql) => io.query(sql, String(c.project)), setup: `bash ${RT}quality/setup.sh --views` }).then(([kind, text]) => (new Map([['ok', ok], ['bad', bad]]).get(kind) ?? notMine)(text)),
+      check: async () => {
+        const query = async (/** @type {string} */ sql) => io.query(sql, String(c.project));
+        // No identity recorded, or none read: the views are judged by this deployment's own setting.
+        const owner = ownerIn(await query(identitySql(`${c.project}.${c.dataset}`)).catch(() => null), c.repo);
+        const [kind, text] = await installedBill({ project: String(c.project), dataset: String(c.dataset), raw: settings.get('billingExport'), query, setup: `bash ${RT}quality/setup.sh --views`, owners: owner && ownersViews(owner) });
+        return (new Map([['ok', ok], ['bad', bad]]).get(kind) ?? notMine)(text);
+      },
     },
     {
       group: 'Google Cloud',
@@ -624,9 +632,6 @@ export async function reviewedRuns(c, io, keyedTables) {
   return Number(rows[0]?.n ?? 0);
 }
 
-/** dispatch.sh's own PATH, before cron's, which adds no other node. */
-const NIGHT_PATH = '$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin';
-
 const NIGHT_PROBE = `import { loadSqlite, SqliteRefused } from ${JSON.stringify(new URL('../lib/sqlite.mjs', import.meta.url).href)};
 try {
   const db = new (loadSqlite().DatabaseSync)(':memory:');
@@ -636,10 +641,11 @@ try {
   console.log(JSON.stringify({ refused: error.message }));
 }`;
 
-/** The loader's check under the node dispatch.sh runs (#269). @param {Io} io @returns {Verdict} */
+/** The loader's check under the node dispatch.sh runs (#269): its own PATH, before cron's, which adds no other. @param {Io} io @returns {Verdict} */
 function nightNode(io) {
-  const bin = (io.run('sh', ['-c', 'PATH=$1; command -v node', 'sh', NIGHT_PATH.replace('$HOME', io.home)]) ?? '').trim();
-  if (!bin) return bad(`the SQLite journal needs Node 24 LTS: dispatch.sh's PATH (${NIGHT_PATH}) has no node`);
+  const { PATH } = jobEnv({ home: io.home, platform: 'linux' });
+  const bin = (io.run('sh', ['-c', 'PATH=$1; command -v node', 'sh', PATH]) ?? '').trim();
+  if (!bin) return bad(`the SQLite journal needs Node 24 LTS: dispatch.sh's PATH (${PATH.replaceAll(io.home, '$HOME')}) has no node`);
   let said = null;
   try {
     said = JSON.parse((io.run(bin, ['--input-type=module', '-e', NIGHT_PROBE]) ?? '').trim().split('\n').at(-1) ?? '');
@@ -674,6 +680,37 @@ async function journalOpens(file, io) {
 export { watchdogTimer };
 export { NO_PUSH, NOTIFY_ENV } from './push-verdict.mjs';
 
+const agentPath = (/** @type {string} */ text) => readAgent(text)?.env?.PATH;
+
+/** How an agent was laid: as this check would, or by any Node here, with the installer's link or (`unlinked`) before it. @param {string} have @param {string} want @param {Parameters<typeof laidByANode>[1]} agent */
+function agentLaid(have, want, agent) {
+  const linked = linkedNodeDir(agent.home);
+  if (have === want || linked == null) return { right: have === want, unlinked: false };
+  const right = laidByANode(have, agent, linked);
+  return { right, unlinked: !right && laidByANode(have, agent, null) };
+}
+
+/**
+ * The watchdog's LaunchAgent against the one `from` lays. `unlinked` (#2671): laid before the installer linked its Node; a ❌ there
+ * would stop the update whose machine step lays it again.
+ * @param {{ from: string, home: string, deployment: string | null, names: typeof MACHINE_NAMES }} o @returns {{ lack?: string, unlinked?: string }}
+ */
+function watchdogAgent(o) {
+  const at = agentFile(o.home, labelOf('watchdog', o.deployment));
+  const file = path.basename(at);
+  const have = readText(at);
+  if (have == null) return { lack: `missing: ${file}` };
+  const agent = { ...o, units: watchdogPlaces(o).units };
+  const want = unitAgent(agent);
+  const { right, unlinked } = agentLaid(have, want, agent);
+  if (!right && !unlinked) {
+    return { lack: `not the dispatcher worktree's: ${file}${agentPath(have) !== agentPath(want) ? ` (its PATH is not this node's, ${path.dirname(nodeCommand())}: node moved since the install?)` : ''}` };
+  }
+  // launchd refuses a group- or world-writable plist.
+  if ((fs.statSync(at).mode & 0o777) !== 0o644) return { lack: `not mode 644: ${file}` };
+  return unlinked ? { unlinked: `${file}, its PATH without the installed Node's folder, is from before that Node was linked` } : {};
+}
+
 /**
  * Byte for byte against the dispatcher worktree's own copy, by installWatchdog's dry run; on macOS the LaunchAgent too.
  * @param {{ worktree: string, home: string, deployment: string | null, mac: boolean, exists: (file: string) => boolean }} o
@@ -690,17 +727,10 @@ function watchdogCopiesVerdict({ worktree, home, deployment, mac, exists }) {
   const differ = dry.lines.filter((l) => /: would be (updated|installed) \(mode \d+\)$/.test(l)).map((l) => l.slice(0, l.lastIndexOf(': would be ')));
   const names = (/** @type {boolean} */ there) => differ.filter((f) => exists(f) === there).map((f) => path.basename(f));
   const found = [...(names(false).length ? [`missing: ${names(false).join(', ')}`] : []), ...(names(true).length ? [`not the dispatcher worktree's: ${names(true).join(', ')}`] : [])];
-  if (mac) {
-    const label = labelOf('watchdog', deployment);
-    const want = unitAgent({ from, home, deployment, names: own, units: watchdogPlaces({ home, deployment, names: own }).units });
-    const have = readText(agentFile(home, label));
-    const pathOf = (/** @type {string} */ text) => readAgent(text)?.env?.PATH;
-    if (have == null) found.push(`missing: ${label}.plist`);
-    else if (have !== want) found.push(`not the dispatcher worktree's: ${label}.plist${pathOf(have) === pathOf(want) ? '' : ` (its PATH is not this node's, ${path.dirname(process.execPath)}: node moved since the install?)`}`);
-    // launchd refuses a group- or world-writable plist.
-    else if ((fs.statSync(agentFile(home, label)).mode & 0o777) !== 0o644) found.push(`not mode 644: ${label}.plist`);
-  }
-  return found.length ? bad(`${found.join('; ')}: ${fix}`) : ok(undefined);
+  const agent = mac ? watchdogAgent({ from, home, deployment, names: own }) : {};
+  if (agent.lack) found.push(agent.lack);
+  if (found.length) return bad(`${found.join('; ')}: ${fix}`);
+  return agent.unlinked ? warn(`${agent.unlinked}: ${fix} adds it`) : ok(undefined);
 }
 
 /** @param {string | null} said `codex --version`'s words @returns {Verdict} */

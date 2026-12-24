@@ -105,8 +105,8 @@ names; a step with nothing left to remove does nothing (#580).
    goes while the uninstall holds it, and the folder once empty; one a refresh holds is kept and named. The next
    refresh lays its lock again, and one that opened a file the uninstall removed takes the new file's lock (#1047).
 
-   The machine's own locks in the state root, `~/.rational-trains/activation.lock` and `journal.lock` (#1189), which
-   every deployment here takes: kept and named while another deployment is left, and with the last one each free one
+   The machine's own locks in the state root, `~/.rational-trains/activation.lock`, `journal.lock` (#1189) and
+   `upgrade.lock` (#2675), which every deployment here takes: kept and named while another deployment is left, and with the last one each free one
    goes, one still held being named.
 
    A path an update left reachable through a link from an old name to the new one (`~/.local/lib/<OLD_MACHINE_NAMES.dir>`,

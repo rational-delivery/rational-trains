@@ -15,7 +15,9 @@ import { BLANK_LEAKS, blankValues, valuePattern } from '../lib/boundary.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { FACT_KEYS } from '../lib/product.mjs';
 import { loadSettings, parseEnvLines, PRODUCT_FILE, REGISTRY, REPO_ROOT as ROOT } from '../lib/settings.mjs';
-import { FACTORY_REPO, OLD_PUBLIC_SOURCES, PUBLIC_SOURCE, SYSTEM_FOLDER, systemPrefix, systemRoot } from '../lib/system-root.mjs';
+import { FACTORY_REPO, OLD_PUBLIC_SOURCES, PUBLIC_SOURCE, SYSTEM_FOLDER, systemFolderOf, systemPrefix, systemRoot } from '../lib/system-root.mjs';
+
+export { systemFolderOf };
 
 const USAGE = `node ${systemPrefix()}ci/system-smoke.mjs [--root DIR] [--out <file>]`;
 const HELD = `${SYSTEM_FOLDER}/`;
@@ -46,12 +48,6 @@ const commandOf = (check, root) => {
   const print = (check.print ?? []).map((f) => `console.log(JSON.stringify(await m[${JSON.stringify(f)}]()));`).join('');
   return [process.execPath, '--input-type=module', '-e', `const m = await import(${url});${print}`];
 };
-
-/** The file only the system's root holds, in a product's copy under rational-trains/. */
-const ROOT_MARK = path.join('lib', 'system-root.mjs');
-
-/** Where `root` holds the system: `rational-trains` in a product's copy, '' at the system's own root (#933). @param {string} root */
-export const systemFolderOf = (root) => (!fs.existsSync(path.join(root, SYSTEM_FOLDER, ROOT_MARK)) && fs.existsSync(path.join(root, ROOT_MARK)) ? '' : SYSTEM_FOLDER);
 
 /** The checks of a checkout whose system is at `prefix`, `rational-trains/` or ''. @param {string} prefix @returns {readonly Check[]} */
 const checksAt = (prefix) =>

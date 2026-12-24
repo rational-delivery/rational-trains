@@ -474,6 +474,11 @@ address). So:
 - **The check**: once a day, the marketplace's newest tag (`git ls-remote --tags`), cached in `~/.rational-trains/`.
 - **Shown in the pane**, above the versions line, never in the status line: `⬆ Rational Trains 0.7.38 is available · you run
   0.7.37`, one line on what is in it, "Trains keep running; update between trains", What's new ↗ and how to update.
+- **Once `rt check` has installed it on this machine** (#2674), and while the deployment's copy is older, the pane says
+  `⬆ Rational Trains 0.8.10 ready · this deployment runs 0.8.9` in its place, with **Open the upgrade screen ↗**, and the
+  status line in the product's folder has a row of its own, `⬆ 0.8.10 ready`: it turns with the train's and yields to any
+  deployment that waits for you. A deployment that is on it shows neither
+  ([the record](binary-install.md#the-next-release-fetched-before-anyone-asks-2674)).
 - **One notification per new version**, unless notifications are off.
 
 **How it is built** (#1653): `train/watch/release-check.mjs` finds the marketplace the plugin came from in Claude Code's

@@ -95,9 +95,9 @@ export const MOVES = Object.freeze({
   checkout: { by: 'you', text: 'fast-forward it to main, in the primary checkout', command: null },
   dispatcher: { by: 'system', text: "its next tick with no train on its way activates main's release", command: null },
   server: { by: 'system', text: 'the hub restarts it on its new copy within a minute; Restart on the strip does it now', command: null },
-  hub: { by: 'you', text: "as the machine's service it restarts itself on its new copy; one started by hand, stop it and start it again", command: null },
+  hub: { by: 'you', text: "as the machine's service it moves with the next activation, catch-up or rt upgrade here; one started by hand, stop it and start it again", command: null },
   watchdog: { by: 'system', text: "the dispatcher's next activation lays main's copy of it", command: null },
-  mcp: { by: 'you', text: 'reconnect it (/mcp, then plugin:rational-trains:trains, Reconnect), which keeps the conversation; Finish update, on the upgrade screen, lists each session behind', command: null },
+  mcp: { by: 'you', text: 'reconnect it (/mcp, then plugin:rational-trains:trains, Reconnect), which keeps the conversation; where the upgrade screen offers Finish update, it lists each session behind', command: null },
   plugin: { by: 'you', text: 'update it in every scope it is installed in, each in its own account and folder, then open a new session; Finish update, on the upgrade screen, does it after the checkout', command: null },
 });
 
@@ -143,7 +143,7 @@ const stopStrip = (activation, dir) => ({
 /**
  * The one strip due: a failed activation first, whole, while it stands (#2210); else never one this browser has shown before
  * (`seen`): this page's server still behind its copy past STAYS_MS, with the restart where a hub serves the page; else a
- * session's status MCP behind, with the catch-up that lists each such session and what it needs (#2211), and no button. The
+ * session's status MCP behind, with the upgrade screen that says what it needs (#2211), and no button. The
  * stop's commands run in the primary checkout `dir`, and none is offered to copy before it is read (#2417).
  * @param {{ gap: ReturnType<typeof serverGap>, since: number | null, now: number, hub: boolean, list: Component[], reference: string | null, seen: (key: string) => boolean, activation?: Stop | null, dir?: string | null }} o
  * @returns {{ key: string, text: string, button: string | null, lines?: string[], commands?: string[], stays?: true, upgrade?: true } | null}
@@ -156,7 +156,7 @@ export function stripOf({ gap, since, now, hub, list, reference, seen, activatio
   }
   for (const c of list.filter((x) => x.name === 'mcp' && x.state === 'behind')) {
     const key = `mcp:${c.version}>${reference}`;
-    if (!seen(key)) return { key, text: `${c.label[0].toUpperCase()}${c.label.slice(1)} runs ${c.version}, the copy is ${reference}: Finish update, on the upgrade screen, lists each session behind and what it needs, a reconnect that keeps the conversation.`, button: null, upgrade: true };
+    if (!seen(key)) return { key, text: `${c.label[0].toUpperCase()}${c.label.slice(1)} runs ${c.version}, the copy is ${reference}: the upgrade screen says what each session behind needs, a reconnect that keeps the conversation.`, button: null, upgrade: true };
   }
   return null;
 }

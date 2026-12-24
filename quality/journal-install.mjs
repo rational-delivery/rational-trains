@@ -5,7 +5,7 @@
 // The journal's tables brought up to quality/schema's files, additively (#931), then on BigQuery the first deployment's
 // older rows given the `repo` they lack (#941), and its views made from quality/views' files, each owned by the version
 // that made it (#932); --diff prints the plan and applies nothing.
-// Its last line is one JSON line. 0 done, 1 a read or a write failed, 2 usage.
+// Its last line is one JSON line. 0 done, 1 a read or a write failed, 2 usage, or the views refused to a named deployment (rt#201).
 // RT_JOURNAL_TOKEN: the token to apply them with, setup.sh's operator's (#523); unset, gcloudToken()'s, as the machine step's.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -25,6 +25,9 @@ import { seedMoments } from './policy-moments.mjs';
 import { qualityOff } from './record.mjs';
 import { INDEXES, journalTables, SCHEMA_DIR, tableSchema } from './sqlite-schema.mjs';
 import { newerStamp } from './sqlite-views.mjs';
+import { IDENTITY, identitySql, LEGACY_KEY, otherOwner, OWNER_NAME, ownersViews } from './views-owner.mjs';
+
+export { IDENTITY, LEGACY_KEY };
 
 /**
  * @typedef {import('./bigquery.mjs').TableField} Field
@@ -33,10 +36,10 @@ import { newerStamp } from './sqlite-views.mjs';
  * @typedef {{ token?: string, fetchImpl?: typeof fetch, project?: string, dataset?: string }} Target
  * @typedef {{ table: string, create: TableSpec | null, patch: Field[] | null, changes: string[], refused: string[] }} TablePlan
  * @typedef {'create' | 'replace' | 'keep' | 'same' | 'refuse'} ViewAction
- * @typedef {{ view: string, sql: string, action: ViewAction, etag: string | null, line: string, bill?: BillState }} ViewPlan
- * @typedef {{ made: string[], kept: string[], same: string[], failed: string | null, rest: string[] }} ViewsDone
+ * @typedef {{ view: string, sql: string, action: ViewAction, etag: string | null, line: string, bill?: BillState, owner?: string }} ViewPlan
+ * @typedef {{ made: string[], kept: string[], same: string[], failed: string | null, rest: string[], owner?: string }} ViewsDone
  * @typedef {import('./billing.mjs').BillState} BillState
- * @typedef {{ ok: boolean, store: string | null, plan: { changes: string[], refused: string[] }, did: string[], left: string[], held?: boolean, off?: boolean }} Result
+ * @typedef {{ ok: boolean, store: string | null, plan: { changes: string[], refused: string[] }, did: string[], left: string[], held?: boolean, off?: boolean, refused?: boolean, owner?: string }} Result owner: --diff's, the repository whose the views are where it is another's (#2675)
  * @typedef {(line: string) => void} Log
  * @typedef {(ms: number) => Promise<unknown>} Pause
  */
@@ -189,9 +192,6 @@ function sqliteStep({ diff, log }) {
   }
 }
 
-export const IDENTITY = 'journal_identity';
-export const LEGACY_KEY = 'legacy_repo';
-const IDENTITY_SQL = `SELECT value FROM \`{{project}}.{{dataset}}.${IDENTITY}\` WHERE key = '${LEGACY_KEY}' ORDER BY recorded_at LIMIT 1`;
 const BUFFERED = /streaming buffer/i;
 
 /** @param {string} table */
@@ -199,7 +199,7 @@ const backfillSql = (table) => `UPDATE \`{{project}}.{{dataset}}.${table}\` SET 
 
 /** The oldest row's value: recorded once, by the first deployment, and never taken from this checkout after. @param {Target & { token: string }} opts @returns {Promise<string | null>} */
 async function legacyRepo(opts) {
-  const [row] = await query(IDENTITY_SQL, { ...opts, from: 'write' });
+  const [row] = await query(identitySql(), { ...opts, from: 'write' });
   return typeof row?.value === 'string' && row.value ? row.value : null;
 }
 
@@ -377,7 +377,8 @@ const viewSql = (view, legacy = null, bill = null) => {
   return body(renderTemplate(fs.readFileSync(path.join(VIEWS_DIR, `${view}.sql`), 'utf8'), bill && isBillingView(view) ? billConfig(cfg, bill) : cfg)).trim();
 };
 
-const OWNER_NAME = /^[\w.-]+\/[\w.-]+$/;
+/** `otherOwner` for this checkout. @param {string | null} legacy */
+const viewsOwner = (legacy) => (legacy == null ? null : otherOwner(legacy, config().repo));
 
 /** journal_identity's legacy_repo, null where the table or the value is missing; a value not owner/name throws. @param {Target & { token: string }} opts @returns {Promise<string | null>} */
 async function viewsLegacy(opts) {
@@ -402,6 +403,16 @@ export function planView(view, sql, live, version) {
 }
 
 /**
+ * planView where the views may be another deployment's (#2681): with `owner`, its repository, one that is there is kept whatever its version.
+ * @param {string} view @param {string} sql @param {TableMeta | null} live @param {{ version: string | null, owner?: string | null }} o @returns {ViewPlan}
+ */
+function planOwned(view, sql, live, { version, owner }) {
+  const plan = planView(view, sql, live, version);
+  if (!owner) return plan;
+  return live?.type === 'VIEW' ? { ...plan, owner, action: 'keep', line: `view ${view}: kept, ${owner}'s` } : { ...plan, owner };
+}
+
+/**
  * RT_BILLING_EXPORT's table as the journal's reader sees it, where it says it is (#1986); `billing`, a value in place of the
  * setting's. @param {Target & { token: string }} opts @param {string | null} [billing] @returns {Promise<BillState>}
  */
@@ -409,25 +420,27 @@ const viewsBill = (opts, billing) => billState(billing === undefined ? config() 
 
 /**
  * Every view's plan; the billing views are always made, reading the export or saying it is not read, never kept from an
- * export before (#1986). @param {Target & { names?: readonly string[], version?: string | null, legacy?: string | null, billing?: string | null }} o
+ * export before (#1986), but for another deployment's, whose bill is not this one's to read (#2681). @param {Target & { names?: readonly string[], version?: string | null, legacy?: string | null, billing?: string | null }} o
  * @returns {Promise<ViewPlan[]>}
  */
 export async function planViews({ names = VIEWS, version = rtVersion(), legacy = null, billing, ...target }) {
   const opts = { ...target, token: String(target.token) };
-  const bill = names.some(isBillingView) ? await viewsBill(opts, billing) : null;
-  return Promise.all(
-    names.map(async (view) => {
-      const plan = planView(view, viewSql(view, legacy, bill), await tableMeta(view, opts), version);
-      return bill && isBillingView(view) ? { ...plan, bill } : plan;
-    }),
-  );
+  const owner = viewsOwner(legacy);
+  const live = await Promise.all(names.map((view) => tableMeta(view, opts)));
+  const bills = names.map((view, i) => isBillingView(view) && !(owner && live[i]));
+  const bill = bills.includes(true) ? await viewsBill(opts, billing) : null;
+  return names.map((view, i) => {
+    const plan = planOwned(view, viewSql(view, legacy, bill), live[i], { version, owner });
+    return bill && bills[i] ? { ...plan, bill } : plan;
+  });
 }
 
 /** @typedef {{ opts: Target & { token: string }, version: string | null, log: Log, pause: Pause }} Trying */
 
-/** One try: the view's label read again after the first, then the write its plan asks for, if any. @param {ViewPlan} plan @param {boolean} again @param {Trying} o */
+/** One try: whose the views are and the view's label read again after the first, then the write its plan asks for, if any. @param {ViewPlan} plan @param {boolean} again @param {Trying} o */
 async function tryView(plan, again, { opts, version }) {
-  const now = again ? planView(plan.view, plan.sql, await tableMeta(plan.view, opts), version) : plan;
+  const legacy = again ? await viewsLegacy(opts) : null;
+  const now = again ? planOwned(plan.view, viewSql(plan.view, legacy, plan.bill), await tableMeta(plan.view, opts), { version, owner: viewsOwner(legacy) }) : plan;
   const spec = { query: now.sql, labels: version ? { [OWNER]: labelOf(version) } : {} };
   if (now.action === 'create') await putView(now.view, spec, opts);
   else if (now.action === 'replace') await patchView(now.view, spec, String(now.etag), opts);
@@ -471,21 +484,29 @@ export async function applyViews(plans, { version = rtVersion(), log = () => {},
       return r;
     }
     into[plan.action].push(plan.view);
+    if (plan.owner) r.owner = plan.owner;
     if (plan.action === 'create' || plan.action === 'replace') log(`OK    ${plan.line}`);
     else if (plan !== first) log(`${TAG[plan.action]}${plan.line}, read again`);
   }
   return r;
 }
 
-/** @param {ViewPlan[]} plans @returns {BillState | null} */
-const billOf = (plans) => plans.find((p) => p.bill)?.bill ?? null;
+/** What the billing views say, of those `plans` make: another deployment's are never described by this one's setting (#2681). @param {ViewPlan[]} plans @param {string | null} [owner] @returns {{ state: BillState['state'], line: string } | null} */
+function billOf(plans, owner) {
+  const billed = plans.filter((p) => p.bill);
+  const bill = billed[0]?.bill;
+  return bill ? { state: bill.state, line: billLine(bill, owner ? `the cost views made here (${billed.map((p) => p.view).join(', ')})` : undefined) } : null;
+}
 
 /** @param {ViewPlan[]} plans @param {Log} log */
 function printViewPlan(plans, log) {
-  const bill = billOf(plans);
-  if (bill) log(`${bill.state === 'unread' ? 'WARN  ' : 'PLAN  '}${billLine(bill)}`);
-  for (const p of plans) if (p.action !== 'same') log(`${TAG[p.action]}${p.line}`);
-  if (!plans.some((p) => ['create', 'replace', 'refuse'].includes(p.action))) log(`PLAN  nothing to change: the ${plans.length} views are this copy's, or a newer one's`);
+  const owner = plans.find((p) => p.owner)?.owner ?? null;
+  const bill = billOf(plans, owner);
+  const kept = owner ? plans.filter((p) => p.action === 'keep').length : 0;
+  if (bill) log(`${bill.state === 'unread' ? 'WARN  ' : 'PLAN  '}${bill.line}`);
+  if (owner && kept) log(`${TAG.keep}${kept} of ${plans.length} views kept as they are: they are ${ownersViews(owner)}`);
+  for (const p of plans) if (p.action !== 'same' && !(owner && p.action === 'keep')) log(`${TAG[p.action]}${p.line}`);
+  if (!kept && !plans.some((p) => ['create', 'replace', 'refuse'].includes(p.action))) log(`PLAN  nothing to change: the ${plans.length} views are this copy's, or a newer one's`);
 }
 
 /** @param {string} where @param {ViewPlan[]} plans @param {ViewsDone | null} r null: --diff @returns {Omit<Result, 'store'>} */
@@ -493,12 +514,14 @@ function reportedViews(where, plans, r) {
   const of = (/** @type {ViewAction[]} */ actions) => plans.filter((p) => actions.includes(p.action)).map((p) => p.line);
   const plan = { changes: of(['create', 'replace']), refused: of(['refuse']) };
   const at = `the journal's views in ${where}`;
-  if (!r) return { ok: true, plan, did: [`${at}: the plan alone (--diff): ${plan.changes.length} change(s), nothing applied`], left: [] };
-  /** @type {[string[], string][]} */
-  const lists = [[r.kept, "kept, a newer installation's"]];
-  const named = lists.flatMap(([views, what]) => (views.length ? [`; ${what}: ${views.join(', ')}`] : []));
-  const bill = billOf(plans);
-  if (bill) named.push(`; ${billLine(bill)}`);
+  if (!r) {
+    const other = plans.find((p) => p.owner)?.owner;
+    return { ok: true, ...(other ? { owner: other } : {}), plan, did: [`${at}: the plan alone (--diff): ${plan.changes.length} change(s), nothing applied`], left: [] };
+  }
+  const owner = r.owner ?? null;
+  const named = !r.kept.length ? [] : [owner ? `; ${r.kept.length} kept as they are, ${ownersViews(owner)}` : `; kept, a newer installation's: ${r.kept.join(', ')}`];
+  const bill = billOf(owner ? plans.filter((p) => r.made.includes(p.view)) : plans, owner);
+  if (bill) named.push(`; ${bill.line}`);
   const rest = r.rest.length > 1 ? `, and the ${r.rest.length - 1} after it` : '';
   const left = r.failed ? [`${at}: not made: ${r.failed}${rest}: once it is fixed: node ${TOOL} --views ${r.rest.join(' ')}, or the next update's machine step`] : [];
   return { ok: !r.failed, plan, did: [`${at}: ${r.made.length} made, ${r.same.length} unchanged${named.join('')}`], left };
@@ -510,6 +533,19 @@ async function unstamped(opts) {
   return (await query(`SELECT t FROM (${counts.join(' UNION ALL ')}) WHERE n > 0 ORDER BY t`, { ...opts, from: 'write' })).map((row) => String(row.t));
 }
 
+/** @param {Target & { token: string }} opts */
+const nullRepoTables = (opts) =>
+  unstamped(opts).catch((error) => {
+    throw new Error(`the rows with no repo could not be counted (${reason(error)}); bash rational-trains/quality/setup.sh --tables makes every table first`);
+  });
+
+/** #2210: the way out of rows with no repo, which was found only by reading the code (#941). */
+const WAY_OUT = Object.freeze([
+  'the way out: give those rows their repo with the legacy repo backfill, run from the first deployment, whose rows they are (its checkout, RT_DEPLOYMENT unset):',
+  'node rational-trains/quality/journal-install.mjs --tables',
+  'then run bash rational-trains/quality/setup.sh --views here again',
+]);
+
 /** @param {Target & { diff: boolean, log: Log, names: readonly string[], version: string | null, deployment: string | null, pause?: Pause, billing?: string | null }} o */
 async function bigqueryViews({ diff, log, names, version, deployment, pause, billing, ...target }) {
   const where = journalName(undefined, WRITE);
@@ -517,14 +553,19 @@ async function bigqueryViews({ diff, log, names, version, deployment, pause, bil
   let plans;
   try {
     token = target.token ?? gcloudToken();
-    const held = deployment ? await unstamped({ ...target, token }) : [];
+    const to = { ...target, token };
+    const { legacy, unread } = await viewsLegacy(to).then((found) => ({ legacy: found, unread: null }), (error) => ({ legacy: null, unread: error }));
+    const guarded = deployment != null && legacy == null;
+    const held = guarded ? await nullRepoTables(to) : [];
     if (held.length) {
       const line = `the journal's views in ${where}: none made: this deployment names itself (RT_DEPLOYMENT=${deployment}), and the journal holds rows with no repo (in ${held.join(' ')}): the views file them under this checkout's repository, so only the first deployment makes them there (rt#201)`;
       log(`REFUSE ${line}`);
-      return { ok: true, plan: NO_PLAN, did: [], left: [line] };
+      for (const step of WAY_OUT) log(`      ${step}`);
+      return { ok: true, refused: true, plan: NO_PLAN, did: [], left: [line] };
     }
-    if (deployment) log(`OK    no row of ${where} lacks repo: its views are this deployment's (RT_DEPLOYMENT=${deployment})`);
-    plans = await planViews({ ...target, token, names, version, billing, legacy: await viewsLegacy({ ...target, token }) });
+    if (guarded) log(`OK    no row of ${where} lacks repo: its views are this deployment's (RT_DEPLOYMENT=${deployment})`);
+    if (unread) throw unread;
+    plans = await planViews({ ...to, names, version, billing, legacy });
   } catch (error) {
     return failed('views', where, 'not read', error);
   }
@@ -546,7 +587,7 @@ function sqliteViewsStep({ diff, log }) {
 }
 
 /**
- * The plan printed, then each view made in turn; a named deployment makes none while a row of the journal lacks repo.
+ * The plan printed, then each view made in turn; a named deployment makes none while a row of the journal lacks repo and no legacy_repo is recorded.
  * @param {Target & { diff?: boolean, names?: readonly string[], env?: NodeJS.ProcessEnv, log?: Log, version?: string | null, deployment?: string | null, pause?: Pause, billing?: string | null }} [o]
  * @returns {Promise<Result>}
  */
@@ -585,7 +626,7 @@ async function main(argv) {
     r = { store: null, ...failed(what, null, 'not applied', error) };
   }
   console.log(JSON.stringify(r));
-  return r.ok ? 0 : 1;
+  return r.refused ? 2 : r.ok ? 0 : 1;
 }
 
 if (isMainModule(import.meta.url)) process.exitCode = await main(process.argv.slice(2));

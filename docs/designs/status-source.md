@@ -727,7 +727,8 @@ command, and the test runs it as their `SKILL.md` writes it: a prose importer is
 not deployed: `--http` says so and exits 2. Auth and hosting come with the first pilot.
 
 **The launch contract.** The plugin's `.mcp.json` runs
-`node ${CLAUDE_PLUGIN_ROOT}/train/status/mcp-server.mjs --product ${CLAUDE_PROJECT_DIR}`, with no `:-` default. A plugin's
+`sh ${CLAUDE_PLUGIN_ROOT}/bin/rt-node ${CLAUDE_PLUGIN_ROOT}/train/status/mcp-server.mjs --product ${CLAUDE_PROJECT_DIR}`, with
+no `:-` default; `bin/rt-node` finds the Node ([the installed Node's link](machine-state.md#the-installed-nodes-link-2671)). A plugin's
 server gets both by Claude Code's literal substitution of `${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_PROJECT_DIR}`; a
 `${CLAUDE_PLUGIN_ROOT:-.}` is not that name, so it falls to the session's environment, which holds no plugin root, and
 its `.` is the product's folder, where no `train/status/mcp-server.mjs` is (#1102).

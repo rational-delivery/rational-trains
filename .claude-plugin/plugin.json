@@ -1,6 +1,6 @@
 {
   "name": "rational-trains",
-  "version": "0.8.8.1",
+  "version": "0.8.9",
   "description": "Rational Trains: the train-* skills that form, review, polish and inspect autopilot trains of Claude-built changes, and the rules they read in instructions/. After the install, say \"install Rational Trains here\" (or run /rational-trains:rt-setup) to set it up in your repository.",
   "author": {
     "name": "Andrei Fralou"

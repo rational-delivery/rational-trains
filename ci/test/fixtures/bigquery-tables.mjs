@@ -132,8 +132,11 @@ export function withRows(fake, rows = {}, { refuse = {} } = {}) {
   return { fetchImpl, rows, asked, updated: () => asked.flatMap((q) => BACKFILL.exec(q)?.[1] ?? []), inserts: () => asked.filter((q) => q.startsWith('insert ')) };
 }
 
+/** `fetchImpl` with each query that holds `text` answered 403; none without it. @param {typeof fetch} fetchImpl @param {string} [text] @returns {typeof fetch} */
+export const denying = (fetchImpl, text) => async (input, init) => (text && QUERIES.test(String(input)) && String(init?.body).includes(text) ? refusal(403, 'Access Denied: the stand-in refuses this read') : fetchImpl(input, init));
+
 /**
- * A child's stand-in, over `state` (`{ tables, rows?, refuse?, flaky?, unstamped? }`) kept in `dir`: the environment that makes it
+ * A child's stand-in, over `state` (`{ tables, rows?, refuse?, flaky?, unstamped?, denied? }`) kept in `dir`: the environment that makes it
  * the child's fetch, its gcloud token and the journal on, and readers of what the child asked and left.
  * @param {string} dir @param {Record<string, unknown>} state
  */
@@ -164,7 +167,7 @@ if (file) {
   globalThis.fetch = async (input, init) => {
     if (!String(input).startsWith(HOST)) return real(input, init);
     const before = fake.requests.length;
-    const res = await (rowed ?? fake).fetchImpl(input, init);
+    const res = await denying((rowed ?? fake).fetchImpl, state.denied)(input, init);
     fs.writeFileSync(file, JSON.stringify(state));
     log(fake.requests.length > before ? fake.requests.at(-1) : { asked: rowed?.asked.at(-1), status: res.status });
     return res;

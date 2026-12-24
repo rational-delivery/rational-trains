@@ -18,7 +18,7 @@ import { conductorSessions, socketFor } from './conductor-pane.mjs';
 import { closeFinished } from './dispatch.mjs';
 import { removePull } from './journal-pull-schedule.mjs';
 import { linesOf, lockOf, onMac, placesOf, readSchedule, TAG, taggedLines, uninstall as unschedule, withoutCronLine } from './dispatch-cron.mjs';
-import { HUB_UNIT, hubRecord, installHub, removeHub, twLinked, twPlaces, WATCHDOG_FILES, watchdogPlaces } from './machine.mjs';
+import { HUB_UNIT, hubRecord, installHub, removeHub, twLinked, twPlaces, WATCHDOG_FILES, WATCHDOG_NODE, watchdogPlaces } from './machine.mjs';
 import { masked } from './watch/schedule-line.mjs';
 import { uninstall as guardOut } from './push-guard.mjs';
 import { sideLabel } from './setup/bootstrap.mjs';
@@ -31,7 +31,7 @@ import { guardOf, heldBack, lockHeld, SANDBOX, worktreesOf } from './worktree-re
 import { loadConfig } from '../lib/config.mjs';
 import { markObsolete, movedWords, OBSOLETE_FILE, obsoleteOf, predating, SKIPPERS } from '../lib/deployment-obsolete.mjs';
 import { listed, listPlugins, servesHere } from '../lib/plugin-version.mjs';
-import { activationLock, conductorsDir, DEPLOYMENTS_DIR, dispatcherWorktrees, INSTALL_FILE, installOf, keyed, markRemoved, named, OLD_CACHES, readJson, refuseRealHome, stateDir, stateRoot, whatRuns } from '../lib/files.mjs';
+import { activationLock, conductorsDir, DEPLOYMENTS_DIR, dispatcherWorktrees, INSTALL_FILE, installOf, keyed, markRemoved, named, OLD_CACHES, readJson, refuseRealHome, stateDir, stateRoot, upgradeLock, whatRuns } from '../lib/files.mjs';
 import { tokenCacheDir } from '../lib/gcloud.mjs';
 import { PROCESSED } from '../lib/inbox.mjs';
 import { agentFile, labelOf, unloadAgent } from '../lib/launchd.mjs';
@@ -53,7 +53,7 @@ import { machineFile, outboxDir } from '../quality/telemetry.mjs';
 export const ENV_EXAMPLE = 'rational-trains.env.example';
 export const BRANCH = `${SYSTEM_DIR}/uninstall`;
 /** #436 G1: the journal and the databases stay; only these, never the folder, go. */
-export const DISPOSABLE = /^(?:(?:heartbeat|lanes|doorbell)-\d+\.json|heartbeat-\d+\.done\.json|todo-written\.json|dispatch-(?:paused|state)\.json|dispatch-(?:tick|pause)\.lock|health\.json|host-clock\.json|host-sleeps\.jsonl|train-(?:signal|inputs)\.json|train-inputs\.read|go-config\.json|snapshot\.json|migration-ledger\.json|snapshot\.write\.lock|(?:waits|health)-told\.json|health-memory\.json|session-hook-held\.json|pending-names\.json|update-migrations(?:\.left)?\.json|activation\.json|setup-answers\.json|settings-digest\.json|review-rounds-active\.json|test-reach\.json|doorbell-\d+\.(?:owner\.json|read\.json|lock)|(?:lane-watch|reviewer-push)-\d+\.json|dispatch-lock\.json|journal-pull\.json|ops-center\.json|cloud-commands\.sh|self-wait-watch\.json|push-requests)$/;
+export const DISPOSABLE = /^(?:(?:heartbeat|lanes|doorbell)-\d+\.json|heartbeat-\d+\.done\.json|todo-written\.json|dispatch-(?:paused|state)\.json|dispatch-(?:tick|pause)\.lock|health\.json|host-clock\.json|host-sleeps\.jsonl|train-(?:signal|inputs)\.json|train-inputs\.read|go-config\.json|snapshot\.json|migration-ledger\.json|snapshot\.write\.lock|(?:waits|health)-told\.json|health-memory\.json|session-hook-held\.json|pending-names\.json|update-migrations(?:\.left)?\.json|activation\.json|setup-answers\.json|settings-digest\.json|review-rounds-active\.json|test-reach\.json|doorbell-\d+\.(?:owner\.json|read\.json|lock)|(?:lane-watch|reviewer-push)-\d+\.json|dispatch-lock\.json|journal-pull\.json|ops-center\.json|cloud-commands\.sh|self-wait-watch\.json|push-requests|upgrade(?:-run)?\.log)$/;
 /** What the state folder keeps on purpose: every database, the test runs' reports, the session hook's log, the person's diagnostic bundles, and what a reinstall that keeps the records carries on with (#1991: a clean start drops the Codex answer). */
 export const KEPT = /^(?:.+\.db(?:-wal|-shm)?|reports|codex-choice\.json|board-attempt\.json|diagnostic-bundle-.+\.json|primary-after-move\.log)$/;
 /** In the state root, every deployment's: named by the last one's removal (#668). */
@@ -258,16 +258,16 @@ export function removeDispatcher(run, primary, w) {
 
 /**
  * #2011: the hub this deployment's dispatcher worktree supplies, before that worktree goes: to a surviving deployment's worktree
- * whose copy ships the hub's unit, on the same address and checkouts, else, with the last deployment, its service removed.
+ * whose copy ships the hub's unit, on the same address and checkouts, else, with the last deployment, its service removed. One an
+ * installed release supplies stays until the last deployment goes (#2676).
  * @param {{ kept?: boolean, failed?: boolean, deployment: string | null, home: string, schedule: string, run: Run, dry: boolean, say: (line: string) => void, platform?: NodeJS.Platform }} o @returns {boolean} failed, this step's or before it
  */
 export function hubSide({ kept = false, failed = false, deployment, home, schedule, run, dry, say, platform = onMac() ? 'darwin' : 'linux' }) {
   const record = hubRecord(home);
-  if (kept || !record || (record.deployment ?? null) !== deployment) return failed;
-  const next = linesOf(schedule)
-    .filter((l) => l.includes(TAG))
-    .map((l) => ({ name: /^, deployment ([a-z0-9-]+)/.exec(l.slice(l.indexOf(TAG) + TAG.length))?.[1] ?? null, system: dispatcherSystems(l)[0] }))
-    .find((d) => d.name !== deployment && d.system && fs.existsSync(path.join(d.system, 'train', 'systemd', HUB_UNIT)));
+  if (kept || !record || (!record.release && (record.deployment ?? null) !== deployment)) return failed;
+  const others = linesOf(schedule).filter((l) => l.includes(TAG)).map((l) => ({ name: /^, deployment ([a-z0-9-]+)/.exec(l.slice(l.indexOf(TAG) + TAG.length))?.[1] ?? null, system: dispatcherSystems(l)[0] })).filter((d) => d.name !== deployment);
+  if (record.release && others.length) return failed;
+  const next = others.find((d) => d.system && fs.existsSync(path.join(d.system, 'train', 'systemd', HUB_UNIT)));
   if (!next) {
     for (const line of removeHub({ home, run: /** @type {any} */ (run), platform, dry })) say(line);
     return failed;
@@ -445,7 +445,7 @@ function twSocket({ env, run, last, dry, say, would }) {
  * held, and a held one is named. @param {{ home: string, last: boolean, dry: boolean, say: (line: string) => void, would: (what: string) => void }} o
  */
 function machineLocks({ home, last, dry, say, would }) {
-  const files = [activationLock(home), path.join(stateRoot(home), JOURNAL_LOCK)].filter((f) => fs.existsSync(f));
+  const files = [activationLock(home), path.join(stateRoot(home), JOURNAL_LOCK), upgradeLock(home)].filter((f) => fs.existsSync(f));
   if (!last && files.length) say(`kept: the machine's locks ${files.join(' and ')}, as the deployments left here take them`);
   for (const file of last ? files : []) {
     const fd = dry ? null : tryHold(file);
@@ -538,7 +538,7 @@ function watchdogAndState({ deployment, home, wtThere, run, dry, say, would, see
   // #494: the names from before rt-* too, which an older install left; the LaunchAgent's label is one under both.
   for (const names of [MACHINE_NAMES, OLD_MACHINE_NAMES]) {
     const p = watchdogPlaces({ home, deployment, names });
-    const copies = deployment == null ? [...WATCHDOG_FILES.map((f) => path.join(p.dir, f.name)), ...(onMac() ? [] : p.units.map((u) => path.join(p.unitDir, u)))] : [p.dir];
+    const copies = deployment == null ? [...[...WATCHDOG_FILES, WATCHDOG_NODE].map((f) => path.join(p.dir, f.name)), ...(onMac() ? [] : p.units.map((u) => path.join(p.unitDir, u)))] : [p.dir];
     const there = copies.filter((f) => fs.existsSync(f) && !seen.has(real(f)));
     const enabled = onMac() ? agentFile(home, labelOf('watchdog', deployment)) : path.join(p.unitDir, 'timers.target.wants', p.timer);
     if (((names === MACHINE_NAMES && wtThere) || there.length || fs.lstatSync(enabled, { throwIfNoEntry: false })) && !unloaded) {

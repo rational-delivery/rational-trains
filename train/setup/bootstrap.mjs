@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // @ts-check
 // node <a checkout of the system, or the plugin folder>/train/setup/bootstrap.mjs --root <product> [--to v<version>] [--source <owner/repo>]
-//   [--from <url|path>] [--label <side label>] [--yes labels] [--dry-run]   the first copy into a product, one commit on a branch of its own;
-//   exit 0 made, 1 a step failed (nothing kept), 2 refused (nothing written), 3 committed, yet a label not read or not made, 64 usage
+//   [--from <url|path>] [--label <side label>] [--yes labels] [--dry-run]   the first copy into a product, one commit on a branch of its own; an
+//   installed release runs it as rt setup (train/rt.mjs); exit 0 made, 1 a step failed (nothing kept), 2 refused (nothing written),
+//   3 committed, yet a label not read or not made, 64 usage
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,7 +17,7 @@ import { entryFilesAt, SESSIONS_RULE_SINCE, uncarried } from '../../lib/instruct
 import { OLD_PRODUCT_LABEL } from '../../lib/product.mjs';
 import { ENV_FILE, isProductLabel, ownVersion, parseEnvFile, parseEnvLines, parseRemote, PRODUCT_FILE, REGISTRY } from '../../lib/settings.mjs';
 import { filesUnder, SKILLS_HOST } from '../../lib/skills.mjs';
-import { PUBLIC_SOURCE, systemRoot } from '../../lib/system-root.mjs';
+import { installedRelease, PUBLIC_SOURCE, systemFolderOf, systemRoot } from '../../lib/system-root.mjs';
 import { inRange, outsideLine, reinstallLine, supportedRange } from '../../lib/version.mjs';
 import { ghText } from '../../quality/gh.mjs';
 import { latestRelease, releasesOf } from '../copy-offer.mjs';
@@ -35,11 +36,16 @@ export const PRIVATE = "the system's repository is private: gh auth setup-git, a
 /** An identity git guesses from the account and a dotted host name does not count, the commit's committer included: user.useConfigOnly #505 */
 export const IDENTITY = Object.freeze(['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT'].map((ident) => Object.freeze(['-c', 'user.useConfigOnly=true', 'var', ident])));
 export const NO_IDENTITY = 'git has no name and email to sign the commit with: git config --global user.name "Your Name", then git config --global user.email you@example.com';
+const INSTALLED = installedRelease();
+/** No printed command starts a path in an installed release, which rt prune may remove (#2672). */
+const SELF = INSTALLED ? 'rt setup' : 'bootstrap';
+const RUNNER = INSTALLED ? null : systemRoot();
 const UPDATE = `installed: update with node ${SYSTEM_DIR}/train/update.mjs`;
-/** A copy older than 0.7.9 has no update.mjs, and no uninstall.mjs either: both commands run from a checkout of the system (#436). @param {string} root */
-const oldCopy = (root) =>
-  `installed, a copy older than update.mjs (0.7.9): node ${path.join(systemRoot(), 'train/uninstall.mjs')} --root ${root}, then bootstrap again; or update it in place: node ${path.join(systemRoot(), 'ci/copy-refresh.mjs')} --root ${root} --to v<version>`;
-const USAGE = 'usage: node <a checkout of the system, or the plugin folder>/train/setup/bootstrap.mjs --root <product> [--to v<version>] [--source <owner/repo>] [--from <url|path>] [--label <side label>] [--yes labels] [--dry-run]';
+/** A copy older than 0.7.9 has no update.mjs, and no uninstall.mjs either: both commands run from a checkout of the system (#436). @param {string} root @param {string} source */
+const oldCopy = (root, source) =>
+  `installed, a copy older than update.mjs (0.7.9): ${RUNNER ? `node ${path.join(RUNNER, 'train/uninstall.mjs')} --root ${root}, then bootstrap again; or update it in place: node ${path.join(RUNNER, 'ci/copy-refresh.mjs')} --root ${root} --to v<version>` : reinstallLine({ to: ownVersion() ?? '<version>', root, source })}`;
+const USAGE = ['usage:', INSTALLED ? SELF : 'node <a checkout of the system, or the plugin folder>/train/setup/bootstrap.mjs --root <product>', '[--to v<version>] [--source <owner/repo>] [--from <url|path>] [--label <side label>] [--yes labels] [--dry-run]'].join(' ');
+const OWN_CHECKOUT = `it is the system's own checkout: ${INSTALLED ? "run rt setup in your product's" : "--root names the product's"}`;
 const LABEL_RULE = REGISTRY.find((e) => e.variable === 'RT_PRODUCT_LABEL')?.invalid ?? 'is no side label';
 const REFUSED_FETCH = /could not read Username|Authentication failed|Repository not found|Permission denied \(publickey\)|terminal prompts disabled|returned error: 40[13]/i;
 
@@ -104,19 +110,36 @@ export function localScope(root) {
   }
 }
 
+/** rt setup acts on the checkout it is called in, so one that --root named is named again. @param {string} root */
+function goOn(root) {
+  if (!INSTALLED) return '/rt-setup';
+  const here = git(process.cwd(), ['rev-parse', '--show-toplevel']);
+  return here.ok && fs.realpathSync(here.out) === fs.realpathSync(root) ? SELF : `${SELF} --root ${root}`;
+}
+
+/** @param {string} root */
+const lastStep = (root) =>
+  INSTALLED
+    ? `  then set it up, once that is merged and pulled: open claude there and run /rt-setup, or answer the wizard in this terminal:\n  ${goOn(root)}`
+    : "  then open claude at the product's root (Claude Code asks once to trust the folder: accept) and run /rt-setup";
+
+/** @param {string} root */
+const notCheckout = (root) => `${root} is not a git checkout's root${INSTALLED ? ": run rt setup in your product's checkout" : ''}`;
+
 /** @param {string} root @param {string} source */
 function refusal(root, source) {
   const top = git(root, ['rev-parse', '--show-toplevel']);
-  if (!top.ok || fs.realpathSync(top.out) !== fs.realpathSync(root)) return { why: `${root} is not a git checkout's root` };
+  if (!top.ok || fs.realpathSync(top.out) !== fs.realpathSync(root)) return { why: notCheckout(root) };
+  if (!systemFolderOf(root)) return { why: OWN_CHECKOUT };
   const origin = parseRemote(git(root, ['remote', 'get-url', 'origin']).out);
   if (!origin) return { why: "its origin is not a GitHub repository: the system installs into GitHub products only" };
-  if (fs.realpathSync(root) === systemRoot() || `${origin.owner}/${origin.name}`.toLowerCase() === source.toLowerCase()) return { why: "it is the system's own checkout: --root names the product's" };
+  if (`${origin.owner}/${origin.name}`.toLowerCase() === source.toLowerCase()) return { why: OWN_CHECKOUT };
   const local = localScope(root);
-  if (local) return { why: `${local}, then run bootstrap again` };
+  if (local) return { why: `${local}, then run ${SELF} again` };
   const dirty = git(root, ['status', '--porcelain', '--untracked-files=all']);
   const settings = dirty.ok && pluginSettingsAlone(root, dirty.out);
   if (!dirty.ok || (dirty.out && !settings)) return { why: `its tree has uncommitted changes or untracked files: commit, stash or move them first (only ${CLAUDE_SETTINGS} with the plugin's own entries may stay)` };
-  if ([SYSTEM_DIR, COPY_FILE].some((f) => fs.existsSync(path.join(root, f)))) return { why: fs.existsSync(path.join(root, SYSTEM_DIR, 'train/update.mjs')) ? UPDATE : oldCopy(root) };
+  if ([SYSTEM_DIR, COPY_FILE].some((f) => fs.existsSync(path.join(root, f)))) return { why: fs.existsSync(path.join(root, SYSTEM_DIR, 'train/update.mjs')) ? UPDATE : oldCopy(root, source) };
   if (!IDENTITY.every((args) => git(root, [...args]).ok)) return { why: NO_IDENTITY };
   return { origin, settings };
 }
@@ -133,7 +156,7 @@ function installedWay(why, { root, source, to, io }) {
     const releases = releasesOf(io.gh, source);
     const target = to === undefined ? releases.at(-1) : TAG.exec(to)?.[1];
     const range = copy && target ? supportedRange(target, releases) : null;
-    return copy && target && range && !inRange(copy, range) ? `installed ${copy}, and ${outsideLine(copy, target, range)}: ${reinstallLine({ to: target, root, source, system: systemRoot() })}` : UPDATE;
+    return copy && target && range && !inRange(copy, range) ? `installed ${copy}, and ${outsideLine(copy, target, range)}: ${reinstallLine({ to: target, root, source, system: RUNNER })}` : UPDATE;
   } catch {
     return UPDATE;
   }
@@ -317,9 +340,9 @@ export async function main(argv, o = {}) {
   }
   const root = path.resolve(a.root);
   const source = a.source ?? DEFAULT_SOURCE;
-  const refuse = (/** @type {string} */ why) => (io.say(`bootstrap: refused, nothing written: ${why}`), 2);
+  const refuse = (/** @type {string} */ why) => (io.say(`${SELF}: refused, nothing written: ${why}`), 2);
   if (!SOURCE.test(source)) return refuse(`--source <owner/repo> names the system's repository: ${JSON.stringify(source)}`);
-  if (!fs.existsSync(root)) return refuse(`${root} is not a git checkout's root`);
+  if (!fs.existsSync(root)) return refuse(notCheckout(root));
   const found = refusal(root, source);
   if (!found.origin) return refuse(installedWay(found.why, { root, source, to: a.to, io }));
   const repo = `${found.origin.owner}/${found.origin.name}`;
@@ -331,7 +354,7 @@ export async function main(argv, o = {}) {
   }
   if (!TAG.test(tag)) return refuse(tag === 'v' ? `${source} has no v<x.y.z> release: give --to` : `--to takes a release tag, v<major>.<minor>.<patch>: ${JSON.stringify(tag)}`);
   const branch = `${SYSTEM_DIR}/install-${tag}`;
-  if (git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).ok) return refuse(`the branch ${branch} is there already`);
+  if (git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).ok) return refuse(`the branch ${branch} is there already: once its pull request has merged, git -C ${root} checkout main, then git -C ${root} pull --ff-only origin main, then ${goOn(root)}; one that an earlier installation left, delete it first`);
   const named = namedLabel(root);
   if (named && a.label !== undefined && a.label !== named) return refuse(`${PRODUCT_FILE} says RT_PRODUCT_LABEL=${named}, and --label ${a.label} would change it: leave --label out, or change that line first`);
   // #866: a product file with no label line reads the core's fallback, as the wizard's sideLabel does, so its issues keep theirs.
@@ -353,7 +376,7 @@ export async function main(argv, o = {}) {
     ...unformatted.map(() => `${PRETTIER_IGNORE}: + ${SYSTEM_DIR}/`),
     ...(found.settings ? [`${CLAUDE_SETTINGS}: the plugin's own entries, as its project-scope install left them, committed with the copy`] : []),
   ];
-  io.say(`bootstrap: ${repo} (${root}), one commit on ${branch}, from its HEAD; nothing is pushed`);
+  io.say(`${SELF}: ${repo} (${root}), one commit on ${branch}, from its HEAD; nothing is pushed`);
   for (const line of plan) io.say(`  + ${line}`);
   if (named === null && label !== OLD_PRODUCT_LABEL) io.say(`  ! ${PRODUCT_FILE} names no label, so its issues carry ${OLD_PRODUCT_LABEL}: under ${label} they will no longer be found`);
   for (const rel of templates.kept) io.say(keptLine(rel, label));
@@ -406,7 +429,7 @@ export async function main(argv, o = {}) {
       const hooks = commitHooks(root);
       throw new Error(
         [
-          `the commit's copy no longer matches ${COPY_FILE}: ${hooks.length ? `a commit hook rewrote it (${hooks.join(', ')})` : 'something in the commit rewrote it'}; let the hook leave ${SYSTEM_DIR}/ and ${COPY_FILE} alone, then run bootstrap again`,
+          `the commit's copy no longer matches ${COPY_FILE}: ${hooks.length ? `a commit hook rewrote it (${hooks.join(', ')})` : 'something in the commit rewrote it'}; let the hook leave ${SYSTEM_DIR}/ and ${COPY_FILE} alone, then run ${SELF} again`,
           ...(committed.state === 'ok' ? rewritten.split('\n').map((line) => `   ${line}`) : integrityLines(committed)),
         ].join('\n'),
       );
@@ -414,7 +437,7 @@ export async function main(argv, o = {}) {
   } catch (error) {
     rollBack(root, branch, back, start, made);
     restore();
-    io.say(`bootstrap: ${withoutUserinfo(/** @type {Error} */ (error).message)}`);
+    io.say(`${SELF}: ${withoutUserinfo(/** @type {Error} */ (error).message)}`);
     io.say('Nothing was kept: the tree and the branch are as they were.');
     return error instanceof Refused ? 2 : 1;
   }
@@ -438,7 +461,7 @@ export async function main(argv, o = {}) {
   io.say('  merge it into main (any merge method), then go back to main, so the wizard writes there:');
   io.say(`  git -C ${root} checkout main`);
   io.say(`  git -C ${root} pull --ff-only origin main`);
-  io.say("  then open claude at the product's root (Claude Code asks once to trust the folder: accept) and run /rt-setup");
+  io.say(lastStep(root));
   return failed ? 3 : 0;
 }
 

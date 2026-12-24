@@ -26,8 +26,9 @@ what money is spent.
 
 ## What it needs
 
-- **A Linux or macOS machine** (on Windows, WSL), with **Node.js 24 or newer**,
-  **git** (your name and email set) and **tmux**.
+- **A Linux or macOS machine** (on Windows, WSL), with **git**
+  (your name and email set), **tmux** and **Node.js 24 or newer**, which the
+  install line below brings with it.
 - **Claude Code**, signed in with your Claude subscription, or an Anthropic API
   key where you have none.
 - **The GitHub CLI, `gh`**, signed in (`gh auth setup-git` then lets git use
@@ -41,6 +42,29 @@ The wizard's first step checks each of these and says how to install what is
 missing.
 
 ## Install
+
+**One line installs it on your machine**, in a terminal, with no administrator
+rights:
+
+```sh
+curl -fsSL https://github.com/rational-delivery/rational-trains/releases/latest/download/install.sh | sh
+```
+
+To read the script first, run `curl -fsSLO https://github.com/rational-delivery/rational-trains/releases/latest/download/install.sh`, read `install.sh`, then run `sh install.sh`.
+Where it prints a line for your shell's profile, add that line and open a new
+terminal. Then, in your product's folder:
+
+```sh
+rt setup
+```
+
+It puts the system's copy into your repository on a branch of its own, pushes
+nothing, and prints the commands of its pull request and the way back to
+`main`. Once that is merged and pulled, open Claude Code in the folder and say
+*"install Rational Trains here"*, or run `rt setup` again to answer the wizard
+in the terminal. Go on at step 4 below.
+
+**The second way is the plugin**, all of it from Claude Code:
 
 1. **Open Claude Code at your product repository's root.**
 2. **Add the plugin**: type these two lines in Claude Code's prompt, not in a

@@ -49,6 +49,7 @@ const SIDES = {
   'train/setup/steps/95-proof.mjs': 'public',
   'train/ops/node/star-source.mjs': 'public',
   'move/publish.mjs': 'public',
+  'ci/macos-check.mjs': 'public',
   'lib/update-migrations.mjs': 'both',
   'train/queue-artifacts.mjs': 'both',
   'quality/published.mjs': 'both',

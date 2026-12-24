@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { compareReleases, isRelease } from '../lib/release.mjs';
 import { rtVersion } from '../lib/version.mjs';
-import { WATCHDOG_FILES, WATCHDOG_READER } from '../train/machine.mjs';
+import { WATCHDOG_FILES, WATCHDOG_NODE, WATCHDOG_READER } from '../train/machine.mjs';
 
 /** @typedef {'bin' | 'command' | 'product' | 'spawn' | 'unit' | 'watchdog' | 'image'} Kind */
 /** @typedef {{ path: string, kind: Kind, caller: string }} Typed */
@@ -28,7 +28,7 @@ const POLICY_FROM = '0.8.0';
 const TEXT_SOURCES = Object.freeze(['README.md', 'skills', '.claude/skills', '.github/ISSUE_TEMPLATE', 'instructions', 'docs', 'settings.defaults.conf', 'cloud-reviewer/entrypoint.sh']);
 const BUILD_DIRS = ['ci', 'cloud-reviewer', 'quality'];
 const BUILD_FILE = /^cloudbuild.*\.yaml$|-build\.(?:yaml|json)$/;
-const SYSTEM_DIRS = 'train|ci|cloud-reviewer|quality|lib|market|report|move';
+const SYSTEM_DIRS = 'bin|train|ci|cloud-reviewer|quality|lib|market|report|move';
 const COMMAND = new RegExp(String.raw`(?:(?<![\w.-])rational-trains\/|<[^>\n]*>\/|(?<![\w./-])(?:\.\/|\$\{?\w+\}?\/)?)((?:${SYSTEM_DIRS})\/[\w.-]+(?:\/[\w.-]+)*)`, 'g');
 const NODE_BEFORE = /\bnode(?:\s+--?[\w-]+(?:=\S+)?)*\s+(?:<[^>\n]*>\/|\S*\/)?$/;
 const KINDS = new Set(['bin', 'command', 'product', 'spawn', 'unit', 'watchdog', 'image']);
@@ -43,6 +43,11 @@ const TYPED = Object.freeze([
   { path: 'lib/settings.mjs', kind: 'spawn', caller: 'train/watchdog.mjs (notifyCommand) and train/notify.sh spawn it by path' },
   { path: 'lib/config.mjs', kind: 'spawn', caller: 'ci/flag-context.mjs (CONFIG_CLI spawns it by path)' },
   { path: 'lib/product.mjs', kind: 'spawn', caller: 'ci/flag-context.mjs (PRODUCT_CLI spawns it by path)' },
+  { path: 'bin/install.sh', kind: 'spawn', caller: "the installed launcher, ~/.local/bin/rt, which starts an installed release's by path (bin/rt)" },
+  { path: 'bin/rt', kind: 'command', caller: 'a person and every host, as ~/.local/bin/rt, which bin/install.sh lays' },
+  { path: 'bin/rt-node', kind: 'spawn', caller: "the plugin's .mcp.json, which a host starts by itself, and the session hook's installed lines, from the hook's own copy (lib/session-hook-install.mjs COPIED)" },
+  { path: WATCHDOG_NODE.from, kind: 'watchdog', caller: "the watchdog's installed copy, as rt-node.sh (train/machine.mjs WATCHDOG_NODE)" },
+  { path: 'train/rt.mjs', kind: 'spawn', caller: "the installed launcher, ~/.local/bin/rt, whatever release it came from (bin/rt)" },
   { path: 'train/dispatch.sh', kind: 'unit', caller: "the dispatcher's installed crontab line and LaunchAgent (train/dispatch-cron.mjs)" },
   { path: 'cloud-reviewer/entrypoint.sh', kind: 'unit', caller: "the reviewer image's ENTRYPOINT (cloud-reviewer/Dockerfile)" },
   { path: 'cloud-reviewer/review.mjs', kind: 'image', caller: 'cloud-reviewer/entrypoint.sh, in the reviewer image' },

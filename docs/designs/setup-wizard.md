@@ -66,8 +66,21 @@ from the wizard without a terminal, and a `yes` command only on its relayed
 
 ## Install into your product
 
-1. **The first copy, from a checkout of the system** (#198):
-   `node <a checkout of the system>/train/setup/bootstrap.mjs --root <your product>`
+1. **The first copy, from the installed release** (#2672). One line installs
+   the release on the machine ([The install](binary-install.md#how-to-install-2669)):
+
+   ```sh
+   curl -fsSL https://github.com/rational-delivery/rational-trains/releases/latest/download/install.sh | sh
+   ```
+
+   To read the script first, run `curl -fsSLO https://github.com/rational-delivery/rational-trains/releases/latest/download/install.sh`, read `install.sh`, then run `sh install.sh`.
+   Then, in the product's folder:
+
+   ```sh
+   rt setup
+   ```
+
+   With no copy there it runs `train/setup/bootstrap.mjs` (#198), which
    puts `rational-trains/` into the product on a branch of its own
    (`rational-trains/install-v<version>`), with the skills in
    `.claude/skills/` (`rt-setup` among them), the train templates, a starter
@@ -79,9 +92,14 @@ from the wizard without a terminal, and a `yes` command only on its relayed
    `git -C <product> checkout main` and
    `git -C <product> pull --ff-only origin main`, so the wizard's files land
    on `main` and the session hook, which moves only a checkout on `main`,
-   follows it.
+   follows it. Its last line is `rt setup` again, which then starts the wizard
+   from the copy ([what it does by what is there](binary-install.md#rt-setup-2672)).
+
+   **The other ways to the same copy** are the plugin, whose `rt-setup` skill
+   runs the plugin's own bootstrap (#764), and a checkout of the system:
 
    ```
+   rt setup [the options below]
    node <system>/train/setup/bootstrap.mjs --root <product> [--to v<version>]
      [--source <owner/repo>] [--from <url|path>] [--label <side label>]
      [--yes labels] [--dry-run]
@@ -89,18 +107,19 @@ from the wizard without a terminal, and a `yes` command only on its relayed
 
    Exit 0 made, 1 a step failed, 2 refused with nothing written, 64 usage.
    - **Refused, nothing written**: `--root` is not a git checkout's root; its
-     `origin` is not a GitHub repository; it is the system's own checkout (its
-     path, or an origin that is `--source`); its tree has uncommitted changes
+     `origin` is not a GitHub repository; it is the system's own checkout (it
+     holds the system at its root, or its origin is `--source`); its tree has uncommitted changes
      or an untracked file (every one counts, whatever `status.showUntrackedFiles` says),
      but for one: `.claude/settings.json` changed, staged or untracked by the
      plugin's project-scope install alone (`pluginChangeAlone` against `HEAD`,
      #1099), which the dry run names and the commit carries; a run that fails
      puts that file's bytes and index entry back as they were;
      it already holds `rational-trains/` or `rational-trains.copy` (update with
-     `rational-trains/train/update.mjs`); the install branch is there already;
+     `rational-trains/train/update.mjs`); the install branch is there already
+     (the line names the way back to `main` once its pull request has merged);
      or its git ignores a file the commit would hold.
-   - **The copy** is `ci/copy-refresh.mjs`'s, at `--to` or the newest
-     `v<x.y.z>` tag of `--source` (default `rational-delivery/rational-trains`);
+   - **The copy** is `ci/copy-refresh.mjs`'s, at `--to` (`rt setup` names
+     the installed release's) or the newest `v<x.y.z>` tag of `--source` (default `rational-delivery/rational-trains`);
      `--from` fetches it from another URL or path. A fetch refused for
      credentials reads "the system's repository is private: gh auth
      setup-git, and ask for read access".
@@ -150,8 +169,8 @@ from the wizard without a terminal, and a `yes` command only on its relayed
    root (Claude Code asks once to trust the folder: accept) and say "install
    Rational Trains here", or run `/rt-setup`. The skill runs the wizard below,
    step by step, until the check is green. **The manual path**, for whoever
-   wants every step in their own hands: `node rational-trains/train/setup/wizard.mjs`
-   from your own terminal, which asks each question itself.
+   wants every step in their own hands: `rt setup` again, or
+   `node rational-trains/train/setup/wizard.mjs`, from your own terminal, which asks each question itself.
 
 The wizard never asks for a key and never takes one. A key it needs is a line
 of `rational-trains.env` you fill in yourself (the line and where to get the
@@ -1197,13 +1216,16 @@ to create, with Secret Accessor for `ci-tester` on it alone; this step plans
 none, and a build runs without one.
 
 **`setup.sh --views` in a deployment's own dataset.** The views file a row
-with no `repo` under this checkout's repository, so a deployment that names
-itself (`RT_DEPLOYMENT`) makes them only where no journal table of its
-dataset holds one: one query, a `COUNT(*) … WHERE repo IS NULL` per table of
-`quality/schema/`, before anything is made. A row found, or a count that
-cannot be read (a table not made yet: `--tables` first), keeps the refusal
-as it was, exit 2 and nothing created, so the first product's dataset and rd's are
-unchanged; the first deployment's run is as before. **The billing views read
+with no `repo` under this checkout's repository, so where the journal records
+no first deployment, one that names itself (`RT_DEPLOYMENT`) makes them only
+where no journal table of its dataset holds such a row: one query, a
+`COUNT(*) … WHERE repo IS NULL` per table of `quality/schema/`, before any view
+is made. A row found is a refusal, exit 2 and no view made; a count that
+cannot be read (a table not made yet: `--tables` first) is exit 1. Where the
+journal records another repository as the first deployment, the views there are
+kept and a missing one is made, and the wizard reads the kept billing views as
+that deployment's, never against this one's setting
+([A second deployment](second-deployment.md#4a-what-only-the-first-deployment-does-395), #2681). **The billing views read
 what `RT_BILLING_EXPORT` says** (#1986): `v_costs` and `v_gemini_reconcile`
 are always made. Where the setting names a table this account reads, in its own
 project and dataset, they read it; with `none`, unset, or a table not there or
@@ -1221,7 +1243,7 @@ then 50, then 53 views over three runs). A view still refused stops the run
 with exit 1 and names every view not made, itself and those after it in the
 order the views read each other, with the `journal-install.mjs --views <them>`
 command that makes them once the cause is fixed. Since #932 `setup.sh --views`
-makes no view itself: after the checks above it hands the views to
+makes no view itself, and since #2681 no check of whose they are: it hands them to
 `quality/journal-install.mjs --views`, which labels each with its version
 ([The views owned by version](quality-metrics.md#the-views-owned-by-version-932)).
 Its tests are `ci/test/setup-views-retry-591.test.mjs`, with a stand-in BigQuery.

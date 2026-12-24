@@ -275,6 +275,16 @@ test('a rerun after a watchdog failure removes the watchdog and the state', () =
   assert.equal(n.ran.length, 2, 'the rerun disables the timer still enabled, its copies gone');
 });
 
+// protects: #2671 the rt-node beside the first deployment's watchdog left on the machine, whose folder every deployment's is in
+test("the first deployment's watchdog goes with the rt-node laid beside it", () => {
+  const m = machine();
+  write(m.root, { 'rational-trains.env': 'RT_PRIMARY_FOLLOWS_MAIN=no\n' });
+  const files = ['watchdog.sh', 'rt-node.sh'].map((f) => path.join(m.home, '.local/lib/rt-train', f));
+  for (const f of files) write(path.dirname(f), { [path.basename(f)]: '#!/bin/sh\n' });
+  assert.equal(m.go('--dry-run'), 0, m.text());
+  for (const f of files) assert.ok(m.said.includes(`  would remove ${f}`), m.text());
+});
+
 // protects: [2127-c3c17b] #580 L8 and #603, a line for this deployment that runs another worktree keeps that deployment's worktrees, watchdog and state, and is named with its values masked
 test('a kept schedule line keeps the worktrees, the watchdog and the state', () => {
   const m = machine();

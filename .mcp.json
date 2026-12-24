@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "trains": {
-      "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/train/status/mcp-server.mjs", "--product", "${CLAUDE_PROJECT_DIR}"]
+      "command": "sh",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/bin/rt-node", "${CLAUDE_PLUGIN_ROOT}/train/status/mcp-server.mjs", "--product", "${CLAUDE_PROJECT_DIR}"]
     }
   }
 }

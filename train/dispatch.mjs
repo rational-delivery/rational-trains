@@ -97,7 +97,9 @@ export function config(env = process.env) {
     get repo() {
       return env.DISPATCH_CHECKOUT || productRoot();
     },
-    source: env.DISPATCH_SOURCE || productRoot(),
+    get source() {
+      return env.DISPATCH_SOURCE || productRoot();
+    },
     git: env.DISPATCH_GIT || 'git',
     tmux: env.DISPATCH_TMUX || 'tmux',
     ps: env.DISPATCH_PS || 'ps',

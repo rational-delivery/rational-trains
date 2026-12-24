@@ -133,17 +133,27 @@ the start shows its new release (#1457).
     recorded applied and neither the hub's record nor its unit is here (another deployment's record keeps its hub), and
     every later machine step takes it again until it is applied, left file or none.
   - **Never an older copy** (#2374). The install, from the update, the catch-up or `--hub` by hand, reads the running
-    hub's version first: one newer than the dispatcher's worktree's copy is kept, nothing changed, its line naming both
+    hub's version first: one newer than the copy that would replace it is kept, nothing changed, its line naming both
     versions, and the step stays left for a later run. It reads the hub through the running copy's own
     `hub-address.mjs --running`, never the dispatcher worktree's, which may be too old to report a version, and takes
     the version from the hub's `/hub.json`, else its checkout's `VERSION`; a hub whose version stays unknown is kept the
-    same way (#2399).
-  - **Its checkout.** The hub runs from the dispatcher's worktree of the deployment that laid it, which every update
-    moves; `<state root>/factory-hub-service.json` names that deployment, the port and the `--product` checkouts. The
+    same way (#2399). A hub that is down is judged by the copy its record names, and a copy that says no release replaces none (#2676).
+  - **Where it runs from** (#2676, `hubSource` in `train/machine.mjs`). The hub runs from an
+    [installed release](binary-install.md#the-model), `~/.local/share/rational-trains/versions/<version>/rational-trains/`: the
+    newest that any live deployment of this machine runs, read from each deployment's own dispatcher worktree. One that is only
+    installed, as `rt check` lays the next release, never moves it. A deployment whose release cannot be read is named and counts for
+    none. Where that release is not installed, the dispatcher's worktree that runs it supplies the hub, as it did before #2676.
+  - **Who moves it: whoever comes last** (#2676). `rt upgrade` moves it once, after its last deployment and before its own end is on
+    record, and an activation or a catch-up beside a live `rt upgrade` leaves it to that end. Any other activation moves it once its
+    own release is on record, so a failed move undoes no activation, and `catch-up.mjs` and `machine.mjs --hub` do the same. They call
+    one function, `hubStep`, so the newest release is left running whatever the order. A service a person switched off is left off. A process the
+    hub itself started (a page's step) cannot move it, since the service's restart would end that process: it says the command for a terminal.
+  - **Its record.** `<state root>/factory-hub-service.json` names the release (`release`), or the deployment whose worktree supplies the
+    hub (`deployment`), the port and the `--product` checkouts. A record from before #2676 names a deployment and is read as it is. The
     install keeps the address and checkouts of the hub running then (read as the handover reads them; 8787 and none
     without one): a hub started detached is stopped first, so the new one never meets its own port held. It waits up to
     30 seconds for the supervised hub to answer there and list each checkout (`hub-address.mjs --served`). Another
-    deployment's update finds the hub supplied already and leaves it.
+    deployment's worktree of the same release, or an older one, leaves the hub where it is.
   - **A failed install.** The unit's and the record's files, each unit's enabled and running state, and a detached hub
     are put back as they were. The activation keeps the same files and states in its snapshot, so a later failure,
     the record's included, puts them back too, and starts again the detached hub the install stopped, which the record
@@ -165,7 +175,8 @@ the start shows its new release (#1457).
     `RT_HUB_SUPERVISED=1`, the managed unit's, so a hub under a hand-made unit reads `supervised: false` with its
     `service`. A hub older than the field is read by its pid's cgroup; where that is not read (macOS), its launch is
     unknown, never taken for a detached one.
-  - **Its self-restart.** Every 20 seconds a supervised hub compares the code it started with (its `VERSION` and
+  - **Its self-restart**, on a dispatcher's worktree alone: an installed release never changes, so there the move is always the unit's.
+    Every 20 seconds a supervised hub compares the code it started with (its `VERSION` and
     `train/ops/`, as `/hub.json` reports it) against its checkout's. Where they differ and nothing of a page loads, it
     ends its servers and exits 75. Loading means a request in flight through the hub or to its project list, a server
     still starting, or one busy with work it answered before it ended (a refresh's `202`); the counts are read again
@@ -175,8 +186,8 @@ the start shows its new release (#1457).
     where another supervised hub holds it, it exits 78, which the unit's `RestartPreventExitStatus` starts no more
     (launchd, which has no such list, starts it again at most every 10 seconds).
   - **An uninstall.** The uninstall of the deployment that supplies the hub moves it first to a surviving deployment's
-    worktree whose copy ships the unit, on the same address and checkouts. The last deployment's uninstall disables and
-    removes the unit or LaunchAgent.
+    worktree whose copy ships the unit, on the same address and checkouts. One on an installed release stays where it is. The last
+    deployment's uninstall disables and removes the unit or LaunchAgent.
 - **The Components line: what runs the current version** (#1865). The header says, in place of the one version,
   `Rational Trains™ ✓ all on 0.7.46` when every component of this installation runs the copy on `main`, or
   `⚠ 2 behind` otherwise; its hover has one line per component, its version and ✓, ⚠ or – (not applicable, with why).
@@ -662,6 +673,75 @@ strip; it comes back on its own when it changes.
 
 ### The upgrade screen (#2209)
 
+The screen has two forms. Where a release is installed on this machine, it is one button for every deployment here and a
+progress line for each (#2677, next). Where none is, it is the hop's own steps for this page's deployment ([below](#with-no-installed-release-the-hops-steps)).
+
+#### One button for the machine (#2677)
+
+The screen a person who writes no code updates from. From the top:
+
+1. **The button.** **Update to `<v>`** starts [`rt upgrade --all`](updating.md#every-deployment-of-this-machine-2675) of that
+   release; beside it, the deployments it updates and what each runs. `<v>` is the newest release this machine knows of: `rt check`'s
+   record, this deployment's hop, the last run's release and what is installed, whichever is newest. Until it is installed the button
+   reads **Fetch `<v>`**: it runs `bin/install.sh --release-only` for that release, which changes no deployment, and says why under
+   the button when it could not. With nothing to move and nothing left waiting there is no button.
+2. **A line for each deployment**, only once a run was started: Pull request → Checks → Merge → Activation → Finishing. The stage it
+   stands at says its state, and what it waits for: `waiting for your merge` with the pull request's link, `waiting for train #N`.
+   Under it, why, and what goes on from there. A failed stage has **Hand to a session** where one can start
+   ([next](#hand-to-a-session-2678)).
+3. **Finish update**: once the run has ended with this deployment updated (or nothing was left to run), and
+   only while the checkout or the plugin is still behind. It is the catch-up described below.
+4. **What is left for you**, only when there is something: an instruction, its command and **Copy**. A failed activation's own lines; a
+   reviewed step of the hop that no run takes, which stays on the screen after the run too, since that is when it is due; each session
+   behind, by its name and what it needs, as the catch-up lists them (`/mcp`, or its own checkout's merge of main first); and the hub,
+   whose move would end this page's server, so its command is for a terminal.
+5. **What's new in `<v>`**, a fold: the hop's few lines and the link to the full changelog. They are never among the steps.
+
+| The record says ([its schema](updating.md#the-record)) | The line says |
+|---|---|
+| `queued` | `its turn comes next`, at the stage it goes on from |
+| `running` | the stage, `running` |
+| `waiting`, for `owner`, a merge | `waiting for your merge`, linked; merge, then press the button |
+| `waiting`, for `owner`, anything else (a closed pull request) | `waiting for you`, why, and the command |
+| `waiting`, for `run` | `waiting for train #N`, or what else runs; it goes on by itself where a person's run left it |
+| `waiting`, for `other` | `waiting`, and what for |
+| `failed` | the stage `failed`, why, the command and the log's path |
+| `stopped` | the stage `stopped`, and `rt upgrade --deployment <name>`, which goes on |
+| `updated` | every stage done, with the note where one was left. Hidden once a newer release is out |
+
+The five stages stand for the record's nine: `trial` and `pull-request` are Pull request; `node-link`, the journal's two and `catch-up`
+are Finishing. The updater gives the pull request's number at its end, so a line that still runs has no link yet.
+
+- **The run is not the page's.** The server starts it detached (`startUpgrade()`), with no limit on its time, and reads the record alone
+  (`readUpgrade()`), so it goes on, and is read again, when the page's server or the hub restarts, as the run's own end makes them. A run
+  the button starts is on record as a person's.
+- **One run.** A second press is refused while a run is live, and between the press and the run's first record, which the server knows by
+  the process it started (`all` in `upgrade-runs.json`). A start that ended with nothing on record says its last line under the button.
+  While a run is live every other button's `POST` is refused too.
+- **`GET /upgrade.json`** adds `machine`: `{ to, laid, own, deployments, run, start, failure, owed, sessions, offered }`, or `null` for the other form of the
+  screen. It is null too where this page's deployment is not on the machine's schedule, since `rt upgrade --all` leaves it out.
+  `owed` holds the steps of the hop the last run made, read by the run's `from` and `to`, since the copy is at that release by then.
+  The page reads it every 5 seconds while a run is on its way. `core/upgrade.mjs`'s `screenOf` builds the screen.
+- **The parts are read after the run.** A snapshot older than the run's end says nothing about what is behind: the server writes it
+  again once a run has ended, and until then the screen says it is reading.
+
+#### Hand to a session (#2678)
+
+On a failed stage, and on no other, **Hand to a session** starts one Claude session that finishes that update
+([what it may do, and how its repair is taken](updating.md#a-failed-stage-handed-to-a-session-2678)).
+
+- **When it is drawn.** Only where a session could start now: the update kept its trial, `tmux` is here, a Claude account is signed in and
+  trusts the checkout. `offered` names those deployments, asked of the session's own tool (`upgrade-session.mjs --check`) at most once a
+  minute. Where none can start, the instruction and its command stand alone, as they do beside the button.
+- **What the page sends.** `POST /upgrade` with `{"deployment": "<id>"}`, and nothing else. It is a field of its own, so a deployment named
+  `all` is never read as the button for the whole machine. The id has to be one the record holds; the folder, the log, the command and the
+  account are the record's and this machine's.
+- **While it works** the line says `A session works on it since <time>` with the command that attaches to it, and the page reads on every 5
+  seconds. The run the session starts moves the same line. **Update to `<v>`** leaves that deployment alone, and waits where no other is left.
+- **When it ends** with the stage still failed, the line shows its last words, and the button is back.
+
+#### With no installed release: the hop's steps
+
 The hop an operator makes, `<installed> → <target>`, on one screen: what to do, what the system does itself, what is new
 (#2204, part 1). It opens at `#upgrade`, the address the update notice of a failed activation links to (#2210), from
 the header's hop link and from the `⚠ N behind` mark.
@@ -697,14 +777,14 @@ the header's hop link and from the `⚠ N behind` mark.
   server reads the hop, takes that id's step only where it has a button and its words (`argv`) are `node` or `bash` with plain
   words, and runs those words, never any from the request, in the primary checkout of its product
   (`primaryCheckout`), as its product (`RT_PRODUCT_ROOT` set to it, not to the dispatcher's worktree the hub serves),
-  one step at a time, for 30 minutes at most, its stdin closed: the update opens its pull request and leaves it for you
+  one step at a time, a journal step for 30 minutes at most (the update has its parts' own limits, #2677), its stdin closed: the update opens its pull request and leaves it for you
   to merge, so its step reads `waiting` with update.mjs's whole "What is left for you" block, the pull request's link
   in it. A journal step is refused, with why, while that checkout's system folder holds
   another release than the hop's target, whose schemas it would lay. The step's state is its run's, for that target:
   else `done`, or `refused`, with its command's last line. The runs live in the server while it runs: its restart reads them
   as `waiting` again, and the activation's own word stays the truth.
 - **Shown only while something waits.** The header says `⬆ <installed> → <target>` beside the version mark (at 1280 px
-  and narrower, where that line is hidden, beside the logo) while a newer
+  and narrower, where that line is hidden, beside the logo; at 520 px and narrower the Upgrade icon's dot alone, so the pinned top stays under its bound, and a stale usage reading gives up its bars there, never its age, #2677) while a newer
   release of the source is out, an activation waits or a part runs behind, and nothing when everything is current;
   then the screen says there is nothing to upgrade, or why the newest release could not be read.
 - **The parts behind.** The `⚠ N behind` mark ([the Components line](#every-project-at-one-address-the-hub-1416)) links
@@ -715,7 +795,7 @@ the header's hop link and from the `⚠ N behind` mark.
   sessions listed by the catch-up below; the plugin, its refresh in every scope and account it is installed in
   (`node <this copy>/lib/plugin-refresh.mjs --refresh --root <dir>`, with `--to <origin/main's release>` where the
   product pins none: `lib/plugin-refresh.mjs`'s `refreshPlan`, the catch-up's own). A part not read says why instead. The
-  strip of a status MCP behind names the catch-up and links to this screen (#2211).
+  strip of a status MCP behind links to this screen (#2211).
 - **One way to bring this machine up to date** (#2211). `node <system>/train/catch-up.mjs [--dry-run] [--repo DIR]`
   does in order what the tick does not, each step saying what it did or why not: the primary checkout, fast-forward
   only, with the session hook's own checks (`lib/session-hook.mjs`'s `moveCheckout`: on main, not diverged, nothing
@@ -733,12 +813,13 @@ the header's hop link and from the `⚠ N behind` mark.
   release yet (its update not merged). After this project's Factory Center, the hub itself, by who launched it
   (#2217): a supervised hub is restarted through its service (`systemctl --user restart`, `launchctl kickstart -k`), or
   by its own restart on new code where `/hub.json` names none, and counts only once it serves on its port, lists its
-  checkouts and reports its checkout's version and code (`servedHub`, 60 s); one a hand-made unit runs is moved by the
-  hub's install (`machine.mjs --hub`'s `hubStep`, under the activation lock) to the managed unit from the dispatcher's
-  worktree, with that exact unit passed in, never where that worktree holds an older release than the hub, and said
-  where it is still behind this copy; a detached one is handed over to this copy and checked to report its code;
-  one whose launch is not read is left running, said. A hub newer than this copy is never replaced, and a supervised
-  hub whose own checkout still holds an older release says so. Under the page, a step that would end the page's server
+  checkouts and reports its checkout's version and code (`servedHub`, 60 s); a supervised one that another folder
+  supplies now (#2676, "Where it runs from" above), and one a hand-made unit runs, is moved by the hub's install
+  (`machine.mjs --hub`'s `hubStep`, under the activation lock), a hand-made unit with that exact unit passed in, never to an
+  older release than the hub's; a detached one is handed over to the installed release, or where none is installed to
+  the newer of this copy and that dispatcher's worktree, and checked to report its code;
+  one whose launch is not read is left running, said. A newer hub is never replaced, and a copy no deployment here runs
+  yet is said to be one: the hub moves to it once one does. Under the page, a step that would end the page's server
   says to run the catch-up from a terminal. The screen offers it under
   what you need to do as one button, **Finish update**, whose row says this page restarts (#2541), with its command (`cd <dir> && node <this
   copy>/train/catch-up.mjs --to <target>`, the button's own words) and Copy beside it, after
@@ -793,6 +874,14 @@ and names the sessions behind; and checks the parts read again once the catch-up
 `ci/test/upgrade-words-2541.test.mjs` holds the screen over 0.8.7 to what is left to press, every row to an
 instruction, the poll to a running row, `update.mjs`'s summary to the same notes, and a system release to a note for
 each breaking line (#2541).
+`ci/test/upgrade-one-button-2677.test.mjs` starts the machine's update from a real server, presses twice, kills the server's whole
+process group and reads the run again from a new one; it draws every state of the record, the button before and after the fetch,
+and when **Finish update** and each instruction show (#2677).
+`ci/test/upgrade-session-2678.test.mjs` hands a failed stage over with a stand-in `tmux` and Claude: the permission rules as the command is
+given them, against what they have to refuse and allow; an id the record does not hold; one session for two presses; the button for a failed
+stage alone, and not without a trial, `tmux` or a login; and the session's end through its own hook. `ci/test/update-repair-2678.test.mjs`
+runs the updater over a push that failed, the session's start in the trial it kept, and a repair on to its merge, and every repair it must
+not take (#2678).
 
 ### The layout check (`ci/ops-layout.mjs`, #1261)
 
@@ -801,7 +890,8 @@ close-out's sweep: `ci/cloud-sweep.sh --factory`, which is also what the sweep r
 factory's own close-out runs it with no app, no QA folder, no accounts and no dev Supabase. Its build step builds
 nothing; its sweep step (`ci/sweep-run.sh factory`, in the Playwright image) serves the page on the
 same fixture under the hub's `/d/example/` with a list of three projects and 21 days of cloud tests, every tab at
-1440, 1280, 1024 and 390 px wide (and the top alone at 412 px), and holds these rules, the switcher drawn and its open
+1440, 1280, 1024 and 390 px wide, the upgrade screen with them after a run that left a deployment in each state
+(`ci/test/fixtures/ops/upgrade.json`, #2677) (and the top alone at 412 px), and holds these rules, the switcher drawn and its open
 list inside the page (#1424):
 
 - no chart card wider inside than itself, none past its grid, the cards of one row one width;
@@ -837,7 +927,7 @@ list inside the page (#1424):
 It then puts back each bug, by its own CSS or in the page's text (a chart card grown to its one-line label, a sticky
 table head 192 px down inside a scrolling frame, #1421's peek, the header gone on a scroll down, a global
 `scrollbar-width: thin`, the Dispatcher's line without the journal; #1541's chart grid at its 420 px minimum on a
-phone, the triage lanes in one row that scrolls, the ellipsis on every label under a bar, a wide table's head without
+phone, the triage lanes in one row that scrolls, #2677's stages in one row that never wraps, the ellipsis on every label under a bar, a wide table's head without
 its copy, the reviews table's long head on a narrow card), and a run that passes any fails: the check
 proves itself on every run. Its `findings.json` is a sweep's, so the launcher's verdict line, report link and journal row are the sweep's;
 a fault fails the step and the launcher exits 1. By hand, with a `playwright` package and its Chromium:

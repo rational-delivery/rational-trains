@@ -11,9 +11,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { childEnv } from '../cloud-reviewer/claude-pr.mjs';
 import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { serviceOf, signedIn } from '../lib/claude-login.mjs';
+import { OBSOLETE_FILE } from '../lib/deployment-obsolete.mjs';
+import { stateDir } from '../lib/files.mjs';
 import { agentFile, agentState, guiDomain, LABEL_PREFIX, labelOf, loadAgent, readAgent, renderAgent, unloadAgent } from '../lib/launchd.mjs';
 import { jobEnv, kernelOf, REFUSED } from '../lib/platform.mjs';
 import { isMainModule, MACHINE_NAMES, OLD_MACHINE_NAMES } from '../lib/settings.mjs';
+import { PUBLIC_SOURCE, SYSTEM_FOLDER } from '../lib/system-root.mjs';
 import { accountsOf, defaultAccount } from '../train/usage.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -281,12 +284,73 @@ async function agents(ctx) {
   return ok ? pass(text) : fail(text);
 }
 
+/** A curl that reads this release's files from `files` and passes every other address to the system's own. @param {string} files @param {string} tag */
+const shelfCurl = (files, tag) => `#!/bin/sh
+from=https://github.com/${PUBLIC_SOURCE}/releases/download/${tag}/
+case " $*" in *" $from"*) ;; *) exec /usr/bin/curl "$@" ;; esac
+out=''
+while [ $# -gt 0 ]; do
+  case $1 in -o) out=$2; shift ;; "$from"*) name=\${1#"$from"} ;; esac
+  shift
+done
+if [ -n "$out" ]; then exec cp '${files}'/"$name" "$out"; fi
+exec cat '${files}'/"$name"
+`;
+
+/**
+ * #2680: this checkout's own release, built and installed from a local folder into a home of its own; its Node is the one it names,
+ * from nodejs.org, and none is on the PATH. @param {Ctx} ctx
+ * @param {{ root?: string, tools?: string, more?: Record<string, string> }} [o] root: the repository the release is built of; tools: the system's own PATH; more: names the install is given
+ */
+export async function release(ctx, { root = ROOT, tools = '/usr/bin:/bin:/usr/sbin:/sbin', more = {} } = {}) {
+  const tag = `v${fs.readFileSync(path.join(root, 'VERSION'), 'utf8').trim()}`;
+  const at = (/** @type {string[]} */ ...rel) => path.join(fs.realpathSync(ctx.scratch), 'release', ...rel);
+  const [home, files, bin, bare, ran] = [at('home'), at('files'), at('bin'), at('system.git'), at('nodes.log')];
+  for (const dir of [home, bin]) fs.mkdirSync(dir, { recursive: true });
+  await must('the bare clone', run(ctx, 'git', ['clone', '-q', '--bare', root, bare]));
+  await must('the tag', run(ctx, 'git', ['-C', bare, 'tag', '-f', tag, 'HEAD']));
+  await must('the build', run(ctx, process.execPath, [path.join(ROOT, 'train/release-artifact.mjs'), '--build', '--tag', tag, '--out', files, '--repo', PUBLIC_SOURCE, '--from', bare]));
+  fs.writeFileSync(path.join(bin, 'curl'), shelfCurl(files, tag), { mode: 0o755 });
+  fs.writeFileSync(at('noted.mjs'), `import fs from 'node:fs';\nfs.appendFileSync(${JSON.stringify(ran)}, process.execPath + '\\n');\n`);
+  const PATH = `${bin}:${tools}`;
+  const alone = (/** @type {string[]} */ [command, ...args], /** @type {Record<string, string>} */ env = {}) => run(ctx, command, args, { cwd: home, clean: true, env: { HOME: home, PATH, RT_DEPLOYMENT: ctx.dep, ...env } });
+  if ((await alone(['/bin/sh', '-c', 'command -v node'])).status === 0) return fail(`a Node is on ${PATH}, so this proves nothing`);
+
+  await must('the install', alone(['/bin/sh', '-c', 'cat "$0" | sh', path.join(files, 'install.sh')], { RT_VERSION: tag, ...more }));
+  const data = path.join(home, '.local/share/rational-trains');
+  const system = path.join(data, 'versions', tag.slice(1), SYSTEM_FOLDER);
+  const installed = fs.realpathSync(path.join(data, 'node/bin/node'));
+  const said = await must('rt version', alone([path.join(home, '.local/bin/rt'), 'version']));
+  const version = said.out.includes(`release   ${tag.slice(1)} `) && said.out.includes(installed);
+
+  /** Reached: it answered, and every Node that ran is the installed one. @param {string[]} words @param {Record<string, string>} env @param {RegExp} answer */
+  const reached = async (words, env, answer) => {
+    fs.writeFileSync(ran, '');
+    const r = await alone(words, { NODE_OPTIONS: `--import=${at('noted.mjs')}`, ...env });
+    const nodes = [...new Set(fs.readFileSync(ran, 'utf8').split('\n').filter(Boolean))];
+    return r.status === 0 && answer.test(r.out) && nodes.length === 1 && nodes[0] === installed;
+  };
+  // An installed release lives in no product: the mark ends its tick at the first line dispatch.mjs would write.
+  const state = stateDir(home, ctx.dep);
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(path.join(state, OBSOLETE_FILE), '{}\n');
+  const jobs = await must("the schedule's PATH", alone(['/bin/sh', path.join(system, 'bin/rt-node'), path.join(system, 'lib/platform.mjs'), '--path']));
+  const tick = await reached(['/bin/bash', path.join(system, 'train/dispatch.sh'), '--tick'], { PATH: jobs.out.trim() }, /tick: skipped, this deployment is obsolete/);
+  const { command, args } = JSON.parse(fs.readFileSync(path.join(system, '.mcp.json'), 'utf8')).mcpServers.trains;
+  const words = args.map((/** @type {string} */ a) => a.replace('${CLAUDE_PLUGIN_ROOT}', system).replace('${CLAUDE_PROJECT_DIR}', root));
+  const hello = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'rtcheck', version: '1' } } });
+  const mcp = await reached(['/bin/sh', '-c', 'hello=$1; shift; printf "%s\\n" "$hello" | "$@"', 'sh', hello, command, ...words], {}, /"serverInfo"/);
+  const text = `${tag} installed ✓ · Node ${path.basename(path.dirname(path.dirname(installed)))} · rt version ${mark(version)} · on it alone: the tick ${mark(tick)}, the MCP server ${mark(mcp)}`;
+  return version && tick && mcp ? pass(text) : fail(text);
+}
+
 export const STAGES = Object.freeze([
   { name: 'machine', run: machine },
   { name: 'tests', run: tests, needs: ['machine'] },
   { name: 'login', run: login, needs: ['machine'] },
   { name: 'install', run: install, needs: ['machine'] },
   { name: 'agents', run: agents, needs: ['machine', 'install'] },
+  { name: 'release', run: (ctx) => release(ctx), needs: ['machine'] },
   { name: 'local', run: async () => skip("#208's rehearsal (0.7.13): this car passed 250 lines"), needs: ['machine', 'install'] },
 ]);
 

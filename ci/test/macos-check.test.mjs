@@ -7,10 +7,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { contextOf, loginEnv, main, noOneCommit, onMain, STAGES } from '../macos-check.mjs';
+import { contextOf, loginEnv, main, noOneCommit, onMain, release, STAGES } from '../macos-check.mjs';
 import { boundaryProblems } from '../../lib/boundary.mjs';
 import { LABEL_PREFIX, labelOf } from '../../lib/launchd.mjs';
 import { usageUrl } from '../../train/usage.mjs';
+import { nameNode, nodeArchive, toolsWithoutNode } from './fixtures/node-archive.mjs';
+import { copySystem } from './fixtures/product.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../macos-check.mjs', import.meta.url));
 const PID = 4242;
@@ -211,6 +213,34 @@ test("#380 no one commit: the FAIL line carries bootstrap's last line, scrubbed 
     const { report } = await check(s, [{ name: 'install', run: install }]);
     assert.match(report, /^FAIL {2}install {3}bootstrap: no one commit on rational-trains\/install-v0\.0\.1; bootstrap: the skills were not synced: ~\/x$/m);
     assert.equal(noOneCommit('b', ''), 'bootstrap: no one commit on b');
+  } finally {
+    fs.rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+// protects: a Mac acceptance run that says PASS where the installed Node reaches neither the tick nor the plugin's server (process)
+test('#2680 the release stage builds this tree\'s release, installs it into a home of its own, and passes only where the installed Node alone runs', async () => {
+  const s = standIns();
+  try {
+    const [root, mirror, tools] = ['system', 'nodejs', 'tools'].map((n) => path.join(s.dir, n));
+    toolsWithoutNode(tools);
+    copySystem(root, { tests: false });
+    nameNode(root, nodeArchive(mirror));
+    const commit = (/** @type {string} */ what) => (git(root, 'add', '-A'), git(root, 'commit', '-qm', what));
+    git(root, 'init', '-q', '-b', 'main');
+    commit('the system');
+    const more = { RT_NODE_MIRROR: `file://${mirror}` };
+    const stage = { name: 'release', run: (/** @type {any} */ ctx) => release(ctx, { root, tools, more }) };
+    const good = await check(s, [stage]);
+    assert.match(good.report, /^PASS {2}release {3}v\S+ installed ✓ · Node node-\S+ · rt version ✓ · on it alone: the tick ✓, the MCP server ✓$/m);
+    assert.deepEqual([good.code, fs.readdirSync(s.home)], [0, []], "the person's home holds nothing of it");
+
+    fs.writeFileSync(path.join(root, 'bin/rt-node'), "#!/bin/sh\necho '{\"serverInfo\":1}'\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(root, 'lib/platform.mjs'), 'process.exit(3);\n');
+    commit('no Node is reached');
+    const bad = await check(s, [stage]);
+    assert.deepEqual([bad.code, /the tick ✗, the MCP server ✗$/m.test(bad.report)], [1, true], bad.report);
+    assert.deepEqual(STAGES.find((x) => x.name === 'release')?.needs, ['machine']);
   } finally {
     fs.rmSync(s.dir, { recursive: true, force: true });
   }

@@ -7,6 +7,7 @@ import { ConfigError, ENV_FILE, googleCloudOff, stateFolder } from '../../../lib
 import { SYSTEM_FOLDER, systemPrefix } from '../../../lib/system-root.mjs';
 import { MARK } from '../../deployment.mjs';
 import { BILLING_VIEWS, billNow, billSetting, exportTable, readsAsSaid } from '../../../quality/billing.mjs';
+import { identitySql, ownerIn } from '../../../quality/views-owner.mjs';
 import { applyFile, planFile } from '../settings-file.mjs';
 import { AGAIN, NO_PRODUCT, readBackWrong, settingsRefused } from './40-product.mjs';
 import { systemIn } from './60-machine-install.mjs';
@@ -279,14 +280,17 @@ function reader(io, n) {
       const t = exportTable(raw);
       return !t || project !== 'there' ? (t ? project : 'missing') : stateOf(run(exportShow(t)));
     },
-    /** Every view there, and the billing views made as RT_BILLING_EXPORT is read now (#1986). @param {readonly string[]} wanted @param {string | null} raw @returns {State} */
+    /** Every view there, and the billing views made as RT_BILLING_EXPORT is read now (#1986), but another deployment's, which read its bill (#2681). @param {readonly string[]} wanted @param {string | null} raw @returns {State} */
     viewsAsSaid: (wanted, raw) => {
       const listed = lister(wanted);
       if (listed !== 'there') return listed;
       const bill = billNow(billSetting(raw), (t) => (stateOf(run(exportShow(t))) === 'there' ? null : 'not read by this account'));
       const queries = BILLING_VIEWS.map((v) => json(['bq', `--project_id=${n.project}`, 'show', '--format=json', `${n.dataset}.${v}`])?.view?.query);
       if (queries.some((q) => typeof q !== 'string')) return 'unread';
-      return queries.every((q) => readsAsSaid(q, bill)) ? 'there' : 'missing';
+      if (queries.every((q) => readsAsSaid(q, bill))) return 'there';
+      const [owner, name] = ['repoOwner', 'repoName'].map((k) => io.settings().get(k));
+      const rows = owner && name ? json(['bq', `--project_id=${n.project}`, `--location=${LOCATION}`, 'query', '--quiet', '--use_legacy_sql=false', '--format=json', identitySql(n.dataset.replace(':', '.'))]) : null;
+      return ownerIn(rows, `${owner}/${name}`) ? 'there' : 'missing';
     },
     /** bq ls's own words where it refused, or null. @returns {string | null} */
     refusal: () => {

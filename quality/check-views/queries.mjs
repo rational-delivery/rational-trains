@@ -56,6 +56,7 @@ export const QUERIES = Object.freeze([
   at('quality/journal-check.mjs', 'ledgerSql'),
   at('quality/journal-check.mjs', 'testParitySql'),
   at('quality/journal-check.mjs', 'reviewParitySql'),
+  at('quality/views-owner.mjs', 'identitySql'),
   at('quality/journal.mjs', 'trainInputsSql', (f) => [f(ONE), f(ONE, { alsoManual: true })]),
   at('quality/journal.mjs', 'reviewRoundsSql', (f) => [...Object.values(f(ONE)), f().rounds]),
   at('quality/backfill/methodology-version.mjs', 'reviewsSql'),

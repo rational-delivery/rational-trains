@@ -155,14 +155,14 @@ test("#191 the crontab's other readers find the dispatcher from the agent", () =
   }
 });
 
-// protects: the watchdog on a Mac is three copies and an agent whose interval, arguments and environment come from the units
+// protects: the watchdog on a Mac is its copies and an agent whose interval, arguments and environment come from the units
 test('#191 the watchdog on macOS: the copies and an agent made from the units', () => {
   const m = mac();
   try {
     const r = installWatchdog({ from: RT, home: m.home, deployment: null, run: m.run, platform: 'darwin' });
     assert.equal(r.ok, true, r.lines.join('\n'));
     const dir = watchdogPlaces({ home: m.home, deployment: null }).dir;
-    assert.deepEqual(fs.readdirSync(dir).sort(), ['notify.sh', 'watch', 'watchdog.mjs', 'watchdog.sh']);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['notify.sh', 'rt-node.sh', 'watch', 'watchdog.mjs', 'watchdog.sh']);
     assert.equal(fs.existsSync(path.join(m.home, '.config/systemd')), false);
     const a = m.agent('watchdog');
     assert.deepEqual([a.program, a.interval, a.env.WATCHDOG_NOTIFY_CMD, a.env.RT_DEPLOYMENT], [[path.join(dir, 'watchdog.sh'), '--stale-min', '30'], 600, path.join(dir, 'notify.sh'), undefined]);

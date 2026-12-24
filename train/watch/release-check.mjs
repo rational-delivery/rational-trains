@@ -13,6 +13,7 @@ import { sourceIn } from '../../lib/plugin-refresh.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { inRange, outsideLine, reinstallLine, supportedRange } from '../../lib/version.mjs';
 import { catalog } from '../setup/plugin-settings.mjs';
+import { readyRelease } from '../fetched-release.mjs';
 import { compare, parse } from '../version-words.mjs';
 import { machineRoot } from './ui-settings.mjs';
 
@@ -24,7 +25,7 @@ const FILE = 'release-check';
 
 /** @typedef {{ name: string, repo: string | null, pinned: string | null, tags: () => Promise<string>, changelog: (version: string) => Promise<string | null> }} Adapter */
 /** @typedef {{ checkedAt?: string, failedAt?: string, source?: string, latest?: string | null, summary?: { version: string, line: string } | null, range?: import('../../lib/version.mjs').Range }} Cache range: the newest's, from the tag list (#1982) */
-/** @typedef {{ state: 'newer' | 'current' | 'unread' | 'unsourced', running: string | null, latest: string | null, summary: string | null, whatsNew: string | null, update: string | null, pinned: string | null, outside?: string }} Reading update: the command, null where the product pins the marketplace at `pinned` and its copy refresh moves it; outside: the newest's range leaves `running` out, and the remedy (#1982) */
+/** @typedef {{ state: 'newer' | 'current' | 'unread' | 'unsourced', running: string | null, latest: string | null, summary: string | null, whatsNew: string | null, update: string | null, pinned: string | null, outside?: string, ready?: string }} Reading ready: the release `rt check` installed on this machine (#2674), whatever the marketplace's newest; update: the command, null where the product pins the marketplace at `pinned` and its copy refresh moves it; outside: the newest's range leaves `running` out, and the remedy (#1982) */
 
 /** Never throws: a file that does not read, or holds no object, is empty. @param {string} file @returns {Record<string, any>} */
 export const readObject = (file) => {
@@ -172,7 +173,8 @@ export async function check({ pluginRoot, home = os.homedir(), account = process
   const source = adapter === undefined ? adapterOf(sourceIn(account, cat.marketplace)) : adapter;
   const running = readObject(path.join(pluginRoot, '.claude-plugin/plugin.json')).version ?? null;
   const cache = source ? await refresh({ file: cacheFile(home, source), adapter: source, now }) : {};
-  return readingOf({ running: typeof running === 'string' ? running : null, cache, adapter: source, cat });
+  const ready = readyRelease(home);
+  return { ...readingOf({ running: typeof running === 'string' ? running : null, cache, adapter: source, cat }), ...(ready ? { ready } : {}) };
 }
 
 if (isMain(import.meta.url)) {
@@ -180,6 +182,6 @@ if (isMain(import.meta.url)) {
   const at = argv.indexOf('--plugin-root');
   const reading = await check({ pluginRoot: at >= 0 && argv[at + 1] ? path.resolve(argv[at + 1]) : systemRoot() }).catch(() => null);
   if (argv.includes('--json')) process.stdout.write(`${JSON.stringify(reading)}\n`);
-  else if (reading?.state === 'newer') process.stdout.write(`Rational Trains ${reading.latest} is available · you run ${reading.running}\n${reading.summary ?? 'what is in it could not be read'}\n${reading.outside ? `${reading.outside}\n` : ''}to update: ${reading.update ?? `the product pins it at ${reading.pinned}: its copy refresh moves it`}\n`);
+  else if (reading?.state === 'newer') process.stdout.write(`Rational Trains ${reading.latest} is ${reading.ready === reading.latest ? 'ready' : 'available'} · you run ${reading.running}\n${reading.summary ?? 'what is in it could not be read'}\n${reading.outside ? `${reading.outside}\n` : ''}to update: ${reading.update ?? `the product pins it at ${reading.pinned}: its copy refresh moves it`}\n`);
   else process.stdout.write(`release check: ${reading?.state ?? 'not read'}${reading?.latest ? ` (newest ${reading.latest}, you run ${reading.running})` : ''}\n`);
 }

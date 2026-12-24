@@ -3,12 +3,17 @@ import '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { agentFile, labelOf, renderAgent } from '../../lib/launchd.mjs';
+import { releasesDir, SYSTEM_FOLDER } from '../../lib/system-root.mjs';
 import { defaultIo, runChecks } from '../../train/doctor.mjs';
 import { CORE } from '../../train/doctor/core.mjs';
 import { TRAPS, trapCheck } from '../../train/doctor/traps.mjs';
+import { copySystem } from './fixtures/product.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const HOME = '/Users/u';
@@ -64,6 +69,19 @@ test("macOS: the managed settings are read from /Library/Application Support/Cla
   assert.deepEqual([off.level, off.found], ['fail', 'auto mode switched off in /Library/Application Support/ClaudeCode/managed-settings.json']);
   const ids = runChecks(mac(), [...CORE, ...TRAPS.map(trapCheck)].filter((c) => c.id.startsWith('tool.') || c.id.startsWith('macos.') || c.id.startsWith('wsl.') || c.id.startsWith('linux.'))).checks.map((c) => c.id);
   assert.deepEqual(ids, ['tool.git', 'tool.tmux', 'tool.curl', 'tool.claude', 'macos.folder', 'macos.sleep', 'macos.job-path']);
+});
+
+// protects: rt doctor outside a product, on every Mac, warning with a file's address in place of the schedule (process)
+test('#2703 rt doctor on a Mac, outside a product, reads the schedule with no warning', (t) => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-macos-')));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const release = copySystem(path.join(releasesDir(home), '0.9.1', SYSTEM_FOLDER), { tests: false });
+  const agent = agentFile(home, labelOf('dispatcher', 'shop'));
+  fs.mkdirSync(path.dirname(agent), { recursive: true });
+  fs.writeFileSync(agent, renderAgent({ label: labelOf('dispatcher', 'shop'), program: ['/w/rational-trains/train/dispatch.sh', '--tick'], env: { RT_DEPLOYMENT: 'shop' }, minutes: [4, 24, 44], log: '/l' }));
+  const r = spawnSync(process.execPath, [path.join(release, 'train', 'rt.mjs'), 'doctor', '--json'], { encoding: 'utf8', cwd: home, env: { HOME: home, PATH: process.env.PATH, USER: 'u', RT_PLATFORM_STANDIN: 'darwin' }, timeout: 300_000 });
+  const read = JSON.parse(r.stdout).checks.find((/** @type {{ id: string }} */ c) => c.id === 'schedule.lines');
+  assert.deepEqual([read.level, read.found], ['ok', '1 deployment read'], r.stderr);
 });
 
 test('on a real Mac, the doctor runs whole and reads as macOS', DARWIN, () => {

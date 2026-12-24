@@ -14,6 +14,9 @@ import { coverageByDir, coverageTotals, dirOf } from '../coverage.mjs';
 import { renderReport, summarise } from '../report.mjs';
 import { writeTestRun } from '../../quality/write-test-run.mjs';
 
+// The report's links here are the journal's bucket, wherever this run keeps its own report: rt#2495
+delete process.env.REPORTS_BUCKET;
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const VITEST = JSON.parse(fs.readFileSync(path.join(here, 'fixtures/vitest-small.json'), 'utf8'));
 const COVERAGE = JSON.parse(fs.readFileSync(path.join(here, 'fixtures/coverage-summary-small.json'), 'utf8'));
@@ -38,6 +41,7 @@ const SUMMARY = {
   brokenFiles: [],
 };
 
+// protects: [2495-18854b] the ci lane passes wherever the run keeps its report
 test('a summary becomes its run row', () => {
   const row = runRow(SUMMARY, { runId: RUN, source: 'build', recordedAt: '2026-10-07T02:52:00.000Z' });
   assert.deepEqual(

@@ -4,9 +4,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { placesOf } from '../../lib/product.mjs';
-import { ConfigError, NONE } from '../../lib/settings.mjs';
+import { ConfigError, NONE, REPO_ROOT } from '../../lib/settings.mjs';
 import { declared, installOpen, JS, lockfileOf, selection } from '../../lib/seams/product-adapter.mjs';
-import { productRoot } from '../../lib/system-root.mjs';
+import { productGiven } from '../../lib/system-root.mjs';
 import { CONTEXT_FILE, readContextFile } from './context.mjs';
 
 /** The reference adapter's lockfiles the runner's image installs by, by their manager (#1935). @type {Record<string, string>} */
@@ -26,7 +26,7 @@ export function lockfilesNamed(root, adapter = declared()) {
   }
 }
 /** No lockfile, no packages to check: not applicable. */
-export const FROM_ROOT = [lockfilesNamed(productRoot())];
+export const FROM_ROOT = [lockfilesNamed(REPO_ROOT, productGiven() ? declared() : null)];
 /** @public FROM_ROOT of another tree (#2659): run.mjs reads it through import(), which knip cannot follow @param {{ root: string, fact: (key: string) => string | null }} tree */
 export const fromRootOf = ({ root, fact }) => [lockfilesNamed(root, fact('productAdapter'))];
 /** Its one binary, in the runner image: a machine without it surveys osv as not applicable. */

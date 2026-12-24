@@ -1,5 +1,8 @@
 {
   "paths": {
+    "bin/install.sh": ["command","spawn"],
+    "bin/rt": ["command"],
+    "bin/rt-node": ["command","spawn","watchdog"],
     "ci/adapters/supabase-migrations/check.mjs": ["command"],
     "ci/car-evidence.mjs": ["command"],
     "ci/car-proof.mjs": ["command"],
@@ -164,6 +167,7 @@
     "train/locked-tests.mjs": ["command"],
     "train/machine.mjs": ["command"],
     "train/manual-step.mjs": ["command"],
+    "train/node-release.mjs": ["command"],
     "train/notify.sh": ["command","watchdog"],
     "train/ops/hub-address.mjs": ["command"],
     "train/ops/hub.mjs": ["command"],
@@ -178,6 +182,7 @@
     "train/release-queue.mjs": ["bin","command"],
     "train/reproduce.mjs": ["command"],
     "train/ride-check.mjs": ["command"],
+    "train/rt.mjs": ["spawn"],
     "train/say.mjs": ["command"],
     "train/settings.mjs": ["bin","command"],
     "train/setup/bootstrap.mjs": ["command"],
@@ -196,6 +201,7 @@
     "train/update-migrate.mjs": ["command"],
     "train/update-trial.mjs": ["command"],
     "train/update.mjs": ["command"],
+    "train/upgrade-session.mjs": ["command"],
     "train/usage.mjs": ["command"],
     "train/versions.mjs": ["bin","command"],
     "train/wait-for.mjs": ["command"],

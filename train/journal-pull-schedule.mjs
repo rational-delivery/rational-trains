@@ -14,7 +14,7 @@ import { readSwitch } from '../lib/env-names.mjs';
 import { obsoleteOf } from '../lib/deployment-obsolete.mjs';
 import { DEPLOYMENTS_DIR, holdLock, installOf, readJson, stateDir, stateRoot } from '../lib/files.mjs';
 import { agentFile, agentState, LABEL_PREFIX, loadAgent, readAgent, renderAgent, unloadAgent } from '../lib/launchd.mjs';
-import { jobEnv, platformOf } from '../lib/platform.mjs';
+import { jobEnv, nodeCommand, platformOf } from '../lib/platform.mjs';
 import { googleCloudOff, isDeployment, isMainModule, isValid, loadSettings, primaryCheckout, REGISTRY } from '../lib/settings.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../lib/system-root.mjs';
 import { gcloudToken, LEGACY_PULL_MINUTES, pullMinutes, pullSource, repoStamp } from '../quality/journal.mjs';
@@ -333,7 +333,7 @@ async function runCli(asked, count, { env, home, log }) {
 }
 
 /** @param {ReturnType<typeof ownOf>} me @param {NodeJS.ProcessEnv} env @param {string} home */
-const recordOf = (me, env, home) => (me.target && me.key ? { dataset: me.key, repo: me.target.repo, first: me.target.first, source: me.target.source, script: runnerScript(env, home, me.deployment), node: process.execPath, every: me.every } : null);
+const recordOf = (me, env, home) => (me.target && me.key ? { dataset: me.key, repo: me.target.repo, first: me.target.first, source: me.target.source, script: runnerScript(env, home, me.deployment), node: nodeCommand(), every: me.every } : null);
 
 /** @param {string} what @param {boolean} dry @param {ReturnType<typeof withDefaults>} o */
 function scheduleCli(what, dry, { env, run, platform, log, home, crontab }) {

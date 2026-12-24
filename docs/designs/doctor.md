@@ -84,6 +84,11 @@ fails the run, its `FAIL` read as `warn`. Every read of the machine goes
 through `io` (the files, the commands, the settings), so a test stands in
 the kernel release file, `/etc/wsl.conf` and the managed settings.
 
+**`rt doctor` outside any product** (#2680), as right after the install, reads
+the machine alone: an installed release lives in no product, so the rows
+about one, the plugin's interface and the settings, are left out until it is
+called in a product's checkout or given `--root`.
+
 **The core list names no vendor**: no code host, no package manager, no
 product's install (a test reads both files for them). The code host's and
 the product's adapters add their checks to the same list (#1506), and no
@@ -93,7 +98,9 @@ file of the doctor's own (`train/doctor.mjs`, `train/doctor/`) names `gh`
 - **the platform**: Linux, Linux (WSL) or macOS (`lib/platform.mjs`);
   anything else a `FAIL` in `PlatformError`'s words, and nothing else runs;
 - **Node**, `runtimeVerdict` (`lib/runtime.mjs`): the floor of
-  `package.json` and the journal's SQLite check;
+  `package.json` and the journal's SQLite check, for the Node that runs the
+  doctor, then for the one `bin/rt-node` starts the plugin's server and the
+  session hook on, where it is another (#2671); a `FAIL` where it finds none;
 - **git, tmux, curl and Claude Code installed**, and on Linux **crontab and
   flock**, each with its version where it says one, else a `FAIL` with its
   `brew` or `apt` line from the `INSTALL` table, which the wizard's machine
@@ -105,6 +112,12 @@ file of the doctor's own (`train/doctor.mjs`, `train/doctor/`) names `gh`
   reviewer (`claude-pr.mjs`) and the close-out reviewers run the same one, or
   `~/.local/bin/claude` before Desktop's, by its absolute path
   (`claudeToRun`, #2400), so a conductor's bare `PATH` never hides it;
+- **`rt` starts the launcher** (`launcher`, #2670): where the launcher is laid
+  in `~/.local/bin` and the `PATH`'s first `rt` is another program (Request
+  Tracker's), a `warn` naming it, with the two ways round it: the order of the
+  `PATH`, or the launcher's other name, `rational-trains`. No row where no
+  launcher is laid, or no `rt` is on the `PATH`
+  ([the launcher](binary-install.md#the-launcher-as-built-2670));
 - **Claude Code signed in**: the subscription, through `defaultLogins(…).claude`
   and `signedIn` for each account the trains use (`RT_CLAUDE_ACCOUNTS`, else
   `~/.claude`), or `RT_CLAUDE_ACCESS=api-key` with a key set; every

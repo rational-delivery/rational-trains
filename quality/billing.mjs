@@ -69,32 +69,38 @@ export const billConfig = (cfg, bill) => {
 
 /**
  * #1986: RT_BILLING_EXPORT's table read where it says it is, and the installed cost views reading it, or saying the cost
- * is not read where it is none: the deployment check's verdict on them, and its words.
- * @param {{ project: string, dataset: string, raw: string | null, query: (sql: string) => Promise<Array<Record<string, unknown>>>, setup: string }} o
+ * is not read where it is none: the deployment check's verdict on them, and its words. With `owners`, whose the views are
+ * and its step, they only have to be there: they read that deployment's bill, never `raw` (#2681).
+ * @param {{ project: string, dataset: string, raw: string | null, query: (sql: string) => Promise<Array<Record<string, unknown>>>, setup: string, owners?: string | null }} o
  * @returns {Promise<['ok' | 'bad' | 'notMine', string]>}
  */
-export async function installedBill({ project, dataset, raw, query, setup }) {
+export async function installedBill({ project, dataset, raw, query, setup, owners = null }) {
   const exists = async (/** @type {ExportTable} */ t) => (await query(`SELECT table_name FROM \`${t.project}.${t.dataset}.INFORMATION_SCHEMA.TABLES\` WHERE table_name = '${t.table}'`)).length > 0;
-  let bill;
+  /** @type {BillState | null} */
+  let bill = null;
   try {
-    bill = await billState(billSetting(raw), exists);
+    if (!owners) bill = await billState(billSetting(raw), exists);
   } catch (error) {
     return ['bad', `${String(/** @type {Error} */ (error)?.message ?? error)}: run the check again`];
   }
-  if (bill.state === 'unread') return ['bad', `RT_BILLING_EXPORT's table is not read (${bill.detail}): give it a table this account reads, or none, then ${setup}`];
+  if (bill?.state === 'unread') return ['bad', `RT_BILLING_EXPORT's table is not read (${bill.detail}): give it a table this account reads, or none, then ${setup}`];
   let views;
   try {
     views = await query(`SELECT table_name, view_definition FROM \`${project}.${dataset}.INFORMATION_SCHEMA.VIEWS\` WHERE table_name IN (${BILLING_VIEWS.map((v) => `'${v}'`).join(', ')})`);
   } catch (error) {
     return ['bad', `the installed views could not be read: ${String(/** @type {Error} */ (error)?.message ?? error).split('\n')[0].slice(0, 200)}`];
   }
+  if (!bill) {
+    const missing = BILLING_VIEWS.filter((v) => !views.some((r) => String(r.table_name) === v));
+    return missing.length ? ['bad', `${missing.join(', ')} not made: ${setup}`] : ['notMine', `kept as they are, ${owners}; they read that deployment's RT_BILLING_EXPORT, not this one's`];
+  }
   const off = BILLING_VIEWS.filter((v) => !views.some((r) => String(r.table_name) === v && readsAsSaid(String(r.view_definition ?? ''), bill)));
   if (off.length) return ['bad', `${off.join(', ')} not made as RT_BILLING_EXPORT says (${bill.state === 'read' ? 'reading its table' : 'the cost not read'}): ${setup}`];
   return bill.state === 'read' ? ['ok', "the cost views read RT_BILLING_EXPORT's table"] : ['notMine', billLine(bill)];
 }
 
-/** @param {BillState} bill */
-export const billLine = (bill) => (bill.state === 'read' ? `the cost views read ${bill.table}` : `the cost views say the cost is not read: ${bill.why}`);
+/** @param {BillState} bill @param {string} [views] */
+export const billLine = (bill, views = 'the cost views') => (bill.state === 'read' ? `${views} read ${bill.table}` : `${views} say the cost is not read: ${bill.why}`);
 
 /**
  * Whether an installed billing view reads what `bill` says: the table where it is read, no table and the not-read row

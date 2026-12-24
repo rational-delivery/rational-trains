@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -129,6 +130,51 @@ test('[#1643] a second hub, refused on a busy port or on a free one, leaves the 
     await stop(first, 'SIGTERM');
   }
   assert.equal(fs.existsSync(FILE), false);
+});
+
+/** A port nothing listens on. @returns {Promise<number>} */
+const freePort = () => new Promise((resolve) => {
+  const s = net.createServer().listen(0, '127.0.0.1', () => {
+    const { port } = /** @type {net.AddressInfo} */ (s.address());
+    s.close(() => resolve(port));
+  });
+});
+
+// protects: #2680 a hub just started or handed over read as none, its address not written yet when it said it listens (process)
+test('#2680 a hub says it listens only once its address can be read, and still says so where the file cannot be written', async () => {
+  const port = await freePort();
+  // A file, so what the hub has said by the time it answers is all there.
+  const log = path.join(tmp('log'), 'hub.log');
+  const out = fs.openSync(log, 'a');
+  const listens = () => /hub on http:/.test(fs.readFileSync(log, 'utf8'));
+  // Another hub's claim, of a live process, holds the address back.
+  fs.writeFileSync(`${FILE}.lock`, String(process.pid));
+  const child = spawn(process.execPath, [HUB, '--port', String(port)], { cwd: BIN, env: ENV, stdio: ['ignore', out, out] });
+  const ended = new Promise((resolve) => child.once('exit', resolve));
+  fs.closeSync(out);
+  try {
+    const answers = () => fetch(`http://127.0.0.1:${port}/hub.json`).then((r) => r.ok, () => false);
+    for (const end = Date.now() + 30_000; !(await answers()); await new Promise((r) => setTimeout(r, 20))) assert.ok(Date.now() < end, fs.readFileSync(log, 'utf8'));
+    const early = listens();
+    assert.ok(!early || read()?.pid === child.pid, `it said it listens with no address to read: ${fs.readFileSync(log, 'utf8')}`);
+    fs.rmSync(`${FILE}.lock`, { force: true });
+    await until(listens, 'the listening line');
+    assert.equal((await hubAddress({ file: FILE }))?.pid, child.pid);
+  } finally {
+    child.kill('SIGTERM');
+    await ended;
+    fs.rmSync(`${FILE}.lock`, { force: true });
+  }
+
+  fs.mkdirSync(FILE);
+  const beside = start(['--port', '0']);
+  try {
+    await portOf(beside);
+    await until(() => /factory-hub-address\.json not written: /.test(beside.out), `its word on the file: ${beside.out}`);
+  } finally {
+    await stop(beside, 'SIGTERM');
+    fs.rmSync(FILE, { recursive: true, force: true });
+  }
 });
 
 test("[#1643] only a ready row with a url is a link, resolved on the hub's address; anything else says why", async () => {

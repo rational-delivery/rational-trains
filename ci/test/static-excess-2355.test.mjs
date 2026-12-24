@@ -226,7 +226,7 @@ test('[2355-b2c960] allowOutFirst: a PR left open is code 0 with its queue comma
   assert.deepEqual([left.code, left.did], [0, [`PR #7 (${WHAT}): left open, not released, so the rollback waits`]]);
   assert.deepEqual(asked, ['Release PR #7, the factory\'s allow rules out before the rollback, through the queue now? [y/N] ']);
   assert.equal(left.left[0], `cd ${open.worktree} && GH_REPO=example-owner/example-product node rational-trains/train/release-queue.mjs --pr 7`);
-  assert.match(left.left[1], /^once it is merged: git -C \S+ worktree remove --force \S+ && git -C \S+ branch -D rational-trains\/v0\.8\.3-allow$/);
+  assert.match(left.left[1], /^once it is merged: git -C \S+ worktree remove --force \S+ && git -C \S+ branch -D rational-trains\/v0\.8\.3-allow && git -C \S+ push origin --delete rational-trains\/v0\.8\.3-allow$/);
   assert.equal(left.left[2], AGAIN);
   assert.deepEqual(JSON.parse(sh(open.origin, ['show', `${open.branch}:${CLAUDE_SETTINGS}`])), { permissions: { allow: ['Bash(ls)'] } }, 'the PR takes out exactly the rules the update added');
 

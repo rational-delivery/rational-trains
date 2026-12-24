@@ -1,0 +1,14 @@
+#!/bin/sh
+# rt-node <script> [arguments]
+# Starts the script on the Node bin/install.sh keeps a link to, else on the PATH's, for what a host starts by itself (#2671).
+# 127 neither is here; else the script's own exit.
+node=${HOME:-}/.local/share/rational-trains/node/bin/node
+if [ -x "$node" ]; then
+  # Last: a command of the product's, which the session hook runs, keeps the person's own Node.
+  PATH=${PATH:+$PATH:}${node%/*}
+  export PATH
+elif ! node=$(command -v node); then
+  echo 'rt-node: no Node is on this machine. Install Rational Trains with its own: curl -fsSL https://github.com/rational-delivery/rational-trains/releases/latest/download/install.sh | sh' >&2
+  exit 127
+fi
+exec "$node" "$@"

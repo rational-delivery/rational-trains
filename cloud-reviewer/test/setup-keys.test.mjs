@@ -338,8 +338,15 @@ test('#334 a bad RT_DEEPSEEK_KEY_FILE beside DEEPSEEK_API_KEY does not fail the 
   }
 });
 
-// protects: the subscription's test is one word from `claude -p --max-turns 1`, its child environment with no ANTHROPIC_*
-test('#197 the subscription is tested by claude -p with no ANTHROPIC_* in its environment', async () => {
+// protects: [2495-fe37a2] the subscription's test is one word from `claude -p --max-turns 1`, no ANTHROPIC_* in its child, in a coverage build too
+test('#197 the subscription is tested by claude -p with no ANTHROPIC_* in its environment', async (t) => {
+  if (!process.env.NODE_V8_COVERAGE) {
+    process.env.NODE_V8_COVERAGE = tmp('setup-keys-v8-');
+    t.after(() => {
+      fs.rmSync(process.env.NODE_V8_COVERAGE, { recursive: true, force: true });
+      delete process.env.NODE_V8_COVERAGE;
+    });
+  }
   const calls = [];
   const env = { PATH: '/usr/bin', CLAUDE_CODE_OAUTH_TOKEN: TOKEN, ANTHROPIC_API_KEY: ANTHROPIC, ANTHROPIC_BASE_URL: 'http://127.0.0.1:1', CLAUDE_CODE_USE_BEDROCK: '1' };
   for (const [status, code, said] of [[0, 0, 'answered: the subscription works'], [1, 1, 'claude -p failed (exit 1): the subscription did not answer'], [null, 3, 'no answer (a timeout, or no claude)']]) {
@@ -351,6 +358,8 @@ test('#197 the subscription is tested by claude -p with no ANTHROPIC_* in its en
   assert.deepEqual(calls[0].file, 'claude');
   assert.deepEqual(calls[0].args.slice(0, 3), ['-p', '--max-turns', '1']);
   assert.equal(calls[0].args, CLAUDE_ARGS);
-  assert.deepEqual(calls[0].childEnv, { PATH: '/usr/bin', CLAUDE_CODE_OAUTH_TOKEN: TOKEN });
+  // Under NODE_V8_COVERAGE, spawnSync adds that key to the env it is handed: rt#1672
+  const { NODE_V8_COVERAGE: _coverage, ...childEnv } = calls[0].childEnv;
+  assert.deepEqual(childEnv, { PATH: '/usr/bin', CLAUDE_CODE_OAUTH_TOKEN: TOKEN });
   assert.equal(await probeMain(['openai']), 64);
 });
