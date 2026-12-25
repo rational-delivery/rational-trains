@@ -99,7 +99,7 @@ test('a release run with slack fails, naming the rule, both numbers and the comm
   const s = stage({ results: { ...RESULTS, osv: { high: 1 }, semgrep: { 'some-rule': 4 } } });
   const car = verdict({ reportDir: s.reportDir, baselineDir: s.baselineDir });
   assert.equal(car.verdict, 'PASSED', 'a car may pay debt down without lowering anything');
-  assert.match(logLines(car, { run: RUN }).join('\n'), new RegExp(`^ {6}the baseline can be lowered \\(duplicated-lines 1080 → 1004\\): node ${RT}ci/static/ratchet\\.mjs --update jscpd --run `, 'm'));
+  assert.match(logLines(car, { run: RUN }).join('\n'), /^ {6}the baseline can be lowered \(duplicated-lines 1080 → 1004\): the train's release lowers it on the merged tree, never a car$/m);
 
   const release = verdict({ reportDir: s.reportDir, baselineDir: s.baselineDir, release: true });
   assert.equal(release.verdict, 'FAILED');
@@ -180,8 +180,6 @@ test('a release run failed only by a missing enforced result is run once more, a
     assert.equal(r.error, `${systemPrefix()}ci/cloud-test.sh exited 1`, why);
     assert.equal(r.calls.length, made, why);
   }
-  const car = queue({ target: 'train/0.5.34.3', runs: [missing] });
-  assert.deepEqual([car.error, car.calls], [`${systemPrefix()}ci/cloud-test.sh exited 1`, [[`${systemPrefix()}ci/cloud-test.sh`, 'release-queue']]], 'a merge into a train branch is never retried');
   assert.deepEqual(queue({ runs: ['pass'] }).calls.length, 1);
 
   assert.equal(cloudRunCache('train/0.5.34.3', { XDG_CACHE_HOME: '/c' }), '/c/rt-cloud-test/train-0.5.34.3.json');
@@ -202,7 +200,7 @@ test('the queue marks a run into main as a release, and only that run', () => {
   assert.deepEqual(cloudTestArgs('main'), ['--release', 'release-queue']);
   assert.deepEqual(cloudTestArgs('train/0.5.25.1'), ['release-queue']);
   assert.deepEqual(cloudTestArgs('train/0.5.26'), ['release-queue']);
-  assert.match(read(`${systemPrefix()}train/release-queue.mjs`), /sh\(`\$\{systemPrefix\(\)\}ci\/cloud-test\.sh`, cloudTestArgs\(target\), \{ inherit: true, log: output \}\)/);
+  assert.match(read(`${systemPrefix()}train/queue-static.mjs`), /sh\(`\$\{systemPrefix\(\)\}ci\/cloud-test\.sh`, cloudTestArgs\(target\), \{ inherit: true, log: /);
 
   const wrapper = read(`${systemPrefix()}ci/cloud-test.sh`);
   assert.match(wrapper, /--release\) release=1; shift ;;/);

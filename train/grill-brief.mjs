@@ -21,7 +21,7 @@ import { planOf } from './dispatch.mjs';
 import { touchesMeet } from './release-queue.mjs';
 import { formedWant, readAll, readTrain } from './signal.mjs';
 import { compare, parse } from './versions.mjs';
-import { readDiscussion, subjectOf, subjectPrompt, verifyPrompt } from './grill.mjs';
+import { readDiscussion, readGrill, readVerification, subjectOf, subjectPrompt, verifyPrompt } from './grill.mjs';
 
 const FORMED = ['draft', 'ready', 'running'];
 const page = (item, kind = '') => `# ${kind}${kind && ' '}${item.number ? `#${item.number}: ` : ''}${item.title ?? ''}\n\n${item.body ?? ''}\n`;
@@ -93,6 +93,16 @@ export function writeBrief(subject, out, reads) {
   return { brief, files: Object.keys(files).sort() };
 }
 
+/** Refuses a grill's answer nobody could verify, and hands the next session what an answer given since then broke. */
+export function writeVerify(out) {
+  const [answer, verified, prompt] = ['answer.md', 'verified.md', 'verify.txt'].map((f) => path.join(out, f));
+  if (!fs.existsSync(answer)) throw new Error(`no grill answer at ${answer}: run the grill first`);
+  const { ids } = readGrill(fs.readFileSync(answer, 'utf8'));
+  const given = fs.existsSync(verified) && fs.statSync(verified).mtimeMs >= fs.statSync(answer).mtimeMs;
+  fs.writeFileSync(prompt, verifyPrompt(path.join(out, 'brief'), answer, given ? readVerification(fs.readFileSync(verified, 'utf8'), ids).problems : []));
+  return { prompt, answer: verified };
+}
+
 export function codexSignedIn(status) {
   try {
     requireCodexLogin({ ...(status ? { status } : {}), warn: () => true });
@@ -121,14 +131,10 @@ async function main() {
   if (!a.grill || !a.out || !a.cwd) throw new Error('usage: grill-brief.mjs --grill <subject> --out <run folder> --cwd <worktree> [--model <your model>] [--verify]');
   const subject = subjectOf(a.grill);
   const out = path.resolve(a.out);
-  const brief = path.join(out, 'brief');
   let prompt = path.join(out, 'prompt.txt');
   let answer = path.join(out, 'answer.md');
-  if (a.verify) {
-    if (!fs.existsSync(path.join(out, 'answer.md'))) throw new Error(`no grill answer at ${path.join(out, 'answer.md')}: run the grill first`);
-    [prompt, answer] = [path.join(out, 'verify.txt'), path.join(out, 'verified.md')];
-    fs.writeFileSync(prompt, verifyPrompt(brief, path.join(out, 'answer.md')));
-  } else {
+  if (a.verify) ({ prompt, answer } = writeVerify(out));
+  else {
     fs.mkdirSync(out, { recursive: true });
     process.stdout.write(`brief: ${writeBrief(subject, out, ghReads()).files.join(', ')}\n`);
   }

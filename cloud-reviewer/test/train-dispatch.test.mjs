@@ -1055,7 +1055,7 @@ test('#799 a stalled conductor is nudged once after the window is back, and only
     const q = world(stalled);
     try {
       q.pane = pane;
-      assert.match(q.tick(), /not nudged: its pane does not show/);
+      assert.match(q.tick(), pane.startsWith('Do you') ? /not nudged: its pane shows a question waiting for a person$/ : /not nudged: no sign of the usage limit$/);
       assert.deepEqual(keys(q), pane.startsWith('Do you') ? ['TMUX -L rt-trains send-keys -t =train-708: 2'] : []);
     } finally {
       q.done();
@@ -1095,6 +1095,63 @@ test('#799 a stalled conductor is nudged once after the window is back, and only
     assert.deepEqual(keys(dry), []);
   } finally {
     dry.done();
+  }
+});
+
+// protects: what changes between the gate's GO and the keys sending them all the same (integration)
+test('#2712 a tick that finds the pane unreadable, or taken before its keys, sends none and says why', () => {
+  const stalled = { states: { 708: 'running' }, signal: RED, sessions: ['train-708'], silent: { 'train-708': 40 * 60 }, lock: lockOf(708) };
+  const keys = (w) => w.calls.filter((c) => c.includes(' send-keys '));
+  const cases = [
+    [(w) => pause(w.c, 'by the owner'), /not nudged: paused during this tick$/],
+    [(w) => w.attached.add('train-708'), /not nudged: a person attached, or the pane wrote, during the tick$/],
+    [(w) => (w.windows['train-708'] = null), /not nudged: .*can't find session: train-708/],
+  ];
+  for (const [change, says] of cases) {
+    const w = world(stalled);
+    try {
+      const run = w.run;
+      w.run = (cmd, args, opts) => {
+        const r = run(cmd, args, opts);
+        if (args[2] === 'capture-pane' && w.calls.includes('GATE')) change(w);
+        return r;
+      };
+      assert.match(w.tick(), says);
+      assert.deepEqual(keys(w), []);
+      assert.equal(fs.existsSync(w.f.state), false, 'no nudge is remembered');
+    } finally {
+      w.done();
+    }
+  }
+  const blind = world(stalled);
+  try {
+    blind.pane = null;
+    assert.match(blind.tick(), /not nudged: its pane could not be read \(can't find pane: train-708\)$/);
+    assert.deepEqual(keys(blind), []);
+  } finally {
+    blind.done();
+  }
+  const refused = world(stalled);
+  try {
+    refused.keysFail = true;
+    assert.match(refused.tick(), /not nudged: tmux: no current client$/);
+    assert.equal(keys(refused).length, 1, 'no Enter after a line that was not typed');
+    assert.equal(refused.comments.length, 0);
+  } finally {
+    refused.done();
+  }
+});
+
+// protects: a dry run writing the window it saw (integration)
+test('#2712 a dry run remembers no window', () => {
+  const w = world({ states: { 708: 'running' }, signal: RED, sessions: ['train-708'], lock: lockOf(708) });
+  try {
+    w.gate = [2, 'GATE: WAIT (<10% of the 5-hour window left)\n'];
+    w.tick({ dry: true });
+    assert.ok(w.calls.includes('GATE'), 'the gate was asked');
+    assert.equal(fs.existsSync(w.f.state), false);
+  } finally {
+    w.done();
   }
 });
 
@@ -1580,7 +1637,7 @@ test('#832 the nudge holds back for a question, not for a "1. No" in the conduct
     const x = world(stalled);
     try {
       x.pane = pane;
-      assert.match(x.tick(), /not nudged: its pane does not show the usage limit's message, or shows a question waiting for a person/, pane);
+      assert.match(x.tick(), /not nudged: its pane shows a question waiting for a person/, pane);
       assert.deepEqual(keys(x), []);
     } finally {
       x.done();
@@ -1774,7 +1831,7 @@ test('#839 the conductor idle on a loop is nudged once when the gate says GO, fr
       plain.pane = QUIET_PANE;
       plain.realGate = gateEnv(h, usage);
       writeReading(h.cache, { ageS: 5 * 60, five: 45, week: 48 });
-      assert.match(plain.tick(), /not nudged: its pane does not show the usage limit's message, or shows a question waiting for a person$/);
+      assert.match(plain.tick(), /not nudged: no sign of the usage limit$/);
       assert.deepEqual(keys(plain), []);
     } finally {
       plain.done();

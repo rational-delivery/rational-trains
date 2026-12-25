@@ -334,7 +334,7 @@ test('manual-step: add, done, drop and list, rows first', async () => {
 // Every file that reads an issue body, with why it may: no tool parses a markdown body for STATE.
 const ALLOWED = {
   [`${systemPrefix()}ci/flag-context.mjs`]: "the owner's ticked Flags lines in the train's go (#685): an approval he writes, read where it is written, by a cloud run that cannot query the journal.",
-  [`${systemPrefix()}cloud-reviewer/known-issue.mjs`]: 'the open P3 issues, to find a finding already filed: its own words from an earlier run, read back to stay idempotent, not a state.',
+  [`${systemPrefix()}cloud-reviewer/known-issue.mjs`]: 'the open P3 issues, to find a finding already filed: its own words from an earlier run, read back to stay idempotent, not a state. And the mark it wrote on a list, read back before a release closes an issue a car carries (#2333).',
   [`${systemPrefix()}lib/issue-guard.mjs`]: "an outside person's issue printed for an agent, each stranger's part fenced as untrusted (#954): it parses nothing and decides nothing, it only shows the words as data.",
   [`${systemPrefix()}quality/history.mjs`]: 'the known issues counted for the scorecard and the Quality history issue it renders itself: issue counts and its own copy, not a train state.',
   [`${systemPrefix()}quality/journal-check.mjs`]: "the reconciliation: a State line that drifted from its row is exactly the gap it exists to name, so it reads the rendered copy beside the row.",

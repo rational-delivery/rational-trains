@@ -114,7 +114,7 @@ const arrivalMs = (r) => {
 };
 
 /** #1864: the newest arrival first; a train with no arrival after every timed one; the version breaks ties and orders the untimed. */
-function byArrival(a, b) {
+export function byArrival(a, b) {
   const [x, y] = [arrivalMs(a), arrivalMs(b)];
   if (x != null && y != null && x !== y) return y - x;
   if ((x == null) !== (y == null)) return x == null ? 1 : -1;

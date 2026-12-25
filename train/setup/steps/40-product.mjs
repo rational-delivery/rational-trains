@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { SECRET_FILE_TEXT, scrubPosted } from '../../../cloud-reviewer/lib/scrub.mjs';
 import { loadFacts, loadProduct } from '../../../lib/product.mjs';
-import { ConfigError, ENV_FILE, GATE_NAMES, googleCloudOff, isGates, isProductLabel, isValid, NONE, parseEnvFile, parseEnvLines, parseRemote, plainPath, PRODUCT_FILE, readIfThere, REGISTRY } from '../../../lib/settings.mjs';
+import { ConfigError, ENV_FILE, GATE_NAMES, googleCloudOff, isGates, isProductLabel, isValid, NONE, parseEnvFile, parseEnvLines, parseRemote, plainPath, PRODUCT_FILE, readIfThere, REGISTRY, retiredGateNote } from '../../../lib/settings.mjs';
 import { installNamesOf, installsByLockfile, lockfileOf, lockfilesHeld, selection } from '../../../lib/seams/product-adapter.mjs';
 import { systemPrefix } from '../../../lib/system-root.mjs';
 import { autopilotSaid, autopilotState } from '../../autopilot.mjs';
@@ -72,7 +72,7 @@ export const LEFT_OUT = Object.freeze({
   RT_RUNNER_DOCKERFILE: "your own runner image, the system's unless you name its Dockerfile",
   RT_INSTALL_INPUTS: 'the files an install command reads, which only a command needs',
   RT_RAILGUN_BASELINE_REPO: "the repository a hand-measured baseline was taken from",
-  RT_STATIC_SOURCE: 'the folders your code checks read, src unless you name them',
+  RT_STATIC_SOURCE: "the folders your code checks read, src unless you name them (:/ opens one from your repository's root, for a package beside the app)",
   RT_STATIC_EXTENSIONS: "the kinds of file your code checks read, each check's own unless you name them",
   RT_ESLINT_CONFIG: "the ESLint config your code check reads, ESLint's own unless you name it",
   RT_OWNERS: 'the people whose go a train accepts, where the deployment step named none: any go until you name them',
@@ -279,7 +279,7 @@ export function questions(f) {
     { id: 'RT_COPY_UPDATE_RELEASE', text: 'When Rational Trains itself is updated in your repository, is that a release of your app? none: no new version and no release notes; version: a new version and its notes', default: NONE, why: 'an update changes only the tools that build your app, not the app itself', valid: (/** @type {string} */ v) => v === NONE || v === 'version' },
     ...(f.runnerLock ? [] : [{ id: 'RT_INSTALL_COMMAND', text: "The command that installs your product's dependencies, or none", why: `${f.adapter === NONE ? 'RT_PRODUCT_ADAPTER is none, so no lockfile is read' : `your repository has ${lacking(f)} at its root`}, and the system never guesses how your product installs`, valid: (/** @type {string} */ v) => isValid(INSTALL_ENTRY, v), essential: true }]),
     ...(f.tests.length < 2 ? [] : [{ id: 'RT_TEST_COMMAND', text: 'Which package.json script runs your main tests? Its name, or none', default: f.tests[0], why: `found: ${f.tests.join(', ')}`, valid: (/** @type {string} */ v) => v === NONE || f.tests.includes(v) }]),
-    { id: 'RT_GATES', text: "Which checks fail your product's cloud test runs? Names separated by spaces (tests, lint, format, typecheck, typing, services, lanes, and the static tools), or none", default: f.gates, why: 'from your scripts, and every static tool, each not applicable where your app lacks it; a gate left out still runs and fails nothing, so add it here once its script comes', valid: isGates },
+    { id: 'RT_GATES', text: `Which checks fail your product's cloud test runs? Names separated by spaces (${GATE_NAMES.gates.join(', ')}, and the static tools), or none`, default: f.gates, why: 'from your scripts, and every static tool, each not applicable where your app lacks it; a gate left out still runs and fails nothing, so add it here once its script comes', valid: isGates },
     { id: 'RT_AUTOPILOT', text: 'How far do your trains run on their own? full, the default: Rational Trains runs as a full-cycle ADLC, the AI Factory: a trip with no security change is journalled and passes, and a routine fix car added after the go needs no fresh go; soft: every trip and every change to the plan after the go waits for you', default: 'full', why: autopilotWhy(f.autopilot), valid: /^(?:soft|full)$/, consent: true, fresh: true },
     ...(!f.changelog.there ? [] : [{ id: 'anchor', text: `Add the line ${CHANGELOG_ANCHOR.trim()} to ${f.changelog.file}, under its title (yes), or give the path of another notes file`, default: 'yes', why: 'each release writes its notes under that line', valid: (/** @type {string} */ v) => v === 'yes' || plainPath(v) }]),
   ].filter((q) => !Object.hasOwn(done, q.id));
@@ -366,6 +366,9 @@ const appDirSaid = (f) => [
   ...(f.foundWhy && f.appDir === '.' ? [{ mark: MARK.warn, text: `your app's folder is ., the repository's root, as the files here name no one app: ${f.foundWhy}; where your app is elsewhere, write \`RT_APP_DIR=<its folder>\` into ${PRODUCT_FILE}, ${AGAIN}` }] : []),
 ];
 
+/** The note on a retired gate the RT_GATES line written names (#2332). @param {Wanted[]} wanted @returns {{ mark: string, text: string }[]} */
+const retiredSaid = (wanted) => wanted.filter((w) => w.variable === 'RT_GATES').flatMap((w) => retiredGateNote(w.value) ?? []).map((text) => ({ mark: MARK.warn, text }));
+
 /** @param {any} f @param {Record<string, unknown>} answers @param {import('../wizard.mjs').Io} io @returns {import('../wizard.mjs').Applied} */
 function apply(f, answers, io) {
   if (f.refused) return { lines: [{ mark: BAD, text: f.refused }], status: 1 };
@@ -415,6 +418,7 @@ function apply(f, answers, io) {
   const verb = io.dryRun ? 'would write' : 'writes';
   say(plan.changed ? `${verb} ${PRODUCT_FILE}:` : `${PRODUCT_FILE}: nothing to change`);
   for (const d of plan.diff) say(`  ${d}`);
+  lines.push(...retiredSaid(wanted));
   if (anchor != null) say(`${verb} ${f.changelog.file}: + ${CHANGELOG_ANCHOR.trim()}, under its title and above its first entry`);
   if (plan.changed || anchor != null) say(`the trains read these files from origin/main: the machine-install step offers to commit and push them, alone, before it installs the schedule`);
 

@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 
 import { autopilotSaid, autopilotState } from './autopilot.mjs';
 import { makeUpOf } from './dispatch.mjs';
-import { GRILL_HEADING, grillOf } from './grill.mjs';
+import { GRILL_HEADING, grillOf, grillResult } from './grill.mjs';
 import { gitRepo, meet, patternOf } from './plan-check.mjs';
 import { tailItems } from './manual-tail.mjs';
 import { readJournal } from './render.mjs';
@@ -18,6 +18,7 @@ import { inTouch, issueOfBranch, issueOfTitle, RELEASE_FILES } from './release-q
 import { scan } from './night-hazards.mjs';
 import { readAtMain } from './make-up-main.mjs';
 import { armRead, settingsNamed } from './one-test-run.mjs';
+import { companionsMissed, nodeTestCollects, rooted } from './plan-names.mjs';
 import { docsPages } from './queue-order.mjs';
 import { upsertComment } from './signal-post.mjs';
 import { compare, full, next, NO_LINE, parse, SYSTEM_LINE, trainLine } from './versions.mjs';
@@ -390,18 +391,33 @@ export const PROOF_SHORT = 'Proof';
 export const WHATS_NEW_PENDING = "`## What's new` is still the template's placeholder: right before the go; the conductor writes it before the release";
 const shortOf = (h) => String(h.shortName ?? '').replace(/\.(?:\s.*)?$/, '').trim();
 
-/** `grill` undefined is a stand-in that never read the comments, as a body-less one gets no smoke item (#243). */
-function goItems(f) {
-  if (f.head.kind !== 'standard' || RAN.includes(f.head.state)) return [];
-  const out = [];
+/** #2615: ❌ for a NO GO, a verdict that is none of the three words, or a confirmed P1 or P2 left out of the plan. */
+function grilledItem(body) {
+  const date = clip(body.split('\n')[0].slice(GRILL_HEADING.length).replace(/^[\s,:]+/, ''), 30) || 'undated';
+  const { said, word, missed } = grillResult(body);
+  const line = `grilled ${date}: ${said ? clip(said, 80) : 'no **Verdict:** line'}`;
+  const why = [];
+  if (!word) why.push('its verdict is none of GO, GO WITH CHANGES and NO GO');
+  if (word === 'NO GO') why.push('the plan must be redone');
+  if (missed.length) why.push(`${missed.join(', ')}: confirmed at P1 or P2 and not applied`);
+  return why.length ? item('error', `${line} (${why.join('; ')}): grill the plan again once it is corrected, train-groom step 9`) : item('ok', line);
+}
+
+/** `grill` undefined is a stand-in that never read the comments (#243); only a `standard` train is asked for one. */
+function grillItems(f) {
   const g = f.grill;
-  if (g?.body) {
-    const date = clip(g.body.split('\n')[0].slice(GRILL_HEADING.length).replace(/^[\s,:]+/, ''), 30) || 'undated';
-    const verdict = g.body.match(/^\s*\*\*Verdict:\*\*\s*(.+)$/m)?.[1];
-    out.push(item('ok', `grilled ${date}: ${verdict ? clip(verdict, 80) : 'no **Verdict:** line'}`));
-  } else if (shortOf(f.head) === PROOF_SHORT) out.push(item('info', "not grilled: a proof train needs no grill, its one car is the setup wizard's"));
-  else if (g?.unread) out.push(item('warn', `the grill comment could not be read (${g.unread}): train-groom step 9`));
-  else if (g === null) out.push(item('warn', 'not grilled yet: train-groom step 9'));
+  const standard = f.head.kind === 'standard';
+  if (g?.body) return [grilledItem(g.body)];
+  if (standard && shortOf(f.head) === PROOF_SHORT) return [item('info', "not grilled: a proof train needs no grill, its one car is the setup wizard's")];
+  if (g?.unread) return [item('warn', `the grill comment could not be read (${g.unread}): train-groom step 9`)];
+  return standard && g === null ? [item('warn', 'not grilled yet: train-groom step 9')] : [];
+}
+
+/** A body-less stand-in gets no smoke item (#243). */
+function goItems(f) {
+  if (RAN.includes(f.head.state)) return [];
+  const out = grillItems(f);
+  if (f.head.kind !== 'standard') return out;
   if (typeof f.body !== 'string') return out;
   const last = f.plan.order.at(-1);
   const car = f.cars?.[last];
@@ -520,6 +536,27 @@ function sizeOf(car, cap, split) {
   return { fact: `about ${car.size.lines} code lines` };
 }
 
+/** From the root, as a touch is written: `filesNamed` meets a tail too, and a skill's source is the tail of its copy. */
+const covers = (touch, file) => globMatches(touch.replace(/\/+$/, '').split('/'), file.split('/'));
+
+/** A file main lacks: read from the root where main holds the path's first folder, since a fixture's tail would hide it; else by its tail. */
+function isNew(touch, files) {
+  const t = rooted(touch);
+  const fromRoot = t.includes('/') && files.some((file) => file.startsWith(`${t.split('/')[0]}/`));
+  return !isGlob(t) && (fromRoot ? !files.some((file) => covers(t, file)) : filesNamed(t, files) === null);
+}
+
+/** #2338: a file the car creates under a name Node's tests take, and the files a check changes with a touch. */
+function nameFindings(f, c, placed, files) {
+  const stale = (f.check?.stale ?? []).filter((s) => s.car === c).map((s) => s.touch);
+  const taken = placed.filter((p) => p.side === 'system' && !stale.includes(p.touch) && isNew(p.touch, files) && !/(?:^|\/)test\//.test(p.touch) && nodeTestCollects(p.touch));
+  const quoted = (names) => names.map((n) => `\`${n}\``).join(', ');
+  return {
+    taken: taken.map((p) => `\`${p.touch}\` is a name a bare \`node --test\` collects as a test file, so a product's copy would run it at its root: name it otherwise (#1740)`),
+    missed: companionsMissed(placed.map((p) => p.touch), files, covers).map((m) => `names ${quoted(m.touches)} and not ${quoted(m.missed)}, which its check changes with it (\`${m.why}\`): name it, so the plan sees the overlap`),
+  };
+}
+
 function carProblems(f, c, files, enforced, board, cap, split) {
   const car = f.cars?.[c];
   if (!car) return { problems: [`#${c} could not be read as an issue`], warnings: [], facts: [] };
@@ -537,7 +574,10 @@ function carProblems(f, c, files, enforced, board, cap, split) {
   else warnings.push(`${size.finding}; refuses from ${SIZE_ENFORCED}`);
   const sides = car.labels.filter(sideOfLabel);
   const touches = (f.plan.touches[c] ?? []).filter(Boolean);
-  const placed = carSide(touches, files).side;
+  const { side: placed, touches: placedTouches } = carSide(touches, files);
+  const names = nameFindings(f, c, placedTouches, files);
+  problems.push(...names.taken);
+  warnings.push(...names.missed);
   // The label is the rule (exactly one); where its touches land is only a warning here: touches.mjs --sides holds it.
   if (sides.length !== 1) problems.push(sides.length ? `both side labels (${sides.join(', ')})` : `no side label (\`${SIDE_LABELS.product}\` or \`${SIDE_LABELS.system}\`)`);
   else if (sides[0] === SIDE_LABELS.system && holdsCopy(files)) problems.push(`labelled \`${sides[0]}\`, and this product holds the system as a copy (\`${COPY_FILE}\`): no system side here, it takes \`${SIDE_LABELS.product}\``);

@@ -60,8 +60,8 @@ test('#1517 the running train: one ghost point per trend over its done cars, tra
   assert.equal(currentRun(closedWorld({ arrive: true }), arrived), null, 'no running train, no strip');
 });
 
-// protects: the Dispatcher hiding every closed train, or drawing an arrived train twice (#1517)
-test("#1517 the Dispatcher: arrived trains shown, closed ones from the board newest first behind the button, none twice", () => {
+// protects: a closed train missing from the Dispatcher's lists, or an arrived one listed twice (#1517)
+test("#1517 the Dispatcher: arrived trains from the status, closed ones from the board newest first, none twice", () => {
   const w = closedWorld();
   w.calls.board.data.trains.find((b) => b.train === 9102).state = 'closed';
   const l = lineView(w);
@@ -70,7 +70,7 @@ test("#1517 the Dispatcher: arrived trains shown, closed ones from the board new
   assert.equal(l.closed.length, CLOSED.length, 'a train drawn in another list is never also closed');
   assert.deepEqual([l.closed[0].cars_done, l.closed[0].cars_total, l.closed.at(-1).icon], [1, 1, '🛒']);
   const page = fs.readFileSync(path.join(OPS, 'index.html'), 'utf8');
-  assert.ok(page.includes('Show ${step(hiddenClosed.length)} earlier') && page.includes('.st-closed{'), 'the button and the closed chip');
+  assert.ok(page.includes('.st-closed{'), 'the closed chip');
 });
 
 // protects: the newest closed train, still in the status, drawn in no list of the Dispatcher (#1555)

@@ -100,6 +100,8 @@ function underLock(c, n, work) {
 /**
  * A RETRY ring replaces the RETRY rings still waiting, and a dispatcher's ring drops another run's; an owner's ring is
  * the train's, kept in its own file until taken, and one whose id waits or was taken already is not written again (#1939).
+ * An owner's ring answers its time, the waiting one's where its id waits already (#2332); any other true; false: not written.
+ * @returns {boolean | string}
  */
 export function ringDoorbell(c, n, ring) {
   const file = KEPT.has(ring.kind) ? ownerBellFile(c, n) : doorbellFile(c, n);
@@ -107,14 +109,15 @@ export function ringDoorbell(c, n, ring) {
     const done = underLock(c, n, () => {
       const held = ringsIn(file);
       if (KEPT.has(ring.kind)) {
-        if (!held.some((r) => r.id === ring.id) && !readIds(c, n).includes(ring.id)) writeJson(file, { train: Number(n), rings: [...held, ring] });
-        return true;
+        const waiting = held.find((r) => r.id === ring.id);
+        if (!waiting && !readIds(c, n).includes(ring.id)) writeJson(file, { train: Number(n), rings: [...held, ring] });
+        return ring.kind === OWNER ? (waiting?.at ?? ring.at) : true;
       }
       const kept = held.filter((r) => KEPT.has(r.kind) || (r.startedAt === ring.startedAt && !(ring.kind === RETRY && r.kind === RETRY)));
       writeJson(file, { train: Number(n), rings: [...kept, ring] });
       return true;
     });
-    return done === true;
+    return done ?? false;
   } catch {
     return false;
   }

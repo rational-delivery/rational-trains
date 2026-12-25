@@ -54,8 +54,8 @@ export const ENV_EXAMPLE = 'rational-trains.env.example';
 export const BRANCH = `${SYSTEM_DIR}/uninstall`;
 /** #436 G1: the journal and the databases stay; only these, never the folder, go. */
 export const DISPOSABLE = /^(?:(?:heartbeat|lanes|doorbell)-\d+\.json|heartbeat-\d+\.done\.json|todo-written\.json|dispatch-(?:paused|state)\.json|dispatch-(?:tick|pause)\.lock|health\.json|host-clock\.json|host-sleeps\.jsonl|train-(?:signal|inputs)\.json|train-inputs\.read|go-config\.json|snapshot\.json|migration-ledger\.json|snapshot\.write\.lock|(?:waits|health)-told\.json|health-memory\.json|session-hook-held\.json|pending-names\.json|update-migrations(?:\.left)?\.json|activation\.json|setup-answers\.json|settings-digest\.json|review-rounds-active\.json|test-reach\.json|doorbell-\d+\.(?:owner\.json|read\.json|lock)|(?:lane-watch|reviewer-push)-\d+\.json|dispatch-lock\.json|journal-pull\.json|ops-center\.json|cloud-commands\.sh|self-wait-watch\.json|push-requests|upgrade(?:-run)?\.log)$/;
-/** What the state folder keeps on purpose: every database, the test runs' reports, the session hook's log, the person's diagnostic bundles, and what a reinstall that keeps the records carries on with (#1991: a clean start drops the Codex answer). */
-export const KEPT = /^(?:.+\.db(?:-wal|-shm)?|reports|codex-choice\.json|board-attempt\.json|diagnostic-bundle-.+\.json|primary-after-move\.log)$/;
+/** What the state folder keeps on purpose: every database, the test runs' reports, the session hook's log, the person's diagnostic bundles, the lanes' briefs (#2340), and what a reinstall that keeps the records carries on with (#1991: a clean start drops the Codex answer). */
+export const KEPT = /^(?:.+\.db(?:-wal|-shm)?|reports|codex-choice\.json|board-attempt\.json|diagnostic-bundle-.+\.json|primary-after-move\.log|lane-briefs)$/;
 /** In the state root, every deployment's: named by the last one's removal (#668). */
 const MACHINE_OWN = /^(?:(?:leases|state)\.db(?:-wal|-shm)?|release\.lock(?:\.json)?|usage-cache\.json)$/;
 /** A lane's sandbox (#680), which the uninstall's own clean-tree check leaves to the worktree step. */

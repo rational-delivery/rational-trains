@@ -1,0 +1,198 @@
+{
+  "files": [
+    ".github/workflows/macos-smoke.yml",
+    "AGENTS.md",
+    "ci/car-proof.mjs",
+    "ci/package.json",
+    "ci/public-paths.json",
+    "ci/report.mjs",
+    "ci/run-tests.sh",
+    "ci/test/lib-import-time-406.test.mjs",
+    "ci/test/supervise-1587.test.mjs",
+    "cloud-reviewer/claude-pr.mjs",
+    "cloud-reviewer/codex-train.mjs",
+    "knip.config.mjs",
+    "lib/boundary.mjs",
+    "lib/product.mjs",
+    "lib/update-migrations.mjs",
+    "package.json",
+    "quality/backfill-reviews.mjs",
+    "quality/bench/report.mjs",
+    "quality/bench/rtb-set.mjs",
+    "quality/check-views.mjs",
+    "quality/history.mjs",
+    "quality/reviews.mjs",
+    "quality/setup.sh",
+    "quality/train-reviews.mjs",
+    "skills/train-groom/SKILL.md",
+    "train/lease.mjs",
+    "train/plan-lint.mjs",
+    "train/release-queue.mjs",
+    "train/setup/rehearsal.mjs",
+    "train/setup/steps/20-keys.mjs",
+    "train/setup/steps/30-deployment.mjs",
+    "train/setup/steps/40-product.mjs",
+    "train/setup/steps/60-machine-install.mjs",
+    "train/setup/steps/70-telemetry.mjs",
+    "train/signal.mjs",
+    "train/status/writer.mjs",
+    "train/update-trial.mjs",
+    "train/update.mjs",
+    "train/versions.mjs",
+    "train/worktree-reaper.mjs"
+  ],
+  "issues": [
+    {
+      "number": 1809,
+      "title": "Backlog from Ambulance #1784: dispatcher and queue",
+      "items": [
+        "`train/versions.mjs` `write --version` accepts a four-part version when `RT_VERSION_LINE=none` and silently writes only its first three parts (`written` -> `manifest`), so `versions.mjs write --versio (PR #157, DeepSeek agentic R1AK1)",
+        "`takenIds` is not scoped to the repository (`trainInputsSql` is). In a journal shared by several deployments, another repo's car with the same number can mark an ID as taken. This only costs an extra (PR #1625, Sonnet SK1)",
+        "`signal.mjs:326`: A train started with the journal off (`RT_QUALITY_OFF=1`) has no go row, because at the start the go check falls back to the ticked boxes (`signal.mjs:326`). If the journal is back on when that train (PR #1726, Sonnet SK1)",
+        "A shared spawn-and-capture helper (`cloud-reviewer/claude-pr.mjs:312`, `codex-train.mjs:164`) and test-only code (`release-queue.mjs` `nextVersion`, `resolveToTarget`; `lib/product.mjs` `productLiveDetail`): the start audit's P3s for the next Shrink.",
+        "The queue's two Cloud Builds per car: reuse the car's own coverage run for crapper when the merge changes nothing (as the tests already are, #1780)."
+      ]
+    },
+    {
+      "number": 1811,
+      "title": "Backlog from Ambulance #1784: tests and CI",
+      "items": [
+        "The `SMOKE` regex in `train/plan-lint.mjs` matches \"smoke\" or \"end to end\" anywhere in the last car's title or body. A car that says \"no smoke test needed\" still gets the ℹ️ line \"walks the train end (PR #249, Sonnet SK1)",
+        "A wrapper row for a run that crashes before its summary exists still takes `lanes.scope: 'affected'` from the `select-tests` file. The row reads `scope = affected` even under `RT_SYSTEM_LANES=skip`, w (PR #1308, Sonnet SK1)",
+        "`ci/car-proof.mjs` takes `--pr` from the caller and ties it only to the worktree's HEAD. A mistyped PR number writes a valid-looking row under the wrong PR, and nothing flags it. (PR #1624, Sonnet SK1)",
+        "Quoted names are lower-cased and have punctuation turned into `_`. `\"Profiles\"` and `profiles`, or `\"a b\"` and `\"a_b\"`, therefore read as one table. A table created in the file can wrongly exempt a di (PR #1627, Sonnet SK2)",
+        "A dangling symlink inside a test's own folder whose target is a missing file in the system is not recorded, because `realTail` resolves only the deepest existing folder and never follows the link itse (PR #1673, Sonnet SK1)",
+        "`ci/run-tests.sh:30`: `ci/run-tests.sh:30`: the shell's marks use whole `SECONDS` while the sampler's row times use `Date.now()` rounded. The clocks can differ by up to about 1 s, so a row at the edge of the window can be (PR #1684, Sonnet SK2)",
+        "`knip.config.mjs` does not yet take `\"renamed\"` keys of `ci/public-paths.json` as entries; the first rename after 0.8.0 needs it (#1168).",
+        "`ci/test/lib-import-time-406.test.mjs` scans only `lib/*.mjs`; TypeScript step 3 should widen it to `.ts` (#1167).",
+        "Timing-sensitive tests under load: `cpu-sample-1666`, `wait-for-1587`, `supervise-1587`, `lock-macos` (each flaked once this train).",
+        "Code debt: `ci/test/supervise-1587.test.mjs`'s `tiedTo` test races its caller's start like `wait-for-1587` did (#1727's PR).",
+        "Coverage builds: #1511's trace test under instrumentation, and a build that loses one lane's coverage, both make 0b read wrong."
+      ]
+    },
+    {
+      "number": 1815,
+      "title": "Backlog from Ambulance #1784: reviews and car reports",
+      "items": [
+        "From the close-out of train #231 (#331), verified at `f2c826ca`, P3, not fixed in the train: (4 bullets with no box of their own: decided as one)",
+        "The guard reads only `appendRows`'s body, so a read-back added to the `append` wrapper above it would pass silently. (PR #390, DeepSeek agentic AK2)",
+        "From Codex's review of the whole train (close-out #821), verified real at P3 against `96dbe77`, not fixed in this train: (8 bullets with no box of their own: decided as one)",
+        "`finishFresh` records the run before it posts. If the post fails, the next start finds no mark and records the run a second time. This was already the case before this change. (PR #1125, Sonnet SK3)",
+        "A reviewer rerun at the PR's current head that rewords its findings loses the saved keys: `withSaved` matches only on an exact title and place. The same defect gets a new key, and the old key's last s (PR #1710, Sonnet SK1)",
+        "The `fixed` status's ranking breaks ties, so a fix recorded at H2 always beats a verified `real` for the same key in the round at H2. The two verdicts contradict each other, and the result shows `fixe (PR #1710, Sonnet SK3)",
+        "`storeOfRounds`'s late branch only replaces `fixed` when the journal's late finding has one. If another host clears or changes the verdict to something other than real and the round no longer carries (PR #1722, Sonnet SK1)",
+        "Four functions stay over CRAP 30 on complexity alone (`callVertex`, `reviewToolless`, `eat`, likely `readData`): splits, not tests, for a later Ambulance (#1172).",
+        "The queue's carried-close of a known-issues list (#1457 closed at the release): fix in `release-queue.mjs`."
+      ]
+    },
+    {
+      "number": 1817,
+      "title": "Backlog from Ambulance #1784: setup and install",
+      "items": [
+        "`train/setup/rehearsal.mjs:346`: `remove` prunes `state.repos` to the names `gh repo list` returns for `--owner` before the person confirms anything. Running `--delete` with a different owner than the one in the state file silently d (PR #371, Sonnet SK1)",
+        "Close-out of train #232 (#361): silent P3s, verified against `78efe53` (verdicts recorded with `train-reviews.mjs`): (8 bullets with no box of their own: decided as one)",
+        "From train #424's close-out review (#536), verified against `0c18ab5` (P3, each fails silently) (3 bullets with no box of their own: decided as one)",
+        "A path with a space in it is only partly unmasked (see \"Needs a test\"). The check prints a path with `RT_DEPLOYMENT` or `RT_GCP_PROJECT` spliced into its tail, with no error. (PR #572, Sonnet SK1)",
+        "From the close-out's whole-train review (#579), verified real P3s (at `9b593fa`; none blocks the release): (6 bullets with no box of their own: decided as one)",
+        "The owner's read of the wizard's words, 2026-11-08 · P3 · ` train/setup/steps/40-product.mjs `, ` train/setup/steps/20-keys.mjs `, ` 30-deployment.mjs `, ` 60-machine-install.mjs `, ` 70-telemetry.mjs `: words a person still sees that are not plain: \"your product's issue label (the product until you set one)\"; \"deepseekFile's sign-in\", \"kimiFile's sign-in\" (a variable's name); the `#220`, `#428`, `#205`…",
+        "`profileEnv` hands git only one global config file (`~/.gitconfig` if it exists, otherwise the XDG one). A user with settings split across both has the XDG half silently dropped from the isolated prof (PR #819, Sonnet SK2)",
+        "`digestOf` hashes only `SKILL.md` for a skill folder, so the \"byte for byte\" claim in the `ownerFiles` comment does not cover the skill's other files. Changes to them go unseen. (PR #819, Sonnet SK1)",
+        "`checkoutLeft` and `profileLeft` only look at `skills/<n>` pointers and plugin keys, so other leftovers in a profile or checkout (for example the `skillOverrides` key in settings) are not reported as (PR #820, Sonnet SK1)",
+        "A first-deployment checkout older than #941 that keeps writing NULL `repo` after the backfill leaves NULL rows. Each machine step sets them again, so they read as NULL in between. (PR #1017, Sonnet SK1)",
+        "Train #1513 close-out (#1669): Codex's train review, verified P3s that fail silently (9 bullets with no box of their own: decided as one)",
+        "Train #1513 close-out (#1669): Claude's train review, verified P3s that fail silently (3 bullets with no box of their own: decided as one)",
+        "A wizard rerun re-adds the direction pointer that the owner removed from `AGENTS.md`. The update, by contrast, runs once and leaves a removed pointer alone. (PR #1697, Sonnet SK2)",
+        "The rehearsal's leftovers as a tracked step (to-do list, Candidates): exit 4 writes the owed repositories as a manual step of the same train with an urgent ⏳ DECIDE push; `settle()` no longer refuses a new check for another candidate's leftovers.",
+        "#1664's six `setup-rehearsal-release-*` files take 157–282 s each on 8 vCPUs (they were cut by 32-vCPU times), so the reviewer lane (563 s) still ends near the ci lane (585 s) on the new car machine. One more split is a car for a later train."
+      ]
+    },
+    {
+      "number": 1820,
+      "title": "Backlog from Ambulance #1784: close-out and manual steps",
+      "items": [
+        "From the close-out's triage (#504), verified real, P3, failing silently (#1159): (5 bullets with no box of their own: decided as one)",
+        "close-out step 2 (#997) · ` .github/workflows/macos-smoke.yml:7-9 `: `` macos-smoke now triggers only on pull requests into main, with a `paths` filter; GitHub skips a workflow with no matching file among the first 300 changed files and leaves no check, so a train PR past 300 files can reach main without the macOS proof. `` (PR #991, Claude L3 (close-out, train-level))",
+        "From the close-out's train-level reviews (#1406, step 2), P3, verified at `d3860517` (11 bullets with no box of their own: decided as one)",
+        "From the close-out review of train #1543 (#1689; verified real by a fresh read-only session at `7fb870bb`; P3, fails quietly): (3 bullets with no box of their own: decided as one)",
+        "Process: the conductor's `setup.sh` and the reaper's `--apply` are refused by auto mode; either the close-out names them as the owner's, or a rule allows them.",
+        "Who records the close-out's verdicts, systemically (the owner, 2026-11-25, for discussion): the conductor may not write them (refused as \"Undermining Oversight\"), so a train's train-level verdicts stay `pending` until a person asks another session. Worth solving in the system rather than by hand each train: for example, an independent reviewer such as Codex records them as part of its run, or the…"
+      ]
+    },
+    {
+      "number": 1822,
+      "title": "Backlog from Ambulance #1784: update and copies",
+      "items": [
+        "A pending file whose update PR is closed by hand, not through `update.mjs`, stays in the state folder. Its names are then let through unread, with no notice from most commands, until this copy reaches (PR #568, Sonnet SK2)",
+        "When no ledger is open (for example, it was lost or unreadable) and the checkout has already been pulled to the new version, `--machine` uses the range `stand.from → stand.to`. Both ends are then the (PR #576, Sonnet SK1)",
+        "From train #841's close-out triage (#906; Codex C… / Claude L… over `7082871..ca1a54bc`, each verified against the code): silent P3s, not fixed in this train. (7 bullets with no box of their own: decided as one)",
+        "C12 · nameIn checks any assignment, not the last one the loader reads (lib/update-migrations.mjs:201) (#1473)",
+        "C13 · lineFor cannot write a name holding both quotes, the product line is already out and the name is lost (train/update-trial.mjs:249) (#1473)"
+      ]
+    },
+    {
+      "number": 1826,
+      "title": "Backlog from Ambulance #1784: other",
+      "items": [
+        "A path in `lacking` that contains `, ` is split into two bogus entries by `m.split(', ')`. Each then gets its own install command, with no error. (PR #810, Sonnet SK1)",
+        "`readRoad` reads a closed train's tail only while the local `train-inputs.json` records it as owed. If that file is lost or fresh (`kept` is null), the owed tail is not re-read and the journal's last (PR #891, Sonnet SK2)",
+        "A `waits-told.json` written before this change may hold told refusals on `ready` cars. They will go out once as a \"no longer waits\" push on the first write after the upgrade. (PR #995, Sonnet SK1)",
+        "`ingestInbox` keeps its `snapshotted` set per tick, and `syncGeminiRuns` re-reads the last 3 days of logs on every sync. Both re-append the same `settings_snapshots` rows under the same `digest:key` i (PR #1012, Sonnet SK1)",
+        "`ownProvenance` is read once per process, while `dueSnapshot` recomputes the digest. If the settings change mid-process, the digest stamped on rows can differ from the digest of the snapshot that gets (PR #1012, Sonnet SK2)",
+        "`putBack` restores `enabledPlugins` and `extraKnownMarketplaces` wholesale from the pre-refresh snapshot. If the person, or another Claude session, edits those keys in the same project settings file w (PR #1054, Sonnet SK1)",
+        "`COMMENT_RULES` now applies the `//`, `/*`, `*` start to `.c`, `.h`, `.rs`, `.go`, `.cc`, `.cpp`, `.hpp` and `.cs` files. A code line that starts with `*`, such as a C or Rust pointer dereference (`*p (PR #1289, Sonnet SK1)",
+        "Sonnet's partial reads on large diffs: a car over its size cap should have its review split, or read whole, before it gates (#1215, #1199).",
+        "The conductor's slip: a worktree is removed only after the queue's exit is read, also when the exit is 0 (the queue exits 0 when it stops a car).",
+        "Process: a lane waiting on a PR head GitHub never refreshes needs a bounded wait and the empty-commit refresh (#1095's 5 hours); a car's touches should name the docs it will edit.",
+        "#460's S1, kept as designed: a declared check whose script `package.json` does not name reads absent, so a typo turns the check off silently; the owner may want it to fail instead.",
+        "The P3 carry-over list on #1369 (C6…C32, L15, L20, the Telemetry tab not reading `unpriced_runs`, the schema description of `critical_path_ran`, `tw`'s weekly window still read through `signal.mjs`).; The worktree reaper (`worktree-reaper.mjs --apply`): `worktrees: 0 removed, 66 kept: 37 locked, 23 fresh, 4 another kind, 1 the dispatcher's worktree, 1 the primary checkout (at 24 h)`.",
+        "The review ledger's parity (`!! parity car-review`, 85 older PRs): a look at why `review_runs` and the ledger disagree.",
+        "The release queue's dry run of the whole registry (a release changes the checker, so it plans all 29 queries: 209 s against the call's 300 s): a slow day can still hold the release (#1572's report).",
+        "Semgrep on the 8-vCPU car machine (process, for a later train): raise its time limit for car runs, or have the queue's run into a train branch treat a semgrep that did not run as a hold. Otherwise a semgrep finding reaches the train branch unseen, as #1690's did.",
+        "Why #1645's static gate let two findings over baseline through its car and queue runs, while every later car's run held them."
+      ]
+    },
+    {
+      "number": 1827,
+      "title": "Backlog from Ambulance #1784: benchmark (postponed)",
+      "items": [
+        "`quality/bench/rtb-set.mjs:82`: The runner script is stripped from the recipe along with the test selectors (PR #844, Sonnet S1)",
+        "A repeated id in `--tasks` runs that task twice per repetition and writes two prediction lines for the same `instance_id`. The doc promises at most one per instance. (PR #852, Sonnet SK5)",
+        "`report.mjs` sums `regressions` with null counted as 0. A run where every task is unevaluated therefore prints \"regressions 0\", not unknown. (PR #859, Sonnet SK1)",
+        "`report.mjs` has no not-evaluated count. A run where the harness wrote no report for any task reads as \"0.0%, regressions 0\", the same as a run that really failed every task. (PR #859, Sonnet SK1)",
+        "Re-scoring an older measurement raises its `last_row_at`, so `rtbReport` can show it as the latest measurement and the genuinely newest one as \"previous\". (PR #859, Sonnet SK2)",
+        "`armFigures` sums `regressions` and `abstained` over all of an arm's runs, but shows the resolved rate as a mean. The three figures sit on one line with different bases, so the counts grow with the nu (PR #859, Sonnet SK3)",
+        "From train #793's close-out (#862), verified at `d947c1e`: the real P3s of Codex (C…) and Claude (L…) over the whole train (verdicts recorded with `train-reviews.mjs --verdict`; the P1/P2s are fix cars #864, #865, #866): (12 bullets with no box of their own: decided as one)",
+        "`train/lease.mjs:419`: A gate's admission deletes the expired leases of cars that are still running, and nothing ever brings them back, so the train goes past its cap (PR #1706, Sonnet S1)",
+        "Process: the train body's standing sections drift from the template after the forming (to-do `db2ba00f`); a crash's empty loose objects should be found by the heartbeat or the doctor; the briefs should live where a reboot does not wipe them; the rehearsal should clear `RT_DEPLOYMENT` for its own children; a brief never asks for an unbounded load, and the lane watch should flag a step over its CPU…"
+      ]
+    },
+    {
+      "number": 1837,
+      "title": "Backlog from Ambulance #1784: journal and views",
+      "items": [
+        "A journal that is deleted or recreated at the same path or dataset is still counted as landed in the state file, so its snapshots are not rewritten. Rows written afterwards then name a digest that has (PR #1403, Sonnet SK3)",
+        "A car that only deletes a view file gets a \"its file is gone: nothing to plan\" NOTE and passes. The views and queries that still read the deleted view are not planned. (PR #1528, Sonnet SK1)",
+        "`quality/backfill-reviews.mjs:115`: The backfill writes `review_rounds` from rebuilt findings, puts 0 where the rule says NULL, and replaces the car report's rows as the newest write (PR #1705, Sonnet S1)",
+        "`backfill-reviews.mjs` replaces `round.findings` with the output of `recoverRound`. Findings it recovers have no key, so the backfill writes their `findings` rows with `finding_key` empty and writes n (PR #1710, Sonnet SK2)",
+        "When `mergeTrainReviews` throws, `backfillTrain` records `trainRows(store)` straight from the data file, which never went through `keyFindings`. Those findings are written with no `finding_key`. The o (PR #1712, Sonnet SK1)",
+        "`test_cost` on a local deployment is marked \"not this deployment's\" whenever no day has enough earlier priced days to compare against. If a local journal does hold some priced rows (fewer than `BEFORE (PR #1730, Sonnet SK1)",
+        "`quality/reviews.mjs:225`: On a Codex train with no `**Developer model:**` line, `settingsColumns` (reached from `quality/reviews.mjs:225`) records `set_developer_model` as the placeholder string `CODEX_MODEL`, not a model name (PR #1783, Sonnet SK1)",
+        "Process: a car that changes a BigQuery view or query has no BigQuery check of its own (both dialect breaks here passed SQLite): `check-views.mjs` or a dry run in the car's step, not only the close-out's.",
+        "`history.mjs` and the scorecard within their memory budget (every queue run of this train).",
+        "Node 24.22.3 breaks three SQLite journal tests (\"VIEWs and/or subqueries nested too deep\", #1502's lane). The runner is pinned to the 24.22.2 digest. It needs a car of its own before any rebuild on a newer base."
+      ]
+    },
+    {
+      "number": 1839,
+      "title": "Backlog from Ambulance #1784: status and Factory Center",
+      "items": [
+        "A quick refresh that lands while a heavy read is running copies each part already merged by `onPart` with `kept_from` set to the older `heavy_at`. Those parts are fresh but would be shown as kept from (PR #1470, Sonnet SK1)",
+        "C5 · heldBy ages from snapshot.at, the gather time, so a >15 min tick publishes unprotected (train/status/writer.mjs:38) (#1463)",
+        "Another tab's `composerMin` change, delivered through the `storage` event, does not refold the composer in this tab. The fold state is only applied at startup. (PR #1683, Sonnet SK3)",
+        "On a first-ever start with no saved record, the first star read can finish before `S.raw` exists and be discarded. The pill is then missing until the next refresh. (PR #1686, Sonnet SK2)",
+        "A running hub can be reported as missing. Say a second hub runs on another port and leaves the file to the first. When the first hub stops, it deletes the file, and the second hub never claims it (PR #1732, Sonnet SK1)",
+        "The 10 s timeout can break a live lock. At line 95, any claim that has waited 10 s removes the lock, even when its holder is alive. If one hub's claim stalls (slow disk, or a `/hub.json` probe nea (PR #1732, Sonnet SK2)"
+      ]
+    }
+  ]
+}

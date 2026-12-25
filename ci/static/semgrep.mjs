@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readSwitch } from '../../lib/env-names.mjs';
 import { copyPrefix, inCopy } from '../../lib/system-root.mjs';
+import { MAX_LIMIT_MS } from './run.mjs';
 
 const CONFIG_FILE = '.semgrep.yml';
 /** Without the settings no rule or folder is named, so the scan does not apply. */
@@ -25,8 +26,7 @@ const SCANS = [
   { name: 'code', jobs: 2, takes: (entry) => !entry.startsWith('generic/') },
   { name: 'text', jobs: 1, takes: (entry) => entry.startsWith('generic/') },
 ];
-/** 0.75 of the slowest Vitest seen (217 s), times 1.5: the scan runs beside Vitest, so the limit costs a run no time. */
-export const LIMIT_MS = 250_000;
+export const LIMIT_MS = MAX_LIMIT_MS;
 const SECTIONS = { run: 'list', targets: 'list', off: 'map' };
 /** The only errors a counted run may carry: a file Semgrep could not (wholly) parse, the same on every run. */
 const PARSE_WARNINGS = ['PartialParsing', 'Syntax error', 'Lexical error', 'Other syntax error', 'AST builder error'];

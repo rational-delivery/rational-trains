@@ -37,7 +37,7 @@ function counted(log, declared = [], root = '/home/dev/shop') {
 }
 
 /** A SARIF declaration of `tool`: `argv` runs from the tree's root, its ./ arguments from the adapters folder. */
-const declaration = (tool, argv, { sarif: profile = {}, invoke = {} } = {}) => ({ contract: 1, kind: 'declaration', seam: 'static', adapter: { id: tool, version: '1' }, invoke: { profile: 'command', argv, ...invoke }, enforcement: 'enforce', spec: { tool, format: 'sarif', sarif: profile } });
+const declaration = (tool, argv, { sarif: profile = {}, invoke = {}, spec = {} } = {}) => ({ contract: 1, kind: 'declaration', seam: 'static', adapter: { id: tool, version: '1' }, invoke: { profile: 'command', argv, ...invoke }, enforcement: 'enforce', spec: { tool, format: 'sarif', sarif: profile, ...spec } });
 
 /** A committed product repository: `tools` maps a tool to its declaration and baseline, `files` adds the adapters folder's files. */
 function product(tools, files = {}) {
@@ -173,15 +173,16 @@ test('#463 an unavailable analyser is red under either policy, in a car run as a
 });
 
 test('[2220-68be3a] a SARIF analyser that ran out of time or wrote no SARIF did not run: warn names it, fail fails it, a release fails it under either', async () => {
-  // protects: a timeout or an absent result judged by RT_STATIC_MISSING, never red as unavailable nor a quiet pass
+  // protects: [2709-4605e9] a timeout or an absent result judged by RT_STATIC_MISSING, never red as unavailable nor a quiet pass
   const p = product({
     silent: { decl: declaration('silent', ['true']) },
-    slow: { decl: declaration('slow', ['sleep', '30']) },
+    slow: { decl: declaration('slow', ['sleep', '30'], { spec: { limitMs: 1500 } }) },
     unwritten: { decl: declaration('unwritten', ['true'], { sarif: { output: 'never.sarif' } }) },
   });
   const reportDir = scratch('rt-sarif-report-');
-  const results = await runStage({ root: p.root, staticDir: p.staticDir, baselineDir: p.baselineDir, reportDir, limitMs: 1500, log: () => {}, changed: null, gates: null, adapters: p.adapters });
+  const results = await runStage({ root: p.root, staticDir: p.staticDir, baselineDir: p.baselineDir, reportDir, log: () => {}, changed: null, gates: null, adapters: p.adapters });
   assert.deepEqual(results.map((r) => [r.tool, r.status, r.cause]), [['silent', 'did not run', 'no result'], ['slow', 'did not run', 'timed out'], ['unwritten', 'did not run', 'no result']]);
+  assert.equal(results[1].reason, 'timed out after 2 s');
   assert.match(results[2].reason, /^it wrote no result to RT_SEAM_RESULT \(exit 3: it wrote no SARIF to never\.sarif \(ENOENT; exit 0: \)\)$/);
   const judge = (missing, release = false) => verdict({ reportDir, baselineDir: p.baselineDir, adapters: p.adapters, noBaselines: false, gates: null, missing, release });
   const warned = judge('warn');

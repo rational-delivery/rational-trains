@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { loadSettings, PRODUCT_FILE, SYSTEM_FILE } from '../../lib/settings.mjs';
-import { briefText, trainMode } from '../../train/brief-check.mjs';
+import { briefText } from '../../train/brief-check.mjs';
 import { autopilotNow } from '../../train/plan-digest.mjs';
 import { tripwireItems } from '../../train/plan-lint.mjs';
 import { autopilotAt } from '../../train/tripwire.mjs';
@@ -89,14 +89,14 @@ test('[2373-1426bf] an unreadable mode reads soft in autopilotNow and autopilotA
 });
 
 // protects: a lane told soft by a stale conductor checkout while the queue reads full at the train branch, or the reverse
-test('[2373-3a05f7] the brief names the mode at the train branch, not the checkout main; with no branch it says where its value came from', (t) => {
+test('[2373-3a05f7] the brief names the mode at the train branch, not the checkout main; with no branch there is no brief', (t) => {
   const { sh } = repo(t, { [PRODUCT_FILE]: 'RT_AUTOPILOT=soft\n' }, { 'refs/remotes/origin/train/9.9.9': { [PRODUCT_FILE]: 'RT_AUTOPILOT=full\n' }, 'refs/remotes/origin/train/9.9.8': { [PRODUCT_FILE]: 'RT_AUTOPILOT=soft\n' } });
   assert.equal(autopilotAt({ base: 'main', sh, prefix: '' }), 'soft', "the checkout's main says soft");
-  const brief = (/** @type {string} */ version) => briefText({ car: '2373', title: 'T', branch: 'feat/2373-x', version, body: 'B', primary: '/x/checkout', appDir: '.', manager: 'npm', sh });
+  const fetched = (/** @type {string} */ cmd, /** @type {string[]} */ args) => (args[0] === 'fetch' ? '' : sh(cmd, args));
+  const brief = (/** @type {string} */ version) => briefText({ car: '2373', title: 'T', branch: 'feat/2373-x', version, body: 'B', work: '/srv/lanes/work', primary: '/x/checkout', appDir: '.', manager: 'npm', sh: fetched });
   assert.ok(brief('9.9.9').includes('The mode (#2193): this train runs in RT_AUTOPILOT=full. In soft,'));
   assert.ok(brief('9.9.8').includes('this train runs in RT_AUTOPILOT=soft. In soft,'));
-  assert.equal(trainMode('9.9.7', sh), 'soft (read from this checkout: origin/train/9.9.7 cannot be read)');
-  assert.ok(brief('9.9.7').includes('this train runs in RT_AUTOPILOT=soft (read from this checkout: origin/train/9.9.7 cannot be read). In soft,'));
+  assert.throws(() => brief('9.9.7'), /^Error: origin\/train\/9\.9\.7 cannot be fetched and read/, "never a mode from this checkout (#2340)");
 });
 
 const WHERE = { prefix: '', migrations: null, extra: [] };

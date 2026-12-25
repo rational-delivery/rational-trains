@@ -12,6 +12,7 @@ import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs
 import { laneFile, main as laneMain, RULES } from '../../train/lane-exec.mjs';
 import { flagTest, writeTest } from '../../train/locked-tests.mjs';
 import { copySystem } from './fixtures/product.mjs';
+import { BRIEF_BODY, trainRepo } from './fixtures/train-repo.mjs';
 
 const SKILL = 'skills/writing-tests/SKILL.md';
 const inSystem = (rel) => fs.readFileSync(path.join(systemRoot(), rel), 'utf8');
@@ -39,12 +40,16 @@ test('[2606-e6a6a6] the skill has its front matter, the standard head and the fo
 // protects: [2606-6068ad] a lane that starts with no word of the skill, or is sent to a path its layout does not have (process)
 test("[2606-6068ad] the written brief names the skill under the system's prefix, at the system's root and in a product", (t) => {
   const dir = folder(t);
-  const product = path.join(dir, 'product');
+  const [product, system] = [path.join(dir, 'product'), path.join(dir, 'system')];
   copySystem(path.join(product, 'rational-trains'), { tests: false });
-  fs.writeFileSync(path.join(product, 'rational-trains.product.conf'), 'RT_APP_DIR=.\nRT_INSTALL_COMMAND=none\n');
+  copySystem(system, { tests: false });
+  for (const root of [product, system]) {
+    fs.writeFileSync(path.join(root, 'rational-trains.product.conf'), 'RT_APP_DIR=.\nRT_INSTALL_COMMAND=none\n');
+    trainRepo(root, '0.8.8.1');
+  }
   const body = path.join(dir, 'body.md');
-  fs.writeFileSync(body, 'THE BODY\n');
-  for (const [cwd, prefix] of [[productRoot(), systemPrefix()], [product, 'rational-trains/']]) {
+  fs.writeFileSync(body, BRIEF_BODY);
+  for (const [cwd, prefix] of [[system, ''], [product, 'rational-trains/']]) {
     const brief = path.join(dir, 'brief.md');
     const args = [`${prefix}train/brief-check.mjs`, '--write', brief, '--body', body, '--car', '2606', '--title', 'T', '--branch', 'feat/2606-x', '--version', '0.8.8.1'];
     const made = spawnSync(process.execPath, args, { cwd, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, ...NAMES_ENV } });

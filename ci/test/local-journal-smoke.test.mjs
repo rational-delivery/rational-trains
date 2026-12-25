@@ -134,7 +134,9 @@ console.log(JSON.stringify((await record({ train_inputs: rows })).ok));
 test('--set-state ready, then signal.mjs --json: green, found by the journal; the make-up reads both cars from the journal', async () => {
   assert.deepEqual(await moveStatus(ONE, 'In Progress'), { ok: true, moved: true, from: null, to: 'In Progress' });
   const set = await node(['rational-trains/train/signal.mjs', '--set-state', String(TRAIN), 'ready']);
-  assert.deepEqual([set.code, set.out.trim()], [0, `== #${TRAIN}: draft -> ready (the State line; no board; the journal written)`], set.err);
+  assert.deepEqual([set.code, set.out.split('\n')[0]], [0, `== #${TRAIN}: draft -> ready (the State line; no board; the journal written)`], set.err);
+  const watch = await node(['rational-trains/train/watch-command.mjs', String(TRAIN)]);
+  assert.equal(set.out.split('\n').slice(1).join('\n'), watch.out, 'then the two lines watch-command.mjs prints (#2616)');
   assert.deepEqual(rows(`SELECT state FROM trains WHERE train_issue = ${TRAIN}`), [{ state: 'ready' }]);
   assert.equal(await script(RECORDED_GO), true, 'the go as the station records it (#1592)');
   const sig = await node(['rational-trains/train/signal.mjs', '--json']);

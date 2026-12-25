@@ -17,6 +17,7 @@ import { sessionListing } from '../setup/plugin-settings.mjs';
 import { masked, readScheduleLine } from '../watch/schedule-line.mjs';
 import { defaultAccount } from '../usage.mjs';
 import { socketsOf } from '../arrival.mjs';
+import { readStore, reasonOf, storeWords } from '../git-store.mjs';
 import { deploymentOf } from '../../lib/files.mjs';
 import { CLAUDE_HOST } from './claude-host.mjs';
 
@@ -343,6 +344,23 @@ function detachedCheck(io) {
   return rows.length ? rows : null;
 }
 
+const STORE_FIX = 'move the empty files aside, out of objects/, and keep them; point each branch named back at its last sound commit (its reflog lists them), then fetch';
+
+/** #2335: the empty objects a host crash leaves in the store every worktree shares, and the heads they break; it only reads. @param {Io} io @returns {Result | null} */
+function storeCheck(io) {
+  if (!io.root) return null;
+  const short = (/** @type {string} */ file) => tilde(file, io.home);
+  let store;
+  try {
+    store = readStore(io.root, { run: io.run });
+  } catch (error) {
+    return warn(`not read (${reasonOf(error)})`, `git -C ${short(io.root)} status says what git finds wrong there`);
+  }
+  if (!store.empty.length) return ok('no empty object');
+  const { count, heads, none } = storeWords(store, short);
+  return warn([count, ...(heads.length ? heads.map((h) => `${h.name}: ${h.why}`) : [none])].join('; '), STORE_FIX);
+}
+
 /** The core list: nothing in it names a vendor; the adapters' checks join the same list (#1506). @type {readonly Check[]} */
 export const CORE = Object.freeze([
   { id: 'platform', label: 'the platform', required: true, platforms: ['any'], run: (io) => (io.platform ? ok(io.platform === 'darwin' ? 'macOS' : io.wsl ? 'Linux (WSL)' : 'Linux') : fail(String(io.platformError), 'run it on Linux, macOS, or WSL on Windows')) },
@@ -365,6 +383,7 @@ export const CORE = Object.freeze([
   { id: 'push', label: 'the push channel', required: false, platforms: ['any'], run: pushCheck },
   { id: 'settings.overrides', label: "the team's keys this machine overrides", required: false, platforms: ['any'], run: overrideCheck },
   { id: 'conductor.detached', label: "the conductors' tmux server outside a session", required: false, platforms: ['linux'], run: detachedCheck },
+  { id: 'git.objects', label: "the shared git store's objects", required: false, platforms: ['any'], run: storeCheck },
   { id: 'schedule.lines', label: "the dispatcher's schedule lines read", required: false, platforms: ['any'], run: scheduleCheck },
   { id: 'macos.folder', label: "macOS: the checkout's folder", required: true, platforms: ['darwin'], run: folderCheck },
   { id: 'macos.sleep', label: 'macOS: sleep on AC', required: false, platforms: ['darwin'], run: sleepCheck },

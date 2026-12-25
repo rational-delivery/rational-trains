@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { costOf, fallbackKey, limitOf, noticeOnce, renderPrPosted, reviewPr, SHELL_POLICY } from '../codex-train.mjs';
+import { carContext } from '../codex-pr.mjs';
 import { finishTrain, runTrain } from '../lib/train-run.mjs';
 import { modelStats, recordCar } from '../car-report.mjs';
 import { reviewRunRows } from '../../quality/reviews.mjs';
@@ -68,6 +69,11 @@ if (!key && on(mode.limit)) {
 if (!key && on(mode.other)) {
   say({ type: 'turn.failed', error: { message: 'usage_limit_reached: you have hit your usage limit' } });
   process.stderr.write('ERROR: usage_limit_reached\n');
+  process.exit(1);
+}
+if (!key && mode.stream) {
+  mode.stream.forEach(say);
+  process.stderr.write(mode.stderr ?? '');
   process.exit(1);
 }
 if (key && on(mode.retryFails)) {
@@ -324,4 +330,66 @@ test('one notice per 5-hour window, whoever asks', async () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const SENTENCE = 'You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 30th, 2026 1:39 PM.';
+const STREAM_0166 = [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.started' }, { type: 'error', message: SENTENCE }, { type: 'turn.failed', error: { message: SENTENCE } }];
+
+async function reviewed(mode, extra) {
+  const r = repo([901]);
+  const codex = standIn();
+  const out = tmp('codex-2745-');
+  try {
+    codex.mode(mode);
+    const { value } = await heard(() => review(codex, r, path.join(out, 'run'), { login: PLAN, notice: () => true, ...extra }));
+    return { result: value[0], keys: codex.calls().map((c) => c.env.CODEX_API_KEY ?? null) };
+  } finally {
+    for (const d of [r.dir, codex.dir, out]) fs.rmSync(d, { recursive: true, force: true });
+  }
+}
+
+// protects: a CLI that sends the plan's limit with no code leaving a release's review without its retry on the key (process)
+test('[2745-b09bbe] the 0.166 stream, a sentence and no code, is retried once on the key, and its row carries both marks', async () => {
+  const { result, keys } = await reviewed({ stream: STREAM_0166 }, { fallbackKey: () => KEY });
+  assert.deepEqual(keys, [null, KEY]);
+  assert.deepEqual(marksOf(result), { billing: 'platform key', planLimitHit: true, fallback: true, costUsd: price(USAGE), planCostUsd: null, resetsAt: undefined });
+  const dir = tmp('codex-2745-train-');
+  try {
+    const written = [];
+    await recordTrainReview({ train: 231, reviewer: 'codex', results: [result], model: 'gpt-6.1-sol', effort: 'high', to: result.merge, source: 'codex-train', file: path.join(dir, 'train-231.json'), recordImpl: keep(written) });
+    const [row] = written[0].review_runs;
+    assert.deepEqual([row.plan_limit_hit, row.fallback], [true, true]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// protects: a car's review spending the Platform key, or reading its plan limit as an ordinary failure (process)
+test("[2745-a529f4] the same stream in a car's review is not retried and reads as the plan's limit", async () => {
+  const { result, keys } = await reviewed({ stream: STREAM_0166 }, carContext({ fallbackKey: () => assert.fail('a car reads no key') }));
+  assert.deepEqual(keys, [null]);
+  assert.deepEqual([result.gate, result.billing, result.planLimitHit, result.fallback], ['FAIL (Codex: plan limit reached, not run)', 'subscription', true, false]);
+});
+
+// protects: words the model or a tool wrote spending the owner's key (unit, and process for stderr)
+test("[2745-ff2c6f] the sentence in an agent's message, inside another message or on stderr is no limit", async () => {
+  const said = { type: 'item.completed', item: { type: 'agent_message', text: SENTENCE, message: SENTENCE } };
+  const inside = { type: 'error', message: `stream error: ${SENTENCE}` };
+  const elsewhere = [{ type: 'turn.failed', message: SENTENCE, error: { message: 'busy' } }, { type: 'error', message: 'busy', error: { message: SENTENCE } }, { type: 'turn.failed' }];
+  for (const e of [said, inside, ...elsewhere]) assert.equal(limitOf(JSON.stringify(e)), null, JSON.stringify(e));
+  assert.equal(limitOf(SENTENCE), null);
+
+  const { result, keys } = await reviewed({ stream: [said, inside], stderr: `${SENTENCE}\n` }, { fallbackKey: () => assert.fail('no key is read') });
+  assert.deepEqual(keys, [null]);
+  assert.deepEqual([result.planLimitHit, result.fallback], [false, false]);
+});
+
+// protects: the straight apostrophe missed, a reset time guessed from the sentence, or one lost behind it (unit)
+test('the sentence counts with either apostrophe, and the reset time comes from resets_at alone, wherever the stream has it', () => {
+  const stream = (...events) => events.map((e) => JSON.stringify(e)).join('\n');
+  const spoken = { type: 'error', message: SENTENCE };
+  assert.deepEqual(limitOf(stream(...STREAM_0166)), { resetsAt: null });
+  assert.deepEqual(limitOf(stream({ type: 'turn.failed', error: { message: SENTENCE.replace('’', "'") } })), { resetsAt: null });
+  assert.deepEqual(limitOf(stream(spoken, { type: 'turn.failed', error: { message: 'x', codex_error_info: 'usage_limit_reached', resets_at: RESETS } })), { resetsAt: RESETS_ISO });
+  assert.deepEqual(limitOf(stream({ ...spoken, resets_at: RESETS }, spoken)), { resetsAt: RESETS_ISO });
 });

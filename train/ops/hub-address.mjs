@@ -287,11 +287,13 @@ async function servedNow(port, products, code) {
  */
 export async function servedHub({ port, products, code = null, waitMs = 30_000, pollMs = 500 }) {
   let why = `nothing answers on http://127.0.0.1:${port}/`;
-  for (const end = Date.now() + waitMs; Date.now() <= end; await new Promise((r) => setTimeout(r, pollMs))) {
+  const end = Date.now() + waitMs;
+  do {
     const now = await servedNow(port, products, code);
     if (now?.why === null) return { ok: true, pid: now.pid, why: null };
     why = now?.why ?? why;
-  }
+    await new Promise((r) => setTimeout(r, pollMs));
+  } while (Date.now() <= end);
   return { ok: false, pid: null, why: `${why}, after ${waitMs / 1000} s` };
 }
 

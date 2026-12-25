@@ -647,8 +647,7 @@ ORDER BY train_issue DESC, reviewer, model`);
     say_to_conductor: async (args, asking) => {
       const train = issueOf(args, 'train', true);
       const text = typeof args.text === 'string' ? args.text.replace(/\r\n/g, '\n') : args.text;
-      // #1941: by path at the call, never a static edge: say.mjs kicks dispatch.mjs, whose snapshot reads health through this file.
-      const said = /** @type {typeof import('../say.mjs')} */ (await import(pathToFileURL(path.join(SYSTEM, 'train', 'say.mjs')).href));
+      const said = await import('../say.mjs');
       const at = now().getTime();
       for (const [code, held] of previews) if (held.until <= at) previews.delete(code);
       if (args.code == null) {

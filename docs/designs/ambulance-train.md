@@ -223,7 +223,8 @@ wait.
   item names only the system's files is labelled `rational-trains`, or, with
   `RT_SYSTEM_REPO` set, made in the system's repository with its references
   written in full, and the list says `backlog <owner/name>#N`; any other is
-  labelled with the product's label (`RT_PRODUCT_LABEL`), as is every car and the train's records
+  labelled with the product's label (`RT_PRODUCT_LABEL`), as is every car and the train's records;
+  in the system's own repository an item naming no file is neutral and a car is `rational-trains` (#2253)
   ([the boundary](rational-trains-boundary.md#an-item-found-in-a-product-is-filed-by-its-side-122)).
   The dry run says where each would go.
 - **In train #707 it was run only as a dry run.** No real Ambulance train

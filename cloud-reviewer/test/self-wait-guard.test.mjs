@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { guard, REFUSAL } from '../../hooks/self-wait-guard.mjs';
+import { promptText } from '../../lib/prompts.mjs';
 import { selfMatchingWait } from '../../lib/self-matching.mjs';
 import { briefText, checkBrief, findSelfWaits } from '../../train/brief-check.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
@@ -77,7 +78,7 @@ test('[1836-875fef] a wrapper cluster takes the next word only when its value le
 
 // protects: every lane is told the rule, and a brief that runs such a wait never starts a lane
 test('#1586 the lane brief carries the rule, and brief-check refuses a body that runs a self-matching wait', () => {
-  const brief = briefText({ car: '1586', title: 'T', branch: 'feat/1586-x', version: '0.7.36', body: 'THE BODY\n', primary: '/srv/work/x', appDir: '.', manager: 'npm' });
+  const brief = briefText({ car: '1586', title: 'T', branch: 'feat/1586-x', version: '0.7.36', body: 'THE BODY\n', primary: '/srv/work/x', appDir: '.', manager: 'npm', work: '/srv/lanes/work', template: promptText('lane/brief') });
   assert.ok(brief.includes('- never pgrep -f or pkill -f with a pattern that is in the same command (an until or while loop, &&, a subshell): it matches its own shell and never ends (#1586).'));
   assert.deepEqual(findSelfWaits(brief), [], 'the rule itself runs nothing');
   const real = fs.readFileSync(path.join(ROOT, 'cloud-reviewer/test/fixtures/lane-brief-1742.md'), 'utf8');
@@ -87,7 +88,7 @@ test('#1586 the lane brief carries the rule, and brief-check refuses a body that
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'brief-1586-'));
   try {
     const file = path.join(d, 'brief.md');
-    fs.writeFileSync(file, briefText({ car: '1586', title: 'T', branch: 'feat/1586-x', version: '0.7.36', body, primary: '/srv/work/x', appDir: '.', manager: 'npm' }));
+    fs.writeFileSync(file, briefText({ car: '1586', title: 'T', branch: 'feat/1586-x', version: '0.7.36', body, primary: '/srv/work/x', appDir: '.', manager: 'npm', work: '/srv/lanes/work', template: promptText('lane/brief') }));
     const r = checkBrief(file);
     assert.equal(r.code, 3);
     assert.equal(r.lines.length, 4);

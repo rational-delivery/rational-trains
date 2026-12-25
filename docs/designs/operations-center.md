@@ -440,6 +440,8 @@ the same refresh; a `Client` module takes at most 100,000 characters of props (a
 - The journal's heavy reads (`board`, `railgun`, `review_yield`): on **Refresh all** (the server's `full` mode), when missing, every 10 minutes, and for
   a train whose state or cars' states moved, that train's `board` alone. They run in the background, so nobody waits
   for the journal; their patch merges into whatever record is current when they end.
+- A failed `status` read moves no train and starts no figures read; the record carries the last good status
+  (`status_seen`), and the next good read is compared against it, so a train that moved or closed meanwhile is read then (#2331).
 - Ride checks: the running train and the newest arrived one, afresh with the heavy reads or when that train moved.
 - `health` and `notifications`: with every heavy read, and on their own when the last read is a minute old.
 - A heavy tool asked and not answered yet is **pending** (#1407), a state of its own beside answered and failed: it
@@ -485,10 +487,12 @@ so while they run a quick read waits behind them too.
 
 - **Dispatcher**: at its top, health's strip: each red finding (#1478: amber and info go to the Inbox alone), with its since and its link, or one quiet
   line that names what was checked and what could not be read; under it, "Show N warnings" and "Show N closed" (#2207,
-  [closing a finding](#closing-a-health-finding-2207)). Below it, every arrived train above the running one and the next three below it; the
-  closed trains, which owe nothing, sit behind "Show 3 earlier", newest first, each a quiet card with a `closed` chip
-  drawn from its board row (#1517), a train never listed twice, the status's newest closed one too (#1555); three more a
-  click, nothing kept: on entering the tab it is none and three again, the running train open with its head right under
+  [closing a finding](#closing-a-health-finding-2207)). Below it, the three newest finished trains above the running one and the next three below it.
+  The finished ones, `arrived` and `closed` alike, stand in the order they arrived, the newest next to the running one
+  (#2379: the Telemetry table's order, a train with no arrival read before every timed one, by version); the state is a
+  chip on the card, never a place, and a closed train's card is drawn from its board row (#1517), a train never listed
+  twice, the status's newest closed one too (#1555). The older ones fold behind "Show 3 of N earlier", N what the fold
+  holds, the newest of them first; three more a click, nothing kept: on entering the tab it is three and three again, the running train open with its head right under
   the sticky top. A train's own state change is marked on its row ("arrived 17:42"); the tab's dot shows only what
   changed while the person was elsewhere. The manual stage is drawn as `tw` draws it
   (`train/watch/train-bar.mjs` `manualStage`): one step before a close-out, one unknown when it is unread, each
@@ -504,12 +508,15 @@ so while they run a quick read waits behind them too.
   messages through `say.mjs --status`'s reader of `owner_messages_latest`, kept by their last word, the later of
   `sent_at` and `replied_at`: an answer of the day keeps its message, however old, and a train that arrives or closes
   keeps its conversations, which the server finds itself, never from the running train or the browser's memory. A
-  closed train with one is never folded under "Show earlier". The conductor's answer (#2271: `reply_text`,
+  finished train with one is never folded, and the button counts only the others. The conductor's answer (#2271: `reply_text`,
   `replied_at`, `reply_url`) is drawn under its message, marked `conductor`, with a link to its comment; a message
   without one, an older conductor's, reads as before. A new answer raises a toast that stays until it is dismissed,
   once: the browser keeps the answers it told, for two days, with the page's own state, so a reload or another tab
   does not raise it again. The page asks again every 20 seconds while a receipt is to come, every 5 minutes
-  otherwise; `GET /messages.json?train=N` still gives one train's messages.
+  otherwise. A Send during a read gets a read of its own as soon as that one ends (#2332). A message the card showed
+  that a read finds in neither the inbox nor the journal's copy (the station took its file, and the copy, up to 15
+  minutes old, has no row yet) stays on the card with its last receipt, asked for every 20 seconds, until a read holds it
+  again or its last word is a day old; `GET /messages.json?train=N` still gives one train's messages.
 - **My triage**: everything that waits for a person (the MCP's `waiting`, `depot` and `ride_check`, the to-do list's
   "Waits for you", items pulled from the list, the person's notes) as a drag-and-drop board, "new" and "gone" marked.
 - **To-do**: the list by its own sections; above the next trains, **Close the tails**: every manual step an arrived

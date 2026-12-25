@@ -2,10 +2,10 @@
 // @ts-check
 // node rational-trains/train/lane-exec.mjs --turn --car <n> --worktree <dir> --base origin/train/<V> [--executor codex|command]
 //      [--command <script>] [--number <n>] [--execution <host>:<session>] [--model <m>] [--effort <e>] [--train <issue>]
-//      [--pr <n>] [--fix <file>] [--failed <file>] [--test-one <command>] [--body <file>]
+//      [--pr <n>] [--fix <file>] [--failed <file>] [--test-one <command>] [--body <file>] [--scratch <dir>]
 // node rational-trains/train/lane-exec.mjs --car <n> --train <issue> --base origin/train/<V> [--executor codex|command]
 //      [--command <script>] [--worktree <dir>] [--branch <b>] [--model <m>] [--effort <e>] [--verifier-model <m>] [--turns <n>]
-//      [--body <file>]
+//      [--body <file>] [--scratch <dir>]
 // Exit 0 the turn's answer is done or the car is ready, 2 blocked, 64 usage; stdout the result as JSON (executor contract §4, #1735, #1747).
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -106,22 +106,22 @@ const GEMINI_JOB_SECONDS = 1800;
 /** @param {string} worktree @param {number} n @param {string} [what] */
 export const laneFile = (worktree, n, what = 'json') => path.join(worktree, 'node_modules', '.lane', `turn-${n}.${what}`);
 
-/** §4's turn file; `brief` the conductor's lane brief body (#1736), `locked` a locked car's test files (#1748). @param {{ car: number, title: string, issue: string, branch: string | null, base: string, turn: number, rt?: string, testOne?: string | null, testBudget?: Record<string, number>, fix?: object[], failed?: Record<string, string>, brief?: string | null, locked?: string[] }} o */
-function turnInput({ car, title, issue, branch, base, turn, rt = systemPrefix(), testOne = null, testBudget = {}, fix = [], failed = {}, brief = null, locked = [] }) {
-  return { car, title, issue, branch, base, turn, rules: RULES.map((r) => `${rt}${r}`), testOne, testBudget, fix, failed, ...(brief == null ? {} : { brief }), ...(locked.length ? { locked } : {}) };
+/** §4's turn file; `brief` the conductor's lane brief body (#1736), `locked` a locked car's test files (#1748), `scratch` the lane's own folder (#2340). @param {{ car: number, title: string, issue: string, branch: string | null, base: string, turn: number, rt?: string, testOne?: string | null, testBudget?: Record<string, number>, fix?: object[], failed?: Record<string, string>, brief?: string | null, locked?: string[], scratch: string }} o */
+function turnInput({ car, title, issue, branch, base, turn, rt = systemPrefix(), testOne = null, testBudget = {}, fix = [], failed = {}, brief = null, locked = [], scratch }) {
+  return { car, title, issue, branch, base, turn, rules: RULES.map((r) => `${rt}${r}`), testOne, testBudget, fix, failed, scratch, ...(brief == null ? {} : { brief }), ...(locked.length ? { locked } : {}) };
 }
 
 /** The test-worker switches the driver was given, as numbers. @param {NodeJS.ProcessEnv} env */
 const budgetOf = (env) => Object.fromEntries([switchName('TEST_WORKERS'), oldSwitchName('TEST_WORKERS')].filter((k) => /^[1-9]\d*$/.test(env[k] ?? '')).map((k) => [k, Number(env[k])]));
 
-/** §4: workspace-write in the worktree (and its turn's temp folder, #1845), its shell given no *KEY* variable, the prompt on stdin. @param {{ worktree: string, answer: string, model: string, effort: string | null, tmp?: string | null }} o */
-export function codexArgs({ worktree, answer, model, effort, tmp = null }) {
-  return ['exec', '-s', 'workspace-write', '-C', worktree, ...(tmp ? ['--add-dir', tmp] : []), '--json', '-o', answer, '-c', `model="${model}"`, ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '-c', SHELL_POLICY, '-'];
+/** §4: workspace-write in the worktree (its turn's temp folder, #1845, and the lane's scratch folder, #2340), its shell given no *KEY* variable, the prompt on stdin. @param {{ worktree: string, answer: string, model: string, effort: string | null, tmp?: string | null, scratch?: string | null }} o */
+export function codexArgs({ worktree, answer, model, effort, tmp = null, scratch = null }) {
+  return ['exec', '-s', 'workspace-write', '-C', worktree, ...[tmp, scratch].flatMap((dir) => (dir ? ['--add-dir', dir] : [])), '--json', '-o', answer, '-c', `model="${model}"`, ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '-c', SHELL_POLICY, '-'];
 }
 
-/** @param {{ executor: string, worktree: string, turnFile: string, answer: string, model: string | null, effort: string | null, command?: string | null, tmp?: string | null }} o @returns {[string, string[]]} */
-export function executorCommand({ executor, worktree, turnFile, answer, model, effort, command, tmp = null }) {
-  if (executor === 'codex') return ['codex', codexArgs({ worktree, answer, model: model ?? CODEX_MODEL, effort, tmp })];
+/** @param {{ executor: string, worktree: string, turnFile: string, answer: string, model: string | null, effort: string | null, command?: string | null, tmp?: string | null, scratch?: string | null }} o @returns {[string, string[]]} */
+export function executorCommand({ executor, worktree, turnFile, answer, model, effort, command, tmp = null, scratch = null }) {
+  if (executor === 'codex') return ['codex', codexArgs({ worktree, answer, model: model ?? CODEX_MODEL, effort, tmp, scratch })];
   return [process.execPath, [String(command), turnFile, answer]];
 }
 
@@ -211,19 +211,19 @@ const readOr = (file) => {
   }
 };
 
-/** @typedef {{ car: number, title: string, issue: string, labels: string[], branch: string | null, base: string, turn: number, executor: string, command?: string | null, execution: string, model: string | null, effort: string | null, train: number | null, pr: number | null, testOne: string | null, fix: object[], failed: Record<string, string>, worktree: string, billing: string, env: NodeJS.ProcessEnv, brief?: string | null, locked?: string[] }} Turn */
+/** @typedef {{ car: number, title: string, issue: string, labels: string[], branch: string | null, base: string, turn: number, executor: string, command?: string | null, execution: string, model: string | null, effort: string | null, train: number | null, pr: number | null, testOne: string | null, fix: object[], failed: Record<string, string>, worktree: string, billing: string, env: NodeJS.ProcessEnv, scratch: string, brief?: string | null, locked?: string[] }} Turn */
 
 /** Steps 2 to 4 of §4, and the turn's row whatever it ended in. @param {Turn} t @param {{ write?: typeof record, rates?: object | null }} [deps] */
 async function oneTurn(t, { write = record, rates = readRates() } = {}) {
   const rt = systemPrefix();
   const turnFile = laneFile(t.worktree, t.turn);
   const answer = laneFile(t.worktree, t.turn, 'answer.md');
-  fs.mkdirSync(path.dirname(turnFile), { recursive: true });
+  for (const dir of [path.dirname(turnFile), t.scratch]) fs.mkdirSync(dir, { recursive: true });
   fs.rmSync(answer, { force: true });
   fs.writeFileSync(turnFile, `${JSON.stringify(turnInput({ ...t, rt, testBudget: budgetOf(t.env) }), null, 2)}\n`);
   const system = rt === '' || sideOfLabels(t.labels) === 'system';
   const fragment = system ? `${rt}changelog.d/${t.car}.md, its first line **Change:** breaking, feature or fix (a journal schema change, a renamed setting or an instruction change is breaking), then a few flat bullets` : `changelog.d/${t.car}.md, a few flat bullets in CHANGELOG.md's house style`;
-  const input = prompt('lane/exec', { car: String(t.car), worktree: t.worktree, turnFile, fragment });
+  const input = prompt('lane/exec', { car: String(t.car), worktree: t.worktree, turnFile, fragment, scratch: t.scratch });
   const tmp = freshTmp(executorTmp({ car: t.car, turn: t.turn }));
   const [command, args] = executorCommand({ ...t, turnFile, answer, tmp });
   const started = Date.now();
@@ -249,7 +249,7 @@ async function takeTurn(t, deps) {
 const OPTIONS = /** @type {const} */ ({
   turn: { type: 'boolean' }, car: { type: 'string' }, worktree: { type: 'string' }, base: { type: 'string' }, executor: { type: 'string', default: 'codex' }, command: { type: 'string' },
   number: { type: 'string', default: '1' }, execution: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, train: { type: 'string' }, pr: { type: 'string' },
-  fix: { type: 'string' }, failed: { type: 'string' }, 'test-one': { type: 'string' }, branch: { type: 'string' }, 'verifier-model': { type: 'string' }, turns: { type: 'string' }, body: { type: 'string' },
+  fix: { type: 'string' }, failed: { type: 'string' }, 'test-one': { type: 'string' }, branch: { type: 'string' }, 'verifier-model': { type: 'string' }, turns: { type: 'string' }, body: { type: 'string' }, scratch: { type: 'string' },
 });
 const WHOLE = /^[1-9]\d{0,9}$/;
 
@@ -309,6 +309,7 @@ function turnOf(a, { said, execution, billing, branch, env }) {
     car, title: said.title, issue: said.text, labels: said.labels, branch: branch(worktree), base: a.base, turn: Number(a.number), executor: a.executor, command: a.command ? path.resolve(a.command) : null,
     execution, model: a.model ?? (a.executor === 'codex' ? CODEX_MODEL : null), effort: a.effort ?? carLines(said.body, car).set.developerEffort ?? null,
     train: whole(a.train), pr: whole(a.pr), testOne: a['test-one'] ?? null, fix: a.fix ? jsonOf(a.fix) : [], failed: a.failed ? jsonOf(a.failed) : {}, worktree, billing, env, brief: a.brief ?? null,
+    scratch: path.resolve(a.scratch ?? path.join(worktree, 'node_modules', '.lane', 'work')),
   };
 }
 

@@ -11,13 +11,14 @@ import { coverageSection, escape } from './report-html.mjs';
 import { measuredSources } from './static/crapper.mjs';
 import { classesLine, stateSaid } from './static/classes.mjs';
 import { entrySaid, foundText, heldText } from './static/policy.mjs';
-import { brief, MISSING_FAILS, NOT_INSTALLED, NOT_MEASURED, oneLine, placesOf, ROOT, runContext, slackLines, SPARED, SURVEY_BASELINES, updateCommand, verdict as staticVerdict, withoutPlaces } from './static/ratchet.mjs';
+import { brief, MISSING_FAILS, NOT_INSTALLED, NOT_MEASURED, oneLine, placesOf, ROOT, runContext, slackLines, SURVEY_BASELINES, updateCommand, verdict as staticVerdict, withoutPlaces } from './static/ratchet.mjs';
 import { productAdapters } from './static/registry.mjs';
 import { brief as typingBrief, judge as judgeTyping, readAllowlist, readContext as readTypingContext, remedy, sourceFiles, shareOf, typeCheckedShare, typeCheckedText, typingLines, ALLOWLIST_FILE } from './typing.mjs';
 import { config } from '../lib/config.mjs';
-import { GATE_NAMES, gateOn, isDeployment, namesOf, shownName, SYSTEM_NAME } from '../lib/settings.mjs';
+import { GATE_NAMES, gateOn, isDeployment, namesOf, retiredGateNote, shownName, SYSTEM_NAME } from '../lib/settings.mjs';
 import { appRelative, CMD, NONE, productFact } from '../lib/product.mjs';
 import { CLASS_STATE } from '../lib/seams/classes.mjs';
+import { slackRoute } from './static/lowered.mjs';
 import { isProfile, OUTCOMES, SAMPLES, scoreOf } from '../lib/seams/mutation.mjs';
 import { lanesOf } from '../lib/seams/lanes.mjs';
 import { NOT_RUN } from '../lib/test-executor/port.mjs';
@@ -319,9 +320,6 @@ function gateLines(s) {
   return out;
 }
 
-/** RT_GATES's note on a retired gate it names, or null: the services lane left the system's run (#493). @param {string} value */
-const retiredGateNote = (value) => (value.split(' ').some((n) => GATE_NAMES.retired.includes(n)) ? "RT_GATES names services, a retired gate that enforces nothing (#493): declare the product's services tests as a lane in RT_TEST_LANES and name lanes in RT_GATES, so their failure fails the run" : null);
-
 function settingLines(s) {
   const out = [];
   if (s.productFacts === 'off') out.push("   PRODUCT FACTS off (RT_PRODUCT_FACTS=off): every reader took its old path, whatever rational-trains.product.conf says");
@@ -379,11 +377,14 @@ function formatLines(s) {
   return out;
 }
 
+/** A row's reason under what it is called, but for a baseline a car lowered (#2341), whose reason says it. */
+const invalidText = (t, called) => (t.lowers ? t.reason : `${called}: ${t.reason}`);
+
 function staticLines(t, s) {
   const out = (t.increases ?? []).map((r) => `   STATIC ${t.tool} · ${r.rule}: ${countSaid(r)}, ${heldText(r)}`);
   if (t.notComparable) out.push(`   STATIC ${t.tool} ${t.notComparable}`);
   if (s.staticAnalysis.release && t.lowerable?.length) out.push(...slackLines(t, s.run).map((l) => `   STATIC ${l.text.replace(/^(!!)? +/, '')}`));
-  if (t.state === 'invalid') out.push(`   STATIC ${t.tool}: its baseline cannot be read: ${t.reason}`);
+  if (t.state === 'invalid') out.push(`   STATIC ${t.tool}: ${invalidText(t, 'its baseline cannot be read')}`);
   if (t.state === 'did not run') out.push(`   STATIC ${t.tool} ${didNotRunText(t)}`);
   if (t.state === 'not applicable') out.push(`   STATIC ${t.tool} not applicable (fails nothing): ${t.reason}`);
   if (t.state === 'failed' || t.state === 'unavailable') out.push(`   STATIC ${t.tool} ${stateText(t)}: ${t.reason}`);
@@ -747,11 +748,13 @@ function systemSection(s) {
 
 const atRelease = (v) => (v.release ? ' at a release' : '');
 
+const invalidTile = (c) => (c.lowered ? `${c.lowered} baseline lowered` : `${c.invalid} baseline unreadable`);
+
 function staticTile(v) {
   if (v.verdict === NOT_MEASURED) return [`not measured: ${oneLine(v)}`, 'warn'];
   const c = v.counts;
   const over = [[c.increases, 'above baseline'], [c.gated, 'past a gate']].filter(([n]) => n).map(([n, words]) => `${n} ${words}`).join(', ');
-  if (over || c.invalid) return [over || `${c.invalid} baseline unreadable`, true];
+  if (over || c.invalid) return [over || invalidTile(c), true];
   const lost = (v.classes ?? []).filter((k) => k.failed).map((k) => k.class);
   if (lost.length) return [`${lost.join(', ')}: not held, or not measured`, true];
   if (v.release && c.lowerable) return [`${c.lowerable} below baseline at a release`, true];
@@ -793,7 +796,7 @@ function staticSection(s) {
   const signed = (n) => (n > 0 ? `+${n}` : String(n));
   const num = (n) => (n == null ? '–' : escape(n));
   const statusCell = (t) => {
-    if (t.state === 'invalid') return `<td class="bad">baseline unreadable, which fails the run: ${escape(t.reason)}</td>`;
+    if (t.state === 'invalid') return `<td class="bad">${escape(invalidText(t, 'baseline unreadable, which fails the run'))}</td>`;
     if (t.state === 'did not run' && t.notInstalled && !t.failed) return `<td class="bad">${escape(t.reason)}: a warning (${escape(MISSING_FAILS)})</td>`;
     if (t.state === 'did not run') return `<td class="bad">did not run${t.failed ? ', which fails the run' : ''}: ${escape(t.reason)}</td>`;
     if (t.state === 'not applicable') return `<td>not applicable: ${escape(t.reason)}</td>`;
@@ -829,9 +832,9 @@ function staticSection(s) {
     )
     .join('\n');
   const lowerable = v.tools
-    .map((t) => ({ tool: t.tool, slack: t.slack ?? t.lowerable, fails: v.release && !t.slack, spared: t.slack ? SPARED : '' }))
+    .map((t) => ({ tool: t.tool, slack: t.slack ?? t.lowerable, fails: v.release && !t.slack, route: slackRoute(t, v.release) }))
     .filter((t) => t.slack.length)
-    .map((t) => `<p${t.fails ? ' class="bad"' : ''}><code>${escape(t.tool)}</code>: ${t.fails ? 'a release into main leaves no slack, and ' : ''}the baseline can be lowered (${escape(t.slack.map((r) => `${r.rule} ${r.baseline} → ${r.count}`).join(', '))})${t.spared}: <code>${escape(updateCommand(t.tool, s.run))}</code></p>`)
+    .map((t) => `<p${t.fails ? ' class="bad"' : ''}><code>${escape(t.tool)}</code>: ${t.fails ? 'a release into main leaves no slack, and ' : ''}the baseline can be lowered (${escape(t.slack.map((r) => `${r.rule} ${r.baseline} → ${r.count}`).join(', '))})${t.route.said}${t.route.command ? ': <code>' + escape(updateCommand(t.tool, s.run)) + '</code>' : ''}</p>`)
     .join('\n');
   const perRule = v.tools
     .filter((t) => t.state === 'ok' && (t.rules.length || Object.keys(t.metrics).length))
@@ -860,7 +863,7 @@ ${classTable(v)}${mutationTable(v)}${v.noBaselines ? `<p>${escape(v.noBaselines)
 ${increases ? `${v.counts.gated ? '<p><b>Above the baseline or past a gate, which fails the run:</b></p>' : '<p><b>Above the baseline, which fails the run:</b></p>'}\n${increases}` : ''}
 ${lowerable}
 ${perRule}
-<p class="sub">A tool in <code>enforce</code> fails the run when a rule's count is above its baseline in <code>rational-trains/ci/static/baseline/</code> (the product's code) or <code>rational-trains/ci/static/system-baseline/</code> (the system's own, the <code>rt-</code> tools). A tool that is off, in <code>report</code>, or not applicable fails nothing. One that did not run fails nothing in a car's run, and an enforced one fails a release into main, which does not open without every enforced tool's result. One not installed on the machine that ran it, and an enforced one that ran out of time or left no result, is a warning named on the first line, or fails the run under <code>RT_STATIC_MISSING=fail</code>.</p>`;
+<p class="sub">A tool in <code>enforce</code> fails the run when a rule's count is above its baseline in <code>rational-trains/ci/static/baseline/</code> (the product's code) or <code>rational-trains/ci/static/system-baseline/</code> (the system's own, the <code>rt-</code> tools). A tool that is off, in <code>report</code>, or not applicable fails nothing. One that did not run fails nothing in a car's run, and an enforced one fails a release into main, which does not open without every enforced tool's result; the release queue's run into a train branch needs that result too. A count below its baseline is lowered by the train's release, on the merged tree: a car's run fails on a baseline the car lowered. One not installed on the machine that ran it, and an enforced one that ran out of time or left no result, is a warning named on the first line, or fails the run under <code>RT_STATIC_MISSING=fail</code>.</p>`;
 }
 
 /** A lint or type check's tile: in words where it is absent or declared (#460), else ESLint's or tsc's counts. */

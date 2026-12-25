@@ -499,6 +499,13 @@ The line says which and why, as it happens and in the summary: `the merge: allow
 origin/main's RT_AUTOPILOT=full (…)`, or `the merge is withheld with nobody at the terminal, by origin/main's …`. Withheld, the
 pull request stays open and the exit code is 0.
 
+**Taken back while the queue works, it is heard** (#2710). The release queue may wait an hour for the machine's lock, then runs its
+tests, so it reads the permission on `origin/main` again before it pushes and once more right before the merge. Taken back by then, or
+not readable, nothing is merged, and the update ends `waiting` with that reason, as above. Only an unattended update's merge into
+`main` is asked this (the queue's `--unattended <file>`, which `update.mjs` alone passes): your own `--yes` stands, and a train's cars and
+its release keep their own rules. The queue of a release before 0.8.10 cannot read it again, so an unattended rollback to one leaves its
+pull request open for you.
+
 The permission stands in for your yes and for nothing else. The merge is the one step 6 makes: your release queue, with
 its tripwire and its checks, or `gh pr merge` for a product with no version file. A rollback's rules pull request waits
 for the same permission. `--yes` still means a person said yes, and the two together are a usage error.
@@ -634,6 +641,7 @@ last commit, no file nobody committed.
 | before the trial stands (its worktree, the lay), a trial the updater refuses, or a commit a hook of yours refuses | the instruction and its command: nothing is left to repair in |
 | after the merge (the activation, the journal's steps, the catch-up) | the instruction and its command: the trial has gone with the merge |
 | no `tmux`, no Claude account signed in, or Claude Code does not trust the checkout yet | the instruction and its command |
+| the product file on `origin/main` cannot be read, so nothing says which paths are the owner's (#2710) | the instruction and its command |
 
 **What it may do.** The limits are Claude Code's own permission rules, given to the command (`--settings`, `--permission-mode dontAsk`,
 `--restricted`), with nobody asked: what no rule allows is refused. The prompt (`prompts/upgrade/finish.txt`) says the same and holds nothing up.
@@ -644,6 +652,9 @@ last commit, no file nobody committed.
 | changing the product's own files, `git add`, `git commit -m`, and `git push origin <the update's branch>` exactly | any other push, `gh`, `git merge`, the release queue, the updater itself, `--yes` |
 | the new copy's smoke and check, and one test file alone (`one-test-run.mjs`) | the owner's paths: `rational-trains.product.conf`, `rational-trains.env`, `rational-trains.copy`, `rational-trains/`, `.claude/`, `.github/`, the migrations folder, `RT_TRIPWIRE_PATHS` and `RT_CHECK_DECISIONS` |
 | `rt upgrade --deployment <name> --to v<version>` exactly, which goes on with the update | a database, production, another checkout |
+
+The last three are read from `rational-trains.product.conf` on `origin/main`, fetched as the session starts and again when its repair is taken
+(#2710), never from your checkout, which may be behind: a path you closed since your last pull is closed to the session.
 
 A permission rule sees a file and no key in it, so the whole product file is the owner's. The rules bound the session's tools. They do not
 bound a test or a git hook it runs, which is your product's own code and runs as you do, as it does when you run it. What reaches `main`
@@ -670,6 +681,9 @@ them yourself.
 The record is the name `upgrade` in the machine's `state.db` ([Machine state](machine-state.md#statedb)). The run that holds
 the lock alone writes it, each change in one transaction. The hub, the screen and a repair session read it through one reader,
 `readUpgrade()` (`train/upgrade-record.mjs`), and any file made from it is a copy to throw away.
+
+A `state.db` that cannot be read is never taken for one with no run in it (#2710). The upgrade screen then says `the upgrade's record is not
+read` with the reason and keeps what it last showed, and its buttons start nothing until the record is read again.
 
 | Field | What it holds |
 |---|---|

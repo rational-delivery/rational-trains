@@ -811,9 +811,9 @@ asked first.
     board private, never a public one with a train's numbers or items on it.
 - **The reviewers** (#185), each a y/N question, default no (yes when the
   product file's line, else the system's list, names it already; each name
-  trimmed, as the validator reads it, #338): at the close-out, `closeout-codex`
-  when OpenAI's key or codex's login was found, `closeout-deepseek` for
-  DeepSeek's key; per car, `car-deepseek_agentic` and `car-kimi_agentic` for
+  trimmed, as the validator reads it, #338): `codex`, one question for both
+  lists (#1639, below), when OpenAI's key or codex's login was found; at the
+  close-out, `closeout-deepseek` for DeepSeek's key; per car, `car-deepseek_agentic` and `car-kimi_agentic` for
   their keys, `car-gemini` when the Gemini job answers, written in cloud mode
   only. A yes writes the whole list (`RT_CLOSEOUT_REVIEWERS=claude,codex`), a
   no takes a name off a line already there, and no yes on a product with no
@@ -1547,7 +1547,7 @@ repositories, private and named with the rehearsal's prefix only (D5 of #963).
 ```
 node train/setup/rehearsal.mjs --create --owner <login> [--count 2] [--initial v<x.y.z> --target v<x.y.z> [--from <candidate>] [--source <owner/repo>]]
 node train/setup/rehearsal.mjs --install [--resume] [--via checkout|plugin] [--mode local,cloud] [--project <id>] [--yes proof,canary] [--from <url|path>] [--to v<x.y.z>]
-node train/setup/rehearsal.mjs --release-check [--owner <login>] [--initial v<x.y.z>] [--target v<x.y.z>] [--from <candidate>] [--source <owner/repo>] [--walk v<x.y.z>,v<x.y.z>]
+node train/setup/rehearsal.mjs --release-check [--owner <login>] [--initial v<x.y.z>] [--target v<x.y.z>] [--from <candidate>] [--source <owner/repo>] [--walk v<x.y.z>,v<x.y.z>] [--train <N>]
 node train/setup/rehearsal.mjs --delete --owner <login>
 ```
 
@@ -1786,7 +1786,16 @@ session not allowed to delete) is never a ❌ (#1095): its rung reads ➖ with
 gh's own words, the releases' repository is kept as `owed`, never marked
 deleted, and the check prints and reports the owner's lines (`gh auth refresh
 -s delete_repo`, then one `gh repo delete` each) and exits 4 once every
-other rung is ✅. The next `--release-check` reads a repository as deleted by
+other rung is ✅. **With `--train <N>` they are the train's manual step too**
+(#2334): a run that is over (exit 4, or a ❌) and owes deletions adds one step
+of train N through `train/manual-step.mjs`, of kind `access`, which waits for
+the owner as any manual step does. Its title names every repository whole; the
+journal keeps 200 characters of a title, so names that do not fit go into a
+further step. The state keeps each step's id and names, so a resume adds none
+twice. Without `--train`, or when the write fails, the check prints the
+`manual-step.mjs --add` line to run instead, its exit is the same, and the
+next run finds a step added that way by its title.
+The next `--release-check` reads a repository as deleted by
 its owner only when GitHub no longer finds it by name (`gh repo view`, #1247),
 never from the owner's listing, which misses what a token cannot see. Via the plugin, the removal also clears
 Claude Code's cache of it from both of the rehearsal's own profiles, which
@@ -1796,11 +1805,18 @@ last; one whose `--create` stopped is refused until `--delete`.
 **A check resumes only for the candidate it was made for** (#1247): its
 state records the candidate's target version and head commit, and a
 `--release-check` for another one (the next release PR's head) never
-resumes it. One that owes only deletions is settled first, each owed
-repository deleted or read gone, then a fresh rehearsal starts; one still
-owed refuses with the owner's lines, and one still under way refuses with
-`--delete` or another `--scratch`. A check state with no releases recorded
-(a `--delete` dropped them) is settled the same way.
+resumes it. One still under way refuses with `--delete` or another
+`--scratch`. One that owes only deletions never holds the next train's check
+(#2334): each owed repository is deleted or read gone, and a fresh rehearsal
+starts under names of its own. What still stands is said (`⏳ left from the
+earlier check, still for the owner to delete: …`) and handed on in the new
+state, each repository with its own owner: the owner's lines, the report, the
+manual step and the next check carry it until GitHub no longer finds it by
+name, and the new check exits 4 until then. A check state with no releases
+recorded (a `--delete` dropped them) is settled the same way. **A check goes on
+under its own owner alone**: `--release-check` with another `--owner` starts
+afresh as for another candidate, and `--delete` or `--install` with another is
+refused, so no deletion reaches a repository of the same name elsewhere.
 **A candidate that moved in its notes alone goes on** (#1422): where the
 new head differs from the check's commit only in `CHANGELOG.md` and
 `changelog.d/` (a second `train-release.mjs` run for a car merged after the
@@ -1907,7 +1923,8 @@ by every run but `--delete`, which leaves it as the install left it (#366): the 
 repository was deleted), a release check's two paths with their marks and times (#1983), each repository's rungs with their mark, time (UTC) and line, under its channel (the walk's marked `the bridge walk`), the
 commands for your terminal while the machine waits, the proof's ladder,
 ride-check's lines and what the update, the rollback or a walk's updater left for a person. It holds no value of any setting (the owner reads
-`<owner>`, the project `<project>`). Attach it to #208.
+`<owner>`, one an earlier check left repositories under `<earlier owner 1>`, the
+project `<project>`). Attach it to #208.
 
 **`--delete`** lists the owner's repositories with the rehearsal's name
 (`rt-rehearsal-<date>-<n>`, nothing else) and first prints, for your terminal,
@@ -1935,7 +1952,8 @@ its own world) and, for N and
 N+1, the update, the rollback, the bridge walk and `--release-check`, the seven
 `setup-rehearsal-release-<rung>.test.mjs` files (#1664: `update`, `bridge`,
 `settings-remove`, `machine`, `owed`, `fresh` and `range`, #1983, so `node --test` runs them side
-by side; their shared read-only helpers are `rehearsal-release-helpers.mjs`), on
+by side; their shared read-only helpers are `rehearsal-release-helpers.mjs`; what a
+check leaves to its owner is also in the `rehearsal-*-2334.test.mjs` files), on
 one world of stand-ins (`ci/test/fixtures/rehearsal-world.mjs`): a stand-in `gh`
 over local bare repositories and their releases, N a real artifact built from a
 local tag, `--release-check` run from a copy built and unpacked where the

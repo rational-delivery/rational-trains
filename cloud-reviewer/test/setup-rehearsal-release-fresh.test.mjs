@@ -16,8 +16,8 @@ const nextCandidate = () => {
 };
 const created = (/** @type {ReturnType<typeof world>} */ w) => w.calls().filter((l) => l.startsWith('gh repo create')).length;
 
-// protects: #1247 L2 a check left owing deletions, or under way, is never resumed for another candidate: refused while it owes, then what it owed read gone by name and a fresh rehearsal runs the new candidate's update, health and rollback
-test('#1247 --release-check for another candidate never resumes the last check: refused while it owes or runs, then rehearsed afresh', async () => {
+// protects: [2334-5fea45] [2334-74e44b] #1247 L2 a check left owing deletions, or under way, is never resumed for another candidate: refused under way; owing, a fresh rehearsal of the new candidate carries its debts until GitHub finds them no more
+test('[2334-5fea45] --release-check for another candidate never resumes the last check: refused while it runs, rehearsed afresh with what it owed still owed', async () => {
   const next = nextCandidate();
   const nextCheck = ['--release-check', '--from', next, '--source', FACTORY, '--walk', 'v0.1.0,v0.2.0'];
   const v = world();
@@ -36,23 +36,29 @@ test('#1247 --release-check for another candidate never resumes the last check: 
   assert.equal(stateOf(w).system.commit, git(candidate().candidate, 'rev-parse', 'HEAD'));
   const old = names(4);
   const before = created(w);
-  const owed = await w.run(nextCheck);
-  assert.equal(owed.code, 2, owed.text);
-  assert.ok(owed.text.includes(`and what it left for the owner to delete is still there. From a terminal of yours, then --release-check again:\n  gh auth refresh -s delete_repo\n${old.map((n) => `  gh repo delete ${OWNER}/${n} --yes`).join('\n')}`), owed.text);
-  assert.equal(created(w), before, 'nothing made');
+  const fresh = await w.run([...nextCheck, '--train', '2334']);
+  assert.equal(fresh.code, 4, fresh.text);
+  assert.match(fresh.text, new RegExp(`^⏳ left from the earlier check, still for the owner to delete: ${old.map((n) => `${OWNER}/${n}`).join(', ')}$`, 'm'));
+  assert.equal(created(w), before + 4, 'a fresh rehearsal made');
+  const own = names(8).slice(4);
+  for (const name of own.slice(0, 2)) for (const rung of ['update', 'health', 'rollback']) assert.match(fresh.text, new RegExp(`^✅ ${name} ${rung}: `, 'm'), `${name} ${rung}`);
+  assert.equal(stateOf(w).system.commit, git(next, 'rev-parse', 'HEAD'));
+  const all = [...own, ...old].map((n) => `  gh repo delete ${OWNER}/${n} --yes`).join('\n');
+  assert.ok(fresh.text.includes(`every other rung is ✅), then --release-check again, which reads them gone:\n  gh auth refresh -s delete_repo\n${all}`), fresh.text);
+  const titles = w.steps.map((s) => s.title).join('\n');
+  for (const name of [...own, ...old]) assert.ok(titles.includes(name), `${name} in a manual step`);
 
   for (const name of old) fs.rmSync(path.join(w.hub, OWNER, `${name}.git`), { recursive: true });
-  const fresh = await w.run(nextCheck);
-  assert.equal(fresh.code, 4, fresh.text);
-  for (const name of old) assert.match(fresh.text, new RegExp(`^✅ ${OWNER}/${name} is gone from GitHub, deleted by its owner$`, 'm'));
-  assert.equal(created(w), before + 4, 'a fresh rehearsal made');
-  const [five, six] = names(8).slice(4);
-  for (const name of [five, six]) for (const rung of ['update', 'health', 'rollback']) assert.match(fresh.text, new RegExp(`^✅ ${name} ${rung}: `, 'm'), `${name} ${rung}`);
-  assert.equal(stateOf(w).system.commit, git(next, 'rev-parse', 'HEAD'));
+  const again = await w.run(nextCheck);
+  assert.equal(again.code, 4, again.text);
+  for (const name of old) assert.match(again.text, new RegExp(`^✅ ${OWNER}/${name} is gone from GitHub, deleted by its owner$`, 'm'));
+  assert.equal(stateOf(w).left, undefined);
+  assert.ok(old.every((name) => !again.text.includes(`gh repo delete ${OWNER}/${name} `)), again.text);
+  assert.equal(created(w), before + 4, 'the same check, resumed');
 });
 
-// protects: #1247 L3 a --delete that drops a check's releases from its state leaves no state a later check resumes to exit 0: refused while the owed repository stands, rehearsed afresh once GitHub finds it no more
-test('#1247 --release-check after a --delete that kept one owed repository: refused while it stands, then a fresh rehearsal', async () => {
+// protects: [2334-5fea45] #1247 L3 a --delete that drops a check's releases from its state leaves no state a later check resumes to exit 0: a fresh rehearsal that owes the repository still standing
+test('[2334-5fea45] --release-check after a --delete that kept one owed repository: a fresh rehearsal, which owes it while it stands', async () => {
   const w = world();
   published(w);
   const [one] = names(1);
@@ -65,16 +71,16 @@ test('#1247 --release-check after a --delete that kept one owed repository: refu
   assert.equal(kept.code, 1, kept.text);
   assert.deepEqual([stateOf(w).repos.map((/** @type {any} */ x) => x.name), stateOf(w).system], [[one], undefined]);
   const before = created(w);
-  const owed = await w.run(releaseCheck());
-  assert.equal(owed.code, 2, owed.text);
-  assert.match(owed.text, new RegExp(`made for another candidate \\(its releases no longer recorded\\), and what it left for the owner to delete is still there\\. .*\\n  gh auth refresh -s delete_repo\\n  gh repo delete ${OWNER}/${one} --yes$`));
-  assert.equal(created(w), before, 'nothing made');
-
-  fs.rmSync(path.join(w.hub, OWNER, `${one}.git`), { recursive: true });
   const fresh = await w.run(releaseCheck());
-  assert.equal(fresh.code, 0, fresh.text);
+  assert.equal(fresh.code, 4, fresh.text);
   assert.equal(created(w), before + 4, 'a fresh rehearsal made');
   for (const rung of ['update', 'health', 'rollback']) assert.match(fresh.text, new RegExp(`^✅ ${names(5)[4]} ${rung}: `, 'm'), rung);
+  assert.deepEqual(stateOf(w).left, [{ owner: OWNER, name: one }]);
+
+  fs.rmSync(path.join(w.hub, OWNER, `${one}.git`), { recursive: true });
+  const again = await w.run(releaseCheck());
+  assert.equal(again.code, 0, again.text);
+  assert.equal(created(w), before + 4, 'the same check, resumed');
 });
 
 // protects: [1813-ef0dfe] N+1 is built from the candidate's commit alone: its checkout's uncommitted work is said, kept in the report, and never in the release

@@ -10,6 +10,11 @@ For each finding, G1, G2 and so on:
 - For a CONFIRMED or PARTLY finding at P1 or P2, the edit to the issue it is about: an anchor, a piece of that issue's text copied exactly that occurs once in it, and the text that follows it (mode "after") or replaces it (mode "replace"). A wrong change of the grill's is replaced by yours, never kept.
 - Your evidence in one line: a `file:line`, or the plan's sentence in quotes.
 
+Your answer is checked before anything is written, and refused whole when one item breaks these rules:
+- Every finding id of the grill's answer has exactly one item, a rejected one too, and no item has another id.
+- "verdict" is exactly CONFIRMED, PARTLY or REJECTED and "severity" exactly P1, P2 or P3, on every item, with no full stop and no other word.
+- A CONFIRMED or PARTLY item at P1 or P2 has its "edit", with an "anchor", a "text" and "after" or "replace" as its "mode". A finding that needs no change to the plan is REJECTED, or P3.
+
 Answer with one JSON block and nothing else:
 
 ```json

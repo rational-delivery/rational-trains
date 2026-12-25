@@ -29,7 +29,8 @@ The skill's source is `rational-trains/skills/train-grill/SKILL.md`; `.claude/sk
 
 - **Never the session that wrote the subject grades it.** The grill and the verification each run in a session of their own, started by the commands the tool prints. This session runs them and applies the result; it never adds its own opinion of a finding.
 - **Read-only runs.** Both sessions read files and change none. The checkout is a fresh worktree with no env file.
-- **Only verified P1/P2 edits change anything**: CONFIRMED or PARTLY, at the verifier's P1 or P2. A REJECTED finding, a P3 or a finding without an edit changes nothing. An edit whose anchor is missing, or found more than once, is refused and named in the summary.
+- **Only verified P1/P2 edits change anything**: CONFIRMED or PARTLY, at the verifier's P1 or P2. A REJECTED finding or a P3 changes nothing. An edit whose anchor is missing, or found more than once, or whose target is outside the brief or could not be read, is not applied, and the summary's verdict line names its finding.
+- **An answer that breaks the contract is refused whole** (#2615), before any issue is edited or any comment posted: a finding with no row, a word outside the allowed ones, a confirmed P1 or P2 with no edit, a grill's answer with no readable verdict. Never mend an answer by hand: run its session again.
 - **One summary comment, never the raw answer.** A train's is the comment `plan-lint.mjs` reads.
 - **A car the edits grow is sized again** (#2105): where verified edits add Done-when items or touches to a car, the verifying session restates that car's **Size:** line, and the edit carries the new line, marked as the grill's. The summary table shows the old and the new Size for those cars.
 - **An edit that takes a car's Size over the `RT_CAR_MAX_CODE_LINES` cap (250 by default) keeps the car whole and makes it `large`**, with the reason "kept whole on purpose, one connected and finished change" (#2141). **Only above the split threshold, `RT_CAR_SPLIT_CODE_LINES` (450 by default), does it split the car** (`train-groom`, step 1), unless its halves cannot stand alone and the owner gives their word for `large`.
@@ -81,7 +82,7 @@ It writes `<out>/verify.txt` (`rational-trains/prompts/grill/verify.txt`, then t
 - for a P1 or P2, the edit: an anchor that occurs once in the issue, and the text that follows or replaces it;
 - for a car whose edits add Done-when items or touches, its restated **Size:** line, old and new.
 
-Do not change its verdicts.
+Do not change its verdicts. The step refuses, before it prints a command, a grill's answer with no readable verdict or no readable findings: run step 2's command again.
 
 ### 4. The edits and the comment
 
@@ -89,13 +90,14 @@ Do not change its verdicts.
 node rational-trains/train/grill.mjs --apply <scratchpad>/grill-<N> --grill <subject> --runner "<the runner line step 2 printed>"
 ```
 
+- It checks both answers first (#2615). A refusal names each item that does not hold and the allowed values, and has written nothing. Run step 3 again, its command and all: the new prompt carries the refusal to the session that answers next. Then apply again.
 - It applies each verified P1/P2 edit once, on the issue the edit names (a train's car, the car itself, or the Discussion), marked `<!-- the grill of <date>, verified -->` at the end of its line, or under the table for a table row (#507). A plan file is edited in place.
 - It posts one comment: `### 🔥 Grill of the plan, <date>`, a `**Verdict:**` line, then a table of finding, verdict and change. A finding that names an existing tool shows as `🧰 existing tool:`.
 - An edit goes only on the subject, or on a car of its brief. One that names any other issue is refused.
 - A second `--apply` the same day edits that day's comment. A later grill adds a new one, which the make-up reads. A Discussion gets a new comment on each run.
 - A plan file gets none: the comment is printed.
 
-For a train, run `train-groom`'s step 8 lint again with `--post`: the edits may have moved a size, a touch or a chain.
+For a train, run `train-groom`'s step 8 lint again with `--post`: the edits may have moved a size, a touch or a chain. The lint is ❌ on `NO GO`, on a verdict it cannot read, and on a confirmed P1 or P2 the verdict line names as `not applied`, for a cart and an Ambulance too. The way out of each is the same: the plan is corrected, then grilled again from step 1, and the newest comment is the one the lint reads.
 
 ### 5. The report and the clean-up
 

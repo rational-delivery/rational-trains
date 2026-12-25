@@ -55,7 +55,7 @@ test("#1641 the Ambulance and the close-out template give the product's label", 
   const creates = amb.match(/\['issue', 'create'[^\]]*\]/g) ?? [];
   assert.ok(creates.length >= 1);
   for (const c of creates) assert.match(c, /'--label', 'P3', '--label', place\.label/, c);
-  assert.match(amb, /place = \{ repo: null, label: SIDE_LABELS\.product \}/, "a car and a product item: the product's label (#122 places a system backlog item)");
+  assert.match(amb, /=== 'root' \? SIDE_LABELS\.system : SIDE_LABELS\.product/, "a car: the product's label, but at the system's root (#2253); itemPlace places a backlog item (#122)");
   const closeOut = read('.github/ISSUE_TEMPLATE/train-close-out.md');
   const front = closeOut.split(/^---\s*$/m)[1];
   assert.match(labelled(front, PROD), new RegExp(`^labels: ${PROD}$`, 'm'));

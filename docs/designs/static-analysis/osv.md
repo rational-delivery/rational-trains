@@ -57,8 +57,9 @@ which lockfile is the root's is the product adapter's answer
 picked by the format the adapter declares for it (`pnpm-lock`, `npm-lock`:
 `npm-shrinkwrap.json` is read as `package-lock.json` is). Its `FROM_ROOT` is
 the declared adapter's lockfiles, wherever the declaration puts them
-(`frontend/package-lock.json`), and the JS adapter's where none is declared:
-with none of them, the tool is **not applicable** (`the repository has no
+(`frontend/package-lock.json`), and the JS adapter's where none is declared; a
+declaration that cannot be read leaves it empty, so the tool applies and fails
+with that declaration's error (#2339). With none of them, the tool is **not applicable** (`the repository has no
 pnpm-lock.yaml or package-lock.json or npm-shrinkwrap.json or yarn.lock`),
 which fails nothing. So is a lockfile the adapter keeps from OSV (`yarn.lock`,
 `osv: false`), one of a format with no parser here, and `RT_PRODUCT_ADAPTER=none`,

@@ -162,6 +162,6 @@ test('the status comment, car summary, prod-verify, train-railgun and queue-skip
   assert.deepEqual(moments.map((m) => [m.stage, bqIso(m.ts)]).sort(), [['status_in_progress', '2026-10-20T07:50:00.000Z'], ['status_ready', '2026-10-20T12:00:00.000Z']]);
 
   const last = await carLastRun(BRANCH, { cacheFile: null, queryImpl, token: () => 't' });
-  assert.deepEqual(last, { source: 'journal', run: '20261020-1100', commit: 'abc1235', verdict: 'PASSED', exit: 0, dirty: true, coverage: false, report: null, narrowed: false });
+  assert.deepEqual(last, { source: 'journal', run: '20261020-1100', commit: 'abc1235', verdict: 'PASSED', exit: 0, dirty: true, coverage: false, report: null, narrowed: false, incomplete: 'its own record is not on this machine' });
   db.close();
 });

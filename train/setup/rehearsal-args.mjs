@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { compareVersions, SOURCE, TAG } from '../../ci/copy-refresh.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { MACHINE_MARK } from './rehearsal-machine.mjs';
+import { otherOwner } from './rehearsal-repos.mjs';
 import { BRIDGE_WALK } from './rehearsal-walk.mjs';
 
 /**
@@ -16,19 +17,22 @@ import { BRIDGE_WALK } from './rehearsal-walk.mjs';
 
 export const VIAS = Object.freeze(['checkout', 'plugin']);
 const MODES = Object.freeze(['local', 'cloud']);
-export const USAGE = 'usage: node train/setup/rehearsal.mjs --create --owner <login> [--count 2] [--initial v<x.y.z> --target v<x.y.z> [--from <candidate>] [--source <owner/repo>]] | --install [--resume] [--via checkout|plugin] [--mode local,cloud] [--project <id>] [--yes proof,canary] [--from <url|path>] [--to v<x.y.z>] | --release-check [--owner <login>] [--initial v<x.y.z>] [--target v<x.y.z>] [--from <candidate>] [--source <owner/repo>] [--walk v<x.y.z>,v<x.y.z>] | --delete --owner <login>; each [--scratch DIR]';
+export const USAGE = 'usage: node train/setup/rehearsal.mjs --create --owner <login> [--count 2] [--initial v<x.y.z> --target v<x.y.z> [--from <candidate>] [--source <owner/repo>]] | --install [--resume] [--via checkout|plugin] [--mode local,cloud] [--project <id>] [--yes proof,canary] [--from <url|path>] [--to v<x.y.z>] | --release-check [--owner <login>] [--initial v<x.y.z>] [--target v<x.y.z>] [--from <candidate>] [--source <owner/repo>] [--walk v<x.y.z>,v<x.y.z>] [--train <N>] | --delete --owner <login>; each [--scratch DIR]';
 
 /** @param {string[]} argv */
 export function argsOf(argv) {
   try {
-    return parseArgs({ args: argv, options: { create: { type: 'boolean' }, install: { type: 'boolean' }, delete: { type: 'boolean' }, 'release-check': { type: 'boolean' }, resume: { type: 'boolean' }, owner: { type: 'string' }, count: { type: 'string' }, project: { type: 'string' }, yes: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, initial: { type: 'string' }, target: { type: 'string' }, source: { type: 'string' }, walk: { type: 'string' }, scratch: { type: 'string' }, mode: { type: 'string' }, via: { type: 'string' }, 'file-canary': { type: 'string' }, out: { type: 'string' } } }).values;
+    return parseArgs({ args: argv, options: { create: { type: 'boolean' }, install: { type: 'boolean' }, delete: { type: 'boolean' }, 'release-check': { type: 'boolean' }, resume: { type: 'boolean' }, owner: { type: 'string' }, count: { type: 'string' }, project: { type: 'string' }, yes: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, initial: { type: 'string' }, target: { type: 'string' }, source: { type: 'string' }, walk: { type: 'string' }, train: { type: 'string' }, scratch: { type: 'string' }, mode: { type: 'string' }, via: { type: 'string' }, 'file-canary': { type: 'string' }, out: { type: 'string' } } }).values;
   } catch {
     return {};
   }
 }
 
+/** @param {Args} a */
+const badTrain = (a) => a.train !== undefined && !(a['release-check'] && /^[1-9]\d*$/.test(a.train));
+
 /** @param {Args} a @param {number} count */
-export const misused = (a, count) => ['create', 'install', 'delete', 'release-check'].filter((m) => a[m]).length !== 1 || ((a.create || a.delete) && !a.owner) || !Number.isInteger(count) || count < 1 || count > 5;
+export const misused = (a, count) => badTrain(a) || ['create', 'install', 'delete', 'release-check'].filter((m) => a[m]).length !== 1 || ((a.create || a.delete) && !a.owner) || !Number.isInteger(count) || count < 1 || count > 5;
 
 /** @param {string | undefined} v @returns {string | null} '' for a value that is no tag */
 export const tagOf = (v) => (v === undefined ? null : (TAG.exec(v)?.[1] ?? ''));
@@ -52,6 +56,8 @@ function checkRefusal(kept, scratch, { made, anew }) {
 export function stateRefusal(a, kept, scratch, plan) {
   if (a['release-check']) return checkRefusal(kept, scratch, plan);
   if (a.create && kept?.repos?.length) return inUse(scratch);
+  const other = plan.made && otherOwner(a.owner, kept);
+  if (other) return `the rehearsal in ${scratch} goes on for its own owner alone: ${other.why}; or give another --scratch`;
   if (!a.install) return null;
   if (!kept?.repos?.length) return `no rehearsal in ${scratch}: --create first`;
   if (!a.resume && underWay(kept)) return `the install is under way in ${scratch}: --install --resume goes on from where it stopped`;

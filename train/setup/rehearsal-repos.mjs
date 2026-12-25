@@ -25,6 +25,8 @@ export const FIXTURE = path.join(systemRoot(), 'train', 'setup', 'rehearsal-prod
  * @typedef {import('./rehearsal.mjs').Ran} Ran
  * @typedef {import('./rehearsal.mjs').Repo} Repo
  * @typedef {import('./rehearsal.mjs').Said} Said
+ * @typedef {import('./rehearsal.mjs').Owed} Owed
+ * @typedef {import('./rehearsal.mjs').Step} Step
  * @typedef {{ initial: string | null, target: string | null, candidate: string, source: string, walk?: string[], line?: boolean }} Versions walk: the bridge walk's releases (#958); line: the previous line's last read (#1983)
  */
 
@@ -32,6 +34,9 @@ export const WAIT = '⏳';
 /** #1095: a repository the check could not delete, every functional and removal rung ✅: the owner's step, never a ❌. */
 export const OWED = MARK.notMine;
 const SCOPE = 'delete_repo';
+const STEP = `Delete the release check's repositories (access: ${SCOPE}): `;
+/** What the journal keeps of a manual step's title (quality/journal.mjs). */
+const TITLE_MAX = 200;
 /** A merge on GitHub stood in for, past the push guard the wizard installs in the clone: #1870 */
 export const TO_MAIN = ['push', '-q', '--no-verify', 'origin', 'main'];
 
@@ -148,11 +153,17 @@ export function deleteOf(c, name) {
   return { why: why.includes(SCOPE) ? why : `${why} (deleting takes a token with the ${SCOPE} scope)` };
 }
 
-/** The repositories left for the owner to delete, the releases' last. @param {import('./rehearsal.mjs').State} state */
-export const owedOf = (state) => [...state.repos.filter((r) => r.rungs.delete?.mark === OWED).map((r) => r.name), ...(state.system?.owed && !state.system.deleted ? [state.system.name] : [])];
+/** @param {Owed} o */
+const fullOf = ({ owner, name }) => `${owner}/${name}`;
 
-/** The owner's step for what the check could not delete. @param {Ctx} c @param {string[]} names */
-export const ownerStep = (c, names) => [`gh auth refresh -s ${SCOPE}`, ...names.map((n) => `gh repo delete ${c.state.owner}/${n} --yes`)];
+/** The repositories left for the owner to delete, the releases' after them, then what earlier checks left (#2334). @param {import('./rehearsal.mjs').State} state @returns {Owed[]} */
+export const owedOf = (state) => [
+  ...[...state.repos.filter((r) => r.rungs.delete?.mark === OWED), ...(state.system?.owed && !state.system.deleted ? [state.system] : [])].map(({ name }) => ({ owner: state.owner, name })),
+  ...(state.left ?? []),
+];
+
+/** The owner's step for what the check could not delete. @param {Ctx} c @param {Owed[]} [owed] */
+export const ownerStep = (c, owed = owedOf(c.state)) => [`gh auth refresh -s ${SCOPE}`, ...owed.map((o) => `gh repo delete ${fullOf(o)} --yes`)];
 
 /** @param {Ctx} c @param {import('./rehearsal.mjs').System} sys @returns {number} */
 export function deleteReleases(c, sys) {
@@ -215,34 +226,93 @@ export function carryOn(io, moved, kept, scratch) {
   sys.commit = moved.to;
 }
 
+/** #2334: a check goes on under its own owner alone, else its deletions reach another's repositories of the same names. @param {string | undefined} owner @param {import('./rehearsal.mjs').State | null} kept @returns {{ why: string } | null} */
+export const otherOwner = (owner, kept) => (owner && kept?.owner && owner.toLowerCase() !== kept.owner.toLowerCase() ? { why: `its repositories are ${kept.owner}'s, and --owner is ${owner}` } : null);
+
+/** Each deleted, or read gone, under its own owner; what still stands is said. @param {Ctx['io']} io @param {Owed[]} owed @returns {Owed[]} */
+function stillOwed(io, owed) {
+  const left = owed.filter(({ owner, name }) => {
+    const got = deleteOf(/** @type {Ctx} */ (/** @type {unknown} */ ({ io, state: { owner } })), name);
+    if (!got.why) io.say(`${MARK.ok} ${got.text}`);
+    return got.why;
+  });
+  if (left.length) io.say(`${WAIT} left from the earlier check, still for the owner to delete: ${left.map(fullOf).join(', ')}`);
+  return left;
+}
+
 /**
- * #1247: a check made for another candidate, settled before a fresh one: what it owes deleted or read gone, else refused with the
- * owner's lines; one still under way is refused. @param {Ctx['io']} io @param {import('./rehearsal.mjs').State} kept @param {string} scratch
- * @returns {boolean} refused, its lines said; exit 2
+ * #1247: a check made for another candidate, settled before a fresh one: what it owes deleted or read gone, else handed on (#2334);
+ * one still under way is refused. @param {Ctx['io']} io @param {import('./rehearsal.mjs').State} kept @param {string} scratch
+ * @returns {true | Owed[]} true: refused, its line said; exit 2
  */
 export function settle(io, kept, scratch) {
   const sys = kept.system;
   const was = `the release check in ${scratch} was made for another candidate (${sys ? `${madeFor(sys)} at ${sys.commit?.slice(0, 12) ?? 'an unrecorded commit'}` : 'its releases no longer recorded'})`;
   const over = kept.repos.every((r) => r.rungs.delete?.mark === MARK.ok || r.rungs.delete?.mark === OWED) && !(sys && !sys.deleted && !sys.owed);
   if (!over) return (io.say(`rehearsal: refused, nothing done: ${was} and is under way: --delete it first, or give another --scratch; then --release-check again`), true);
-  const c = /** @type {Ctx} */ (/** @type {unknown} */ ({ io, state: kept }));
-  const left = owedOf(kept).filter((name) => {
-    const got = deleteOf(c, name);
-    if (!got.why) io.say(`${MARK.ok} ${got.text}`);
-    return got.why;
-  });
-  if (!left.length) return false;
-  io.say(`rehearsal: refused: ${was}, and what it left for the owner to delete is still there. From a terminal of yours, then --release-check again:`);
-  for (const line of ownerStep(c, left)) io.say(`  ${line}`);
-  return true;
+  return stillOwed(io, owedOf(kept));
 }
+
+/** #2334: what earlier checks left, tried once more: a fresh check takes it over, a resumed one keeps it. @param {Ctx['io']} io @param {import('./rehearsal.mjs').State | null} kept @param {string} scratch @param {boolean} anew @returns {true | Owed[]} as settle's */
+export function leftBefore(io, kept, scratch, anew) {
+  if (!kept) return [];
+  return anew ? settle(io, kept, scratch) : stillOwed(io, kept.left ?? []);
+}
+
+/** @type {Record<number, string>} */
+const OWED_AT = { 1: 'the ❌ above still stands', 4: 'every other rung is ✅' };
 
 /** The owner's step, said at the end of a run that leaves any. @param {Ctx} c @param {number} code */
 export function sayOwed(c, code) {
   const owed = owedOf(c.state);
   if (!owed.length) return;
-  c.io.say(`Left for the owner to delete, from a terminal of yours (nothing of them runs on this machine; ${code === 4 ? 'every other rung is ✅' : 'the ❌ above still stands'}), then --release-check again, which reads them gone:`);
+  c.io.say(`Left for the owner to delete, from a terminal of yours (nothing of them runs on this machine; ${OWED_AT[code] ?? 'the check is not over'}), then --release-check again, which reads them gone:`);
   for (const line of ownerStep(c, owed)) c.io.say(`  ${line}`);
+}
+
+/** Each repository whole; a name with no owner is the one before its. @param {Owed[]} owed */
+function stepsOf(owed) {
+  /** @type {Step[]} */
+  const steps = [];
+  let owner = '';
+  for (const o of owed) {
+    const last = steps.at(-1);
+    const title = `${last?.title}, ${o.owner === owner ? o.name : fullOf(o)}`;
+    if (last && title.length <= TITLE_MAX) Object.assign(last, { title, names: [...last.names, fullOf(o)] });
+    else steps.push({ title: `${STEP}${fullOf(o)}`, names: [fullOf(o)] });
+    owner = o.owner;
+  }
+  return steps;
+}
+
+/** `step` in the journal, once: its train and id, where its row is there. @param {Ctx} c @param {number} train @param {Step} step */
+async function written(c, train, step) {
+  const known = (c.state.steps ?? []).flatMap((s) => (s.id && s.train === train ? [{ id: s.id, title: s.title }] : []));
+  const r = await c.io.manualStep({ train, action: 'add', title: step.title, once: true, known });
+  for (const line of r.lines) c.io.say(line);
+  const id = r.wrote && /^== (\S+) added/m.exec(r.lines.join('\n'))?.[1];
+  if (id) Object.assign(step, { train, id });
+  c.save();
+}
+
+/**
+ * #2334: what a run that is over still owes, as its train's manual steps, no repository in two of one train. A step not written is
+ * said as the command that adds it, and kept: the next run asks for the same title, so a step added by that command is found.
+ * @param {Ctx} c @param {string | undefined} train @param {number} code
+ */
+export async function recordOwed(c, train, code) {
+  if (!OWED_AT[code]) return;
+  const owed = owedOf(c.state);
+  const kept = (c.state.steps ?? []).filter((s) => s.id || owed.some((o) => s.names.includes(fullOf(o))));
+  const named = new Set(kept.filter((s) => !s.id || !train || s.train === Number(train)).flatMap((s) => s.names));
+  c.state.steps = [...kept, ...stepsOf(owed.filter((o) => !named.has(fullOf(o))))];
+  c.save();
+  for (const step of c.state.steps.filter((s) => !s.id)) {
+    if (train) await written(c, Number(train), step);
+    if (step.id) continue;
+    c.io.say(`The train's manual step for them is not written${train ? '' : ' without --train'}. From the system's root:`);
+    c.io.say(`  node train/manual-step.mjs --train ${train ?? '<N>'} --add "${step.title}"`);
+  }
 }
 
 /** @param {Ctx} c @param {number} count @param {Versions | null} versions @returns {Said} */

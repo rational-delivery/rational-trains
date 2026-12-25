@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { ghText } from '../quality/gh.mjs';
+import { ghText, sleepSync } from '../quality/gh.mjs';
 import { ghWithin } from './gh-bounded.mjs';
 import { TRAIN_STATES } from '../quality/journal.mjs';
 import { querySync } from '../quality/journal-sync.mjs';
@@ -27,7 +27,7 @@ import { config } from '../lib/config.mjs';
 import { ownIssueRefs, thisRepo } from '../lib/issue-refs.mjs';
 import { boardId, ofThisRepo, onBoard } from './board-id.mjs';
 import { addToBoard, ensureSignalField, FIELDS, LIGHTS, readFields, setOption } from './signal-board.mjs';
-import { bodiesOf, boardFailed, disagreement, discovery, journalLines, journalState, moveLine, restBlockers, signalWant, staleNote, timedGh } from './signal-journal.mjs';
+import { boardFailed, disagreement, discovery, journalLines, journalState, moveLine, moveSaid, restBlockers, settledBodies, signalWant, staleNote, timedGh } from './signal-journal.mjs';
 import { boardItems, itemsOf, TIMED_ITEMS } from '../lib/code-host/github/board.mjs';
 import { restSubIssues, subIssuesOf } from '../lib/code-host/github/issues.mjs';
 import { readBatch } from '../lib/code-host/github/batch.mjs';
@@ -617,12 +617,12 @@ export const SEARCH_SIZE = 50;
 /**
  * #2311: discovery without a body (the journal's trains; the board's own key with the journal off), then a body by
  * number for each train `want` picks from it; an `Autopilot …` title is the fallback, said loudly. A failed read names its call.
- * @param {{ gh?: typeof ghText, board?: string | null, read?: typeof querySync, want?: (rows: any[]) => number[], journal?: boolean }} [o]
+ * @param {{ gh?: typeof ghText, board?: string | null, read?: typeof querySync, want?: (rows: any[]) => number[], journal?: boolean, pause?: ((ms: number) => unknown) | null }} [o]
  */
-export function readAll({ gh = ghText, board = boardId({ gh }), read = querySync, want = signalWant(), journal = board == null || !qualityOff() } = {}) {
+export function readAll({ gh = ghText, board = boardId({ gh }), read = querySync, want = signalWant(), journal = board == null || !qualityOff(), pause = null } = {}) {
   const call = timedGh(gh);
-  const d = discovery(call, { board, read, journal, valuesOf: (item) => boardOf({ projectItems: { nodes: [item] } }, board), title: TITLE_WORD, size: SEARCH_SIZE });
-  const issues = bodiesOf(call, want, d, headOf);
+  const d = { ...discovery(call, { board, read, journal, valuesOf: (item) => boardOf({ projectItems: { nodes: [item] } }, board), title: TITLE_WORD, size: SEARCH_SIZE }), place: headOf };
+  const issues = settledBodies(call, want, d, { read, pause: journal ? pause : null });
   const numbers = [...new Set([...d.rows.keys(), ...d.titled.keys(), ...issues.keys()])].filter((n) => issues.get(n));
   const items = board == null ? null : boardItems(call, numbers);
   if (board == null) primeStatuses(numbers, { read });
@@ -703,9 +703,10 @@ export const weeklyWindowLine = (w) => (w.ignored ? WEEKLY_IGNORED : w.line == n
 
 /**
  * Forward only unless `force`; a forced move to a state not above the line's is the one row that may lower the
- * journal's furthest state. A body changed during the lint is checked again, up to LINT_TRIES.
+ * journal's furthest state. A body changed during the lint is checked again, up to LINT_TRIES. #2616: with `rowFirst`
+ * the board's writes are the answer's `toBoard`, for a caller that awaits the row before them.
  */
-export function setState(train, state, { gh = ghText, force = false, fields = null, write = record, lint = null, board: boardNode = null, read = querySync } = {}) {
+export function setState(train, state, { gh = ghText, force = false, fields = null, write = record, lint = null, board: boardNode = null, read = querySync, rowFirst = false } = {}) {
   if (!STATES.includes(state)) throw new Error(`not a train state: ${state} (one of ${STATES.join(', ')})`);
   let issue = readTrain(train, { gh });
   let t;
@@ -730,22 +731,21 @@ export function setState(train, state, { gh = ghText, force = false, fields = nu
   const body = withState(issue.body, state);
   if (body !== issue.body) gh(['issue', 'edit', String(train), '--repo', config().repo, '--body-file', '-'], body);
   const journal = journalState(train, state, t, { force, write });
-  if (board == null) return { from: t.state, to: state, line: body !== issue.body, board: 'no board', journal };
+  const moved = { from: t.state, to: state, line: body !== issue.body, journal };
+  if (board == null) return { ...moved, board: 'no board' };
   // A failure after the line moved is thrown, the line's row on the error.
-  let where = 'the board';
-  try {
-    let item = t.itemId;
-    if (!item) {
-      item = addToBoard(issue, { gh, ...(boardNode ? { board: boardNode } : {}) });
-      where = 'put on the board';
+  const toBoard = () => {
+    try {
+      const item = t.itemId || addToBoard(issue, { gh, ...(boardNode ? { board: boardNode } : {}) });
+      if (t.boardState !== state || !t.itemId) setOption(item, 'Train state', state, { gh, ...(boardNode ? { board: boardNode } : {}), ...(fields ? { fields } : {}) });
+      return t.itemId ? 'the board' : 'put on the board';
+    } catch (error) {
+      // The line has moved and its row is on its way: the caller that catches this still awaits it.
+      if (error && typeof error === 'object') error.journal = journal;
+      throw error;
     }
-    if (t.boardState !== state || !t.itemId) setOption(item, 'Train state', state, { gh, ...(boardNode ? { board: boardNode } : {}), ...(fields ? { fields } : {}) });
-  } catch (error) {
-    // The line has moved and its row is on its way: the caller that catches this still awaits it.
-    if (error && typeof error === 'object') error.journal = journal;
-    throw error;
-  }
-  return { from: t.state, to: state, line: body !== issue.body, board: where, journal };
+  };
+  return rowFirst ? { ...moved, toBoard } : { ...moved, board: toBoard() };
 }
 
 const readSaved = (file) => {
@@ -757,13 +757,13 @@ const readSaved = (file) => {
 };
 
 /** Throws only when the trains cannot be read at all; every failed write is a warning, and the signal stands. */
-export function tick({ post = false, gh = ghText, gate = (o) => runGate(o), account = (t) => lineAccount(t.body, t.number, process.env), ledger = () => readLedger(), now = new Date(), dir = undefined, notify = notifyCmd, conductor = (n) => conductorOf(n, { now, dir }), read = querySync, write = record, owners = ownersNow() } = {}) {
+export function tick({ post = false, gh = ghText, gate = (o) => runGate(o), account = (t) => lineAccount(t.body, t.number, process.env), ledger = () => readLedger(), now = new Date(), dir = undefined, notify = notifyCmd, conductor = (n) => conductorOf(n, { now, dir }), read = querySync, write = record, owners = ownersNow(), pause = sleepSync } = {}) {
   const boardNode = boardId({ gh });
   const on = boardNode != null;
   const file = stateFile(dir);
   const saved = readSaved(file);
   // #2311: the trains on the way at the tick before are read whatever their place, so an arrival by hand is never lost.
-  const { trains, blockers, cut, whole, warnings: said = [] } = readAll({ gh, board: boardNode, read, want: signalWant(saved) });
+  const { trains, blockers, cut, whole, warnings: said = [] } = readAll({ gh, board: boardNode, read, want: signalWant(saved), pause });
   const warnings = [...said];
   // A vehicle the key misses may be past the page.
   if (cut != null) warnings.push(`!! the search for open issues titled "${TITLE_WORD} …" counts ${cut.count} and returned ${cut.returned}: a vehicle the ${on ? "board's key" : "journal's index"} misses may be past them`);
@@ -912,7 +912,7 @@ export async function moveAnswer(train, move, { refresh = async () => null } = {
   try {
     const r = move();
     const j = await r.journal;
-    const said = moveLine(train, r, j);
+    const said = moveLine(train, { ...r, board: r.board ?? r.toBoard() }, j);
     return said.ok ? { code: 0, line: said.line, ...(await afterMove(j, refresh)) } : { code: EXIT.error, line: said.line };
   } catch (error) {
     // A board that failed after the line moved: the line's row goes out all the same; the first line whole, past reason()'s 160.
@@ -978,8 +978,8 @@ if (isMain(import.meta.url)) {
       process.exit(EXIT.usage);
     }
     // The dispatcher stops --set-state at 5 minutes: the board's rate-limit waits end well inside them.
-    const r = await moveAnswer(Number(a['set-state']), () => setState(Number(a['set-state']), state, { gh: ghWithin(2 * 60_000), force: a.force, lint: (n) => makeUpRefusal(n) }), { refresh: refreshAfter(Number(a['set-state']), state, { observe: (at = new Date()) => observationOf(tick({ post: false, gh: ghWithin(2 * 60_000), now: at }), at) }) });
-    console.log(r.line);
+    const r = await moveAnswer(Number(a['set-state']), () => setState(Number(a['set-state']), state, { gh: ghWithin(2 * 60_000), rowFirst: true, force: a.force, lint: (n) => makeUpRefusal(n) }), { refresh: refreshAfter(Number(a['set-state']), state, { observe: (at = new Date()) => observationOf(tick({ post: false, gh: ghWithin(2 * 60_000), now: at }), at) }) });
+    console.log(moveSaid(Number(a['set-state']), state, r));
     process.exit(r.code);
   }
   if (positionals.length) {

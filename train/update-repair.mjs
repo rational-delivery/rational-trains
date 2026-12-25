@@ -3,8 +3,9 @@
 // update made (update-trial.mjs's Kept), and what a resumed run asks of a completed one. docs/designs/updating.md
 import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { globRe } from '../lib/glob.mjs';
-import { ENV_FILE, loadSettings, NONE, PRODUCT_FILE, testGlobList } from '../lib/settings.mjs';
+import { ENV_FILE, NONE, PRODUCT_FILE, testGlobList } from '../lib/settings.mjs';
 import { COPY_FILE } from '../lib/system-root.mjs';
+import { readOnMain } from './queue-holds.mjs';
 import { keepRun, keptRun, runCommand, trialOf, trialPlace } from './update-trial.mjs';
 
 /**
@@ -17,10 +18,15 @@ import { keepRun, keptRun, runCommand, trialOf, trialPlace } from './update-tria
 /** What no repair changes: the owner's settings, the copy whose checks judge the repair, and what GitHub and Claude Code run or allow by themselves. */
 const OWNERS = Object.freeze([PRODUCT_FILE, ENV_FILE, COPY_FILE, `${SYSTEM_DIR}/**`, '.claude/**', '.github/**']);
 
-/** The owner's paths of one product, globs from its root: with the system's, its database's migrations and what its own file holds for the owner, whatever this process's environment says. @param {string} root @returns {string[]} */
-export function ownersPaths(root) {
-  const settings = loadSettings({ env: {}, root: null, repoRoot: root, localDir: null });
-  const [migrations, decisions, held] = ['migrationsDir', 'checkDecisions', 'tripwirePaths'].map((key) => settings.get(key)).map((v) => (v && v !== NONE ? v : null));
+/**
+ * The owner's paths of one product, globs from its root: with the system's, its database's migrations and what its file on origin/main
+ * holds for the owner now (#2710), whatever this process's environment says. Throws where that file is not read.
+ * @param {string} root its checkout @param {Run} [run] @returns {string[]}
+ */
+export function ownersPaths(root, run = runCommand) {
+  const { value, unread } = readOnMain((args) => run('git', ['-C', root, ...args]), {}, (settings) => ['migrationsDir', 'checkDecisions', 'tripwirePaths'].map((key) => settings.get(key)).map((v) => (v && v !== NONE ? v : null)));
+  if (!value) throw new Error(`the owner's paths on origin/main are not read (${unread}), so no repair is held to them`);
+  const [migrations, decisions, held] = value;
   return [...OWNERS, ...(migrations ? [`${migrations.replace(/\/+$/, '')}/**`] : []), ...(decisions ? [decisions] : []), ...(testGlobList(held ?? '') ?? [])];
 }
 

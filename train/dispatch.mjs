@@ -3,9 +3,7 @@
 //   | --kick [<train>] [--wait] | --doorbell <train> | --watch <train> | --start <train> | --resume-train <train> | --install | --uninstall | --schedule
 // Every 20 minutes from cron: the signal, and on 🟢 or 🚑 that train's conductor in tmux. It answers a permission prompt
 // No, never Yes, and types nothing after it; docs/designs/train-dispatcher.md has the rules.
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -18,33 +16,32 @@ import { boardId } from './board-id.mjs';
 import { planOrder } from '../quality/train-board.mjs';
 import { NAMED_ITEMS } from '../lib/code-host/github/board.mjs';
 // `config` is this file's own name for the tick's settings.
-import { conductorClaude, config as deployment, repoOf } from '../lib/config.mjs';
-import { carLines, configuredRoles, EFFORTS, overriddenSaid, refusalText, ROLE_ENV, ROLES, settingsOf, systemDefault, trainLines } from './settings.mjs';
-import { accountOf, choiceOf, configDirOf, envWords, executorPrompt, executorSaid, gateFor, keyFlags, lastSeen, newSession, onKey, onRelease, prepared, recoveryOf, remoteAccess, remoteSaid, resumeHint, resumeLost, resumeTrain, shellLine, startAfterLock, startByHand, startHeld, trainRoles } from './conductor-start.mjs';
+import { config as deployment, repoOf } from '../lib/config.mjs';
+import { carLines, configuredRoles, EFFORTS, overriddenSaid, refusalText, ROLE_ENV, ROLES, systemDefault, trainLines } from './settings.mjs';
+import { accountOf, choiceOf, configDirOf, envWords, executorPrompt, executorSaid, keyFlags, lastSeen, newSession, onKey, onRelease, prepared, recoveryOf, remoteAccess, remoteSaid, resumeHint, resumeLost, resumeTrain, shellLine, startAfterLock, startByHand, startHeld, trainRoles } from './conductor-start.mjs';
 import { checkPlan, ghOrNull, ghVia, gitRepo, isStale, makeUpAtStart, notCheckedComment, planComment, planSummary } from './plan-check.mjs';
 import { plannedTouches, rowsWithoutTouches, touchCells } from './release-queue.mjs';
 import { headLine, lanesWhy, visibleLines, whatsNewRead } from './head-lines.mjs';
 import { collaboratorsOf } from './night-hazards.mjs';
-import { heartbeatFile } from './beat-file.mjs';
-import { jobEnv, platformOf } from '../lib/platform.mjs';
 import { utcMinute } from '../lib/time.mjs';
 import { SETS } from '../lib/instructions.mjs';
 import { prompt } from '../lib/prompts.mjs';
-import { loadFacts } from '../lib/product.mjs';
-import { productRoot, systemPrefix } from '../lib/system-root.mjs';
+import { systemPrefix } from '../lib/system-root.mjs';
 import { firstLine, quote, runner } from './command-result.mjs';
 import { lockedMove } from './signal-journal.mjs';
-import { agentStatus, install, installedSettings, linesOf, masked, noSchedule, onMac, placesOf, readSchedule, remoteName, scheduleLines, staleLine, taggedLines, uninstall } from './dispatch-cron.mjs';
+import { agentStatus, install, linesOf, masked, noSchedule, onMac, readSchedule, remoteName, scheduleLines, staleLine, taggedLines, uninstall } from './dispatch-cron.mjs';
 import { conductorSessions, doorbellOf, loggedOutSaid, loopsOf, promptAt, promptOf, sessionAlive, silenceOf, socketFor, standingAt, startFailure } from './conductor-pane.mjs';
 import { doorbell, doorbellCommand, ordinal, putReceipts, ringAndSay, ringForRetry } from './doorbell.mjs';
 import { channelSaid, escalationSaid, offSaid, pushesStep, rememberPush, reportsNotTo, startNotice } from './conductor-push.mjs';
 import { isHealthHold, PAUSED, underPauseLock } from './dispatch-pause.mjs';
 import { trainEventRow } from '../quality/journal.mjs';
-import { QUALITY_OFF, qualityOff, record } from '../quality/record.mjs';
+import { record } from '../quality/record.mjs';
 import { ingestLine } from './ingest.mjs';
 import { autopilotNow, goSentence, kickGo } from './plan-digest.mjs';
-import { startTick, waitedTick } from './kick-tick.mjs';
+import { startTick } from './kick-tick.mjs';
+import { config, filesOf, kick, readJson } from './dispatch-kick.mjs';
 import { launch } from './conductor-launch.mjs';
+import { nudgeStalled } from './conductor-nudge.mjs';
 import { rolesRow, writeSnapshot } from './snapshot.mjs';
 import { forgetQuestion } from './question-wait.mjs';
 import { heldNotice, noticeStep } from './update-changes.mjs';
@@ -58,11 +55,9 @@ import { keepWatch, startWatch, watchSelfWaits } from './self-wait-watch.mjs';
 import { loggedTick, retireStep } from './tick-reads.mjs';
 import { exitIfObsolete } from '../lib/deployment-obsolete.mjs';
 export { cronLine, installRefusal, ownLine, remoteName, staleLine, TAG, tagOf, taggedLines, withCronLine, withoutCronLine } from './dispatch-cron.mjs';
+export { config, filesOf, KICK_WAIT_SECONDS, kick, kickEnv } from './dispatch-kick.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
 export { configuredRoles, doorbellOf, EFFORTS, lastSeen, loopsOf, promptOf, ROLE_ENV, ROLES, runner, sessionOf, SOCKET };
-const LIMIT_SHOWN = /hit your (session|usage|weekly) limit|usage limit reached|session limit/i;
-const DIALOG_SHOWN = /Do you want to|\(y\/n\)|❯ ?1\.|Esc to cancel|Enter to confirm/;
 /** For it alone, never for another question that mentions auto mode. */
 const AUTO_MODE_DIALOG = /^Teach auto mode about your environment\b/i;
 export const PROMPT_MINUTES = Number(systemDefault('promptMinutes'));
@@ -70,88 +65,7 @@ export const LOOP_MINUTES = Number(systemDefault('loopMinutes'));
 
 const OUTCOME_OF_EXIT = Object.fromEntries(Object.entries(EXIT).map(([k, v]) => [v, k]));
 
-function primaryOf(dir) {
-  const r = spawnSync('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' });
-  const common = String(r.stdout ?? '').trim();
-  if (r.status !== 0 || path.basename(common) !== '.git') throw new Error(`no primary checkout found from ${dir}; set DISPATCH_CHECKOUT`);
-  return path.dirname(common);
-}
-
-/** DISPATCH_STATE_DIR moves the dispatcher's own files only: the heartbeats are read where heartbeat.mjs writes them. */
-export function config(env = process.env) {
-  const home = env.HOME || os.homedir();
-  let primary = null;
-  const primaryCheckout = () => (primary ??= env.DISPATCH_CHECKOUT || primaryOf(productRoot()));
-  // Read when first asked for: a refused value stops the tick with its FAILED line, never a default in its place.
-  let settings = null;
-  const s = () => (settings ??= settingsOf(env));
-  let roles = null;
-  const places = Object.getOwnPropertyDescriptors(placesOf({ env, home, checkout: primaryCheckout }));
-  const c = {
-    env,
-    home,
-    get checkout() {
-      return primaryCheckout();
-    },
-    /** The repo's refs are shared. */
-    get repo() {
-      return env.DISPATCH_CHECKOUT || productRoot();
-    },
-    get source() {
-      return env.DISPATCH_SOURCE || productRoot();
-    },
-    git: env.DISPATCH_GIT || 'git',
-    tmux: env.DISPATCH_TMUX || 'tmux',
-    ps: env.DISPATCH_PS || 'ps',
-    get claude() {
-      return s().get('claudeCommand') || conductorClaude({ home, env }) || path.join(home, '.local', 'bin', 'claude');
-    },
-    get roles() {
-      return (roles ??= configuredRoles({ settings: s() }));
-    },
-    get carIdentity() {
-      return loadFacts({ env, settings: s() }).get('carTokenFile') != null;
-    },
-    crontab: env.DISPATCH_CRONTAB || 'crontab',
-    gh: env.DISPATCH_GH || 'gh',
-    signal: env.DISPATCH_SIGNAL ? [env.DISPATCH_SIGNAL] : [process.execPath, path.join(HERE, 'signal.mjs')],
-    gate: env.DISPATCH_GATE ? [env.DISPATCH_GATE] : ['bash', path.join(HERE, 'gate.sh'), '--check'],
-    startCheckMs: /^\d+$/.test(env.DISPATCH_START_CHECK_MS ?? '') ? Number(env.DISPATCH_START_CHECK_MS) : 5000,
-    // Whole minutes, one or more: zero would close a conductor in the middle of a sentence.
-    get idleMinutes() {
-      return Number(s().get('idleMinutes'));
-    },
-    get stalledMinutes() {
-      return Number(s().get('stalledMinutes'));
-    },
-    get nudgeMinutes() {
-      return Number(s().get('nudgeMinutes'));
-    },
-    get promptMinutes() {
-      return Number(s().get('promptMinutes'));
-    },
-    get loopMinutes() {
-      return Number(s().get('loopMinutes'));
-    },
-    get kickWaitSeconds() {
-      return Number(s().get('kickWaitSeconds'));
-    },
-  };
-  return Object.defineProperties(c, places);
-}
-
-/** dispatch.sh reads the pause and the tick lock by these names. */
-export const filesOf = (c) => ({ lock: path.join(c.stateDir, 'dispatch-lock.json'), paused: path.join(c.stateDir, PAUSED), state: path.join(c.stateDir, 'dispatch-state.json') });
-
 const sleepMs = (ms) => ms > 0 && Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-
-function readJson(file) {
-  try {
-    return { exists: true, value: JSON.parse(fs.readFileSync(file, 'utf8')) };
-  } catch (error) {
-    return { exists: error?.code !== 'ENOENT', value: null };
-  }
-}
 
 /** Line and exit code must agree, or it is `inconsistent` and starts nothing: a missed entry check exits 0 with no line. */
 export function parseSignal(status, stdout) {
@@ -324,60 +238,6 @@ export function closeFinished(c, run, { dry, now }) {
     steps.push(killed.status === 0 ? `CLOSED tmux ${session} (#${n} is ${state}, silent for ${minutes} min)` : `tmux ${session} not closed (tmux: ${firstLine(killed)})`);
   }
   return steps;
-}
-
-/**
- * One line into a stalled conductor's pane, never a restart: only with nobody attached, the pane silent, the gate at
- * GO and no dialog waiting (an Enter would answer it). Whatever could not be read nudges nothing.
- */
-function nudgeStalled(c, run, n, { dry, now }) {
-  const f = filesOf(c);
-  const beat = readJson(heartbeatFile(n, c.beatDir)).value;
-  const lock = readJson(f.lock).value;
-  // The later of the two: a heartbeat file left by an earlier run of this train says nothing of this conductor.
-  const seen = [beat?.at, lock?.startedAt].map((t) => Date.parse(t ?? '')).filter(Number.isFinite);
-  if (!seen.length) return null;
-  const last = Math.max(...seen);
-  const quiet = Math.floor((now.getTime() - last) / 60_000);
-  if (quiet < c.stalledMinutes) return null;
-  const saved = readJson(f.state).value ?? {};
-  const before = saved.nudged?.train === n ? Date.parse(saved.nudged.at) : NaN;
-  if (Number.isFinite(before) && now.getTime() - before < c.nudgeMinutes * 60_000) return null;
-  let s = silenceOf(c, run, n, now);
-  if (s.why) return `#${n} not nudged: ${s.why}`;
-  if (s.attached || s.seconds < c.idleMinutes * 60) return null;
-  const gate = gateFor(c, run, n, lock?.account, 60_000);
-  if (gate.status !== 0) return `#${n} silent for ${Math.floor(s.seconds / 60)} min, not nudged: the gate does not say GO yet (${firstLine(gate)})`;
-  // An Enter typed into a permission prompt or a menu would answer it for a person.
-  const shown = run(c.tmux, ['-L', socketFor(c, n), 'capture-pane', '-p', '-t', `=${sessionOf(n)}:`], { timeout: 30_000 });
-  if (shown.status !== 0) return `#${n} not nudged: its pane could not be read (${firstLine(shown)})`;
-  const tail = String(shown.stdout).split('\n').filter((l) => l.trim()).slice(-40).join('\n');
-  const limit = LIMIT_SHOWN.test(tail);
-  const question = DIALOG_SHOWN.test(tail) || promptOf(tail);
-  // A loop alive under it counts as the limit does: a `pgrep -f` can find itself.
-  const loop = !limit && !question ? (loopsOf(c, run, n) ?? [])[0] : null;
-  if (question || (!limit && !loop)) return `#${n} silent for ${Math.floor(s.seconds / 60)} min, not nudged: its pane does not show the usage limit's message, or shows a question waiting for a person`;
-  const why = limit ? 'the pane shows the limit' : `a wait loop in its shell (pid ${loop.pid})`;
-  if (dry) return `would nudge #${n}'s conductor (no heartbeat for ${quiet} min, silent for ${Math.floor(s.seconds / 60)} min, ${why}, the gate says GO)`;
-  if (readJson(f.paused).exists) return `#${n} not nudged: paused during this tick`;
-  // The silence again, right before the send: a person who attached since is not typed over.
-  s = silenceOf(c, run, n, now);
-  if (s.why) return `#${n} not nudged: ${s.why}`;
-  if (s.attached || s.seconds < c.idleMinutes * 60) return `#${n} not nudged: a person attached, or the pane wrote, during the tick`;
-  const text = limit ? `продолжай #${n}: окно сбросилось` : `продолжай #${n}: ты ждёшь в цикле (pid ${loop.pid}), а панель молчит ${Math.floor(s.seconds / 60)} мин; проверь, не ждёт ли он сам себя`;
-  const target = `=${sessionOf(n)}:`;
-  const typed = run(c.tmux, ['-L', socketFor(c, n), 'send-keys', '-t', target, '-l', text], { timeout: 30_000 });
-  const sent = typed.status === 0 ? run(c.tmux, ['-L', socketFor(c, n), 'send-keys', '-t', target, 'Enter'], { timeout: 30_000 }) : typed;
-  if (sent.status !== 0) return `#${n} not nudged (tmux: ${firstLine(sent)})`;
-  try {
-    fs.mkdirSync(c.stateDir, { recursive: true });
-    fs.writeFileSync(f.state, JSON.stringify({ ...(readJson(f.state).value ?? {}), nudged: { train: n, at: now.toISOString() } }));
-  } catch {
-    // Unremembered, it is sent again at the next tick: at worst a second line, never silence.
-  }
-  const what = limit ? 'the usage windows back above the reserve' : `a wait loop alive in its shell (pid ${loop.pid}), the gate saying GO (#839)`;
-  comment(c, run, n, `🔔 **The dispatcher nudged #${n}'s conductor** at ${utcMinute(now)}: no heartbeat for ${quiet} min, its pane silent for ${Math.floor(s.seconds / 60)} min, ${what}. It sent \`${text}\` into tmux \`${sessionOf(n)}\` (#799).\n\n${FOOTER}`);
-  return `NUDGED #${n}'s conductor (no heartbeat for ${quiet} min, silent for ${Math.floor(s.seconds / 60)} min, ${why}, the gate says GO)`;
 }
 
 /** Said once, never a key, never a kill; never its command line, which may carry credentials. */
@@ -752,7 +612,7 @@ export function tick({ c = config(), run = runner, now = new Date(), dry = false
     steps.push(...[ringForRetry(c, run, notify, lock.running, { dry, now, startedAt: lock.startedAt, files: f, say: (body) => comment(c, run, lock.running, `${body}\n\n${FOOTER}`) })].filter(Boolean));
     // Woken, not restarted; a fault here costs the tick nothing else.
     try {
-      const nudged = nudgeStalled(c, run, lock.running, { dry, now });
+      const nudged = nudgeStalled(c, run, lock.running, { dry, now, say: (body) => comment(c, run, lock.running, `${body}\n\n${FOOTER}`) });
       if (nudged) steps.push(nudged);
     } catch (error) {
       steps.push(`no nudge: ${String(error?.message ?? error).split('\n')[0].slice(0, 160)}`);
@@ -825,47 +685,6 @@ export function unlock(c, run, { now = new Date() } = {}) {
   const line = logLine(now, Number.isInteger(t) && t > 0 ? t : null, null, 'by hand', 'lock removed by hand (--unlock)');
   writeLog(c, line);
   return { ok: true, text: line };
-}
-
-export const KICK_WAIT_SECONDS = Number(systemDefault('kickWaitSeconds'));
-
-/** Cron's environment, nothing of the session that asked: a conductor's CLAUDECODE and TMUX must not reach the next one; `installed`, the schedule's own settings (#2127). */
-export function kickEnv(c, train = null, platform = platformOf(), installed = {}) {
-  const PATH = platform === 'darwin' ? jobEnv({ home: c.home, platform }).PATH : '/usr/bin:/bin';
-  // #1185: macOS finds Claude's Keychain login by $USER; without it the conductor starts logged out.
-  const USER = c.env.USER || c.env.LOGNAME || os.userInfo().username;
-  const out = { HOME: c.home, USER, LOGNAME: c.env.LOGNAME || USER, SHELL: '/bin/sh', PATH };
-  for (const [k, v] of Object.entries(c.env)) if (k.startsWith('DISPATCH_') && k !== 'DISPATCH_TICK_LOCKED' && v != null) out[k] = v;
-  // A deployment named in the environment stays this tick's, and so does a journal switched off.
-  for (const [k, v] of [['RT_DEPLOYMENT', c.env.RT_DEPLOYMENT], [QUALITY_OFF, qualityOff(c.env) ? '1' : null]]) if (v) out[k] = v;
-  out.DISPATCH_TICK_WAIT = String(c.kickWaitSeconds);
-  out.DISPATCH_KICK = train ? `kicked by #${train}'s conductor after its retrospective (#1013)` : 'kicked by hand (--kick, #1013)';
-  return Object.fromEntries(Object.entries({ ...out, ...installed }).filter(([, v]) => v != null && v !== ''));
-}
-
-/** In the background and cron's environment, so the conductor neither waits for it nor lends it its session; `wait`, in the foreground. */
-export function kick(c, { run = runner, start = startTick, train = null, wait = false } = {}) {
-  const p = readJson(filesOf(c).paused);
-  if (p.exists) return { ok: !wait, kicked: false, text: `paused${p.value?.at ? ` since ${p.value.at}` : ''}${p.value?.reason ? ` (${p.value.reason})` : ''}: no tick kicked; nothing starts until --resume` };
-  let tagged, installed;
-  try {
-    tagged = taggedLines(readSchedule(c, run), c.deployment);
-    installed = installedSettings(c, tagged);
-  } catch (error) {
-    return { ok: false, kicked: false, text: `no tick kicked: ${error.message}` };
-  }
-  if (!tagged.length) return { ok: false, kicked: false, text: `no tick kicked: the dispatcher is not installed (${noSchedule(c)}; the owner runs ${systemPrefix()}train/dispatch.sh --install)` };
-  const stale = staleLine(c, tagged);
-  const script = path.join(c.worktree, `${systemPrefix()}train/dispatch.sh`);
-  try {
-    fs.accessSync(script, fs.constants.X_OK);
-  } catch {
-    return { ok: false, kicked: false, text: `no tick kicked: ${script} is not there to run${stale ? `; ${stale}` : ''}` };
-  }
-  fs.mkdirSync(path.dirname(c.cronLog), { recursive: true });
-  if (wait) return waitedTick(script, kickEnv(c, train, platformOf(), installed), c, stale);
-  const pid = start(script, kickEnv(c, train, platformOf(), installed), c.cronLog);
-  return { ok: true, kicked: true, text: `kicked: the dispatcher's tick runs now in the background (pid ${pid ?? '?'}), as cron's does${train ? `, for #${train}` : ''}; it waits up to ${c.kickWaitSeconds / 60} min for a tick already running, and its line lands in ${c.log}${stale ? `. But ${stale}` : ''}` };
 }
 
 export function status(c, run = runner) {

@@ -188,6 +188,8 @@ export async function run(ctx, { systemDir = SYSTEM_DIR, appDir = product().appD
     crap_over_10: entries.filter((e) => e.crap > 10).length,
     crap_over_30: entries.filter((e) => e.crap > BAR).length,
     crap_max: entries.reduce((most, e) => Math.max(most, e.crap), 0),
+    files: files.length,
+    files_uncovered: files.length - covered,
   };
   const reason = unmapped ? `${unmapped} function${unmapped === 1 ? '' : 's'} counted with no file: no one measured file is ${unmapped === 1 ? 'its' : 'their'} module` : undefined;
   return { version: null, findings: findings.length ? findings : [{ rule: RULE, count: 0 }], metrics, functions, ...(reason ? { reason } : {}) };

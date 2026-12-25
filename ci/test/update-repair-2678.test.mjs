@@ -195,6 +195,8 @@ test('a repair of an open pull request is taken only as the session completed it
   await stops(1, 'failed', /: a session began a repair at [0-9a-f]{8} and has not completed it$/);
   completeRepair(at(p));
   await stops(1, 'failed', /: a session's repair, [0-9a-f]{8} to [0-9a-f]{8}, checked again, fails at the smoke/, { run: RED });
+  const unread = tools({ over: (cmd, args) => (args.includes(`origin/main:${CONF}`) ? { status: 128, stdout: '', stderr: 'fatal: bad object' } : null) });
+  await stops(1, 'failed', /: the owner's paths on origin\/main are not read \(fatal: bad object\)/, { run: unread });
 
   commit(p, 'src/more.js');
   closeRepair(at(p));

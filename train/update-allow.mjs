@@ -15,7 +15,7 @@ const firstOf = (error) => scrub(String(/** @type {Error} */ (error)?.message ??
  * @typedef {{ status: number | null, stdout: string, stderr: string }} Ran
  * @typedef {{ root: string, base: string, deployment: string | null, from: string, to: string, check: boolean, yes: boolean, repo: string, pinned: string,
  *   git: (dir: string, args: string[]) => Ran, own: (args: string[]) => string, state: (pr: string) => string, ask: (q: string) => Promise<boolean>,
- *   queue: (o: { worktree: string, pr: string, repo: string, local?: string | null }) => { status: number | null } | Promise<{ status: number | null }>,
+ *   queue: (o: { worktree: string, pr: string, repo: string, local?: string | null }) => Promise<{ status: number | null, withheld: boolean }>,
  *   run: import('./update-trial.mjs').Run, log: (line: string) => void, earlier?: Earlier | null,
  *   opened?: (at: { worktree: string, branch: string }, pr: { pr: string, url: string }) => void, stopped?: () => void, changed?: (at: { worktree: string, branch: string }) => string | null }} Allow `opened` and `stopped` record what is pushed, for the run that takes it up; `changed`: why the trial of a merged one is not the update's to remove
  * @typedef {{ code: number, closed: boolean, why: string }} Stop why an earlier run's pull request is not taken up: 2 a person's, left as it is, 1 a step that failed
@@ -54,7 +54,7 @@ async function land(o, at, what) {
   const q = await o.queue({ worktree, pr: n, repo: o.repo, local: null });
   if (o.state(n) !== 'MERGED') {
     o.stopped?.();
-    return held(`the queue stopped (exit ${q.status}), not merged`);
+    return q.withheld ? held('left open, not released', 0) : held(`the queue stopped (exit ${q.status}), not merged`);
   }
   return landed(o, at, `PR #${n}: ${what} taken out, released through the queue ahead of the rollback`);
 }

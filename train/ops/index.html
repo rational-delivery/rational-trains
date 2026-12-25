@@ -673,7 +673,7 @@ import { adopt, exportState, importState, keyOf as stateKey, LEGACY_KEY, moveLeg
 import { components, liveReadings, serverGap, stripOf, withLive } from './core/components.mjs';
 import { partLine, partsBehind } from './core/components.mjs';
 import { linesOf, pollsOn, readAfter, screenOf, STATE_SAID, stepsLeft, upgradeOf } from './core/upgrade.mjs';
-import { actOnFinding, awaited, canSend, offLine, posted, probes, receipts, refusedReport, replyLink, sendMessage, toTell } from './core/messages.mjs';
+import { actOnFinding, awaited, canSend, keptSaid, offLine, posted, probes, receipts, refusedReport, replyLink, sendMessage, toTell } from './core/messages.mjs';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1336,20 +1336,23 @@ const showAge = () => {
 };
 setInterval(showAge, 10000);
 
-/** The Dispatcher's focus is the running train: every arrived train above it, the closed ones three a click (#1517), and three
- * next below by default; a person's "show more" lasts until they leave the tab, never kept. */
+/** The Dispatcher's focus is the running train: the newest three finished trains above it, arrived and closed alike by
+ * their arrival (#2379), and three next below by default; a person's "show more" lasts until they leave the tab, never kept. */
 const LINE_SHOWN = 3;
-const more = { arrived: 0, next: 0 }; // how many closed trains (newest first) and how many more next a person loaded
+const more = { arrived: 0, next: 0 }; // how many more finished trains (newest first) and how many more next a person loaded
+/** The finished trains (newest first) split into the shown, oldest first, and the folded; one with a conversation of the last day never folds (#2273). */
+function foldFinished(L, talked) {
+  const cards = new Map([...L.arrived, ...L.closed].map((t) => [t.n, t]));
+  const folded = L.finished.slice(LINE_SHOWN).filter((t) => !talked.has(t.n)).slice(more.arrived);
+  return { folded, shown: L.finished.filter((t) => !folded.includes(t)).map((t) => cards.get(t.n)).reverse() };
+}
 function renderLine() {
   const L = V.line;
-  const closed = L.closed ?? [];
-  const talked = new Set(receipts(SAID.list).map((m) => m.train));
-  const hiddenClosed = closed.filter((t) => !talked.has(t.n)).slice(more.arrived);
-  const shown = [...closed.filter((t) => !hiddenClosed.includes(t)).reverse(), ...L.arrived];
+  const { folded, shown } = foldFinished(L, new Set(receipts(SAID.list).map((m) => m.train)));
   const hiddenNext = L.next.slice(LINE_SHOWN + more.next);
   const parts = [];
   const step = (n) => Math.min(LINE_SHOWN, n);
-  if (hiddenClosed.length) parts.push(`<button class="btn older" data-key="more:arrived" data-more="arrived" title="${hiddenClosed.length} closed train${hiddenClosed.length === 1 ? '' : 's'} not shown: a closed train owes nothing">Show ${step(hiddenClosed.length)} earlier</button>`);
+  if (folded.length) parts.push(`<button class="btn older" data-key="more:arrived" data-more="arrived" title="${folded.length} earlier train${folded.length === 1 ? '' : 's'} not shown, arrived or closed">Show ${step(folded.length)} of ${folded.length} earlier</button>`);
   const empty = (key, text) => `<div class="emptyline" data-key="e:${key}">${text}</div>`;
   parts.push('<div class="divider" data-key="d:arrived">arrived</div>', ...(shown.length ? shown.map((t) => trainCard(t, t.tail ? '' : 'quiet')) : [empty('arrived', V.line.meta?.snapshot_at ? 'No train has arrived yet. Arrived trains show here, the newest next to the running one; three, and three more a click.' : 'No snapshot yet: the dispatcher writes its first on its first tick, every few minutes once the schedule runs. Arrived trains will show here.')]));
   parts.push('<div class="divider" data-key="d:running">running</div>', ...(L.running.length ? L.running.map((t) => trainCard(t, 'running')) : [empty('running', 'No train is running. The next train starts here when its go is ticked and the signal is green.')]));
@@ -1360,7 +1363,7 @@ function renderLine() {
   askSaid();
   composer();
   const sig = L.signal;
-  const name = (n) => { const t = [...L.running, ...L.next, ...L.arrived, ...closed].find((x) => x.n === n); return t ? trainName(t) : '#' + n; };
+  const name = (n) => { const t = [...L.running, ...L.next, ...L.arrived, ...L.closed].find((x) => x.n === n); return t ? trainName(t) : '#' + n; };
   morph($('#signal'), [
     r ? `<div>Running: ${trainName(r)}, ${r.cars_done} of ${r.cars_total} cars</div>` : '<div>Nothing is running.</div>',
     ...sig.dispatch.map((d) => `<div>${d.train == null ? esc(d.says) : `Then ${name(d.train)}: ${esc(d.says)}`}${d.holds ? `, held by ${d.holds}` : ''}${d.unread ? `, ${d.unread} unread` : ''}</div>`),
@@ -1370,7 +1373,7 @@ function renderLine() {
 }
 
 // ---------- the owner's message (#1940): Send through say.mjs on the server; every train's last day of conversations on its card, the conductor's answer under its message (#2273) ----------
-const SAID = { at: 0, list: [], error: null, asking: false };
+const SAID = { at: 0, list: [], error: null, asking: false, again: false };
 const SAID_AGAIN_MS = { waiting: 20_000, quiet: 300_000 };
 const SAID_WORDS = {
   sent: "In the inbox: the station rings the conductor's doorbell at its next tick",
@@ -1378,14 +1381,17 @@ const SAID_WORDS = {
   read: "Read: the conductor's doorbell printed it, within the train's Authority",
   answered: "Answered: the conductor's answer is under it, and a comment on the train's issue",
 };
+/** `now` during a read is one more read once it ends: the read in flight may be older than the message just sent (#2332). */
 function askSaid(now = false) {
+  if (SAID.asking) SAID.again ||= now;
   if (SAID.asking || (!now && Date.now() - SAID.at < SAID_AGAIN_MS[awaited(SAID.list) ? 'waiting' : 'quiet'])) return;
-  SAID.asking = true;
+  Object.assign(SAID, { asking: true, again: false });
   fetch('messages.json?recent', { cache: 'no-store', signal: AbortSignal.timeout(30_000) })
     .then((x) => x.json())
     .catch((e) => ({ error: e.message }))
     .then((got) => {
-      Object.assign(SAID, { at: Date.now(), asking: false, list: got.messages ?? SAID.list, error: got.messages ? null : got.error ?? 'not read' });
+      Object.assign(SAID, { at: Date.now(), asking: false, list: got.messages ? keptSaid(SAID.list, got.messages) : SAID.list, error: got.messages ? null : got.error ?? 'not read' });
+      if (SAID.again) askSaid(true);
       tellAnswers();
       if (V) renderLine();
     });

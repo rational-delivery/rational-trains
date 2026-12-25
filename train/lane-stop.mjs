@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util';
 
 import { isMain, runMain } from '../cloud-reviewer/lib/main.mjs';
 import { readJson, stateDir } from '../lib/files.mjs';
-import { endTree, processRows, stopOwned, treeOf } from '../lib/supervise.mjs';
+import { endTree, leaderOver, processRows, stopOwned, treeOf } from '../lib/supervise.mjs';
 import { commandPush, notify } from './notify.mjs';
 
 export const EXIT = Object.freeze({ stopped: 0, error: 1, refused: 3, usage: 64 });
@@ -64,19 +64,20 @@ export function stopNotice({ train = null, car, pid, minutes, reason, tell = blo
 
 /**
  * TERM, then KILL after `graceMs`, to a group registered for `car` and the groups its processes started (PR #1613's C1);
- * refused, it signals nothing and says why.
+ * refused, it signals nothing and says why. `pid` is the group's leader or a process inside it (#2340).
  * @param {{ car: number, pid: number, reason?: keyof typeof REASONS, train?: number | null, registry?: string, graceMs?: number, now?: number, self?: number, tell?: typeof blockPush }} o
  * @returns {Promise<{ exit: number, line: string }>}
  */
 export async function laneStop({ car, pid, reason = 'stuck', train = null, registry = registryOf(), graceMs = 5000, now = Date.now(), self = process.pid, tell = blockPush }) {
-  const at = Date.parse(readJson(path.join(registry, `${pid}.json`), null)?.at ?? '');
-  const tree = treeOf(pid);
-  const r = await stopOwned(registry, { pid, owner: ownerOf(car), graceMs, self });
+  const leader = leaderOver(registry, pid) ?? pid;
+  const at = Date.parse(readJson(path.join(registry, `${leader}.json`), null)?.at ?? '');
+  const tree = treeOf(leader);
+  const r = await stopOwned(registry, { pid: leader, owner: ownerOf(car), graceMs, self });
   if (!r.stopped) return { exit: EXIT.refused, line: `lane-stop: refused for car #${car}: ${r.refused}; nothing was signalled` };
-  await endTree(pid, tree, graceMs);
+  await endTree(leader, tree, graceMs);
   const minutes = Number.isFinite(at) ? Math.floor((now - at) / MIN) : null;
-  stopNotice({ train, car, pid, minutes, reason: REASONS[reason], tell });
-  return { exit: EXIT.stopped, line: `lane-stop: car #${car}'s group ${pid} stopped (${r.killed ? 'TERM, then KILL' : 'TERM'}), ${REASONS[reason]}` };
+  stopNotice({ train, car, pid: leader, minutes, reason: REASONS[reason], tell });
+  return { exit: EXIT.stopped, line: `lane-stop: car #${car}'s group ${leader} stopped (${r.killed ? 'TERM, then KILL' : 'TERM'}), ${REASONS[reason]}` };
 }
 
 /** @param {string | undefined} v */

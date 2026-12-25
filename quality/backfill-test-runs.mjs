@@ -8,25 +8,28 @@ import { qualityOff, record, recordLate } from './record.mjs';
 import { fileRows, planBackfill, priceRow, runRow, withPrices } from './testRuns.mjs';
 import { carIssueOf } from '../lib/car-issue.mjs';
 import { config } from '../lib/config.mjs';
-import { gcloudEnv, tokenHolder } from '../lib/gcloud.mjs';
+import { gcloudEnv, tokenHolder, withToken } from '../lib/gcloud.mjs';
 import { appendRuns, executedOn, prOf } from './write-test-run.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { billedCost, buildTimes, perMinute } from '../ci/build-times.mjs';
 
-async function storage(pathAndQuery, token) {
-  const res = await fetch(`https://storage.googleapis.com/storage/v1/b/${config().reportsBucket}/${pathAndQuery}`, { headers: { Authorization: `Bearer ${token}` } });
+/** @typedef {{ tokens: import('../lib/gcloud.mjs').TokenHolder, fetchImpl: typeof fetch }} Calls */
+
+/** @param {string} pathAndQuery @param {Calls} calls */
+const storage = (pathAndQuery, { tokens, fetchImpl }) => withToken(tokens, async (token) => {
+  const res = await fetchImpl(`https://storage.googleapis.com/storage/v1/b/${config().reportsBucket}/${pathAndQuery}`, { headers: { Authorization: `Bearer ${token}` } });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`storage ${pathAndQuery}: ${res.status}`);
   return res;
-}
+});
 
-/** Every run folder, and whether it has a summary.json. */
-async function folders(token) {
+/** Every run folder, and whether it has a summary.json. @param {Calls} calls */
+async function folders(calls) {
   const runs = new Map();
   let pageToken = '';
   do {
     // Encoded: a page token is base64 and may hold "+" or "/".
-    const res = await storage(`o?fields=items(name),nextPageToken&maxResults=1000${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`, token);
+    const res = await storage(`o?fields=items(name),nextPageToken&maxResults=1000${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`, calls);
     const body = await res.json();
     for (const { name } of body.items ?? []) {
       const [runId, file] = name.split('/');
@@ -40,8 +43,9 @@ async function folders(token) {
   return [...runs.values()].sort((a, b) => (a.runId < b.runId ? -1 : 1));
 }
 
-const object = async (runId, file, token) => {
-  const res = await storage(`o/${encodeURIComponent(`${runId}/${file}`)}?alt=media`, token);
+/** @param {string} runId @param {string} file @param {Calls} calls */
+const object = async (runId, file, calls) => {
+  const res = await storage(`o/${encodeURIComponent(`${runId}/${file}`)}?alt=media`, calls);
   return res ? res.json() : null;
 };
 
@@ -214,11 +218,40 @@ async function reportPrices() {
   if (!priced.ok) process.exitCode = 1;
 }
 
-async function main() {
-  const dryRun = process.argv.includes('--dry-run');
-  const tokens = tokenHolder({ token: gcloudToken });
-  const all = await folders(tokens.get());
-  const ids = async (table) => (await query(`SELECT DISTINCT run_id FROM \`{{project}}.{{dataset}}.${table}\``, { token: tokens.get(), from: 'write' })).map((row) => row.run_id);
+/**
+ * One run folder's rows, the file rows first: a run row then marks a run whose load finished.
+ * @param {ReturnType<typeof planBackfill>[number]} due @param {Calls & { prs: Map<string, any> }} o @returns {Promise<{ runs: number, files: number }>}
+ */
+async function loadRun({ runId, run: needsRun, files: needsFiles }, { prs, ...calls }) {
+  const { tokens, fetchImpl } = calls;
+  const wrote = { runs: 0, files: 0 };
+  const summary = await object(runId, 'summary.json', calls);
+  if (!summary) {
+    console.log(`  ${runId}: its summary is gone, skipped`);
+    return wrote;
+  }
+  const recordedAt = new Date().toISOString();
+  if (needsFiles) {
+    const rows = fileRows(await object(runId, 'vitest.json', calls), { runId, commit: summary.commit }, { source: 'backfill', recordedAt });
+    wrote.files = await withToken(tokens, (token) => writeBackfillFiles(rows, summary, { token, fetchImpl }));
+  }
+  if (needsRun) {
+    const branch = summary.branch ?? null;
+    if (branch && !prs.has(branch)) prs.set(branch, prOf(branch));
+    const run = runRow(summary, { runId, source: 'backfill', pr: prs.get(branch) ?? null, car: carIssueOf({ branch }), recordedAt, ...buildCost(summary.buildId) });
+    const { n, schemaBehind } = await withToken(tokens, (token) => writeBackfillRun(run, { token, fetchImpl, provenance: savedProvenance(summary) }));
+    wrote.runs = n;
+    if (schemaBehind) console.log(`  ${runId}: ${schemaBehind}`);
+  }
+  console.log(`  ${runId}:${needsRun ? ' run' : ''}${needsFiles ? ' files' : ''}`);
+  return wrote;
+}
+
+/** Every call on one holder: a 401 renews the token once, and a second one stops the backfill. @param {{ dryRun?: boolean, tokens?: Calls['tokens'], fetchImpl?: typeof fetch, prices?: () => Promise<void> }} [o] */
+export async function backfill({ dryRun = false, tokens = tokenHolder({ token: gcloudToken }), fetchImpl = fetch, prices = reportPrices } = {}) {
+  const calls = { tokens, fetchImpl };
+  const all = await folders(calls);
+  const ids = async (table) => (await withToken(tokens, (token) => query(`SELECT DISTINCT run_id FROM \`{{project}}.{{dataset}}.${table}\``, { token, fetchImpl, from: 'write' }))).map((row) => row.run_id);
   const loadedRuns = await ids('test_runs');
   const loadedFiles = await ids('test_files');
   const todo = planBackfill(all, loadedRuns, loadedFiles);
@@ -227,36 +260,18 @@ async function main() {
   );
   if (dryRun) return;
   const prs = new Map();
-  let runs = 0;
-  let files = 0;
-  for (const { runId, run: needsRun, files: needsFiles } of todo) {
-    const summary = await object(runId, 'summary.json', tokens.get());
-    if (!summary) {
-      console.log(`  ${runId}: its summary is gone, skipped`);
-      continue;
-    }
-    const recordedAt = new Date().toISOString();
-    // File rows first: a run row then marks a run whose load finished.
-    if (needsFiles) {
-      const vitest = await object(runId, 'vitest.json', tokens.get());
-      files += await writeBackfillFiles(fileRows(vitest, { runId, commit: summary.commit }, { source: 'backfill', recordedAt }), summary, { token: tokens.get() });
-    }
-    if (needsRun) {
-      const branch = summary.branch ?? null;
-      if (branch && !prs.has(branch)) prs.set(branch, prOf(branch));
-      const run = runRow(summary, { runId, source: 'backfill', pr: prs.get(branch) ?? null, car: carIssueOf({ branch }), recordedAt, ...buildCost(summary.buildId) });
-      const { n, schemaBehind } = await writeBackfillRun(run, { token: tokens.get(), provenance: savedProvenance(summary) });
-      runs += n;
-      if (schemaBehind) console.log(`  ${runId}: ${schemaBehind}`);
-    }
-    console.log(`  ${runId}:${needsRun ? ' run' : ''}${needsFiles ? ' files' : ''}`);
+  const total = { runs: 0, files: 0 };
+  for (const due of todo) {
+    const wrote = await loadRun(due, { ...calls, prs });
+    total.runs += wrote.runs;
+    total.files += wrote.files;
   }
-  console.log(`done: ${runs} run rows, ${files} file rows`);
-  await reportPrices();
+  console.log(`done: ${total.runs} run rows, ${total.files} file rows`);
+  await prices();
 }
 
 if (isMain(import.meta.url)) {
-  (process.argv.includes('--prices') ? pricesMain() : main()).catch((error) => {
+  (process.argv.includes('--prices') ? pricesMain() : backfill({ dryRun: process.argv.includes('--dry-run') })).catch((error) => {
     console.error(`backfill failed: ${error.message}`);
     process.exitCode = 1;
   });

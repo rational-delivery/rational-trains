@@ -68,7 +68,7 @@ test('[1735-6be43c] --turn writes the turn file in §4\'s shape and runs the com
   assert.deepEqual(result, { status: 'done', block: null, execution: 'command:test-1735', turns: [3], answer: { status: 'done', commit: 'feat(#1735): the turn', summary: 'it works', fixed: ['R1S1'], refused: [], block: null } });
   assert.deepEqual(s.input(3), {
     car: CAR, title: 'One turn', issue: `fenced\n${BODY}`, branch: 'feat/1735-lane-exec-one-turn', base: 'origin/train/0.7.43', turn: 3, rules: [...RULES],
-    testOne: 'node --test {file}', testBudget: { RT_TEST_WORKERS: 2, [`${OLD_SWITCH_PREFIX}TEST_WORKERS`]: 2 }, fix: [], failed: {},
+    testOne: 'node --test {file}', testBudget: { RT_TEST_WORKERS: 2, [`${OLD_SWITCH_PREFIX}TEST_WORKERS`]: 2 }, fix: [], failed: {}, scratch: path.join(s.worktree, 'node_modules/.lane/work'),
   });
   const ran = s.seen(3);
   assert.equal(fs.realpathSync(ran.cwd), fs.realpathSync(s.worktree));
@@ -104,6 +104,7 @@ test('[1735-0ebcd8] the answer is done or blocked; an unreadable or missing one 
   assert.equal(outcomeOf({ code: 1, stdout: '', file: done(), last: '' }).outcome, 'done', 'its answer file still counts');
   assert.equal(outcomeOf({ code: 0, stdout: '', file: '', last: done() }).outcome, 'done', 'a run that ended well may answer in its last message');
   assert.equal(outcomeOf({ code: 1, stdout: '{"type":"turn.failed","error":{"code":"usage_limit_reached"}}', file: '', last: '' }).outcome, 'limit');
+  assert.equal(outcomeOf({ code: 1, stdout: '{"type":"error","message":"You’ve hit your usage limit. Try again later."}', file: '', last: '' }).outcome, 'limit', 'the 0.166 CLI sends no code');
 
   const again = setup({ 1: { answer: 'I changed the files.' }, 2: { answer: done() } });
   const second = await again.run();
@@ -144,7 +145,7 @@ test('[1735-e3b4fd] the codex command line is built as §4 writes it, with the m
   const plan = await s.run(['--executor', 'codex', '--effort', 'high'], { login: () => ({ login: { kind: 'chatgpt', billing: 'subscription' }, skip: null }), env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, RT_STANDIN_PLAN: path.join(path.dirname(s.worktree), 'plan.json') } });
   assert.equal(plan.code, 0);
   const asked = JSON.parse(fs.readFileSync(path.join(path.dirname(s.worktree), 'codex-argv.json'), 'utf8'));
-  assert.deepEqual(asked, codexArgs({ worktree: s.worktree, answer: laneFile(s.worktree, 1, 'answer.md'), model: 'gpt-6.1-sol', effort: 'high', tmp: executorTmp({ car: 1735, turn: 1 }) }));
+  assert.deepEqual(asked, codexArgs({ worktree: s.worktree, answer: laneFile(s.worktree, 1, 'answer.md'), model: 'gpt-6.1-sol', effort: 'high', tmp: executorTmp({ car: 1735, turn: 1 }), scratch: path.join(s.worktree, 'node_modules/.lane/work') }));
   assert.deepEqual([s.rows[0].executor, s.rows[0].billing, s.rows[0].model], ['codex', 'subscription', 'gpt-6.1-sol']);
   s.rows.length = 0;
 
@@ -179,8 +180,17 @@ test('[2099-886f47] --executor codex with the sandbox refused blocks before its 
 // protects: [1859-d13516] a blocked answer for anything but a change that cannot be made
 test('[1735-25d1b6] [1859-eb76fa] [1859-d13516] [1845-e067a3] prompts/lane/exec.txt holds the comment rule, the Done-when IDs, the test budget, the fragment, never ask a person, and a refused command is a stop', () => {
   const text = promptText('lane/exec');
-  for (const words of ['The comment rule (#1731)', '`// protects: …`', 'The Done-when IDs (#1510)', '[{{car}}-<key>]', 'The test budget (#964)', "The change's fragment: {{fragment}}", 'Never ask a person anything', 'A refused command is a stop', 'never blocks the turn, whatever its cause', 'hands the next turn the failing tests and their errors', 'only when the change itself cannot be made']) assert.ok(text.includes(words), words);
+  for (const words of ['The comment rule (#1731)', '`// protects: …`', 'The Done-when IDs (#1510)', '[{{car}}-<key>]', 'The test budget (#964)', 'The scratch folder (#2340) is {{scratch}}', "The change's fragment: {{fragment}}", 'Never ask a person anything', 'A refused command is a stop', 'never blocks the turn, whatever its cause', 'hands the next turn the failing tests and their errors', 'only when the change itself cannot be made']) assert.ok(text.includes(words), words);
   assert.doesNotMatch(text, /git worktree add|car-result\.mjs|wait-for\.mjs/, 'the rules for git, waits and the hand-back are the driver\'s now');
+});
+
+// protects: [2340-a19c00] a driver given no --scratch whose prompt names a folder that is not there (process)
+test('[2340-a19c00] with no --scratch the turn has a folder of its own in the worktree, named in its prompt and there', async () => {
+  const s = setup({ default: { answer: done() } });
+  assert.equal((await s.run()).code, 0);
+  const scratch = path.join(s.worktree, 'node_modules/.lane/work');
+  assert.ok(s.seen(1).prompt.includes(`The scratch folder (#2340) is ${scratch}, `));
+  assert.ok(fs.statSync(scratch).isDirectory());
 });
 
 // protects: [1735-0d804d] a turn's usage lost, priced unlike a Codex review, or recorded as $0 when its usage is unknown

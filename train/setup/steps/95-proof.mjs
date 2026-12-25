@@ -304,7 +304,7 @@ function watchIt(io, train) {
 function notYetOn(s) {
   const off = [];
   if (!/^\d+$/.test(String(s.get('boardNumber') ?? ''))) off.push(`Train Guard's board: \`${WIZARD} --only deployment\``);
-  if (String(s.get('carReviewers') ?? CAR_GATING_REVIEWER) === CAR_GATING_REVIEWER) off.push('more reviewers beside Sonnet: RT_CAR_REVIEWERS in rational-trains.env');
+  if (String(s.get('carReviewers') ?? CAR_GATING_REVIEWER) === CAR_GATING_REVIEWER) off.push(`more reviewers beside Sonnet: \`RT_CAR_REVIEWERS\` in ${PRODUCT_FILE}, changed in words, in a Claude Code session here, for example: "add another reviewer on every car"`);
   return off;
 }
 
@@ -349,7 +349,7 @@ async function finale(io, { train, version, riding } = {}) {
     ...off.checks,
     'How to work from here: development goes by release trains. File an issue, then say "form a train from issue #N" (the train-groom skill). Polish by hand in a local session; once the result is what you want, say "train-polish": it files the findings, pushes the branch as a draft PR and asks which train carries it',
     `The words the trains use, each with one meaning: https://github.com/${PUBLIC_SOURCE}/blob/main/docs/glossary.md (a product's copy carries no docs/)`,
-    'To ask about your trains in chat, open a new Claude Code session here: this session started before the installation existed, so its trains tools cannot see it',
+    "To ask about your trains in chat, ask in a Claude Code session here: its trains tools find the installation at their next call; a new session is needed only when the plugin's server was started on an older release",
     `What was installed: ${PAGE}; an update: \`node ${rt}train/update.mjs --check\`; a removal: \`node ${rt}train/uninstall.mjs --root . --dry-run\``,
   ];
   try {

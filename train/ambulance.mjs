@@ -11,12 +11,15 @@ import { byVersion, isRetrospective, label, readAll, readTrain, trainOf } from '
 import { config } from '../lib/config.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { utcMinute } from '../lib/time.mjs';
-import { itemPlace, SIDE_LABELS, treeFiles } from '../lib/boundary.mjs';
+import { itemPlace, layoutOf, SIDE_LABELS, treeFiles } from '../lib/boundary.mjs';
 import { REPO_ROOT, systemRepo as systemRepoSetting } from '../lib/product.mjs';
 import { qualify } from '../move/issues.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
+import { isSystemKnownList, knownIssuesTrain } from '../lib/issue-refs.mjs';
 import { densityLines, densityOf } from './ambulance-density.mjs';
 import { ambulanceWant, lastAmbulance, retroTrains } from './holds.mjs';
+
+export { KNOWN_TITLES, knownIssuesTrain } from '../lib/issue-refs.mjs';
 
 // The second is the wording before #471, matched back for one release so a re-run files no duplicate; #496 retires it.
 export const LIST_NAME = "the owner's decision list", OLD_LIST_NAME_496 = "Andy's decision list";
@@ -29,7 +32,6 @@ const isPart = (body) => /^<!-- ambulance-decisions(?::\d+)? -->/.test(String(bo
 const COLLECTED_KINDS = ['ambulance', 'cart'];
 export const BLOCKS = 'blocks-trains';
 export const RETRO_SECTIONS = ['Went well', 'Went badly', 'Surprises', 'Carry over'];
-export const KNOWN_TITLES = [/^Known issues from train #(\d+) \(P3\)/i, /^Train #(\d+) known issues \(P3\)/i, /^Mobile sweep for train #(\d+)\b.*\bP3\b/i, /^Shrink candidates for train #(\d+) \(P3\)/i];
 const BOXES = ['fix', 'drop', 'backlog'];
 const BLOCKER_BOXES = [...BOXES, 'keep red'];
 // GitHub refuses a comment over 65,536 characters.
@@ -38,18 +40,7 @@ const MAX_TEXT = 180;
 const DAY = 86_400_000, PACE_MS = 1000;
 const LEFT = new Set(['undecided', 'conflict', 'invalid']);
 
-// known-issue.mjs's systemListTitle: one list per product, no train's number: rt#164
-const SYSTEM_KNOWN_TITLE = /^Known issues reported from [\w.-]+\/[\w.-]+$/;
-
-export function knownIssuesTrain(title) {
-  for (const re of KNOWN_TITLES) {
-    const m = String(title ?? '').match(re);
-    if (m) return Number(m[1]);
-  }
-  return null;
-}
-
-const isKnownIssues = (title) => knownIssuesTrain(title) != null || SYSTEM_KNOWN_TITLE.test(String(title ?? ''));
+const isKnownIssues = (title) => knownIssuesTrain(title) != null || isSystemKnownList(title);
 
 /** CommonMark's rule: a run of backticks closes on the next run of the same length. */
 export function spans(text) {
@@ -662,8 +653,17 @@ export function madeBefore(train, { gh = ghText, repo = config().repo } = {}) {
 
 const madeFor = (step, made) => made.find((m) => m.car === (step.action === 'car') && (m.repo ?? null) === (step.place?.repo ?? null) && step.items.some((i) => m.body.includes(`- \`${i.key}\` · `)))?.number ?? null;
 
-/** A train's record stays with the product; a system car is relabelled at its forming by `touches.mjs --sides`. */
-function createIssue({ title, body, milestone, gh, place = { repo: null, label: SIDE_LABELS.product } }) {
+/** In a product a system car is relabelled at its forming by `touches.mjs --sides`; at the root every car is the system's: #2253 */
+const carPlace = (files) => ({ repo: null, label: layoutOf(files) === 'root' ? SIDE_LABELS.system : SIDE_LABELS.product });
+
+function placeSteps(steps, { files, systemRepo }) {
+  const making = steps.filter((s) => s.action === 'car' || s.action === 'backlog');
+  if (!making.length) return;
+  const where = { files: files ?? treeFiles(REPO_ROOT), systemRepo: systemRepo === undefined ? systemRepoSetting() : systemRepo };
+  for (const s of making) s.place = s.action === 'car' ? carPlace(where.files) : itemPlace(s.items.map((i) => i.text), where);
+}
+
+function createIssue({ title, body, milestone, gh, place }) {
   const away = place.repo != null;
   const url = gh(['issue', 'create', '--repo', place.repo ?? config().repo, '--title', title, '--label', 'P3', '--label', place.label, ...(milestone && !away ? ['--milestone', milestone] : []), '--body-file', '-'], away ? qualify(body, config().repo).text : body).trim();
   const number = issueNumber(url);
@@ -721,11 +721,7 @@ export function apply(train, { dryRun = false, gh = ghText, now = new Date(), pa
   const entries = parseList(list.map((c) => c.body));
   const refs = parseRefs(list.map((c) => c.body));
   const plan = planApply({ train: T, sections, entries });
-  const backlogs = plan.steps.filter((s) => s.action === 'backlog');
-  if (backlogs.length) {
-    const where = { files: files ?? treeFiles(REPO_ROOT), systemRepo: systemRepo === undefined ? systemRepoSetting() : systemRepo };
-    for (const s of backlogs) s.place = itemPlace(s.items.map((i) => i.text), where);
-  }
+  placeSteps(plan.steps, { files, systemRepo });
   const report = { train: T, dryRun, refused: plan.refusals, left: plan.left.map((l) => `${l.item.key}: ${l.why}`), done: [], closed: [], failed: [] };
   if (plan.refusals.length) return report;
   if (dryRun) {

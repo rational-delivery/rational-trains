@@ -19,10 +19,7 @@ export const CLASSES = Object.freeze([
 /** Unset, the app's own source, which `project` in the config covers whole. */
 export const OLD_SCOPE = Object.freeze({ folders: Object.freeze(['src']), extensions: Object.freeze(['.js', '.jsx', '.ts', '.tsx']) });
 /** The scope's folders from the root, and its extensions. @param {(key: string) => string | null} [fact] */
-export function sourceOf(fact) {
-  const { folders, extensions } = staticScope(OLD_SCOPE, fact);
-  return { folders: folders.map((folder) => inApp(folder, APP)), extensions: /** @type {string[]} */ (extensions) };
-}
+export const sourceOf = (fact) => /** @type {{ folders: string[], extensions: string[] }} */ (staticScope(OLD_SCOPE, fact));
 const CONFIG = 'knip.config.mjs';
 /** The config it is started with: without it, not applicable. */
 export const FROM_ROOT = [inApp(CONFIG, APP)];

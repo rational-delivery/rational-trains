@@ -1,4 +1,3 @@
-import '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -7,10 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { worktreePrefix } from '../../quality/sessions.mjs';
-import { productRoot, systemRoot } from '../../lib/system-root.mjs';
+import { NAMES_ENV } from '../../lib/test-names.mjs';
+import { productRoot } from '../../lib/system-root.mjs';
+import { copySystem } from '../../ci/test/fixtures/product.mjs';
+import { BRIEF_BODY as BODY, trainRepo } from '../../ci/test/fixtures/train-repo.mjs';
 
-const SCRIPT = path.join(systemRoot(), 'train/brief-check.mjs');
-const BODY = 'THE BODY\n';
 const flat = (/** @type {string} */ s) => s.replace(/\s+/g, ' ').trim();
 
 /** The brief --write makes, its body taken off: only the lines the brief writes itself. */
@@ -20,7 +20,10 @@ function written() {
     const body = path.join(d, 'body.md');
     const brief = path.join(d, 'lanes', '2110', 'brief.md');
     fs.writeFileSync(body, BODY);
-    const r = spawnSync(process.execPath, [SCRIPT, '--write', brief, '--body', body, '--car', '2110', '--title', 'A title', '--branch', 'fix/2110-x', '--version', '0.8.1'], { encoding: 'utf8' });
+    copySystem(path.join(d, 'rational-trains'), { tests: false });
+    fs.writeFileSync(path.join(d, 'rational-trains.product.conf'), 'RT_APP_DIR=.\nRT_INSTALL_COMMAND=none\n');
+    trainRepo(d, '0.8.1');
+    const r = spawnSync(process.execPath, ['rational-trains/train/brief-check.mjs', '--write', brief, '--body', body, '--car', '2110', '--title', 'A title', '--branch', 'fix/2110-x', '--version', '0.8.1'], { cwd: d, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: d, ...NAMES_ENV } });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const text = fs.readFileSync(brief, 'utf8');
     assert.ok(text.endsWith(`\n\n${BODY}`), 'the body last');

@@ -138,7 +138,10 @@ test('every flow names the source folders it covers', { skip }, () => {
   for (const flow of FLOWS) {
     assert.ok(flow.covers?.length > 0, `${flow.id} names no folder`);
     assert.deepEqual(COVERS[flow.id], flow.covers);
-    for (const folder of flow.covers) assert.ok(fs.statSync(path.join(root, inApp(folder)), { throwIfNoEntry: false })?.isDirectory(), `${flow.id}: no folder ${inApp(folder)}`);
+    for (const entry of flow.covers) {
+      const folder = entry.startsWith(':/') ? entry.slice(2) : inApp(entry);
+      assert.ok(fs.statSync(path.join(root, folder), { throwIfNoEntry: false })?.isDirectory(), `${flow.id}: no folder ${folder}`);
+    }
   }
   assert.deepEqual(Object.keys(COVERS), FLOWS.map((f) => f.id));
   const run = () => {};

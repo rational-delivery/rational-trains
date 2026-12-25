@@ -75,7 +75,7 @@ test('[1736-e9e023] with codex, the gate prints the driver under lane-run.mjs --
   const start = gate(CODEX_TRAIN).lines[2];
   const command = driverCommand({ car: 1736, train: 1751, version: '0.7.43', model: CODEX_DEFAULT, effort: 'high' });
   assert.ok(start.startsWith(`settings: the driver for #1736 starts in place of an Agent call: ${command}; its lane reviews with claude-pr.mjs --effort `), start);
-  assert.match(command, /lane-run\.mjs --lane --car 1736 -- node \S*train\/lane-exec\.mjs --car 1736 --train 1751 --base origin\/train\/0\.7\.43 --executor codex --effort high --body <scratchpad>\/lanes\/1736\/body\.md$/);
+  assert.match(command, /lane-run\.mjs --lane --car 1736 -- node \S*train\/lane-exec\.mjs --car 1736 --train 1751 --base origin\/train\/0\.7\.43 --executor codex --effort high --body <scratchpad>\/lanes\/1736\/body\.md --scratch <scratchpad>\/lanes\/1736\/work$/);
   assert.equal(parseRun(command.split(' ').slice(2)).lane, true);
   assert.match(gate('**Version:** 0.7.43. The release.\n**Developer executor:** codex').lines[2], / --base origin\/train\/0\.7\.43 --executor/, "the template's full stop is no part of the branch");
 

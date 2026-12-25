@@ -355,6 +355,19 @@ A train whose cars cannot be read (GitHub's limits) holds the car too, with
 nothing merged: run the queue again. The check needs `--train`; into a train
 branch the queue refuses to run without it.
 
+**A busy journal is waited for** (#2711). With no board the Statuses come from
+the journal's SQLite file, which a scheduled pull can hold for minutes: the
+queue then stopped with `database is locked`, and the conductor ran it again by
+hand. Now the check reads again every 5 s for up to 10 minutes, with one line
+when it begins to wait and one when it goes on
+(`train/queue-journal.mjs`). One read answers for every car it compares, so a
+car that went back to In Progress during the wait holds the queue. The queue
+holds the release lock meanwhile, which is why the wait ends: after the 10
+minutes it stops as before, nothing released, and says how long it waited. Any
+other failure of the journal stops it at once. The gate's start check (above)
+waits the same way, so a gate run can take over 10 minutes; its limit on that
+check is 730 s. The heartbeat and every other reader still read once.
+
 ## 3. The gate, with lanes running
 
 ```
@@ -666,8 +679,9 @@ From its own worktree, by the train's rules:
    at that head as one JSON line (`status`, `block`, `refused`, `running`),
    from the inbox or, once the station has claimed it, from the folder's
    `processed/`; exit 1 is no
-   hand-back at that head, and then the prose is all there is; exit 3 is an
-   inbox that could not be read (#2098), and the read is run again.
+   hand-back at that head, and then the queue refuses the car (#2620, §6);
+   exit 3 is an inbox that could not be read (#2098), and the read is run
+   again.
 
 A lane that hits a block stops its car and reports the block. It never works
 around one: the train's authority rule holds for a lane as for the conductor.
@@ -861,10 +875,18 @@ typed by hand carried a `cd` into a path naming *git* (train #1696's car
 
 1. writes what only this train and car have (the gate's settings lines, the
    Authority and Rules pasted, the other lanes, the test budget, where to stop,
-   how to wait, what to report) to `lanes/<car>/body.md` in its own scratchpad;
+   how to wait, what to report) to `lanes/<car>/body.md` in its own scratchpad,
+   the Authority and the Rules under `## Authority` and `## Rules`;
 2. runs `node rational-trains/train/brief-check.mjs --write <scratchpad>/lanes/<car>/brief.md --body <scratchpad>/lanes/<car>/body.md --car <car> --title <title> --branch <branch> --version <Version>`.
-   It writes `brief.md` from the template, `rational-trains/prompts/lane/brief.txt`:
-   the car, the sandbox rule with the car's worktree as an absolute path
+   It writes `brief.md` from the template, `rational-trains/prompts/lane/brief.txt`
+   **as `origin/train/<Version>` has it** (#2340: fetched, then read with `git
+   show`; the conductor's checkout is stale on purpose, and #1602's brief went
+   out without a step merged while its train ran). A branch it cannot fetch
+   or read, or a template whose slots this copy of `brief-check.mjs` does not
+   fill, is exit 2 and no brief, the second naming the route: run
+   `brief-check.mjs` from a worktree of `origin/train/<Version>`. Only a branch
+   whose tree holds no such file gets the tool's own copy, said in one line.
+   The template carries the car, the sandbox rule with the car's worktree as an absolute path
    beside the primary checkout (the deployment's prefix, §4), §4's routes
    (every git command as `git -C <car worktree> …`, every argument spelled
    out, never computed at runtime (#395: the harness refuses a variable or a
@@ -888,7 +910,14 @@ typed by hand carried a `cd` into a path naming *git* (train #1696's car
    names its route followed once by that route and every other refusal a
    stop), the authorship and the verification (#1574, §4: the lane records
    itself as the car's author right after the sandbox rule, and never judges
-   its own findings), the comment rule, then the body. Then it checks the file against
+   its own findings), the comment rule, then the body. It carries the load
+   rule too (#1727: a load, a loop or a command of more than one core or one
+   minute runs through `lane-run.mjs`, bounded, within the lane's budget) and
+   the lane's **scratch folder**, `work/` beside the brief, made by this
+   command and kept as it is when the brief is written again: every script,
+   mutation copy, scratch index and note of the lane goes there and nowhere else
+   in the scratchpad (on #2453 one lane ran another's script of the same name,
+   which changed the other car's worktree). Then it checks the file against
    `scrub.mjs`'s shapes (`SECRET_TEXT`, `SECRET_FILE_TEXT`,
    `hasServiceRoleKey`);
 3. starts the lane **only on exit 0** (`brief: clean (<n> lines)`), its prompt
@@ -896,7 +925,7 @@ typed by hand carried a `cd` into a path naming *git* (train #1696's car
    [A lane on another executor](#a-lane-on-another-executor-1736)), in place
    of the Agent call, the command the gate's last `settings:` line prints,
    with `run_in_background`:
-   `node rational-trains/train/lane-run.mjs --lane --car <car> -- node rational-trains/train/lane-exec.mjs --car <car> --train <T> --base origin/train/<Version> --executor codex --model <m> --effort <e> --body <scratchpad>/lanes/<car>/body.md`.
+   `node rational-trains/train/lane-run.mjs --lane --car <car> -- node rational-trains/train/lane-exec.mjs --car <car> --train <T> --base origin/train/<Version> --executor codex --model <m> --effort <e> --body <scratchpad>/lanes/<car>/body.md --scratch <scratchpad>/lanes/<car>/work`.
    The driver hands **the body** to the executor, as the turn file's `brief`
    (the template's part, the sandbox rule and the hand-back, is the
    driver's own work there), and refuses a body that holds a secret by the
@@ -908,6 +937,16 @@ typed by hand carried a `cd` into a path naming *git* (train #1696's car
    **Exit 3** is a brief that runs a self-matching wait (#1586, §7): each
    line named, never its command; the conductor writes the body again to wait
    on a PID or the line a script prints, and runs it again.
+   **Exit 4** is a body with no text under `## Authority` or `## Rules` (#2340:
+   #1597's first brief went out with both empty), the heading named; the
+   conductor pastes the train's section and runs it again.
+
+**A clean brief outlives the scratchpad** (#2340): on exit 0 `--write` copies
+the body and the brief to `lane-briefs/<Version>/<car>/` in the deployment's
+state folder and prints the path. A reboot clears the scratchpad (#1581's brief
+was lost in the middle of its car); the conductor copies `body.md` back and
+writes the brief again. Nothing is kept on any other exit, so no secret is. The
+folder moves with the state (`OWN_STATE`) and stays at an uninstall (`KEPT`).
 
 `node rational-trains/train/brief-check.mjs <file>` checks a brief written any
 other way, with the same exits. The prompt carries, in this order:
@@ -1022,6 +1061,31 @@ other way, with the same exits. The prompt carries, in this order:
   release into `main` is announced, to every live peer
   (Release Process, the first product's page `release-process.md`).
   A queue failure leaves the car at Ready and says why on the train issue.
+- **The queue takes a car on its hand-over** (#2620), its first check into a
+  train branch, before anything is merged or tested, a `--dry-run` too. It
+  wants the lane's `car-result` file (§4 step 6) `ready` at the PR's head as
+  the run starts:
+  - **Which head counts.** The PR's head, or, where the queue published that
+    head itself (Authority not given, or the product's CI), the commit it was
+    built from: each commit since is a merge of the train's branch that is
+    git's own, tree for tree, or the queue's release-files commit. So a clean
+    merge of the train's branch counts, whoever made it. A commit of the
+    lane's on top, or a merge with a conflict, whoever resolved it, needs a
+    new hand-over. A failed run puts the branch back, so the same command
+    passes again on the same hand-over.
+  - **Where it is read.** The inbox first, so a file counts at once, then the
+    journal where it is written, never its pulled copy, which may be behind.
+    Only this car's counts in either. Where one cannot be read, what the other
+    holds decides.
+  - **Refused**, with the command that writes one: no hand-over in either
+    store, one at an older head only (both commits named), or a `blocked` one
+    (its reason named).
+  - **Held, not refused**: a store that cannot be read while the other has no
+    hand-over. The queue reads again every 10 s for a minute at most, since it
+    holds the machine's release lock, then stops at `start`; the next run
+    takes the car again.
+  - With `RT_QUALITY_OFF=1` no hand-over is written, so none is asked for, and
+    the queue says so. A release into `main` is no lane's work and needs none.
 - **The queue checks the reviews before anything is merged** (#1732). Into a
   train branch it reads the car's rounds where `car-report.mjs` keeps them on
   this machine (`rounds-<PR>.json` in the reviews cache) and the car's last
@@ -1381,6 +1445,19 @@ on its line afterwards instead of being felt at the keyboard. **The beat only
 reports it:** it kills nothing, stops no lane and changes no budget. Killing
 browsers is the gate's rule, and holding a start is the gate's ceiling (§3).
 
+**The beat reads the shared git store** (#2335; `train/git-store.mjs`): on
+train #1595 WSL restarted during a lane's commit, five loose objects were left
+empty, `git fetch` failed in every worktree, and nothing said which branch was
+broken. Now a beat that finds empty objects prints, after the lease lines, one
+line per branch or detached head they break, and keeps them in its file
+(`gitStore`):
+`!! git store: 5 empty object(s) (<first paths>); branch <name> broken: <why>`.
+With none broken the one line ends `no branch broken`, and a store that cannot
+be read is `!! git store: not read (<why>)`; neither fails the beat. **It only
+reads:** the conductor moves the empty files aside, points the branch back at
+its last sound commit (its reflog) and fetches, as the doctor's row
+[`git.objects`](doctor.md#the-checks) says. A healthy store costs one `find`.
+
 The wakeup's prompt acts on that line: re-read the train issue, and if the
 session is idle, continue the next step (release what is Ready, start what is
 startable, run the gate again after a WAIT). This is also what carries a train
@@ -1543,13 +1620,26 @@ ended. `pkill -f <name>` from such a shell kills that shell the same way. So:
   of its 45 min ceiling`) and flags a **step past its ceiling** (a minute past
   its deadline: its supervisor is gone), which a second beat pushes as
   `⛔ BLOCK`.
+- **A lane's load is held to its budget** (#2340). A lane asked for a load with
+  no bound held five cores of eight for 8 minutes, and nothing flagged it
+  (#1727). The lane watch reads each process's CPU time (`/proc/<pid>/stat` on
+  Linux, `ps`'s `time` on macOS) and flags a **load past the lane's budget**: a
+  car whose processes at least 5 minutes old average, each over its own life
+  and all together, over one core more than the lane's share (`laneWorkers` for
+  the lanes held). The flag names the heaviest process's pid and age and the
+  car's average, never a command, and is pushed when a second beat still sees
+  the car's load, once while it lasts. Its route is the `lane-stop.mjs` command
+  for the registered group that process is in, or, in none, a word to the lane
+  to stop it. A process with no CPU time to read counts for nothing.
 - **The conductor's one way to stop a lane's command** is
   `node train/lane-stop.mjs --car <n> --pid <p> [--reason ceiling|wait|stuck] [--train <T>]`,
   run from its checkout, allowed by this repository's `.claude/settings.json`
   (`Bash(node train/lane-stop.mjs:*)`, so auto mode does not refuse it; never a
   general `kill`, and never `lane-run.mjs`, whose allow would allow any command
-  it wraps). It goes through `stopOwned` (#1587, G1): the pid leads a group
-  registered for that car when its command started, is the same process (its
+  it wraps). A pid inside a group stands for the nearest registered group above
+  it, a group its processes started included (#2340). Then it goes through
+  `stopOwned` (#1587, G1): the leader's group was
+  registered for that car when its command started, it is the same process (its
   start time), leads its own group, and the group holds neither the caller nor
   a parent of it; a matching folder is never enough. Anything else is refused,
   exit 3, nothing signalled. A stop sends TERM, KILL after 5 seconds, to the
@@ -2214,10 +2304,10 @@ the conductor's own transcript:
 | the gate's load ceiling | `rational-trains/train/gate.sh` | a 1- or 5-minute load above three quarters of the cores is a WAIT before a car, after the old kill-Chromium rule (#964); `GATE_LOADAVG` stands in for `/proc/loadavg` in tests |
 | the test budget | `rational-trains/train/lane-budget.mjs`, `<app>/vite.config.mjs` (`testWorkers`) | cores ÷ the train's lanes, floor 2, never above `'50%'`; the brief's line; `RT_TEST_WORKERS` (or its old name, until #496) narrows the config's pin and never widens it (#964) |
 | the heartbeat | `rational-trains/train/heartbeat.mjs` | board statuses, lanes, the status comment, the heartbeat file; a reading of the host's clocks in it, and a sleep since the last beat on its line and in `~/.rational-trains/host-sleeps.jsonl` (#893); the load, the lanes' budget and the time above the core count, reported and never acted on (#964); the run order (`--order`), each car's first beat in progress, and its own summary passed to the status refresh (#984); the train's sub-issues read on one page of 100, GitHub's limit under one parent, and its files written whole, by a rename (#876) |
-| the lane watch | `rational-trains/train/lane-watch.mjs` (`watch`, `watchLanes`, `pushUnanswered`), `rational-trains/lib/self-matching.mjs` (`selfMatchingWait`), `rational-trains/quality/train-status.mjs` (`laneWatchBlock`) | every process under the conductor's session per lane and car; a self-matching wait, a wait on nothing, a silent lane, in the heartbeat file and the status comment, an unanswered wait pushed once; never a command (#1585); an outside wait past its timeout, read from `waits.json` and pushed at its first beat, once per episode (#2106) |
+| the lane watch | `rational-trains/train/lane-watch.mjs` (`watch`, `watchLanes`, `pushUnanswered`), `rational-trains/lib/self-matching.mjs` (`selfMatchingWait`), `rational-trains/quality/train-status.mjs` (`laneWatchBlock`) | every process under the conductor's session per lane and car; a self-matching wait, a wait on nothing, a silent lane, a load past the lane's budget (#2340), in the heartbeat file and the status comment, an unanswered wait pushed once; never a command (#1585); an outside wait past its timeout, read from `waits.json` and pushed at its first beat, once per episode (#2106) |
 | the one wait | `rational-trains/train/wait-for.mjs` (`waitFor`, `parseWait`, `checkState`), `RT_WAIT_CEILING_MIN` | a pid, a file, a line in a log or a PR's check, to its event, its `--timeout` or the ceiling, one line and a distinct exit each (#1587); `--launch`'s record of a run and its recorded status (`launch`, #2198); with `--train`, the ledger of open waits, `waits.json` (`ledgerFile`, #2106) |
 | a lane's step and its stop | `rational-trains/train/lane-run.mjs` (`parseRun`, `main`), `rational-trains/train/lane-stop.mjs` (`laneStop`, `laneGroups`, `stopNotice`), `RT_STEP_CEILING_MIN` | a lane's command in a group registered for its car under the step ceiling; the conductor's one stop, a registered group only, one journal row and one push (#1588) |
-| the process groups | `rational-trains/lib/supervise.mjs` (`superviseGroup`, `tiedTo`, `stopOwned`, `refusalOf`, `pollUntil`), under `lib/timeout.mjs` and `runClaude` | a command in a group of its own, its deadline kept by the process that started it (TERM to the group, KILL after the grace), a group registered for its owner at its start and stopped from outside only by that owner, never when it holds the caller or a parent of it, never by its working directory (#1587; `train/lane-stop.mjs` is #1588's) |
+| the process groups | `rational-trains/lib/supervise.mjs` (`superviseGroup`, `tiedTo`, `leaderOver`, `stopOwned`, `refusalOf`, `pollUntil`), under `lib/timeout.mjs` and `runClaude` | a command in a group of its own, its deadline kept by the process that started it (TERM to the group, KILL after the grace), a group registered for its owner at its start and stopped from outside only by that owner, never when it holds the caller or a parent of it, never by its working directory (#1587; `train/lane-stop.mjs` is #1588's) |
 | the self-wait guards | `hooks/self-wait-guard.mjs` (`guard`, in `.claude/settings.json`), `rational-trains/train/brief-check.mjs` (`findSelfWaits`), `rational-trains/train/self-wait-watch.mjs` (`alertSelfWaits`, `watchSelfWaits`, `keepWatch`), run as `dispatch.mjs --watch <T>` | a self-matching wait refused before it runs, refused in a brief, said and pushed once within a minute while it runs; never a command (#1586) |
 | the heartbeat's readers | `rational-trains/train/beat-file.mjs` | the file read for the status comment and train-watch's brief: the cars it holds, its age against 25 minutes, the load line, the run order (#984) |
 | the watchdog | `rational-trains/train/watchdog.mjs`, `watchdog.sh` | once-per-silence notice, never a restart; the host's sleep named in it, by its own copy of the rule (#893) |
@@ -2236,6 +2326,7 @@ the conductor's own transcript:
 | a car's own identity | `rational-trains/train/car-identity.mjs` (`run`, `check`, `status`; git's helper and hook), `rational-trains/prompts/conductor/car-identity.txt`, `dispatch.mjs` (`carIdentity`) | off unless `RT_CAR_TOKEN_FILE` is set: then a lane's git and gh run as the car's one-repository token, with no secret name of the developer's, and a push to `main`, a train branch or another repository is refused (#1463, §6) |
 | the checkout's push guard | `rational-trains/train/push-guard.mjs` (`--install`, `--status`, the `pre-push` hook) | installed by the owner, once per primary checkout: refuses a force-push, a push over unfetched commits, and a push or deletion of `main`/`master` of the checkout's own repository; `rt.pushRewrite=<branch>` lets one branch be rewritten (#1503, §6) |
 | the hot files | `.rational/hot-files.json` (`RT_HOT_FILES`, #1550; the old copy `rational-trains/train/hot-files.json` under `RT_PRODUCT_FACTS=off`) | files any car of a kind changes, each with when and where cars met on it |
+| the hand-over check | `rational-trains/train/queue-hand-over.mjs` (`checkHandOver`, `builtFrom`, `storesOf`) | into a train branch, the first check: the car's newest hand-over at the PR's head, or at the commit the queue built it from, read from the inbox, then the journal; held at `start`, nothing merged, unless it is `ready` (#2620, §6) |
 | the review check | `rational-trains/train/queue-reviews.mjs` (`checkReviews`, `reviewsRefusal`), `rational-trains/cloud-reviewer/lib/ladder.mjs` (`reviewsHold`, `reviewsLetMerge`) | into a train branch, the car's rounds on this machine and its last round: held at `start`, nothing merged, unless the ladder lets it merge (#1732, §6) |
 | the Done-when IDs check | `rational-trains/train/queue-done-ids.mjs` (`doneIdsRefusal`, `checkDoneIds`, `isTestPath`, `journalRows`, `ingestWith`), `rational-trains/train/done-ids.mjs` (`--car`, `carVerdict`) | into a train branch, after the review check: the car's newest `car:<n>:done_ids` and `car:<n>:done:<id>` rows of its train against the IDs its tests cite at its head (`git grep`, a test by its folder or file name, markdown never; an ID opening a quoted test name or after a comment's leading `protects:`, never one inside a fixture string, a string before that comment, a `protects:` inside a string or a line of a template literal or triple-quoted string that spans lines included: each test file is read whole at the head, its strings blanked and its comments kept, #1838); held at `start`, nothing merged, on an uncited `test` ID, a cited `no test:` one, an undeclared citation, a refused list, or rows read before the issue's last edit (`car:<n>:done_revision` not its `updatedAt` now, as the make-up lint reads it, #1838; an unread `updatedAt` holds too); a car with no IDs, or with no Done-when row from a station older than #1509, passes with one line; an unreadable journal holds; no row at all for the car, or rows read before its last edit, are read once more after the queue's own ingestion of the train (#1861: `ingest.mjs --refresh --train <T>` under the tick lock, as the go check runs it), and only a second miss holds, its line naming that command; the lane's `done-ids.mjs --car` never ingests; off under `RT_QUALITY_OFF=1`; a release into `main` is never checked. The lane runs `done-ids.mjs --car <car> --train <train>` before its PR (#1510, §5) |
 | the verifier | `rational-trains/lib/execution-identity.mjs` (`executionOf`, its host adapters, `recordAuthor`, `authorsOf`), `rational-trains/cloud-reviewer/verify-findings.mjs`, `rational-trains/cloud-reviewer/lib/ladder.mjs` (`verifierHold`, `couldBeSame`) | each verdict's verifier and model kept with it through the store, the rounds and the car report; a verdict an author could have given holds the merge, naming that session (#1574) |
@@ -2270,6 +2361,9 @@ its caller, and stopped with its children, #1587);
 pushed head, the touches check and `--allow-overlap`, the planned touches, the
 hot files, a report kept fresh by the queue's merge);
 `rational-trains/cloud-reviewer/test/release-queue.test.mjs` (the queue);
+`rational-trains/ci/test/queue-hand-over.test.mjs` (the hand-over check through
+the queue's own run: none, stale, blocked, in one store alone, neither store
+readable, the queue's candidate and a commit on it, #2620);
 `rational-trains/cloud-reviewer/test/queue-done-ids.test.mjs` (the Done-when
 IDs check in temporary repositories with stand-in rows: held, refused and
 passed, and `done-ids.mjs --car`, #1510);

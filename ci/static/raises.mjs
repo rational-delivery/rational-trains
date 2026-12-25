@@ -292,6 +292,30 @@ function recordRaises(o, { was, now, tools }) {
 }
 
 /**
+ * The run's baseline folders but a copy's own, whose refresh is no move of the product's (rt#404), every folder the merge base
+ * may have had one in, and `whereWas`, a tool's file there: one moved between folders is compared with itself.
+ * @param {{ mergeBase: string, git: Git, root: string, baselineDirs: string | readonly string[], copy: string | null }} o
+ */
+export function placesOf({ mergeBase, git, root, baselineDirs, copy }) {
+  const show = showIn(git);
+  const rel = (/** @type {string} */ dir) => path.relative(root, dir).split(path.sep).join('/');
+  const dirs = [baselineDirs].flat().map(rel).filter((dir) => !inCopy(dir, copy));
+  const inside = (/** @type {string} */ dir) => dir !== '' && !dir.startsWith('..') && !path.isAbsolute(dir) && !inCopy(dir, copy);
+  const wereIn = [...new Set([...dirs, productDirIn(show(mergeBase, PRODUCT_FILE)) ?? OLD_PLACES.staticBaselines])].filter(inside);
+  const whereWas = (/** @type {string} */ tool, /** @type {string[]} */ first = []) => [...first, ...wereIn.map((dir) => `${dir}/${tool}.json`)].find((f) => show(mergeBase, f) !== null);
+  return { dirs, wereIn, whereWas };
+}
+
+/** The baseline files among `files` the branch changed, in the folders placesOf gives. @param {string[]} files @param {string[]} dirs */
+export const baselinesIn = (files, dirs) => files.filter((file) => file.endsWith('.json') && dirs.includes(path.posix.dirname(file)));
+
+/** @param {{ mergeBase: string, git: Git, root: string }} o @returns {{ was: (file: string | undefined) => Counts | null, now: (file: string) => Counts | null }} a baseline's counts at the merge base and in the working tree */
+export function countsOf({ mergeBase, git, root }) {
+  const [show, read] = [showIn(git), readIn(root)];
+  return { was: (file) => (file ? countsIn(show(mergeBase, file) ?? '') : null), now: (file) => countsIn(read(file) ?? '') };
+}
+
+/**
  * Everything the branch loosens over the merge base: each rule a baseline file holds above its count there, a deleted
  * file's included, and each class whose bar its record lowers (#2603), with whether it is approved. `served`: the classes
  * each tool serves (servedHere).
@@ -303,15 +327,9 @@ export function raisesOf({ mergeBase, git, files, root = productRoot(), baseline
   const show = showIn(git);
   const read = readIn(root);
   const [was, now] = [recordAt((file) => show(mergeBase, file)), recordAt(read)];
-  const rel = (/** @type {string} */ dir) => path.relative(root, dir).split(path.sep).join('/');
-  // A refresh moves the copy's own baselines, never a raise of the product's: rt#404
-  const dirs = [baselineDirs].flat().map(rel).filter((dir) => !inCopy(dir, copy));
-  const inside = (/** @type {string} */ dir) => dir !== '' && !dir.startsWith('..') && !path.isAbsolute(dir) && !inCopy(dir, copy);
-  const wereIn = [...new Set([...dirs, productDirIn(show(mergeBase, PRODUCT_FILE)) ?? OLD_PLACES.staticBaselines])].filter(inside);
-  // A file moved between folders is compared with itself where it was.
-  const whereWas = (/** @type {string} */ tool, /** @type {string[]} */ first = []) => [...first, ...wereIn.map((dir) => `${dir}/${tool}.json`)].find((f) => show(mergeBase, f) !== null);
+  const { dirs, wereIn, whereWas } = placesOf({ mergeBase, git, root, baselineDirs, copy });
   const judge = (/** @type {string} */ file, /** @type {string} */ tool, /** @type {Counts | null} */ after) => baselineRaises(o, { file, was: whereWas(tool, [file]), tool, now: after, by: { served: served[tool] ?? [], record: now.classes } });
-  const changed = files.filter((file) => file.endsWith('.json') && dirs.includes(path.posix.dirname(file))).flatMap((file) => {
+  const changed = baselinesIn(files, dirs).flatMap((file) => {
     const after = countsIn(read(file) ?? '');
     return after ? judge(file, path.posix.basename(file, '.json'), after) : [];
   });

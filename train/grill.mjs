@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 //   node rational-trains/train/grill.mjs --apply <run folder> --grill <subject> --runner "<Codex, high>" [--date <YYYY-MM-DD>]
 // Applies the verified P1/P2 edits of <run folder>/verified.md and posts the one summary comment; prints the comment.
+// An answer that breaks the contract (readGrill, readVerification) is refused whole, before the first write.
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { config } from '../lib/config.mjs';
 import { promptText } from '../lib/prompts.mjs';
+import { systemPrefix } from '../lib/system-root.mjs';
 import { isMain, runMain } from '../cloud-reviewer/lib/main.mjs';
 import { ghText } from '../quality/gh.mjs';
 import { upsertComment } from './signal-post.mjs';
@@ -35,7 +37,8 @@ export function subjectOf(arg) {
 }
 
 export const subjectPrompt = (subject, brief) => `${promptText(subject.kind === 'train' ? 'grill/plan' : 'grill/subject')}\n${path.resolve(brief)}\n`;
-export const verifyPrompt = (brief, answer) => `${promptText('grill/verify')}\n${path.resolve(brief)}\n${path.resolve(answer)}\n`;
+/** `refused` holds what an earlier answer in the same folder broke, handed to the session that answers again. @param {string[]} [refused] */
+export const verifyPrompt = (brief, answer, refused = []) => `${promptText('grill/verify')}\n${refused.length ? `An earlier answer to this prompt was refused whole:\n${refused.map((p) => `- ${p}`).join('\n')}\nGive the whole list again, with that corrected.\n` : ''}${path.resolve(brief)}\n${path.resolve(answer)}\n`;
 
 const isRow = (line) => line.trim().startsWith('|');
 
@@ -74,7 +77,16 @@ function holds(text, put) {
   return false;
 }
 
-const editRefusal = (mode, put) => (!['after', 'replace'].includes(mode) ? `its mode is "${mode}", neither after nor replace` : put ? null : 'its text is empty');
+const MODES = ['after', 'replace'];
+const editRefusal = (mode, put) => (!MODES.includes(mode) ? `its mode is "${mode}", neither after nor replace` : put ? null : 'its text is empty');
+
+/** Where a text put after `end` goes, and how it is set off: a row goes into its table; any other text after a row goes after the table, which a blank line would end (#507). */
+function placeAfter(text, end, put) {
+  const line = lineAt(text, end);
+  if (text.slice(end, line.end).trim()) return { point: end, ins: ` ${put}` };
+  if (line.row && isRow(put)) return { point: line.end, ins: `\n${put}` };
+  return { point: line.row ? tableEnd(text, line) : line.end, ins: `\n\n${put}` };
+}
 
 /** An anchor found twice, or nowhere, or an empty text refuses the edit and leaves the text as it was. */
 export function applyEdit(text, { anchor, text: added, mode = 'after' }, date) {
@@ -85,11 +97,7 @@ export function applyEdit(text, { anchor, text: added, mode = 'after' }, date) {
   if (mode === 'replace' && text.includes(put) && (at < 0 || put.includes(anchor))) return { text, done: 'already there' };
   if (at < 0) return { text, refused: 'its anchor is not in the text' };
   const end = at + anchor.length;
-  const line = lineAt(text, end);
-  const atEol = !text.slice(end, line.end).trim();
-  // A row goes into its table; any other text after a row goes after the table, which a blank line would end (#507).
-  const point = !atEol ? end : line.row && !isRow(put) ? tableEnd(text, line) : line.end;
-  const ins = !atEol ? ` ${put}` : line.row && isRow(put) ? `\n${put}` : `\n\n${put}`;
+  const { point, ins } = placeAfter(text, end, put);
   if (mode === 'after' && (text.startsWith(ins, point) || holds(text, put))) return { text, done: 'already there' };
   if (text.indexOf(anchor, at + 1) >= 0) return { text, refused: 'its anchor occurs more than once' };
   if (mode === 'replace') return { text: marked(`${text.slice(0, at)}${put}${text.slice(end)}`, at + put.length, date), done: 'applied' };
@@ -97,8 +105,13 @@ export function applyEdit(text, { anchor, text: added, mode = 'after' }, date) {
 }
 
 const VERIFIED = ['CONFIRMED', 'PARTLY'];
-const normal = (f) => ({ ...f, verdict: String(f.verdict ?? '').toUpperCase(), severity: String(f.severity ?? '').toUpperCase() });
-const applies = (f) => VERIFIED.includes(f.verdict) && ['P1', 'P2'].includes(f.severity) && Boolean(f.edit);
+const VERDICTS = [...VERIFIED, 'REJECTED'];
+const DUE = ['P1', 'P2'];
+const SEVERITIES = [...DUE, 'P3'];
+const upper = (v) => String(v ?? '').toUpperCase();
+const normal = (f) => ({ ...f, id: upper(f?.id).trim(), verdict: upper(f?.verdict), severity: upper(f?.severity) });
+const isDue = (f) => VERIFIED.includes(f.verdict) && DUE.includes(f.severity);
+const applies = (f) => isDue(f) && Boolean(f.edit);
 const targetOf = (f, subject) => (subject.kind === 'plan' ? 'plan' : f.edit?.on != null ? Number(f.edit.on) : subject.number);
 
 /** The subject, and for a train or a car the cars its brief holds: a model's `on` never reaches another issue. */
@@ -127,20 +140,112 @@ export function applyFindings(findings, texts, { subject, date, allowed = new Se
   return { texts: out, rows };
 }
 
+const missedOf = (rows) => rows.filter((r) => isDue(r) && !r.applied).map((r) => r.id);
 const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim();
-export const verdictWord = (answer) => String(answer ?? '').match(/^##\s*Verdict\s*\n+\s*\**(GO WITH CHANGES|NO GO|GO)\b/im)?.[1].toUpperCase() ?? 'NO VERDICT';
+const WORDS = ['GO', 'GO WITH CHANGES', 'NO GO'];
+const wordAt = (said) => said?.match(/^[\W_]*(GO WITH CHANGES|NO GO|GO)\b/i)?.[1].toUpperCase() ?? null;
+const FENCE = /^([ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?)(`{3,}(?!.*`)|~{3,})/;
+const FENCE_END = /^([ \t>]*)(`{3,}|~{3,})\s*$/;
+/** An answer with each fenced block's lines left empty: a text it quotes is no part of its contract (#2742). @param {unknown} answer */
+function unfenced(answer) {
+  /** @type {{ lead: string, mark: string } | null} */
+  let fence = null;
+  const own = (/** @type {string} */ line) => {
+    const [, lead, mark] = line.match(fence ? FENCE_END : FENCE) ?? [];
+    if (!fence) {
+      fence = mark ? { lead, mark } : null;
+      return mark ? '' : line;
+    }
+    // A fence quoted inside one, deeper or in a blockquote, does not close it.
+    if (mark?.startsWith(fence.mark) && lead.length <= fence.lead.length + 3 && lead.includes('>') === fence.lead.includes('>')) fence = null;
+    return '';
+  };
+  return String(answer ?? '').split('\n').map(own).join('\n');
+}
+/** One of WORDS, or null where the answer gives none of them. */
+export const verdictWord = (answer) => wordAt(unfenced(answer).split(/^##\s*Verdict\b/im)[1]);
 
 export function grillComment({ date, word, runner, rows }) {
   const count = (p) => rows.filter(p).length;
+  const missed = missedOf(rows);
+  const left = missed.length ? `${missed.length} not applied (${missed.join(', ')}), ` : '';
   const lines = rows.map((r) => `| ${cell(`${r.id} ${r.tool ? '🧰 existing tool: ' : ''}${r.title}`)} | ${r.verdict === 'REJECTED' ? 'REJECTED' : cell(`${r.verdict}, ${r.severity}`)} | ${cell(r.change)} |`);
-  return [`${GRILL_HEADING}, ${date}`, '', `**Verdict:** ${word}: ${count((r) => r.applied)} verified P1/P2 applied, ${count((r) => r.verdict === 'REJECTED')} rejected (${runner}).`, '', '| finding | verdict | change |', '|---|---|---|', ...(lines.length ? lines : ['| none | — | — |'])].join('\n');
+  return [`${GRILL_HEADING}, ${date}`, '', `**Verdict:** ${word}: ${count((r) => r.applied)} verified P1/P2 applied, ${left}${count((r) => r.verdict === 'REJECTED')} rejected (${runner}).`, '', '| finding | verdict | change |', '|---|---|---|', ...(lines.length ? lines : ['| none | — | — |'])].join('\n');
+}
+
+/** A posted comment read back, older ones too: its verdict line, that line's word (null for none of WORDS), and each confirmed P1 or P2 its table left unapplied. */
+export function grillResult(body) {
+  const said = body.match(/^\s*\*\*Verdict:\*\*[ \t]*(.+)$/m)?.[1] ?? null;
+  const rows = body.split('\n').filter(isRow).map((line) => line.split(/(?<!\\)\|/).slice(1).map((c) => c.trim()));
+  // The first severity a cell names is the verification's: "PARTLY, P3 (the grill's P1)" is no P1.
+  const missed = rows.filter(([, verdict, change]) => DUE.includes(upper(verdict?.match(/^\W*(?:CONFIRMED|PARTLY)\b.*?\b(P[1-3])\b/i)?.[1])) && /^(?:not applied\b|none: no verified edit)/i.test(change));
+  return { said, word: wordAt(said), missed: missed.map(([finding]) => finding.match(/\bG\d+\b/)?.[0] ?? finding.slice(0, 40)) };
 }
 
 function findingsOf(answer) {
   const blocks = [...String(answer).matchAll(/```json\s*\n([\s\S]*?)```/g)];
   const list = JSON.parse(blocks.length ? blocks.at(-1)[1] : answer);
-  if (!Array.isArray(list)) throw new Error("the verification's answer is not a list of findings");
+  if (!Array.isArray(list)) throw new Error('it is not a list of findings');
   return list;
+}
+
+const quoted = (v) => JSON.stringify(v.slice(0, 40));
+/** A finding's own line: a heading that names its id, indented or not, or its id with a severity or an issue beside it in any other markup. */
+const FINDING = /^[ \t>]*(?:#{2,6}|#[ \t])[^\n]*?\b(G\d+)\b|^[^\w\n]*(?:\d+\.[^\w\n]+)?(G\d+)\b[^\w\n]*(?:P[1-3]\b|(?<=#)\d)/gim;
+const UNNAMED = /^[ \t>]*#{2,6}(?!.*\bG\d+\b).*\bP[12]\b.*$/gim;
+const NONE = /^[\W_]*(?:none|no (?:P1\b[^.\n]*)?findings?)\b[ \t*_]*(?:[-–—.,:;(\n]|$)/i;
+const REFUSED = (file, problems, then) => new Error(`${file} does not hold, so no issue was edited and no comment posted:\n${problems.map((p) => `- ${p}`).join('\n')}\n${then}`);
+
+/** The grill's answer: its finding ids and its verdict's word. Findings it neither lists nor denies are refused, never read as none. */
+export function readGrill(answer) {
+  const word = verdictWord(answer);
+  const findings = unfenced(answer).split(/^##\s*Findings\b/im).slice(1).join('\n').split(/^##\s*(?:Known issues|Smoke|Verdict)\b/im)[0];
+  const ids = [...new Set([...findings.matchAll(FINDING)].map((m) => upper(m[1] ?? m[2])))];
+  const problems = [...findings.matchAll(UNNAMED)].map(([line]) => `a finding with no id: ${quoted(line.trim())}`);
+  if (!word) problems.push(`its "## Verdict" gives none of the allowed words: ${WORDS.join(', ')}`);
+  if (!ids.length && !NONE.test(findings)) problems.push('its "## Findings" neither lists a finding ("### G1 [P1 or P2] …") nor says "None."');
+  if (problems.length) throw REFUSED("the grill's answer (answer.md)", problems, 'Run the grill again, for an answer in the shape its prompt gives.');
+  return { ids, word };
+}
+
+const hasText = (v) => typeof v === 'string' && v.trim() !== '';
+
+function editProblems({ id, verdict, severity, edit }) {
+  if (!hasText(edit?.anchor) || !hasText(edit.text)) return [`${id}: ${verdict} at ${severity} with no edit: it needs an "edit" with an "anchor" and a "text"`];
+  return edit.mode === undefined || MODES.includes(edit.mode) ? [] : [`${id}: its edit's mode is ${quoted(String(edit.mode))}; allowed: ${MODES.join(', ')}`];
+}
+
+function rowProblems(f, ids, again) {
+  if (!ids.includes(f.id)) return [`${quoted(f.id)} is no finding of the grill; its ids: ${ids.join(', ') || 'none'}`];
+  const out = again ? [`${f.id}: a second row; each finding has one`] : [];
+  if (!VERDICTS.includes(f.verdict)) out.push(`${f.id}: its verdict is ${quoted(f.verdict)}; allowed: ${VERDICTS.join(', ')}`);
+  if (!SEVERITIES.includes(f.severity)) out.push(`${f.id}: its severity is ${quoted(f.severity)}; allowed: ${SEVERITIES.join(', ')}`);
+  return isDue(f) ? [...out, ...editProblems(f)] : out;
+}
+
+/** The verification's answer against the grill's ids: each finding in one row, each word an allowed one, an edit wherever one is due. */
+export function readVerification(text, ids) {
+  let findings;
+  try {
+    findings = findingsOf(text).map(normal);
+  } catch (error) {
+    return { findings: [], problems: [`it is no JSON list of findings (${String(error.message).split('\n')[0].slice(0, 120)})`] };
+  }
+  const named = findings.map((f) => f.id);
+  const lost = ids.filter((id) => !named.includes(id)).map((id) => `${id}: the grill's finding has no row`);
+  return { findings, problems: [...lost, ...findings.flatMap((f, i) => rowProblems(f, ids, named.indexOf(f.id) !== i))] };
+}
+
+/** Both answers of a run, or a throw that names every item that does not hold. */
+function readRun(folder, subject) {
+  const read = (name) => fs.readFileSync(path.join(folder, name), 'utf8');
+  const at = (name) => fs.statSync(path.join(folder, name)).mtimeMs;
+  const { ids, word } = readGrill(read('answer.md'));
+  const again = `node ${systemPrefix()}train/grill-brief.mjs --grill ${subject.arg} --out ${folder} --cwd WORKTREE --verify`;
+  if (at('verified.md') < at('answer.md')) throw REFUSED("the verification's answer (verified.md)", ["it is older than answer.md: an earlier grill's, whose ids are not these findings'"], `Run the verification of this grill: ${again}`);
+  const { findings, problems } = readVerification(read('verified.md'), ids);
+  if (problems.length) throw REFUSED("the verification's answer (verified.md)", problems, 'Run grill-brief.mjs with --verify again: it hands these to the session that answers next.');
+  return { findings, word };
 }
 
 const DISCUSSION = (n) => `query { repository(owner: "${config().repoOwner}", name: "${config().repoName}") { discussion(number: ${Number(n)}) { id number title body } } }`;
@@ -171,10 +276,10 @@ export function subjectStore(subject, gh = ghText) {
 }
 
 export function applyRun({ folder, subject, runner, date, store }) {
-  const findings = findingsOf(fs.readFileSync(path.join(folder, 'verified.md'), 'utf8'));
+  const { findings, word } = readRun(folder, subject);
   const allowed = targetsOf(subject, folder);
   const before = {};
-  for (const on of new Set(findings.map(normal).filter(applies).map((f) => targetOf(f, subject)).filter((on) => allowed.has(on)))) {
+  for (const on of new Set(findings.filter(applies).map((f) => targetOf(f, subject)).filter((on) => allowed.has(on)))) {
     try {
       before[on] = store.read(on);
     } catch {
@@ -183,7 +288,7 @@ export function applyRun({ folder, subject, runner, date, store }) {
   }
   const { texts, rows } = applyFindings(findings, before, { subject, date, allowed });
   for (const [on, text] of Object.entries(texts)) if (text !== before[on]) store.write(on === 'plan' ? on : Number(on), text);
-  const comment = grillComment({ date, word: verdictWord(fs.readFileSync(path.join(folder, 'answer.md'), 'utf8')), runner, rows });
+  const comment = grillComment({ date, word, runner, rows });
   return { comment, rows, posted: store.comment(comment) };
 }
 

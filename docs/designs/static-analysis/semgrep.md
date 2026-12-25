@@ -205,7 +205,7 @@ Each part is there for a reason that was measured:
   file, by the clock. On a busy machine a slow pair runs past it and its
   findings are dropped: in a scan with three times more jobs than cores, 5 of
   65 findings were gone. A count that depends on the load cannot be a baseline.
-  The stage's limit is the limit: Semgrep's own 250 seconds ([Time](#time)).
+  The stage's limit is the limit: Semgrep's own 300 seconds ([Time](#time)).
 - **Two scans beside each other,** the rules that parse code (2 jobs) and the
   rules that read any file as text (1 job). Semgrep's jobs are threads on one
   heap, and its help warns of long pauses when they outnumber the free cores;
@@ -214,12 +214,19 @@ Each part is there for a reason that was measured:
 
 ## Time
 
-**Semgrep has 250 seconds** (`LIMIT_MS` in `semgrep.mjs`, #1418), where most
-other tools have the stage's 120 (mutator has the 300-second cap). Beside Vitest, on the cloud run's 32 CPUs of
+**Semgrep has 300 seconds**, the most a tool may have (`MAX_LIMIT_MS`, #2709), where most
+other tools have the stage's 120 ([the four with their own](../static-analysis.md#a-tools-own-time-limit-1418)). Beside Vitest, on the cloud run's 32 CPUs of
 which Vitest has 28, the scan takes two and a half times as long as alone, and
 it moves with the run: a run whose Vitest is slow has a slow scan too.
 
-**Why 250.** At 120 s Semgrep did not run in a growing share of cloud runs
+**Why 300.** The scan usually takes 175 to 234 s on the release's
+`E2_HIGHCPU_32`, and on 2026-12-24 a release's build on a slow machine of
+that type passed the 250 s it had then and lost the run (#2453). 1.5 times
+234 s is 351 s, above the cap, so it has the cap; the cap stays, since the
+stage's own 330 s must end after it. On `E2_HIGHCPU_8`, where the limits
+are four times as long, a run of the same day took 349.7 s of its 1200.
+
+**Why it was 250, and not the shared 120** (#1418). At 120 s Semgrep did not run in a growing share of cloud runs
 as the tree grew, every one "timed out after 120 s", while the runs it
 finished took 87.6 s at the median and 119.8 s at most. The same branch passed and failed
 minutes apart, so the time is the runner's, not the code's:
@@ -234,9 +241,9 @@ minutes apart, so the time is the runner's, not the code's:
 
 So the cost is the contention, not the scan, and the limit follows Vitest:
 0.75 of the slowest Vitest seen (217 s) is 163 s, and 1.5 times that is
-245 s. **It costs a run no time**: the scan ends at about three quarters of
+245 s. The times above have grown past that measure since. **It costs a run no time**: the scan ends at about three quarters of
 Vitest, and the run waits for Vitest anyway. Only a Semgrep that genuinely
-hangs holds a run, by at most 250 s less its Vitest.
+hangs holds a run, by at most 300 s less its Vitest.
 
 **Not chosen:** more jobs (beside Vitest no core is free, and 4 jobs were no
 faster than 2 there, [above](#how-semgrep-is-called)); Semgrep first and alone
@@ -253,7 +260,7 @@ The first runs, 2026-10-13, before the stage had a limit of its own per tool:
 | 4 | as it is now: two scans, five rules off | 63.9 s | 107 s |
 
 **If it starts to run out of time** it reads "did not run" in red, with
-"timed out after 250 s", and holds nothing for that run. First compare its
+"timed out after 300 s", and holds nothing for that run. First compare its
 seconds with the run's Vitest: above 0.75 of it, the scan itself has grown. The first things to
 cut are in `.semgrep.yml`: a rule folder whose library went away, then the
 slowest rule that finds nothing, with its reason. `semgrep scan --time --json`
@@ -338,11 +345,11 @@ const re = new RegExp(`^#{1,${level}}\\s`);
   or not a finding is near it. So the word after a space cannot stand in a
   scanned file in any other form; `"nosemgrep"` with no space before it can,
   and Semgrep does not obey that one.
-- A suppression lowers the rule's count. Commit the lower baseline in the same
-  PR ([how](../static-analysis.md#lowering-a-baseline)).
+- A suppression lowers the rule's count, and
+  [the train's release lowers it](../static-analysis.md#lowering-a-baseline) (#2341).
 - **A rule that is noise for the whole codebase** is not suppressed line by
-  line: it goes under `off` in `.semgrep.yml`, with its reason, and leaves the
-  baseline in the same PR.
+  line: it goes under `off` in `.semgrep.yml`, with its reason, and the release
+  takes it out of the baseline.
 
 ## A finding that looks exploitable
 

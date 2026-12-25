@@ -164,12 +164,15 @@ static analysis and Vitest, at the run's tier (below), with a one-page report: i
   line, and one that timed out or left no result fails it under
   `RT_STATIC_MISSING=fail`, #2220), and holds nothing until it runs again; **a release into `main` does not open without every enforced tool's
   result** (#1700): there it fails the run, naming the tool and why, and the
-  queue runs it once more before it stops. **A car that
-  removes findings commits the lower baseline in the same PR**, with the
-  command the report prints
-  (`node rational-trains/ci/static/ratchet.mjs --update <tool> --run <the run>`; `--update`
-  only lowers, and lowering needs no approval)
-  ([Static analysis](/docs/designs/static-analysis.md)). **A raised
+  queue runs it once more before it stops. **Nor does a car merge into a train
+  branch without them** (#2341): the queue reuses no car run whose record
+  lacks an enforced tool's result, runs its own once more when that one lacks
+  it, and holds the car at a second such run, naming the tool and why; a tool
+  only not installed holds nothing. **Only the train's release lowers a
+  baseline** (#2341), on the merged tree and with no approval: a car that
+  removes findings leaves the baseline as it is, and a car's run into a train
+  branch fails on a count it lowered; put the count back
+  ([Static analysis](/docs/designs/static-analysis.md#lowering-a-baseline)). **A raised
   baseline needs the CEO's approval** (#1704): `--update <tool> --raise
   --approved <the link to the CEO's approving comment>` writes it and prints
   the trailer its commit must carry, `Ratchet-Raise-Approved: <link>`. Every
@@ -208,7 +211,12 @@ static analysis and Vitest, at the run's tier (below), with a one-page report: i
   nightly one's verdict is read (#1699): a red night fails its Cloud Build,
   pushes to the phone, and shows in the Quality history and the weekly report
   (query 12); its figures count either way
-  ([Quality metrics](/docs/designs/quality-metrics.md)).
+  ([Quality metrics](/docs/designs/quality-metrics.md)). A build that lost a
+  lane's coverage is **incomplete, never an excess** (#2342): crapper counts
+  the measured files its LCOV names nothing for, and one far above the
+  baseline's own build is refused as one to take again, naming no function.
+  The queue takes its own once more, then holds
+  ([crapper](/docs/designs/static-analysis/crapper.md#an-incomplete-coverage-build-is-taken-again-2342)).
 - **A reader's flows run end to end in the cloud** (#667), `rational-trains/ci/cloud-e2e.sh`,
   **dev only**, at every train's close-out and for a car whose change touches
   a flow; not part of the test run. A writing test account writes only the
@@ -228,3 +236,12 @@ static analysis and Vitest, at the run's tier (below), with a one-page report: i
   fixed as a P1/P2 is, and the result **never holds the car by itself** (it is
   not in `readyToDeploy`)
   (the product's End-to-end flows page, "When it runs").
+  An entry of `covers` takes one of two forms (#2451), both written by the
+  product in `COVERS`, in `<RT_QA_DIR>/flows/index.mjs`:
+  `holdings: ['src/pages/holdings/', ':/packages/domain/src/']`. An entry is a
+  path from the app's folder (`RT_APP_DIR`); one that opens with `:/` is a path
+  from the repository's root, for code the app uses from outside its folder.
+  Both match by prefix, so a folder ends with its `/`. A `:/` entry with
+  nothing after the mark, or with an empty, `.` or `..` part, stops the
+  selection (exit 1), naming the flow and the entry. A product with a check of
+  its own on `covers` widens it to take `:/` when it adopts the form.

@@ -1,12 +1,15 @@
 import '../../lib/test-names.mjs';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import { execution, recordAuthor } from '../../lib/execution-identity.mjs';
+import { stateDir } from '../../lib/files.mjs';
 import { openDatabase } from '../../lib/sqlite.mjs';
+import { systemRoot } from '../../lib/system-root.mjs';
 import { reviewRoundsSql, ROUNDS_ACTIVE } from '../../quality/journal.mjs';
 import { readyJournal } from '../../quality/sqlite-journal.mjs';
 import { buildCar, recordCar } from '../../cloud-reviewer/car-report.mjs';
@@ -18,13 +21,13 @@ import { inDir, repo, shIn } from '../../cloud-reviewer/test/fixtures/queue-car.
 import { main as gate } from '../../train/gate-plan.mjs';
 import { ingestInputs, latestSql, readRoad, STATE_FILE } from '../../train/ingest.mjs';
 import { admit, trainInputs } from '../../train/lease.mjs';
-import { checkGo, goInputsSync, goVerdict } from '../../train/plan-digest.mjs';
+import { checkGo, goInputsSync, goVerdict, refreshCommand, stationOf } from '../../train/plan-digest.mjs';
 import { evidenceRefusal } from '../../train/queue-evidence.mjs';
 import { checkReviews } from '../../train/queue-reviews.mjs';
-import { releaseCar } from '../../train/release-queue.mjs';
+import { liveSh, releaseCar } from '../../train/release-queue.mjs';
 import { signal } from '../../train/signal.mjs';
 import { oneSide } from './fixtures/product.mjs';
-import { host, LEASE_STORES, previousJournal } from './fixtures/one-source-smoke.mjs';
+import { host, LEASE_STORES, previousJournal, previousStation } from './fixtures/one-source-smoke.mjs';
 
 process.env.RT_GCP_PROJECT = 'none';
 delete process.env.RT_QUALITY_OFF;
@@ -276,7 +279,8 @@ test("the queue (#1597, #1594, #1575): the car's PR is refused into the train br
 });
 
 const RELEASE_HEAD = 'e'.repeat(40);
-async function release() {
+/** @param {{ refresh: () => void, station?: () => { dir: string, version: string | null } }} [over] */
+async function release(over = { refresh: () => {} }) {
   /** @type {string[]} */
   const said = [];
   const sh = (/** @type {string} */ cmd, /** @type {string[]} */ args) => {
@@ -285,7 +289,7 @@ async function release() {
     if (cmd === 'git' && args[0] === 'fetch') throw new Error('the smoke stops at the merge');
     return args[0] === 'rev-parse' && args[1] === 'HEAD' ? RELEASE_HEAD : '';
   };
-  const go = (/** @type {any} */ o) => checkGo({ ...o, refresh: () => {}, read: inputs, off: false });
+  const go = (/** @type {any} */ o) => checkGo({ ...o, ...over, read: inputs, off: false });
   const out = await releaseCar({ pr: 9714, target: 'main', train: TRAIN, dryRun: true, sh, go, readFile: () => '', log: (l) => said.push(l), mainStartImpl: () => ({ copyUpdate: null, carVersion: '0.9.95.0' }) }).catch((/** @type {Error} */ e) => e);
   return { message: String(/** @type {Error} */ (out).message), said };
 }
@@ -308,6 +312,94 @@ test("the release into main (#1592): admitted with the plan unchanged; after a p
   const fresh = await tick([R4, R3, R2, R1, R0], T('12:50'));
   assert.equal(fresh.get('go_edit'), 'UCE_4', '#1592: a fresh go');
   assert.match((await release()).message, /^bring origin\/main in: /, '#1592: admitted on the fresh go');
+});
+
+/**
+ * The release into main with the queue's own refresh, under the station's home; skipped, saying why, where there is none.
+ * @param {{ skip: (why: string) => void }} t @param {ReturnType<typeof previousStation>} previous
+ */
+async function againstStation(t, previous) {
+  if (previous.why !== undefined) return t.skip(previous.why);
+  const { env } = previous;
+  const home = process.env.HOME;
+  const sh = liveSh({ exec: /** @type {any} */ ((/** @type {string} */ cmd, /** @type {string[]} */ args, /** @type {object} */ opts) => execFileSync(cmd, args, { ...opts, env })) });
+  process.env.HOME = env.HOME;
+  try {
+    const [cmd, args] = refreshCommand(TRAIN, { env });
+    const out = await release({ refresh: () => sh(cmd, args), station: () => stationOf(env) });
+    return { ...out, args, lock: path.join(stateDir(), 'dispatch-tick.lock') };
+  } finally {
+    process.env.HOME = home;
+  }
+}
+const filesUnder = (/** @type {string} */ dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory()).map((e) => path.join(e.parentPath, e.name)).sort();
+
+// protects: [2336-7a895c] a release into main no station of the release before can check, held at its own go (#1725), or a smoke on the deployment's tick lock
+test("[2336-fd894d] the release into main passes the go through the previous release's own ingest.mjs, its lock and files in the test's folder", async (t) => {
+  const home = String(process.env.HOME);
+  const before = filesUnder(home);
+  const previous = previousStation(path.join(DIR, 'previous'));
+  const out = await againstStation(t, previous);
+  if (!out || previous.why !== undefined) return;
+  assert.match(out.message, /^bring origin\/main in: the smoke stops at the merge/, `past the go on v${previous.version}`);
+  assert.ok(out.said.includes(`== the go: ${goVerdict(await inputs(), { train: TRAIN }).text}`), 'the go said');
+  assert.ok(out.args.includes(path.join(previous.dir, 'train/ingest.mjs')), "the station's own ingest.mjs, not this tree's");
+  assert.ok(out.args.includes(out.lock) && out.lock.startsWith(DIR + path.sep), "the tick lock is the test's");
+  assert.deepEqual(filesUnder(String(previous.env.HOME)), [out.lock], 'the lock alone is written');
+  assert.deepEqual(filesUnder(home), before, "nothing in the caller's own home");
+});
+
+// protects: a station too old for the go check read as a passing go, or as a failure that names no station (the 0.7.41 hold)
+test("[2336-04533b] the release into main is held, naming the station's version, when its ingest.mjs refuses --refresh", async (t) => {
+  const previous = previousStation(path.join(DIR, 'refusing'));
+  if (previous.why === undefined) {
+    fs.writeFileSync(path.join(previous.dir, 'train/ingest.mjs'), "import { parseArgs } from 'node:util';\ntry {\n  parseArgs({ options: { check: { type: 'boolean' } } });\n} catch (error) {\n  process.stderr.write(`${error.message}\\n`);\n  process.exit(2);\n}\n");
+  }
+  const out = await againstStation(t, previous);
+  if (!out || previous.why !== undefined) return;
+  assert.ok(out.message.startsWith(`the go: the station's ingest.mjs (${previous.dir}, v${previous.version}) has no --refresh`), out.message);
+});
+
+/** A repository of `tags`, its VERSION 0.8.9, once cloud-test.sh's packing step ran in it. @param {string} name @param {string[]} tags */
+function tagged(name, tags) {
+  const root = path.join(DIR, name);
+  fs.mkdirSync(path.join(root, 'lib'), { recursive: true });
+  fs.copyFileSync(path.join(systemRoot(), 'lib/release.mjs'), path.join(root, 'lib/release.mjs'));
+  const git = (/** @type {string[]} */ ...args) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdio: 'pipe' });
+  git('init', '-q');
+  for (const version of [...tags, '0.8.9']) {
+    fs.writeFileSync(path.join(root, 'VERSION'), `${version}\n`);
+    git('add', '-A');
+    git('commit', '-qm', version);
+    if (tags.includes(version)) git('tag', `v${version}`);
+  }
+  git('tag', 'v-not-a-release');
+  const step = /^if \[ "\$rt" = \. \]; then\n {2}\{ previous=[\s\S]*?\nfi$/m.exec(fs.readFileSync(path.join(systemRoot(), 'ci/cloud-test.sh'), 'utf8'))?.[0];
+  fs.mkdirSync(path.join(root, 'extra/ci'), { recursive: true });
+  const said = execFileSync('bash', ['-c', `set -euo pipefail\nrt=. tmp=.\n${step}\necho "== goes on"`], { cwd: root, encoding: 'utf8', stdio: 'pipe' });
+  return { root, said, packed: path.join(root, 'extra/ci/previous-release.tgz') };
+}
+
+// protects: the smoke walked against a release after this one, or the wrong hotfix, in the cloud or in a checkout
+test('#2336 the previous release is the newest at or below VERSION, packed by cloud-test.sh and archived from a checkout alike', () => {
+  const { root, said, packed } = tagged('tagged', ['0.8.2', '0.8.8', '0.8.8.1', '0.8.10']);
+  assert.equal(said, '== goes on\n');
+  assert.equal(previousStation(path.join(DIR, 'archived'), { root }).version, '0.8.8.1');
+  fs.mkdirSync(path.join(root, 'ci'));
+  fs.renameSync(packed, path.join(root, 'ci/previous-release.tgz'));
+  fs.rmSync(path.join(root, '.git'), { recursive: true });
+  assert.equal(previousStation(path.join(DIR, 'unpacked'), { root }).version, '0.8.8.1');
+});
+
+// protects: a checkout with no release tag failing the smoke, or the packing's failure stopping every cloud run
+test('[2336-5449ec] with no previous release to pack or archive, the packing warns and goes on, and the step skips and says why', async () => {
+  const { root, said, packed } = tagged('untagged', ['0.8.10']);
+  assert.match(said, /^== WARNING: no previous release could be packed: .*\n== goes on\n$/);
+  assert.equal(fs.existsSync(packed), false);
+  /** @type {string[]} */
+  const skipped = [];
+  assert.equal(await againstStation({ skip: (why) => void skipped.push(why) }, previousStation(path.join(DIR, 'none'), { root })), undefined);
+  assert.match(skipped.join('\n'), /^no previous release to run as the station: no ci\/previous-release\.tgz .* has no release tag at or below 0\.8\.9 /);
 });
 
 // protects: an SQLite journal of an earlier version losing its rows, or left without the train's tables, when this version opens it

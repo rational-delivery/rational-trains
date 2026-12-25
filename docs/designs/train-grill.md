@@ -54,12 +54,35 @@ severity, and for a P1 or P2 the edit:
 - `mode`: `after` or `replace`;
 - `text`, and `change`, a few words for the summary.
 
+## The contract, checked before anything is written (#2615)
+
+Until #2615 what did not parse was written down as if it were nothing: an
+empty list from the verification read `none`, `CONFIRMED.` with a full stop
+read as unverified, and an unread verdict was posted as `NO VERDICT`. Now both
+answers are checked before the first write, and one that does not hold is
+refused whole (exit 1): no issue is edited and no comment is posted. The
+refusal names each item and the values allowed for it.
+
+- **The grill's answer** (`readGrill`): its verdict is `GO`,
+  `GO WITH CHANGES` or `NO GO`, on the `## Verdict` line or under it, and its
+  `## Findings` lists findings or says "None.". Otherwise the grill runs again.
+  `grill-brief.mjs --verify` checks this too, before a verification is paid for.
+- **The verification's answer** (`readVerification`): one row for each finding
+  id of the grill, and none for any other id; `CONFIRMED`, `PARTLY` or
+  `REJECTED`; `P1`, `P2` or `P3`, on a rejected finding too; and for a
+  CONFIRMED or PARTLY P1 or P2 an edit with an anchor, a text and a known mode.
+  The words are read in any case.
+
+**The way back:** `grill-brief.mjs --verify` run again puts what the refused
+`verified.md` broke into the new prompt, so the session that answers next
+corrects it. A `verified.md` older than `answer.md` belongs to an earlier
+grill and is left out.
+
 ## Edits and the comment
 
 `node train/grill.mjs --apply <folder> --grill <subject> --runner "<who>"` reads
 `answer.md` for the verdict word and `verified.md` for the findings.
-- **Only a CONFIRMED or PARTLY finding at P1 or P2 that has an edit changes
-  anything.** Its text is applied, marked `<!-- the grill of <date>, verified -->`.
+- **Only a CONFIRMED or PARTLY finding at P1 or P2 changes anything.** Its text is applied, marked `<!-- the grill of <date>, verified -->`.
 - **The marker never lands in a value the tools read, nor in a table** (#507).
   It goes at the end of the line where the edit's text ends, a comment the
   head-line readers drop, so `**Developer effort:** high` still reads `high`.
@@ -72,12 +95,14 @@ severity, and for a P1 or P2 the edit:
   later day too. **An edit whose text is empty or missing is refused too**
   ("its text is empty", #429), the issue's text left as it was: until then
   it was reported applied, or written as a bare marker.
-- A REJECTED finding, a P3 or a finding with no edit changes nothing, and gets
-  its own row.
+- A REJECTED finding or a P3 changes nothing, and gets its own row.
 - **An edit goes only on the subject**, or for a train or a car on a car
   whose `car-<N>.md` is in the brief. A plan file's edits always go into the
   file. An `on` that names any other issue is refused by name: the
   verifier's JSON is a model's output, read over text nobody checked.
+- **A confirmed P1 or P2 that was not applied is named in the verdict line**
+  (#2615), whatever the reason: its anchor missing or found twice, its target
+  outside the brief or unreadable. Its table cell gives the reason.
 
 The edits go where the text lives:
 - an issue's body, through `gh issue edit`;
@@ -85,14 +110,18 @@ The edits go where the text lives:
 - a plan file, in place.
 
 The comment is the one #243 defined: `### 🔥 Grill of the plan, <date>`, then
-`**Verdict:** <word>: N verified P1/P2 applied, M rejected (<who>).`, then a
+`**Verdict:** <word>: N verified P1/P2 applied, M rejected (<who>).` (with
+`K not applied (G2, G5), ` before the rejected when there are any), then a
 table of finding, verdict and change. A finding of an existing tool shows as
 `🧰 existing tool:`.
 - An issue's comment (a train's, a car's) is keyed by its dated first line.
   A second `--apply` the same day edits that day's comment and reports the
   same counts. A later grill posts a new comment, and an older grill stays.
   `grillOf` reads the newest, which is what `plan-lint.mjs` shows as
-  "grilled <date>: <verdict>".
+  "grilled <date>: <verdict>". `grillResult` reads the comment back, one
+  posted before #2615 too: the make-up is ❌ on `NO GO`, on a verdict that is
+  none of the three words, and on a confirmed P1 or P2 its table says was not
+  applied.
 - A Discussion gets a new comment through `addDiscussionComment`.
 - A plan file's is printed.
 

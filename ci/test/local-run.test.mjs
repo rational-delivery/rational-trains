@@ -535,6 +535,22 @@ test('[1936-ecf6d8] link-modules links nothing for a declared adapter that is no
   }
 });
 
+// protects: a product whose own adapter installs by pnpm run with none of its dependencies (integration)
+test('[2339-8f70ec] link-modules links for a custom adapter whose installing lockfile is pnpm\'s; one whose manager makes no node_modules still gets none', () => {
+  const js = JSON.parse(fs.readFileSync(path.join(systemRoot(), 'lib/seams/js.adapter.json'), 'utf8'));
+  const uv = { ...js, id: 'py', lockfiles: [{ file: 'uv.lock', manager: 'uv', format: 'uv-lock', osv: false, installs: true }, { ...js.lockfiles[0], installs: false }], managers: { ...js.managers, uv: { install: 'uv sync', run: { command: 'uv', separator: '' }, exec: ['uv', 'run'], filters: false } }, scripts: 'uv' };
+  const src = tmp('rt-2339-src-');
+  for (const [name, text] of Object.entries({ 'mine.json': JSON.stringify({ ...js, id: 'mine' }), 'uv.json': JSON.stringify(uv), 'pnpm-lock.yaml': "lockfileVersion: '9.0'\n", 'uv.lock': 'version = 1\n' })) fs.writeFileSync(path.join(src, name), text);
+  const link = (adapter) => {
+    const [inst, ws] = [pnpmInstall().inst, tmp('rt-2339-ws-')];
+    const run = spawnSync(process.execPath, [path.join(systemRoot(), 'ci/link-modules.mjs'), inst, ws], { cwd: src, encoding: 'utf8', env: { ...process.env, RT_PRODUCT_ADAPTER: adapter } });
+    assert.equal(run.status, 0, run.stderr);
+    return { linked: fs.existsSync(path.join(ws, 'node_modules/dep/index.js')), said: run.stderr.trim() };
+  };
+  assert.deepEqual(link('mine.json'), { linked: true, said: '' });
+  assert.deepEqual(link('uv.json'), { linked: false, said: 'link-modules: the product adapter py (uv.json) is not JS, whose install makes node_modules: nothing linked' });
+});
+
 const BUILD_MS = 30 * 60_000;
 test('#746 a real docker: the run in the built image completes as this uid, and the host reads its report', { skip: unlessReal('docker'), timeout: BUILD_MS }, async () => {
   const box = checkout({}, { git: true });

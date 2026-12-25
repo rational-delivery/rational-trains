@@ -213,28 +213,27 @@ export const SHELL_POLICY = 'shell_environment_policy.exclude=["*KEY*"]';
 
 const LIMIT_CODE = 'usage_limit_reached';
 
-/** @returns {{ resetsAt: string | null } | null} the plan's limit as an error event's code names it; its words, or stderr, never count */
+// The 0.166 CLI sends no code, only this sentence (#2745).
+const LIMIT_SENTENCE = /^You[’']ve hit your usage limit/;
+
+/** @param {any} e an `error` or `turn.failed` event @returns {{ resetsAt: string | null } | null} */
+function limitIn(e) {
+  let hit = LIMIT_SENTENCE.test(e.type === 'error' ? e.message : e.error?.message);
+  let resetsAt = null;
+  const walk = (value, key) => {
+    if (key === 'message') return;
+    if (key === 'resets_at') resetsAt ??= bqIso(value);
+    if (key === LIMIT_CODE || value === LIMIT_CODE) hit = true;
+    if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) walk(v, k);
+  };
+  walk(e, null);
+  return hit ? { resetsAt } : null;
+}
+
+/** @returns {{ resetsAt: string | null } | null} the plan's limit: an error event's code, or the CLI's own sentence opening its message; other words, other events and stderr never count */
 export function limitOf(stdout) {
-  for (const line of String(stdout ?? '').split('\n')) {
-    let e;
-    try {
-      e = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (e?.type !== 'error' && e?.type !== 'turn.failed') continue;
-    let hit = false;
-    let resetsAt = null;
-    const walk = (value, key) => {
-      if (key === 'message') return;
-      if (key === 'resets_at') resetsAt ??= bqIso(value);
-      if (key === LIMIT_CODE || value === LIMIT_CODE) hit = true;
-      if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) walk(v, k);
-    };
-    walk(e, null);
-    if (hit) return { resetsAt };
-  }
-  return null;
+  const limits = eventsOf(stdout).filter((e) => e?.type === 'error' || e?.type === 'turn.failed').map(limitIn).filter((l) => l !== null);
+  return limits.find((l) => l.resetsAt) ?? limits[0] ?? null;
 }
 
 // Read only once the plan's limit is hit; it goes into the retry's environment alone.

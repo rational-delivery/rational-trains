@@ -7,12 +7,14 @@ import { performance } from 'node:perf_hooks';
 import { excessOf } from './excess.mjs';
 import { fileKinds } from '../../lib/line-kinds.mjs';
 import { HALSTEAD_ID, HALSTEAD_RULE, maintainability, volumesOf } from '../../lib/maintainability.ts';
-import { product, productFact, staticScope } from '../../lib/product.mjs';
+import { holds, product, productFact, staticScope } from '../../lib/product.mjs';
 import { loadSettings } from '../../lib/settings.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 
 const APP = product().appDir;
 export const FROM_APP = ['eslint', 'eslint-plugin-sonarjs'];
+/** @public its own time limit: run.mjs reads it through import(), which knip cannot follow */
+export const LIMIT_MS = 240_000;
 /** @public the analysis classes it serves (#2589): run.mjs and declare.mjs read it through import(), which knip cannot follow */
 export const CLASSES = Object.freeze([
   { class: 'lint', metric: '*', unit: 'findings', direction: 'lower' },
@@ -29,16 +31,51 @@ export function pluginsOf(pkg) {
 export const OLD_SCOPE = Object.freeze({ folders: Object.freeze(['src']), extensions: Object.freeze(['.js', '.jsx']) });
 /** @param {(key: string) => string | null} [fact] */
 export const scopeOf = (fact) => /** @type {{ folders: string[], extensions: string[] }} */ (staticScope(OLD_SCOPE, fact));
-/** @param {(key: string) => string | null} [fact] */
-export function lintArgs(fact) {
-  const { folders, extensions } = scopeOf(fact);
-  return [...folders, '--ext', extensions.join(',')];
+const inTheApp = (/** @type {string} */ folder) => holds(APP, folder);
+/** ESLint's arguments for a run from `cwd`: unset, the app's own. @param {(key: string) => string | null} [fact] @param {{ cwd?: string, folders?: string[] }} [run] */
+export function lintArgs(fact, { cwd = APP, folders = scopeOf(fact).folders.filter(inTheApp) } = {}) {
+  return [...folders.map((folder) => path.posix.relative(cwd, folder) || '.'), '--ext', scopeOf(fact).extensions.join(',')];
 }
 
 /** The product's config (RT_ESLINT_CONFIG), absolute, or undefined: ESLint's own lookup. @param {string} cwd @param {(key: string) => string | null} [fact] */
 export function configFile(cwd, fact = productFact) {
   const file = fact('eslintConfig');
   return file == null ? undefined : path.resolve(cwd, file);
+}
+
+const eslintOf = (/** @type {string} */ app) => createRequire(path.join(app, 'package.json'))('eslint').ESLint;
+
+/** The config ESLint's own lookup finds for the app, absolute. @param {string} app @returns {Promise<string>} */
+async function lookedUp(app) {
+  const file = await new (eslintOf(app))({ cwd: app }).findConfigFile?.();
+  if (!file) throw new Error(`eslint finds no config for ${APP}, which the folders outside it are linted by: name it in RT_ESLINT_CONFIG`);
+  return file;
+}
+
+/** The nearest folder at or above `folder` with a package.json, never one that holds the app; else its parent. @param {string} root @param {string} folder */
+function packageOf(root, folder) {
+  for (let dir = folder; !holds(dir, APP); dir = path.posix.dirname(dir)) if (fs.existsSync(path.join(root, dir, 'package.json'))) return dir;
+  return path.posix.dirname(folder);
+}
+
+/** @typedef {{ cwd: string, config: string | undefined, args: string[] }} LintRun  cwd from the root; config undefined: ESLint's own lookup */
+
+/**
+ * The app's folders in one run from the app, each other folder in its own from its package (#2452), so a config's `src/**` means the
+ * same there; a config the lookup finds above both keeps its own folder, which its patterns are written from.
+ * @param {string} root @param {(key: string) => string | null} [fact] @returns {Promise<LintRun[]>}
+ */
+export async function lintRuns(root, fact = productFact) {
+  const app = path.resolve(root, APP);
+  const named = configFile(app, fact);
+  const { folders } = scopeOf(fact);
+  const beside = folders.filter((folder) => !inTheApp(folder));
+  const runs = beside.length < folders.length ? [{ cwd: APP, config: named, args: lintArgs(fact) }] : [];
+  if (!beside.length) return runs;
+  const config = named ?? (await lookedUp(app));
+  const base = named ? APP : path.relative(root, path.dirname(config)).split(path.sep).join('/') || '.';
+  const cwdOf = (/** @type {string} */ folder) => (holds(base, folder) ? base : packageOf(root, folder));
+  return [...runs, ...beside.map((folder) => ({ cwd: cwdOf(folder), config, args: lintArgs(fact, { cwd: cwdOf(folder), folders: [folder] }) }))];
 }
 
 /** A message with no rule (a file ESLint could not parse, an unused disable comment) as a rule held at 0. */
@@ -73,6 +110,7 @@ export function findingsOf(results, rel = (file) => file) {
 export async function lint(ctx, { command, args, cwd, env = {} }) {
   // Into a file, not stdout: the JSON is several MB.
   const out = path.join(ctx.tmp, 'eslint.json');
+  fs.rmSync(out, { force: true });
   const [cmd, ...pre] = command;
   const { code, signal } = await ctx.exec(cmd, [...pre, ...args, '--format', 'json', '--output-file', out], { cwd, env });
   // 0: nothing above a warning; 1: an error, counted like the rest; anything else is ESLint itself broken.
@@ -93,11 +131,10 @@ export async function lint(ctx, { command, args, cwd, env = {} }) {
 /**
  * Every rule the app's config turns on for the files read, as a finding of count 0: a held rule with none gets its row.
  * @param {string[]} paths the files ESLint read, absolute
- * @param {string} cwd the app's folder, absolute
+ * @param {string} app the app's folder, absolute @param {{ cwd: string, config: string | undefined }} [run] its cwd absolute
  */
-export async function configuredRules(paths, cwd) {
-  const { ESLint } = createRequire(path.join(cwd, 'package.json'))('eslint');
-  const eslint = new ESLint({ cwd, overrideConfigFile: configFile(cwd) });
+export async function configuredRules(paths, app, { cwd, config } = { cwd: app, config: configFile(app) }) {
+  const eslint = new (eslintOf(app))({ cwd, overrideConfigFile: config });
   const on = new Map();
   for (const file of paths) {
     for (const [rule, entry] of Object.entries((await eslint.calculateConfigForFile(file))?.rules ?? {})) {
@@ -274,10 +311,9 @@ export function withDeadline(promise, ms) {
 
 /**
  * The second, report-only pass: the measured rules at limit 0, so every function reports its value, and Halstead counts.
- * @param {string[]} paths the files the first pass read, absolute @param {string} cwd the app's folder, absolute @param {string[]} rules
+ * @param {string[]} paths the files the first pass read, absolute @param {{ app: string, cwd: string, config: string | undefined }} run its folders absolute @param {string[]} rules
  */
-async function complexityPass(paths, cwd, rules) {
-  const { ESLint } = createRequire(path.join(cwd, 'package.json'))('eslint');
+async function complexityPass(paths, { app, cwd, config }, rules) {
   // `files` is needed: an override with none is checked against configs without the plugins, and fails.
   const files = scopeOf().extensions.map((ext) => `**/*${ext}`);
   const [plugin, name] = HALSTEAD_ID.split('/');
@@ -285,27 +321,55 @@ async function complexityPass(paths, cwd, rules) {
   const counted = counting ? { 'no-restricted-syntax': COUNTED_RULE } : {};
   const overrideConfig = { files, plugins: { [plugin]: { rules: { [name]: HALSTEAD_RULE } } }, rules: { ...Object.fromEntries(rules.map((rule) => [rule, ['warn', 0]])), [HALSTEAD_ID]: 'warn', ...counted } };
   const passes = new Set([HALSTEAD_ID, ...Object.keys(counted), ...rules]);
-  const results = await new ESLint({ cwd, overrideConfigFile: configFile(cwd), overrideConfig, ruleFilter: ({ ruleId }) => passes.has(ruleId) }).lintFiles(paths);
+  const results = await new (eslintOf(app))({ cwd, overrideConfigFile: config, overrideConfig, ruleFilter: ({ ruleId }) => passes.has(ruleId) }).lintFiles(paths);
   return { ...measuresOf(results, rules), volumes: volumesOf(results), counted: counting ? countedOf(results) : {} };
+}
+
+/** One run's first pass, with the rules on for its files. @param {any} ctx @param {LintRun} run */
+async function firstPass(ctx, { cwd, config, args }) {
+  const at = { app: path.resolve(ctx.root, APP), cwd: path.resolve(ctx.root, cwd), config };
+  const read = await lint(ctx, { command: [ctx.appBin('eslint')], args: [...args, ...(config ? ['--config', config] : [])], cwd, env: { NODE_ENV: 'development' } });
+  const configured = await configuredRules(read.paths, at.app, at);
+  if (cwd !== APP && configured.length === 0) throw new Error(`eslint's config turns no rule on for the files of ${args[0]} in ${cwd}: check its \`files\` patterns, which are read from there`);
+  // Only a rule the config turns on: its plugin is registered for these files.
+  return { ...read, at, configured, measured: configured.map((r) => r.rule).filter((rule) => rule in MEASURED) };
+}
+
+/** The runs' first passes as one: a rule is configured once, with its first run's severity. @param {Awaited<ReturnType<typeof firstPass>>[]} passes */
+const joined = (passes) => ({
+  findings: passes.flatMap((p) => p.findings),
+  paths: passes.flatMap((p) => p.paths),
+  results: passes.flatMap((p) => p.results),
+  suppressed: sum(passes.map((p) => p.suppressed)),
+  configured: passes.flatMap((p) => p.configured).filter((r, i, all) => all.findIndex((o) => o.rule === r.rule) === i),
+});
+
+/** Each run's second pass, joined; cognitive is null where one run did not measure it. @param {Awaited<ReturnType<typeof firstPass>>[]} passes @param {typeof complexityPass} pass */
+async function secondPass(passes, pass) {
+  const each = [];
+  for (const { paths, at, measured } of passes) each.push(await pass(paths, at, measured));
+  return {
+    cyclomatic: new Map(each.flatMap((m) => [...m.cyclomatic])),
+    cognitive: each.some((m) => m.cognitive === null) ? null : each.flatMap((m) => m.cognitive),
+    volumes: new Map(each.flatMap((m) => [...m.volumes])),
+    counted: Object.fromEntries(Object.keys(each[0].counted).map((name) => [name, sum(each.map((m) => m.counted[name]))])),
+  };
 }
 
 export async function run(ctx, pass = complexityPass) {
   const started = performance.now();
-  const app = path.resolve(ctx.root, APP);
-  const config = configFile(app);
-  const { findings, files, suppressed, paths, results } = await lint(ctx, { command: [ctx.appBin('eslint')], args: [...lintArgs(), ...(config ? ['--config', config] : [])], cwd: APP, env: { NODE_ENV: 'development' } });
-  const pkg = JSON.parse(fs.readFileSync(path.join(app, 'package.json'), 'utf8'));
-  const configured = await configuredRules(paths, app);
-  // Only a rule the config turns on: its plugin is registered for these files.
-  const measured = configured.map((r) => r.rule).filter((rule) => rule in MEASURED);
-  const excess = excessFindings(results, configured.filter((r) => measured.includes(r.rule)), ctx.rel);
+  const passes = [];
+  for (const one of await lintRuns(ctx.root)) passes.push(await firstPass(ctx, one));
+  const { findings, paths, results, suppressed, configured } = joined(passes);
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(ctx.root, APP, 'package.json'), 'utf8'));
+  const excess = excessFindings(results, configured.filter((r) => r.rule in MEASURED), ctx.rel);
   const kinds = kindsOf(paths, ctx.rel);
-  const measures = measured.includes('complexity') ? await withDeadline(pass(paths, app, measured), COMPLEXITY_SHARE * (ctx.limitMs ?? Number(loadSettings().get('staticLimitMs'))) - (performance.now() - started)).catch(() => null) : null;
+  const measures = passes.every((p) => p.measured.includes('complexity')) ? await withDeadline(secondPass(passes, pass), COMPLEXITY_SHARE * (ctx.limitMs ?? Number(loadSettings().get('staticLimitMs'))) - (performance.now() - started)).catch(() => null) : null;
   return {
     version: [ctx.npmVersion('eslint'), ...pluginsOf(pkg).map((name) => `${name} ${ctx.npmVersion(name)}`)].join(', '),
     // After the real findings, so a rule's severity is the one it reported with.
     findings: [...findings, ...configured, ...excess.findings],
     ...(excess.reason ? { reason: excess.reason } : {}),
-    metrics: { files, suppressed, ...commentShare(kinds), ...(measures ? { ...complexityMetrics(paths, measures), ...maintainabilityMetrics(paths, kinds, measures), ...densityMetrics(kinds, measures.counted) } : {}) },
+    metrics: { files: paths.length, suppressed, ...commentShare(kinds), ...(measures ? { ...complexityMetrics(paths, measures), ...maintainabilityMetrics(paths, kinds, measures), ...densityMetrics(kinds, measures.counted) } : {}) },
   };
 }

@@ -36,6 +36,7 @@ import { tokenHolder, withToken } from '../lib/gcloud.mjs';
 import { carriedIssues, planRow } from '../lib/issue-refs.mjs';
 import { liveDetail, NO_PRODUCTION, previewProject, production, productFact } from '../lib/product.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { issueAsList } from '../cloud-reviewer/known-issue.mjs';
 import { isRelease } from '../lib/release.mjs';
 
 export const bundleOf = (html) => String(html ?? '').match(/assets\/index-[^"']*\.js/)?.[0] ?? null;
@@ -304,20 +305,30 @@ export async function stampTrainCars(pr, { post = false, gh = ghJson, fetchImpl 
     const sessions = async () => (usage ??= await sessionsImpl());
     const cars = [];
     const warnings = new Set();
-    for (const [k, c] of newest.entries()) {
-// Board writes spread out, as train-board.mjs does.
-      if (post && k && pause) sleep(pause);
+    const stampCar = async (c, stamped) => {
       const r = await authed((auth) => fieldsImpl(c.pr, { post, readCarImpl: withLive, sessionsImpl: sessions, token: auth }));
-      cars.push({ issue: c.issue, pr: c.pr, ok: r.ok, values: r.values ?? null, error: r.error ?? null });
+      Object.assign(stamped, { ok: r.ok, values: r.values ?? null, error: r.error ?? null });
       if (r.warning) warnings.add(r.warning);
       if (post && summaryImpl) {
         const summary = await authed((auth) => summaryImpl(c.pr, { post: true, readCarImpl: withLive, token: auth, from: 'write' }));
         if (summary.ok) log(`== car summary on #${summary.issue}`);
       }
-      if (!r.ok) continue;
+      if (!r.ok) return;
       const s = (await sessions()).get(Number(c.issue));
       const session = s ? `session $${s.costUsd.toFixed(2)} (lanes ${s.agents}, $${s.agentCostUsd.toFixed(2)}${s.unmapped ? `, ${s.unmapped} unmapped` : ''})` : 'no session';
       log(`== ${post ? 'live' : 'would stamp live'} on #${c.issue} (PR #${c.pr}): ${r.values?.Live ?? '?'}, version ${r.values?.Version ?? '?'}, PR to live ${r.values?.['PR to live (min)'] ?? '?'} min; ${session}`);
+    };
+    for (const [k, c] of newest.entries()) {
+// Board writes spread out, as train-board.mjs does.
+      if (post && k && pause) sleep(pause);
+      const stamped = { issue: c.issue, pr: c.pr, ok: false, values: null, error: null };
+      cars.push(stamped);
+      try {
+        await stampCar(c, stamped);
+      } catch (error) {
+        Object.assign(stamped, { ok: false, error: firstLine(error) });
+        log(`!! #${c.issue} not stamped: ${stamped.error}`);
+      }
     }
     for (const w of warnings) log(`!! ${w}`);
 // #659: a car's PR merged into the train branch, not the default one, so GitHub never closed its issue.
@@ -366,14 +377,7 @@ export function closeCarried({ train, pr, cars, skip, post, gh = ghJson, readTra
   const closed = [];
   for (const [n, car] of carriedBy) {
     const why = `carried by car #${car}, whose train #${train} is released`;
-    let state;
-    try {
-      state = gh(['issue', 'view', String(n), '--repo', config().repo, '--json', 'state'])?.state;
-    } catch (error) {
-      log(`!! #${n}, ${why}: its state could not be read (${firstLine(error)}), so it is left as it is`);
-      continue;
-    }
-    if (state !== 'OPEN') continue;
+    if (!closable(n, car, why, { gh, log })) continue;
     if (!post) {
       log(`== would close #${n}: ${why}`);
       continue;
@@ -387,6 +391,23 @@ export function closeCarried({ train, pr, cars, skip, post, gh = ghJson, readTra
     }
   }
   return closed;
+}
+
+/**
+ * An open issue its car closes; one that cannot be read, or a known-issues list (#2333), is left open and said.
+ * @param {number} n @param {number} car @param {string} why @param {{ gh: Function, log: (line: string) => void }} o
+ */
+function closable(n, car, why, { gh, log }) {
+  let issue;
+  try {
+    issue = issueAsList(n, gh);
+  } catch (error) {
+    log(`!! #${n}, ${why}: its state could not be read (${firstLine(error)}), so it is left as it is`);
+    return false;
+  }
+  if (issue.state !== 'OPEN') return false;
+  if (issue.list) log(`== #${n} left open: ${issue.list} closes when its lines are decided, never as carried by car #${car}`);
+  return !issue.list;
 }
 
 /** @param {string} body @param {Set<number>} released @param {Set<number>} skip @returns {Map<number, number>} each carried issue's car */

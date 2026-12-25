@@ -21,15 +21,28 @@ const e2eCache = (env = process.env) => cacheDir('cloud-e2e', { env });
 /** A branch's name as the wrappers tag it. @param {string} branch */
 export const branchTag = (branch) => String(branch).replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 100);
 
+const ROOT_MARK = ':/';
+
+/** The first root entry that is no clean path from the repository's root stops the selection. @param {Record<string, string[]>} covers */
+function checkRootEntries(covers) {
+  for (const [id, entries] of Object.entries(covers)) {
+    const bad = entries.find((c) => c.startsWith(ROOT_MARK) && c.slice(ROOT_MARK.length).replace(/\/$/, '').split('/').some((part) => ['', '.', '..'].includes(part)));
+    if (bad !== undefined) throw new Error(`the flow ${id} covers "${bad}": after ${ROOT_MARK} comes a path from the repository's root, with no empty, "." or ".." part`);
+  }
+}
+
 /**
- * The flows `changed` (paths from the repository's root) reaches, in `covers`' order.
+ * The flows `changed` (paths from the repository's root) reaches, in `covers`' order: an entry that opens with `:/` is
+ * a path from the repository's root, any other one from the app's folder.
  * @param {{ changed: string[], covers: Record<string, string[]>, appDir: string, qaDir: string }} options
  * @returns {string[]}
  */
 export function flowsReached({ changed, covers, appDir, qaDir }) {
+  checkRootEntries(covers);
   const inApp = changed.map((f) => (appDir === '.' ? f : f.startsWith(`${appDir}/`) ? f.slice(appDir.length + 1) : null)).filter((f) => f != null);
+  const reaches = (/** @type {string} */ c) => (c.startsWith(ROOT_MARK) ? changed.some((f) => f.startsWith(c.slice(ROOT_MARK.length))) : inApp.some((f) => f.startsWith(c)));
   return Object.entries(covers)
-    .filter(([id, folders]) => changed.includes(path.posix.join(qaDir, 'flows', `${id}.mjs`)) || inApp.some((f) => folders.some((c) => f.startsWith(c))))
+    .filter(([id, entries]) => changed.includes(path.posix.join(qaDir, 'flows', `${id}.mjs`)) || entries.some(reaches))
     .map(([id]) => id);
 }
 

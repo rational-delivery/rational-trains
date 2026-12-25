@@ -40,6 +40,13 @@ url=$(QA=$qa node --input-type=module -e '
   if (url) process.stdout.write(new URL(url).origin);
 ' "$url" "$flows")
 
+# The build in force, resolved here whole as cloud-sweep.sh does (#1937): the build step has none of this environment.
+sweep_build=
+if [ -z "$url" ]; then
+  sweep_build=$(node rational-trains/ci/sweep-build.mjs --resolve) || exit 1
+  if [ "$sweep_build" = none ]; then echo "RT_SWEEP_BUILD is none: the product builds nothing to run the flows on, so they take --url <preview-url>" >&2; exit 64; fi
+fi
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 branch=$(git branch --show-current || true)
@@ -76,7 +83,7 @@ echo "== end-to-end flows in Cloud Build: $run${url:+ (on $url)}"
 set +e
 gcloud beta builds submit "$tmp/source.tgz" --project "$PROJECT" --region "$REGION" \
   --config "$tmp/cloudbuild.yaml" \
-  --substitutions "^~^_RUNNER=$image~_RUN=$run~_BRANCH=$branch~_COMMIT=$commit~_BRANCH_TAG=$branch_tag~_FLOWS=$flows~_URL=$url~_APP_ENV_SECRET=$app_env_secret~_EVIDENCE=$evidence~_DEPLOYMENT=$deployment" \
+  --substitutions "^~^_RUNNER=$image~_RUN=$run~_BRANCH=$branch~_COMMIT=$commit~_BRANCH_TAG=$branch_tag~_FLOWS=$flows~_URL=$url~_APP_ENV_SECRET=$app_env_secret~_SWEEP_BUILD=$sweep_build~_EVIDENCE=$evidence~_DEPLOYMENT=$deployment" \
   --gcs-source-staging-dir "$STAGING" --quiet > "$tmp/build.log" 2>&1
 status=$?
 set -e

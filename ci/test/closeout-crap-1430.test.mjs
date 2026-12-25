@@ -111,6 +111,27 @@ test("#1430 a lowering from a run writes the baseline's function list; a count i
   assert.throws(() => parseBaseline('{"tool":"crapper","mode":"enforce","functions":{"list":[1]}}', 'crapper'), /"functions" is not/);
 });
 
+// protects: an incomplete build's uncovered count taken for the baseline's, after which every build that lost the same coverage passes (integration)
+test("#2342 no baseline is lowered from an incomplete coverage build; an approved raise alone takes its count", () => {
+  const run = '2026-11-21T10-00-00Z_train-0.7.35_aaaaaaa_123abc';
+  const from = (uncovered, options) => {
+    const root = tree('enforce', { ...LIST, uncovered: 1 });
+    const baselineDir = [path.join(root, path.relative(ROOT, BASELINE_DIRS.at(-1)))];
+    const reportDir = tmp();
+    fs.mkdirSync(path.join(reportDir, 'static'));
+    const rules = { 'crap-over-30': { count: 1, severity: 'warning', places: [] } };
+    fs.writeFileSync(path.join(reportDir, 'static/crapper.json'), JSON.stringify({ tool: 'crapper', mode: 'enforce', status: 'ok', rules, metrics: { files: 455, files_uncovered: uncovered }, functions: [fn('route', 9)] }));
+    const { ok, entries } = update({ reportDir, baselineDir, run, ...options });
+    return { ok, said: entries[0].error ?? entries[0].skipped, kept: parseBaseline(fs.readFileSync(path.join(baselineDir[0], 'crapper.json'), 'utf8'), 'crapper').functions };
+  };
+  const named = from(56, { tools: ['crapper'] });
+  assert.deepEqual([named.ok, named.kept], [false, { ...LIST, uncovered: 1 }]);
+  assert.match(named.said, /its coverage build is incomplete/);
+  assert.deepEqual(from(56, {}).kept, { ...LIST, uncovered: 1 }, 'every tool at once passes over it');
+  assert.equal(from(56, { tools: ['crapper'], raise: true }).kept.uncovered, 56);
+  assert.equal(from(10, { tools: ['crapper'] }).kept.uncovered, 10);
+});
+
 // protects: a missing list read as an empty one, blaming the train for every old high-CRAP function, or a moved line read as new
 test('#1430 the new functions: by module and name, a missing list unavailable, an empty one genuine', () => {
   assert.match(addedFunctions(record(A, tool(undefined, 2)), LIST).unavailable, /records no function list: it predates #1430/);

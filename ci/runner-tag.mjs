@@ -224,11 +224,14 @@ export function runnerTag({ root, env = process.env, settings }) {
   const hash = crypto.createHash('sha256');
   // Only TRACKED .npmrc and .pnpmfile.cjs count and go up: an untracked .npmrc is where a personal registry token lives.
   const optional = ['.npmrc', '.pnpmfile.cjs'].filter((rel) => tracked(root, rel));
-  for (const rel of [lock, 'pnpm-workspace.yaml']) hash.update(`${rel}\0${read(rel)}\0`);
+  const present = [...['pnpm-workspace.yaml'].filter((rel) => fs.existsSync(path.join(root, rel))), ...optional];
+  const entry = (/** @type {string} */ rel) => `${rel}\0${present.includes(rel) ? read(rel) : '(none)'}\0`;
+  hash.update(`${lock}\0${read(lock)}\0`);
+  hash.update(entry('pnpm-workspace.yaml'));
   hash.update(`${DOCKERFILE}\0${rendered}\0`);
-  for (const rel of ['.npmrc', '.pnpmfile.cjs']) hash.update(`${rel}\0${optional.includes(rel) ? read(rel) : '(none)'}\0`);
+  for (const rel of ['.npmrc', '.pnpmfile.cjs']) hash.update(entry(rel));
   for (const rel of hashed) hash.update(manifestEntry(rel, JSON.parse(read(rel))));
-  return { tag: hash.digest('hex').slice(0, 16), manager, filters, dockerfile: rendered, staged: [lock, 'pnpm-workspace.yaml', ...optional, ...hashed], hashed };
+  return { tag: hash.digest('hex').slice(0, 16), manager, filters, dockerfile: rendered, staged: [lock, ...present, ...hashed], hashed };
 }
 
 /**
@@ -318,10 +321,25 @@ function needs() {
   return `RUN node -e "if (+process.versions.node.split('.')[0] < ${major}) { console.error('the runner needs Node ${major} or later, and this image has ' + process.version); process.exit(1); }" && git --version && bash --version > /dev/null`;
 }
 
+/** The word a command runs, past its leading NAME=value assignments. @param {string} install @returns {string} */
+const commandWord = (install) => /^(?:[A-Za-z_]\w*=(?:\\.|"[^"]*"|'[^']*'|[^\s"'\\])*\s+)*(\S*)/.exec(install)?.[1] ?? '';
+
 /**
- * A declared image profile (#457): the product's Dockerfile, or the system's with its install slot filled (and the manager
- * the command names, where Node does not bring it), then the install over RT_INSTALL_INPUTS. The tag hashes that
- * Dockerfile and the inputs' bytes, and reads no lockfile.
+ * The managers a declared install needs and Node does not bring: the one its command runs, and the adapter's scripts
+ * manager where the reference knows it (uv is no npm package).
+ * @param {string} root @param {import('../lib/seams/product-adapter.mjs').Adapter} adapter @param {string} install @returns {string | null}
+ */
+function commandBlock(root, adapter, install) {
+  const word = commandWord(install);
+  const needed = [Object.hasOwn(adapter.managers, word) ? word : BROUGHT, Object.hasOwn(JS.managers, adapter.scripts) ? adapter.scripts : BROUGHT];
+  const blocks = [...new Set(needed)].filter((m) => m !== BROUGHT).map((m) => managerBlock(root, m));
+  return blocks.length ? blocks.join('\n') : null;
+}
+
+/**
+ * A declared image profile (#457): the product's Dockerfile, or the system's with its install slot filled (and
+ * commandBlock's managers), then the install over RT_INSTALL_INPUTS. The tag hashes that Dockerfile and the inputs'
+ * bytes, and reads no lockfile.
  * @param {{ root: string, read: (rel: string) => string, install: string | null, own: string | null, inputs: string | null, value: string | null, adapterValue: string | null }} options
  */
 function imageTag({ root, read, install, own, inputs, value, adapterValue }) {
@@ -337,8 +355,7 @@ function imageTag({ root, read, install, own, inputs, value, adapterValue }) {
   if (install === NONE) noFilters(value, NOTHING);
   const run = install === NONE ? NO_INSTALL : `RUN ${withFilters(install, value)}`;
   const adapter = selection(root, adapterValue).adapter ?? JS;
-  const word = /** @type {string} */ (install).split(' ')[0];
-  const block = own == null && install !== NONE && word !== BROUGHT && Object.hasOwn(adapter.managers, word) ? managerBlock(root, word) : null;
+  const block = own == null ? commandBlock(root, adapter, install) : null;
   const rendered = own == null ? renderSystem(read(DOCKERFILE), block, run) : `${read(own).trimEnd()}\n\n${needs()}\nWORKDIR /app\nCOPY manifests/ ./\n${run}\n`;
   const hash = crypto.createHash('sha256').update(`Dockerfile\0${rendered}\0`);
   for (const [rel, content] of bytes) hash.update(`${rel}\0`).update(content).update('\0');

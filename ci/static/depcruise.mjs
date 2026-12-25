@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { BASELINE_DIRS, readBaseline } from './ratchet.mjs';
-import { inApp, product, staticScope } from '../../lib/product.mjs';
+import { holds, inApp, product, staticScope } from '../../lib/product.mjs';
 import { copyPrefix, inCopy } from '../../lib/system-root.mjs';
 
 const APP = product().appDir;
@@ -21,11 +21,13 @@ export const fromRootOf = ({ appDir }) => [inApp(CONFIG, appDir)];
 /** Unset, the app's src. */
 const OLD_SCOPE = Object.freeze({ folders: Object.freeze(['src']), extensions: null });
 /**
- * The folders it cruises, whole: RT_STATIC_EXTENSIONS is not passed, since a glob argument skips the config's exclude
+ * The folders it cruises, from the app's, whole: RT_STATIC_EXTENSIONS is not passed, since a glob argument skips the config's exclude
  * and doNotFollow (dependency-cruiser's expandGlob): the config narrows the kinds of file. #879
  * @param {(key: string) => string | null} [fact]
  */
-export const foldersOf = (fact) => staticScope(OLD_SCOPE, fact).folders;
+export const foldersOf = (fact) => staticScope(OLD_SCOPE, fact).folders.map((folder) => path.posix.relative(APP, folder));
+/** A path of the report, which is from the app's folder (a sibling's opens with `../`), from the repository's root. @param {string} source */
+const fromRoot = (source) => path.posix.join(APP, source);
 /** Vite's other name for src ('@/x' is src/x): tsconfig.json has no path for it, so this tool cannot follow it. */
 const SRC_ALIAS = '@/';
 export const NOT_FOLLOWED = 'import-not-followed';
@@ -75,12 +77,19 @@ function appliedRules(summary, rules, held) {
   return applied;
 }
 
+/** Throws on a folder beside the app with no module cruised: an `exclude` of `../` drops it with no word. @param {string[]} roots @param {{ source: string }[]} files */
+function checkBeside(roots, files) {
+  const dropped = roots.filter((folder) => !holds(APP, folder) && !files.some((m) => holds(folder, fromRoot(m.source))));
+  if (dropped.length) throw new Error(`depcruise cruised no file of ${dropped.join(' ')}: check \`exclude\` in ${inApp(CONFIG, APP)}`);
+}
+
 /**
  * A dependency-cruiser JSON report as the adapter's result, without the version; throws unless it is a whole cruise of the
  * folders under every rule of `rules` (the config's) and of `held` (the baseline's). Each applied rule has a row, 0 or more.
  */
 export function read(report, { lineOf = () => undefined, copy = copyPrefix(), folders = foldersOf(), rules = [], held = [] } = {}) {
-  const folderOf = (source) => folders.find((folder) => source.startsWith(`${folder}/`));
+  const roots = folders.map(fromRoot);
+  const folderOf = (source) => roots.find((folder) => holds(folder, fromRoot(source)));
   if (report === null || typeof report !== 'object' || !Array.isArray(report.modules)) throw new Error("depcruise's report has no list of modules");
   const summary = report.summary;
   if (summary === null || typeof summary !== 'object' || !Array.isArray(summary.violations)) throw new Error("depcruise's report has no summary");
@@ -96,8 +105,9 @@ export function read(report, { lineOf = () => undefined, copy = copyPrefix(), fo
 
   // The app's own files, and the first part of their paths under their folder: what a bare import of the app's code begins with.
   const files = report.modules.filter((m) => text(m?.source) && folderOf(m.source) && Array.isArray(m.dependencies));
-  if (!whole(summary.totalCruised) || summary.totalCruised === 0 || files.length === 0) throw new Error(`depcruise cruised no file of ${folders.map((folder) => inApp(folder, APP)).join(' ')}`);
-  const own = new Set(files.map((m) => m.source.slice(folderOf(m.source).length + 1).split('/')[0].replace(/\.[^.]+$/, '')));
+  if (!whole(summary.totalCruised) || summary.totalCruised === 0 || files.length === 0) throw new Error(`depcruise cruised no file of ${roots.join(' ')}`);
+  checkBeside(roots, files);
+  const own = new Set(files.map((m) => fromRoot(m.source).slice(folderOf(m.source).length + 1).split('/')[0].replace(/\.[^.]+$/, '')));
   const inFolder = (specifier) => folders.some((folder) => `${specifier}/`.startsWith(`${folder}/`));
   const isOwn = (specifier) => /^[./]/.test(specifier) || own.has(specifier.split('/')[0]) || inFolder(specifier);
 
@@ -111,7 +121,7 @@ export function read(report, { lineOf = () => undefined, copy = copyPrefix(), fo
   for (const m of report.modules) {
     if (m === null || typeof m !== 'object' || !text(m.source)) throw new Error("depcruise's report has a module with no name");
     if (!Array.isArray(m.dependencies)) throw new Error(`depcruise's report has no list of imports for ${m.source}`);
-    const file = inApp(m.source, APP);
+    const file = fromRoot(m.source);
     // The import metrics count the app's own modules, never one followed into the copy: rt#404
     const mine = folderOf(m.source) !== undefined;
     // A rule about a file and not about an import (none today): counted at the file.

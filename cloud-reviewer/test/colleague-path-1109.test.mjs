@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { created, install, names, onMain, OWNER, PROJECT, viaPlugin, world, yourMachine } from '../../ci/test/fixtures/rehearsal-world.mjs';
 import { refuseRealHome, stateDir, underTest } from '../../lib/files.mjs';
+import { promptText } from '../../lib/prompts.mjs';
 import { openDatabase } from '../../lib/sqlite.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { ledgerFile, writeLedger } from '../../lib/update-migrations.mjs';
@@ -227,7 +228,7 @@ test("#1103 #1106 the copy's default developer effort is high, the header names 
 // protects: #1108 a lane's suite run from the sandbox, a round that read nothing passed as the gate, a train review posted twice
 test('#1108 the lane runs the suite from its worktree, a review that read no file runs once more, and the train review posts once', async () => {
   const { clone } = await walk;
-  const brief = briefText({ car: '1110', title: 'the smoke', branch: 'feat/1110-smoke', version: '0.2.0', body: '', primary: clone, appDir: '.', installCommand: 'npm ci', manager: 'npm' });
+  const brief = briefText({ car: '1110', title: 'the smoke', branch: 'feat/1110-smoke', version: '0.2.0', body: '', primary: clone, appDir: '.', installCommand: 'npm ci', manager: 'npm', work: '/srv/lanes/work', template: promptText('lane/brief') });
   assert.match(brief, /^- the full suite as node (\S+-wt-1110)\/\S*train\/lane-run\.mjs --car 1110 --in \1 -- \S*ci\/cloud-test\.sh, in the car's worktree/m);
   const reads = [{ gate: 'FAIL (reviewed without reading any file)', readable: 1, changedRead: 0, changedFiles: ['a.js'], costUsd: 0.1, seconds: 1 }, { gate: 'PASS (no findings)', readable: 1, changedRead: 1, changedFiles: ['a.js'], costUsd: 0.1, seconds: 1 }];
   const focuses = [];

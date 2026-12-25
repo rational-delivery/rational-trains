@@ -176,6 +176,18 @@ file of the doctor's own (`train/doctor.mjs`, `train/doctor/`) names `gh`
   one in its own `rt-conductor-…` unit or outside the user's manager is `ok`,
   and nothing is said where no server runs
   ([Starting the conductor](train-dispatcher.md#starting-the-conductor));
+- **the shared git store's objects** (`git.objects`, #2335): the empty loose
+  objects in the store every worktree of the checkout shares, which a host
+  that dies during a commit leaves behind, and after which `git fetch` fails
+  in every worktree. `ok` with `no empty object`; else a `warn` with their
+  count, the first three paths, and each local branch and detached worktree
+  head they break: its last commit is empty, git cannot walk it, or a file in
+  it is an empty object. Its fix is in words: the empty files moved aside and
+  kept, each branch pointed back at its last sound commit, then a fetch. It
+  only reads (`train/git-store.mjs`), and walks the branches only where an
+  object is empty; an empty `objects/pack/*.keep` is git's own and is not
+  counted. A store that cannot be read is a `warn`, "not read"; no row with
+  no checkout;
 - **on macOS, the checkout's folder** (not under `~/Documents`, `~/Desktop`
   or `~/Downloads`) and **sleep on AC** (a `warn`), the deployment check's
   own `folderVerdict` and `sleepVerdict`.

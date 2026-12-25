@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { PR_HEAD_FIELDS, releaseCar } from '../../train/release-queue.mjs';
+import { CALL_LIMIT_MS, limitOf, PR_HEAD_FIELDS, releaseCar } from '../../train/release-queue.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 import { releaseFiles } from '../../train/release-files.mjs';
 import { stopLine, viewsStep, VIEWS_STEP } from '../../train/queue-views.mjs';
@@ -47,8 +47,10 @@ async function queue(files, ran = { stdout: '', status: 0 }, { top = '/r', exist
   const calls = [];
   const lines = [];
   const steps = [];
-  const sh = (cmd, args) => {
+  const limits = [];
+  const sh = (cmd, args, opts) => {
     calls.push([cmd, ...args]);
+    limits.push(limitOf(cmd, args, opts));
     if (cmd === 'git') return `${top}\n`;
     if (ran.status) throw Object.assign(new Error(`Command failed: node ${args[0]}`), ran);
     return ran.stdout;
@@ -62,7 +64,7 @@ async function queue(files, ran = { stdout: '', status: 0 }, { top = '/r', exist
     }
   };
   const error = await viewsStep({ files, step, sh, log: (l) => lines.push(l), exists }).then(() => null, (e) => e);
-  return { calls, lines, steps, error };
+  return { calls, limits, lines, steps, error };
 }
 
 // protects: #1480 the queue's new step costing a car with no SQL anything, or stopping it
@@ -81,6 +83,17 @@ test("the system at the root and a product's rational-trains/: the merged tree's
   assert.deepEqual(product.calls.at(-1), ['node', '/p/rational-trains/quality/check-views.mjs', '--dry-run-only', '--for', 'quality/views/v_trains.sql', 'train/ingest.mjs']);
   const own = await queue(['quality/views/own.sql', 'train/ingest.mjs'], undefined, { top: '/p', exists });
   assert.deepEqual([own.calls, own.steps, own.lines], [[['git', 'rev-parse', '--show-toplevel']], [], ['== BigQuery: the car changes no view or registered query of the system: no dry run']]);
+});
+
+// protects: a slow BigQuery day stopping the release at the limit of an ordinary node call (unit)
+test("[2333-00b5dd] the checker's call has the views' own limit, longer than any other node call's", async () => {
+  const { calls, limits } = await queue(['quality/check-views.mjs']);
+  assert.deepEqual(calls.map((c) => c[0]), ['git', 'node']);
+  assert.equal(limits[1], CALL_LIMIT_MS.views);
+  const args = ['quality/check-views.mjs', '--dry-run-only'];
+  assert.equal(limitOf('node', args, { limit: 'views' }), CALL_LIMIT_MS.views);
+  for (const opts of [undefined, {}]) assert.equal(limitOf('node', args, opts), CALL_LIMIT_MS.other);
+  assert.ok(CALL_LIMIT_MS.views > CALL_LIMIT_MS.other);
 });
 
 // protects: #1480 the builders the gate, railgun and PR-size checks run, and ingest's wrapper, left out of a car's dry run

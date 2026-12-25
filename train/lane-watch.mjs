@@ -24,7 +24,8 @@ import { qualityOff } from '../quality/record.mjs';
 import { issueOf, worktreePrefix } from '../quality/sessions.mjs';
 import { settled } from './push-verdict.mjs';
 import { flagText, laneWhere, lanesFile, readBeat, stateDir } from './beat-file.mjs';
-import { psRows } from './conductor-pane.mjs';
+import { etimeSeconds, psRows } from './conductor-pane.mjs';
+import { laneWorkers } from './lane-budget.mjs';
 import { laneGroups, registryOf } from './lane-stop.mjs';
 import { commandPush, notify } from './notify.mjs';
 import { ledgerFile } from './wait-for.mjs';
@@ -34,9 +35,10 @@ const CAR_RESULT = 'car-result';
 const HANDED_BACK = 'handed_back';
 const EMPTY_WAIT_MIN = 10;
 const SILENT_MIN = 30;
+const LOAD_MIN = 5;
 const MIN = 60_000;
 
-export const KIND = Object.freeze({ self: 'self-matching wait', empty: 'wait on nothing', silent: 'silent lane', overdue: 'step past its ceiling', outside: 'outside wait past its timeout' });
+export const KIND = Object.freeze({ self: 'self-matching wait', empty: 'wait on nothing', silent: 'silent lane', overdue: 'step past its ceiling', outside: 'outside wait past its timeout', load: "load past the lane's budget" });
 const WHY = Object.freeze({
   [KIND.self]: 'its pgrep -f/pkill -f pattern matches its own shell, so it never ends',
   [KIND.empty]: `nothing under it, and what it names is gone or unchanged for ${EMPTY_WAIT_MIN} min`,
@@ -60,9 +62,9 @@ const driven = (nodes, car) =>
     const rest = words.slice(words.findIndex((w) => /lane-exec\.mjs$/.test(w)) + 1 || words.length);
     return rest.some((w, i) => w === `--car=${car}` || (w === '--car' && rest[i + 1] === String(car)));
   });
-const ACTIONABLE = new Set(/** @type {string[]} */ ([KIND.self, KIND.empty, KIND.overdue, KIND.outside]));
+const ACTIONABLE = new Set(/** @type {string[]} */ ([KIND.self, KIND.empty, KIND.overdue, KIND.outside, KIND.load]));
 
-/** @typedef {{ pid: number, ppid: number, seconds: number, args: string, cwd: string | null }} Proc */
+/** @typedef {{ pid: number, ppid: number, seconds: number, args: string, cwd: string | null, cpu?: number | null }} Proc `cpu` its own CPU seconds so far, null where the platform gives none */
 /** @typedef {Proc & { car: number | null, conductor: boolean, parent: Node | null }} Node */
 /** @typedef {{ kind: string, pid: number | null, lane: string | null, car: number | null, minutes: number, why: string, route: string, wait?: string }} Flag */
 /** @typedef {{ lane: string | null, car: number | null, processes: number, running: { what: string, minutes: number }[] }} LaneRow */
@@ -84,8 +86,8 @@ function procOf(dir, name, uptime) {
     } catch {
       // Another user's process: its folder is not ours to read.
     }
-    // starttime (field 22) is in clock ticks, 100 a second on Linux.
-    return [{ pid: Number(name), ppid: Number(fields[1]), seconds: Math.max(0, Math.floor(uptime - Number(fields[19]) / 100)), args, cwd }];
+    // utime, stime (fields 14, 15) and starttime (22) are in clock ticks, 100 a second on Linux.
+    return [{ pid: Number(name), ppid: Number(fields[1]), seconds: Math.max(0, Math.floor(uptime - Number(fields[19]) / 100)), args, cwd, cpu: (Number(fields[11]) + Number(fields[12])) / 100 }];
   } catch {
     return [];
   }
@@ -100,12 +102,19 @@ export function readProc(dir = '/proc') {
     .flatMap((n) => procOf(dir, n, uptime));
 }
 
+/** `ps`'s cumulative `time` before the command, as CPU seconds (macOS writes minutes and hundredths, 75:04.31). @param {string} text @returns {{ cpu: number | null, args: string }} */
+function cpuAndArgs(text) {
+  const m = /^((?:\d+-)?[\d:]*\d:\d+)(?:[.,](\d+))?(?:\s+(.*))?$/.exec(text);
+  const whole = m ? etimeSeconds(m[1]) : null;
+  return m && whole != null ? { cpu: whole + Number(`0.${m[2] ?? 0}`), args: m[3] ?? '' } : { cpu: null, args: text };
+}
+
 /** macOS's, by `ps`, each folder by `lsof` where it can be read. @param {typeof spawnSync} [run] @param {() => { pid: number, cwd: string }[] | null} [cwds] @returns {Proc[]} */
 export function readPs(run = spawnSync, cwds = () => processCwds()) {
-  const r = run('ps', ['-A', '-o', 'pid=,ppid=,etime=,args='], { encoding: 'utf8', timeout: 30_000 });
+  const r = run('ps', ['-A', '-o', 'pid=,ppid=,etime=,time=,args='], { encoding: 'utf8', timeout: 30_000 });
   if (r.status !== 0) throw new Error(`ps exited ${r.status ?? r.signal}`);
   const folders = new Map((cwds() ?? []).map((c) => [c.pid, c.cwd]));
-  return psRows(String(r.stdout)).map((p) => ({ ...p, cwd: folders.get(p.pid) ?? null }));
+  return psRows(String(r.stdout)).map((p) => ({ ...p, ...cpuAndArgs(p.args), cwd: folders.get(p.pid) ?? null }));
 }
 
 // #2305: Claude Desktop's own CLI, whose folder holds a space on macOS (Application Support)
@@ -234,6 +243,39 @@ function loopFlags({ nodes, procs, io, now, laneOf }) {
   return flags;
 }
 
+/** @typedef {import('./lane-stop.mjs').LaneGroup} LaneGroup */
+
+/** The nearest registered group a process is in, by its leader above it. @param {Node} n @param {LaneGroup[]} groups @returns {LaneGroup | null} */
+const groupOver = (n, groups) => [n, ...ancestorsOf(n)].map((up) => groups.find((g) => g.pid === up.pid)).find(Boolean) ?? null;
+
+/** @param {number} car @param {LaneGroup | null} group */
+const loadRoute = (car, group) =>
+  group?.car === car
+    ? `the conductor stops its group: node train/lane-stop.mjs --car ${car} --pid ${group.pid} --reason stuck`
+    : 'the conductor asks the lane to stop it, by SendMessage where the lane is an Agent: it is in no group registered for the car';
+
+/**
+ * #1727: a car whose processes alive LOAD_MIN minutes or more average, together, over a core more than its lane's budget;
+ * a process with no CPU time counts for nothing.
+ * @param {Ctx} ctx @param {{ groups: LaneGroup[], budget: number }} o @returns {Flag[]}
+ */
+function loadFlags({ nodes, laneOf }, { groups, budget }) {
+  /** @type {Map<number, { pid: number, seconds: number, cores: number, group: LaneGroup | null }[]>} */
+  const held = new Map();
+  for (const n of nodes.filter((m) => Number.isFinite(m.cpu) && m.seconds >= LOAD_MIN * 60)) {
+    const group = groupOver(n, groups);
+    const car = n.car ?? group?.car;
+    if (car != null) held.set(car, [...(held.get(car) ?? []), { pid: n.pid, seconds: n.seconds, cores: Number(n.cpu) / n.seconds, group }]);
+  }
+  return [...held].flatMap(([car, procs]) => {
+    const cores = procs.reduce((sum, p) => sum + p.cores, 0);
+    if (cores <= budget + 1) return [];
+    const top = procs.reduce((a, b) => (b.cores > a.cores ? b : a));
+    const why = `its processes alive ${LOAD_MIN} min or more average ${cores.toFixed(1)} cores, over a core more than the lane's budget of ${budget}; this one is the heaviest`;
+    return [{ ...flagOf(KIND.load, { pid: top.pid, lane: laneOf[car] ?? null, car, seconds: top.seconds }), why, route: loadRoute(car, top.group) }];
+  });
+}
+
 /** @param {{ car: number, lane?: string | null, status?: string, since?: string }[]} inProgress @param {Ctx} ctx */
 function silences(inProgress, ctx) {
   const flags = [];
@@ -296,18 +338,19 @@ function laneRows(nodes, laneOf) {
 
 /**
  * The watch over stood-in or read processes; only fixed words and numbers leave it. `sandboxes` (folder to car) learns.
- * `groups`: the steps lane-run.mjs registered, reported by their ceiling and flagged once past it (#1588).
- * @param {{ procs: Proc[], root: number | null, prefix: string, lanes?: Record<string, number>, inProgress?: { car: number, lane?: string | null, status?: string, since?: string }[], now?: Date, io: Io, sandboxes?: Record<string, number>, groups?: import('./lane-stop.mjs').LaneGroup[] }} o
+ * `groups`: the steps lane-run.mjs registered, reported by their ceiling and flagged once past it (#1588). `budget`: each
+ * lane's cores (lane-budget.mjs).
+ * @param {{ procs: Proc[], root: number | null, prefix: string, lanes?: Record<string, number>, inProgress?: { car: number, lane?: string | null, status?: string, since?: string }[], now?: Date, io: Io, sandboxes?: Record<string, number>, groups?: LaneGroup[], budget?: number }} o
  * @returns {Watch}
  */
-export function watch({ procs, root, prefix, lanes = {}, inProgress = [], now = new Date(), io, sandboxes = {}, groups = [] }) {
+export function watch({ procs, root, prefix, lanes = {}, inProgress = [], now = new Date(), io, sandboxes = {}, groups = [], budget = laneWorkers({ lanes: Object.keys(lanes).length }) }) {
   const laneOf = Object.fromEntries(Object.entries(lanes).map(([lane, car]) => [Number(car), lane]));
   const nodes = root == null ? [] : treeOf(procs, root, { prefix, sandboxes });
   const ctx = { nodes, procs, io, now: now.getTime(), laneOf };
   const quiet = silences(inProgress, ctx);
   const steps = groups.map((g) => ({ lane: laneOf[g.car] ?? null, car: g.car, pid: g.pid, minutes: g.minutes, ceilingMinutes: g.ceilingMinutes }));
   const overdue = groups.filter((g) => g.overdue).map((g) => flagOf(KIND.overdue, { pid: g.pid, lane: laneOf[g.car] ?? null, car: g.car, seconds: g.minutes * 60 }));
-  return { at: now.toISOString(), root, processes: nodes.length, lanes: laneRows(nodes, laneOf), steps, flags: [...loopFlags(ctx), ...overdue, ...quiet.flags], unknown: quiet.unknown };
+  return { at: now.toISOString(), root, processes: nodes.length, lanes: laneRows(nodes, laneOf), steps, flags: [...loopFlags(ctx), ...overdue, ...loadFlags(ctx, { groups, budget }), ...quiet.flags], unknown: quiet.unknown };
 }
 
 /** @param {string} dir */
@@ -484,7 +527,10 @@ function writeState(train, dir, value) {
   }
 }
 
-const idOf = (f) => (f.wait ? `${f.kind}:${f.wait}` : `${f.kind}:${f.pid ?? ''}:${f.car ?? ''}`);
+// A load is its car's: the heaviest of equal processes changes from beat to beat.
+const idOf = (f) => (f.wait ? `${f.kind}:${f.wait}` : `${f.kind}:${f.kind === KIND.load ? '' : (f.pid ?? '')}:${f.car ?? ''}`);
+/** A load no longer flagged is over, so the car's next one is pushed again. @param {string[]} pushed @param {Flag[]} flags */
+const stillSent = (pushed, flags) => pushed.filter((id) => !id.startsWith(`${KIND.load}:`) || flags.some((f) => idOf(f) === id));
 
 /** @param {string} text @param {number} train @param {number | null} car */
 const blockPush = (text, train, car) => notify({ source: 'lane-watch', kind: 'stall', severity: 'action', train, car, text }, { push: commandPush(text, { urgent: true, noTopic: true }) });
@@ -502,7 +548,8 @@ const blockText = (f, train) =>
 export function pushUnanswered(train, flags, before, { dir = stateDir(), push = blockPush } = {}) {
   try {
     const kept = readJson(stateFile(train, dir), {});
-    const sent = Array.isArray(kept.pushed) ? kept.pushed : [];
+    const pushed = Array.isArray(kept.pushed) ? kept.pushed : [];
+    const sent = stillSent(pushed, flags);
     const seen = new Set((before ?? []).map(idOf));
     const due = flags.filter((f) => ACTIONABLE.has(f.kind) && (f.kind === KIND.outside || seen.has(idOf(f))) && !sent.includes(idOf(f)));
     // #2519: an unsettled flag keeps the words it was first pushed with, even across a beat that misses it, so its hand-off's key holds until its receipt.
@@ -514,7 +561,7 @@ export function pushUnanswered(train, flags, before, { dir = stateDir(), push = 
       if (done) delete words[idOf(f)];
       return done;
     }).map(idOf);
-    if (said.length || due.length) writeState(train, dir, { ...kept, pushed: [...sent, ...said].slice(-200), words: Object.fromEntries(Object.entries(words).slice(-200)) });
+    if (due.length || sent.length < pushed.length) writeState(train, dir, { ...kept, pushed: [...sent, ...said].slice(-200), words: Object.fromEntries(Object.entries(words).slice(-200)) });
     return said;
   } catch (error) {
     process.stderr.write(`lane watch: the block was not pushed (${String(error?.message ?? error).split('\n')[0]}); the beat goes on\n`);

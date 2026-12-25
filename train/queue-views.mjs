@@ -40,7 +40,7 @@ export async function viewsStep({ files, step, sh, log, exists = fs.existsSync }
   return step(VIEWS_STEP, async () => {
     let out = '';
     try {
-      out = sh('node', [path.join(top, prefix, CHECKER), '--dry-run-only', '--for', ...own]);
+      out = sh('node', [path.join(top, prefix, CHECKER), '--dry-run-only', '--for', ...own], { limit: 'views' });
     } catch (error) {
       for (const line of linesOf(error?.stdout)) log(line);
       throw new Error(stopLine(error));

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { pollUntil, processRows, running } from '../../lib/supervise.mjs';
+import { leaderOver, pollUntil, processRows, running } from '../../lib/supervise.mjs';
 import { KIND, watch, watchLines } from '../../train/lane-watch.mjs';
 import { main as laneRun, parseRun } from '../../train/lane-run.mjs';
 import { EXIT, laneGroups, laneStop, parseStop, REASONS, registryOf } from '../../train/lane-stop.mjs';
@@ -337,5 +337,44 @@ test('#1588 the brief and the conductor rules: every wait ends by its event, its
   for (const p of ['instructions/trains.md', 'docs/designs/train-lanes.md']) {
     const text = read(p);
     for (const words of ['train/lane-run.mjs --car', 'RT_STEP_CEILING_MIN', 'train/lane-stop.mjs --car']) assert.ok(text.includes(words), `${p}: ${words}`);
+  }
+});
+
+// protects: [2340-1bbafc] a load in a group its step started (timeout.mjs) refused, or a stale record's reused pid stopped (process)
+test('[2340-1bbafc] lane-stop: a pid in a nested group resolves to the step registered above it; a record of another process stops nothing', async () => {
+  const dir = tmp();
+  try {
+    const registry = path.join(dir, 'groups');
+    const file = path.join(dir, 'nested');
+    const ended = laneRun(['--car', '4242', '--', process.execPath, path.join(ROOT, 'lib/timeout.mjs'), '0', 'sh', ...STUBBORN(file)], { env: { ...process.env, RT_STEP_CEILING_MIN: '45' }, registry, stdio: 'ignore', notice: () => null });
+    const nested = await pidIn(file);
+    const record = path.join(registry, String(await recordIn(registry)));
+    const leader = Number(path.basename(record, '.json'));
+    assert.equal(leaderOver(registry, nested), leader);
+    const kept = fs.readFileSync(record, 'utf8');
+    fs.writeFileSync(record, JSON.stringify({ ...JSON.parse(kept), started: 'before' }));
+    const stale = await laneStop({ car: 4242, pid: nested, registry, graceMs: 300, tell: () => null });
+    assert.deepEqual([stale.exit, running(nested)], [EXIT.refused, true]);
+    fs.writeFileSync(record, kept);
+    const r = await laneStop({ car: 4242, pid: nested, registry, graceMs: 300, tell: () => null });
+    assert.deepEqual([r.exit, r.line.includes(`group ${leader} stopped`)], [EXIT.stopped, true], r.line);
+    await ended;
+    assert.ok(await gone(nested));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// protects: [2340-1bbafc] a walk up the processes that never ends, or finds a group where the list cannot be read (unit)
+test('[2340-1bbafc] the group over a pid: the nearest one registered, none over a loop or an unread list', () => {
+  const dir = tmp();
+  try {
+    for (const pid of [10, 20]) fs.writeFileSync(path.join(dir, `${pid}.json`), '{}');
+    const row = (/** @type {number} */ pid, /** @type {number} */ ppid, /** @type {number} */ pgid) => ({ pid, ppid, pgid, started: '1' });
+    const rows = [row(10, 1, 10), row(20, 10, 20), row(21, 20, 21), row(30, 31, 30), row(31, 30, 30)];
+    assert.deepEqual([21, 20, 10, 30, 99].map((pid) => leaderOver(dir, pid, rows)), [20, 20, 10, null, null]);
+    assert.equal(leaderOver(dir, 10, null), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

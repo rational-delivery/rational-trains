@@ -10,6 +10,8 @@ import { parseArgs } from 'node:util';
 import { ghText } from '../quality/gh.mjs';
 import { settled } from './push-verdict.mjs';
 import { chainReading, hostGap, readClock, sleptText, slewOf } from './host-clock.mjs';
+import { runner } from './command-result.mjs';
+import { readStore, reasonOf, storeWords } from './git-store.mjs';
 import { coresOf, laneWorkers } from './lane-budget.mjs';
 import { boardOn } from '../quality/board.mjs';
 import { primeStatuses, readStatus, writtenStatuses } from '../quality/statuses.mjs';
@@ -20,6 +22,7 @@ import { parkedCars } from './queue-authority.mjs';
 import { heldPast } from './queue-held.mjs';
 import { config } from '../lib/config.mjs';
 import { loadSettings, namesOf } from '../lib/settings.mjs';
+import { productRoot } from '../lib/system-root.mjs';
 import { readJson } from '../lib/files.mjs';
 import { accountsOf, pickAccount } from './usage.mjs';
 import { writeSnapshot } from './snapshot.mjs';
@@ -224,16 +227,31 @@ function laneWatchOf(laneWatch, train, { previous, dir, ...o }) {
   return { part: { laneWatch: kept }, lines: watchLines(kept), push: (push) => pushUnanswered(Number(train), kept.flags, previous?.laneWatch?.flags ?? [], { dir, ...(push ? { push } : {}) }) };
 }
 
+const STORE_TIMEOUT_MS = 30_000;
+const productStore = () => readStore(productRoot(), { run: (cmd, args) => runner(cmd, args, { timeout: STORE_TIMEOUT_MS }) });
+
+/** The shared git store's share of a beat (#2335): its empty objects kept, its lines said. Never throws. @param {(() => import('./git-store.mjs').Store) | null} read */
+function gitStoreOf(read) {
+  try {
+    const store = read?.();
+    if (!store?.empty.length) return { part: {}, lines: [] };
+    const { count, heads, none } = storeWords(store);
+    return { part: { gitStore: store }, lines: heads.length ? heads.map((h) => `${count}; ${h.name} broken: ${h.why}`) : [`${count}; ${none}`] };
+  } catch (error) {
+    return { part: {}, lines: [`not read (${reasonOf(error)})`] };
+  }
+}
+
 /** #1873: a car held at the queue since before the last beat is held past one heartbeat. @param {{ at?: string } | null} previous */
 const lastBeat = (previous) => (previous?.at ? { since: previous.at } : {});
 
 /** By default both are taken after the board is read: a host that froze during the read would date them before the sleep. */
-export async function beat(train, { named = {}, post = false, gh = ghText, readStatusImpl = readStatus, primeImpl = primeStatuses, statusImpl = updateTrainStatus, dir = stateDir(), now: givenNow = () => new Date(), clock: givenClock = readClock, load: givenLoad = readLoad, trainLanes = null, order = null, leasesImpl = (/** @type {{ train: number, statuses: Record<string, string> | null, since?: string }} */ { since, ...o }) => heartbeatLeases({ ...o, parked: () => parkedCars(o.train), held: async () => heldPast(o.train, since, { dir }), fresh: boardOn() ? null : async (cars) => writtenStatuses(cars) }), account = accountNow, systemName = () => namesOf(config).name, notify = notifyCmd, closeOut = (t) => closeoutFailing(readTrainReviews(t)), laneWatch = null, blockPush = null, fresh = journalFresh(), loops = null } = {}) {
+export async function beat(train, { named = {}, post = false, gh = ghText, readStatusImpl = readStatus, primeImpl = primeStatuses, statusImpl = updateTrainStatus, dir = stateDir(), now: givenNow = () => new Date(), clock: givenClock = readClock, load: givenLoad = readLoad, trainLanes = null, order = null, leasesImpl = (/** @type {{ train: number, statuses: Record<string, string> | null, since?: string }} */ { since, ...o }) => heartbeatLeases({ ...o, parked: () => parkedCars(o.train), held: async () => heldPast(o.train, since, { dir }), fresh: boardOn() ? null : async (cars) => writtenStatuses(cars) }), account = accountNow, systemName = () => namesOf(config).name, notify = notifyCmd, closeOut = (t) => closeoutFailing(readTrainReviews(t)), laneWatch = null, gitStore = null, blockPush = null, fresh = journalFresh(), loops = null } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const previous = readJson(heartbeatFile(train, dir), null);
   // Read before the board: a missing rational-trains.env is said as itself, never taken for an unreadable board.
   const repo = config().repo;
-  /** @type {ReturnType<typeof summary> & { error?: string, account?: string, slept?: ReturnType<typeof hostSince>['slept'], load?: ReturnType<typeof loadSince>, leases?: string[], watch?: string[] }} */
+  /** @type {ReturnType<typeof summary> & { error?: string, account?: string, slept?: ReturnType<typeof hostSince>['slept'], load?: ReturnType<typeof loadSince>, leases?: string[], watch?: string[], store?: string[] }} */
   let s;
   /** Null when the board could not be read. */
   let read = null;
@@ -261,6 +279,7 @@ export async function beat(train, { named = {}, post = false, gh = ghText, readS
     const line = added ? beatLine(was.done, was.total, inProgress) : String(was.line).replace(/ \(board unreadable\)$/, '');
     s = { done: was.done, total: was.total, inProgress, line: `${line} (board unreadable)`, error: String(error?.message ?? error).split('\n')[0] };
   }
+  const store = gitStoreOf(gitStore);
   // Taken only now: the file's `at` and its reading are of one moment, neither from before a sleep in the board's read.
   const now = taken(givenNow) ?? new Date();
   const clock = taken(givenClock);
@@ -275,9 +294,10 @@ export async function beat(train, { named = {}, post = false, gh = ghText, readS
   const acct = called(account);
   // The installed watchdog reads no settings: its push's display name comes from here (#470).
   const name = systemName();
-  const file = { train: Number(train), at: now.toISOString(), repo, ...(name ? { systemName: name } : {}), ...s, inProgress, notifiedAt: null, ...(host.clock ? { clock: host.clock } : {}), ...(host.slept ? { slept: host.slept } : {}), ...(lanesSet ? { trainLanes: lanesSet } : {}), ...(load ? { load } : {}), ...(runOrder ? { order: runOrder } : {}), ...(acct ? { account: acct } : {}), ...watched.part };
+  const file = { train: Number(train), at: now.toISOString(), repo, ...(name ? { systemName: name } : {}), ...s, inProgress, notifiedAt: null, ...(host.clock ? { clock: host.clock } : {}), ...(host.slept ? { slept: host.slept } : {}), ...(lanesSet ? { trainLanes: lanesSet } : {}), ...(load ? { load } : {}), ...(runOrder ? { order: runOrder } : {}), ...(acct ? { account: acct } : {}), ...watched.part, ...store.part };
   writeWhole(heartbeatFile(train, dir), file);
   s.watch = watched.lines;
+  s.store = store.lines;
   watched.push(blockPush);
   if (acct) s.account = acct;
   if (host.slept) s.slept = host.slept;
@@ -287,7 +307,7 @@ export async function beat(train, { named = {}, post = false, gh = ghText, readS
     const lines = await leasesImpl({ train: Number(train), statuses: read, ...lastBeat(previous) });
     if (lines.length) s.leases = lines;
   } catch (error) {
-    s.leases = [`not reached (${String(error?.message ?? error).split('\n')[0].slice(0, 200)}); they run out by themselves after their TTL`];
+    s.leases = [`not reached (${reasonOf(error)}); they run out by themselves after their TTL`];
   }
   try {
     chainReading(clock, { dir, by: { by: 'heartbeat', train: Number(train) } });
@@ -319,9 +339,10 @@ if (isMain(import.meta.url)) {
   for (const [l] of parsed.filter(([, p]) => !p)) process.stderr.write(`heartbeat: --lane ${l} is not <lane>=<car>; ignored\n`);
   const named = Object.fromEntries(parsed.filter(([, p]) => p).map(([, p]) => p));
   try {
-    const s = await beat(Number(a.train), { named, post: a.post, trainLanes, order, laneWatch: watchLanes });
+    const s = await beat(Number(a.train), { named, post: a.post, trainLanes, order, laneWatch: watchLanes, gitStore: productStore });
     console.log(`== heartbeat #${a.train}: ${s.line}${s.load ? `; ${loadText(s.load)}` : ''}${s.account ? `; Claude account ${s.account}` : ''}${s.slept ? `; the host slept for ${sleptText(s.slept.sleptMs)} since the last beat (${s.slept.from} to ${s.slept.to})` : ''}`);
     for (const line of s.leases ?? []) console.log(`== lease: ${line}`);
+    for (const line of s.store ?? []) console.log(`!! git store: ${line}`);
     for (const line of s.watch ?? []) console.log(`== lane watch: ${line}`);
   } catch (error) {
     console.log(`== heartbeat #${a.train} failed (${String(error?.message ?? error).split('\n')[0]}); the session goes on`);

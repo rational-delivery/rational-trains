@@ -261,7 +261,8 @@ if [ "$check" = 0 ]; then
   if [ -n "${GATE_TOUCHES_STAND_IN:-}" ]; then touches_args+=(--stand-in "$GATE_TOUCHES_STAND_IN")
   elif [ -n "${GATE_LEFT_PCT:-}" ] || [ "$stand_in" = 1 ]; then touches_run=0; fi
   if [ "$touches_run" = 1 ]; then
-    touches_out=$(bounded 120 node "$here/train/touches.mjs" "${touches_args[@]}" 2>&1); touches_code=$?
+    # 600 s a busy journal is waited for (#2711, queue-journal.mjs), 10 s its last read may hang, and the check's own 120 s.
+    touches_out=$(bounded 730 node "$here/train/touches.mjs" "${touches_args[@]}" 2>&1); touches_code=$?
     [ -n "$touches_out" ] && printf '%s\n' "$touches_out"
     case "$touches_code" in
       0) ;;

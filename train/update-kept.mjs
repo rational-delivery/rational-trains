@@ -77,7 +77,13 @@ export function repaired(u, remote) {
   const { kept, t } = u;
   if (!kept?.repair) return null;
   const stop = (/** @type {string} */ why, code = 1) => ({ code, closed: false, why });
-  const refused = repairRefused({ git: (args) => u.git(t.worktree, args), path: t.worktree, kept, remote, owners: ownersPaths(u.base) });
+  let owners;
+  try {
+    owners = ownersPaths(u.base, u.run);
+  } catch (error) {
+    return stop(firstOf(error));
+  }
+  const refused = repairRefused({ git: (args) => u.git(t.worktree, args), path: t.worktree, kept, remote, owners });
   if (refused) return stop(refused.theirs ? `left as it is: ${refused.why}` : refused.why, refused.theirs ? 2 : 1);
   const said = `a session's repair, ${kept.repair.start.slice(0, 8)} to ${kept.repair.head.slice(0, 8)}`;
   const proved = prove({ worktree: t.worktree, from: sinceOf(u), to: u.stand.to, before: kept.before ? new Map(kept.before.map((label) => [label, ''])) : null, deployment: u.deployment, run: u.run, env: u.ticks });

@@ -1,0 +1,8 @@
+{
+  "name": "@acme/web",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.js",
+  "dependencies": { "@acme/domain": "*" },
+  "devDependencies": { "dependency-cruiser": "*", "eslint": "*", "eslint-plugin-sonarjs": "*", "knip": "*", "typescript": "*" }
+}

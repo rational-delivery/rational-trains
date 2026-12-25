@@ -133,9 +133,12 @@ issue: the finding, its commit, and a link to the findings issue (#2147).
 Then, as for any issue (`roadmap.md`, "Roadmap"): exactly one side label
 (the product's side label, `RT_PRODUCT_LABEL`, for the app;
 `rational-trains` for the tooling), a `P1`/`P2`/`P3`
-label (the highest finding's), the current phase's milestone, and the Roadmap
+label (the highest finding's), the current phase's milestone, and, only
+where the deployment has a board (`RT_BOARD_NUMBER` is a number; `none` or
+unset is no board), the Roadmap
 board with its Status set explicitly (`gh project item-add`, then the Status
-field: a new item has none).
+field: a new item has none). With none the journal holds the state and nothing
+is added.
 
 ## 2. The work is pushed: nothing stays local
 
@@ -241,7 +244,7 @@ a fragment and a version together, and never neither.
    the effort cell is generated, `node rational-trains/train/settings.mjs
    --train <train> --table --post`), and run `node
    rational-trains/quality/train-board.mjs --train <train> --post` so the
-   board gives it its `Train` and `Car #`.
+   board, where there is one, gives it its `Train` and `Car #`.
 2. **Move the branch onto the train branch.** It is this session's own draft
    branch, so rewriting it is allowed here, and only here:
    `git rebase --onto origin/train/<version> <the commit it was cut from>`,
@@ -355,8 +358,8 @@ language: the
 route, the PR, where the car or release stands, and the findings left
 unticked. **Nothing found by hand is lost when a car closes its issue:** before
 the route's PR merges, any unticked finding is moved into one follow-up issue
-(P1/P2 each its own, the P3s as one batch), labelled, milestoned and on the
-board as in step 1, and linked from the findings issue.
+(P1/P2 each its own, the P3s as one batch), labelled, milestoned and, where
+there is a board, on it as in step 1, and linked from the findings issue.
 
 **Then the to-do list** (#1294): what the session leaves open (the follow-up
 issue, the owner's decisions, a step for a later session) reconciled with the

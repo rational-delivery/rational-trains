@@ -40,6 +40,30 @@ export function nextAddedId(steps, train) {
   return { id: `${Number(train)}:m${k}`, ordinal: k };
 }
 
+/** @param {{ train: number, id: string, title: string, blocks?: string | null, owner?: string | null, now: string }} o @returns {Step} */
+const openStep = ({ train, id, title, blocks = null, owner = null, now }) => ({ stepId: id, train: Number(train), status: 'open', issue: Number(train), ordinal: Number(id.split(':m')[1]), title, why: null, blocks, owner, ts: now, recordedAt: now, source: 'manual-step', kind: kindOf(title, { blocks }) });
+
+/** @typedef {{ id: string, title: string }} Known a step the caller added, which a read of the journal may not show yet */
+
+/** @param {Step[]} steps @param {Known[]} known @param {{ train: number, now: string }} o */
+const withKnown = (steps, known, o) => [...steps, ...known.filter(({ id }) => !steps.some((s) => s.stepId === id)).map((k) => openStep({ ...k, ...o }))];
+
+/**
+ * A new open step, or with `once` the open one of the same title (#2334): no row then.
+ * @param {Step[]} steps @param {{ train: number, title: string | null, blocks: string | null, owner: string | null, now: string, once: boolean }} o
+ */
+function added(steps, { train, title, blocks, owner, now, once }) {
+  if (!title) throw new Error('--add needs the step in a few words');
+  const same = once ? steps.find((s) => s.status === 'open' && s.title === title) : undefined;
+  if (same) return { steps, rows: [], lines: [`== ${same.stepId} added before, open: ${title}`] };
+  const s = openStep({ train, id: nextAddedId(steps, train).id, title, blocks, owner, now });
+  const lines = [`== ${s.stepId} added, open: ${title}`];
+  if (outsideKinds(s)) lines.push(`!! ${kindNote(s)}`);
+  // The row's `blocks` holds nothing: the signal never reads the journal to decide.
+  if (blocks === 'next train') lines.push(`!! the journal's \`blocks\` holds no train: the signal reads the train's sub-issues. To hold the next train, file this step as a sub-issue of #${Number(train)} with \`**Blocks:** next train\` on its own line (a migration file with no ledger row holds it by itself, #1037)`);
+  return { steps: [...steps, s], rows: [manualStepRow({ train, step: s.stepId, status: 'open', issue: train, ordinal: s.ordinal, title, blocks, owner, ts: now, kind: s.kind, source: 'manual-step', recordedAt: now })], lines };
+}
+
 /** #1745: at most the 240 characters the line keeps. */
 export const JOURNAL_UPDATE_REFUSED = "not added: a journal update is the activation's machine step (update-migrate.mjs --machine: the journal's tables and views, the test costs' repair, the review rounds' import and activation); a destructive one takes --blocks next-train";
 
@@ -90,30 +114,26 @@ function stepTable(steps) {
 }
 
 /**
- * Never throws; `lines` is what it prints.
- * @param {{ train: number, action: 'list' | 'sync' | 'add' | 'done' | 'drop', step?: string | null, title?: string | null, why?: string | null, blocks?: string | null, owner?: string | null, chat?: ChatClear | null, owners?: string[] | null, gh?: typeof ghText, token?: string | null, tokenImpl?: () => string, queryImpl?: any, recordImpl?: (tables: Record<string, Record<string, any>[]>, opts?: any) => Promise<{ ok: boolean, error?: string }>, moveImpl?: import('./close-out-close.mjs').Move, setStateImpl?: import('./close-out-close.mjs').SetState, now?: string, autopilot?: 'soft' | 'full' }} o
+ * Never throws; `lines` is what it prints, `wrote` that the step's row is in the journal, whatever failed after it.
+ * @param {{ train: number, action: 'list' | 'sync' | 'add' | 'done' | 'drop', step?: string | null, title?: string | null, why?: string | null, blocks?: string | null, owner?: string | null, chat?: ChatClear | null, owners?: string[] | null, once?: boolean, known?: Known[], gh?: typeof ghText, token?: string | null, tokenImpl?: () => string, queryImpl?: any, recordImpl?: (tables: Record<string, Record<string, any>[]>, opts?: any) => Promise<{ ok: boolean, error?: string }>, moveImpl?: import('./close-out-close.mjs').Move, setStateImpl?: import('./close-out-close.mjs').SetState, now?: string, autopilot?: 'soft' | 'full' }} o
  */
-export async function manualStep({ train, action, step = null, title = null, why = null, blocks = null, owner = null, chat, owners, gh = ghText, token = null, tokenImpl = gcloudToken, queryImpl, recordImpl = record, moveImpl = moveStatus, setStateImpl, now = new Date().toISOString(), autopilot }) {
+export async function manualStep({ train, action, step = null, title = null, why = null, blocks = null, owner = null, chat, owners, once = false, known = [], gh = ghText, token = null, tokenImpl = gcloudToken, queryImpl, recordImpl = record, moveImpl = moveStatus, setStateImpl, now = new Date().toISOString(), autopilot }) {
   /** @type {string[]} */
   const lines = [];
+  let written = false;
   try {
     refuseJournalUpdate(action, title, blocks);
     const auth = token ?? tokenImpl();
     const journal = await readJournal([train], { token: auth, from: 'write', ...(queryImpl ? { queryImpl } : {}) });
-    let steps = journal.steps.get(Number(train)) ?? [];
+    let steps = withKnown(journal.steps.get(Number(train)) ?? [], known, { train, now });
     /** @type {Record<string, any>[]} */
     const rows = [];
     if (action === 'add') {
-      if (!title) throw new Error('--add needs the step in a few words');
-      const { id, ordinal } = nextAddedId(steps, train);
-      const kind = kindOf(title, { blocks });
-      const s = /** @type {Step} */ ({ stepId: id, train: Number(train), status: 'open', issue: Number(train), ordinal, title, why: null, blocks, owner, ts: now, recordedAt: now, source: 'manual-step', kind });
-      rows.push(manualStepRow({ train, step: id, status: 'open', issue: train, ordinal, title, blocks, owner, ts: now, kind, source: 'manual-step', recordedAt: now }));
-      steps = [...steps, s];
-      lines.push(`== ${id} added, open: ${title}`);
-      if (outsideKinds(s)) lines.push(`!! ${kindNote(s)}`);
-      // The row's `blocks` holds nothing: the signal never reads the journal to decide.
-      if (blocks === 'next train') lines.push(`!! the journal's \`blocks\` holds no train: the signal reads the train's sub-issues. To hold the next train, file this step as a sub-issue of #${Number(train)} with \`**Blocks:** next train\` on its own line (a migration file with no ledger row holds it by itself, #1037)`);
+      const add = added(steps, { train, title, blocks, owner, now, once });
+      steps = add.steps;
+      rows.push(...add.rows);
+      lines.push(...add.lines);
+      written = !add.rows.length;
     } else if (action === 'done' || action === 'drop') {
       const s = findStep(steps, String(step));
       if (!s) throw new Error(`#${train} has no step "${step}" (or more than one matches): --list shows them`);
@@ -127,6 +147,7 @@ export async function manualStep({ train, action, step = null, title = null, why
     if (rows.length) {
       const wrote = await recordImpl({ manual_steps: rows }, { token: auth });
       if (!wrote.ok) throw new Error(`the step was not written (${wrote.error})`);
+      written = true;
       lines.push(...said(gh, { train, chat, why, step: rows[0].step_id }));
     }
     const closeOut = readCloseOuts({ train, gh }).get(Number(train)) ?? null;
@@ -156,10 +177,10 @@ export async function manualStep({ train, action, step = null, title = null, why
       for (const o of openSteps(steps)) lines.push(`open: ${o}`);
       for (const s of steps.filter(outsideKinds)) lines.push(`!! ${kindNote(s)}`);
     }
-    return { ok: true, lines, wrote: rows.length > 0 };
+    return { ok: true, lines, wrote: written };
   } catch (error) {
     lines.push(`== manual steps of #${train}: ${String(/** @type {any} */ (error)?.message ?? error).split('\n')[0].slice(0, 240)}`);
-    return { ok: false, lines, wrote: false };
+    return { ok: false, lines, wrote: written };
   }
 }
 

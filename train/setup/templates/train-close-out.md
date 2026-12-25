@@ -9,9 +9,12 @@ labels: <side-label>
 The last task of every autopilot train (#467). File it when the train's last
 car is Done on the train branch, in the train's milestone, with a priority
 label and the side label `<side-label>` (#1641: a close-out is a train's record, and
-a train's record is the product's, as the train issue is), and add it to the
+a train's record is the product's, as the train issue is), and, where the
+deployment has a board (`RT_BOARD_NUMBER` is a number; `none` or unset is no
+board), add it to the
 Roadmap board with a Status, as for any issue
-(rational-trains/instructions/roadmap.md). `gh issue create` reads no
+(rational-trains/instructions/roadmap.md); with no board the journal holds the
+state and nothing is added. `gh issue create` reads no
 template: give both labels there (`--label <P1|P2|P3> --label <side-label>`). Since #605 it runs ON THE TRAIN BRANCH, BEFORE
 PRODUCTION: steps 0 to 2 are a gate, and step 2b releases the train. Step 8,
 the retrospective on the train issue, is the train's last word (#662): without
@@ -212,8 +215,11 @@ steps by it, and a test holds it to this template.
     the numeric `id` from `gh api repos/{owner}/{repo}/issues/<its number> --jq .id`,
     not its number), then run
     `node rational-trains/quality/train-board.mjs --train <train issue> --post`, so it
-    gets its `Train` and `Car #`. Left unlinked it shows on the board with a
-    Status and no train;
+    gets its `Train` and `Car #` where the deployment has a board
+    (`RT_BOARD_NUMBER` is a number; `none` or unset is no board): left unlinked
+    it shows there with a
+    Status and no train. With no board the command only checks the links, the
+    journal holds the car's state and nothing is added;
   - false ones are answered here with the evidence, in your own words.
   - **every verdict is recorded**, by the finding's id, so the train's row in
     the journal carries it (prose on this issue alone is what left
@@ -259,14 +265,16 @@ steps by it, and a test holds it to this template.
   `train-release.mjs` has opened the release PR and before the queue merges
   it, from a worktree at the release PR's head (omicron-soft/rational-trains#959):
   ```bash
-  node rational-trains/train/setup/rehearsal.mjs --release-check     # exit 3: do what it printed, then the same command again
+  node rational-trains/train/setup/rehearsal.mjs --release-check --train <train issue>     # exit 3: do what it printed, then the same command again
   ```
   Exit 4 passes the step: every functional and removal rung ✅, and only
   the rehearsal's repositories it could not delete (a token without the
   `delete_repo` scope, or a session that may not delete) are left, listed
-  with their `gh repo delete` lines. Those lines are the owner's, a step for a
-  person on this issue, never a ❌; once they ran, `--release-check` again
-  reads the repositories gone and exits 0 (omicron-soft/rational-trains#1095).
+  with their `gh repo delete` lines. Those lines are the owner's, a manual step
+  of this train, which `--train` records (the check prints the command where it
+  could not), never a ❌; once they ran, `--release-check` again
+  reads the repositories gone and exits 0 (omicron-soft/rational-trains#1095,
+  omicron-soft/rational-trains#2334).
   Any ❌ before them still stops the release.
   It updates the previous release N to this candidate on both channels, the
   checkout's and the plugin's, checks the health, rolls back to N, and walks
@@ -314,8 +322,11 @@ steps by it, and a test holds it to this template.
   could not write, then `sync.mjs: K of N PRs not synced (exit 1)`. Any `!!`
   line, or exit 1, means this step has not passed: fix the cause and run it
   again for those PRs (it is idempotent). The
-  second puts each car's share of step 1's Codex run into its board fields:
-  `To Pay (USD)` is the real money.
+  second puts each car's share of step 1's Codex run into its board fields
+  (`To Pay (USD)` is the real money) where the deployment has a board
+  (`RT_BOARD_NUMBER` is a number; `none` or unset is no board); with no board
+  run it all the same: the
+  figures stay in the journal and no field is filled.
   It adds up each car's report: the cloud test runs, then the reviewers
   side by side, and beside them, never added in, the train-level reviews of
   step 1. That means what each found, what was verified real, precision,

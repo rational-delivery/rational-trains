@@ -1,7 +1,7 @@
 import { isFinished } from '../../train-states.mjs';
 import { byVersion, heldBy, iconOf, indexOf, isAuthority, livenessOf, nowOf, num, progressView, rosterOf, round, sumKnown, trainSummary, vnum, whole } from './base.mjs';
 import { carTable, closeoutReviews, reviewTable } from './cars.mjs';
-import { currentRun, qualityDetail, qualityGaps, qualityTrends, qualityView, reviewerTrends, rhythmView, writesHere } from './quality.mjs';
+import { byArrival, currentRun, qualityDetail, qualityGaps, qualityTrends, qualityView, reviewerTrends, rhythmView, writesHere } from './quality.mjs';
 import { starView } from './star.mjs';
 import { telemetryView } from './telemetry.mjs';
 import { todoTasks, todoView } from './todo.mjs';
@@ -193,12 +193,17 @@ const openStep = (t, s) => ({ train: t.train, id: s.step_id ?? null, issue: step
 /** #2012: every train's open manual steps, the oldest train first, for the pane's head when nothing rides. */
 const openSteps = (ix) => ix.trains.toSorted(byVersion).flatMap((t) => ((t.manual ?? ix.depotOf.get(t.train)?.manual)?.open ?? []).map((s) => openStep(t, s)));
 
+const arrivedAt = (ix, n) => ix.trainOf.get(n)?.arrived_at ?? ix.boardOf.get(n)?.arrived_at ?? null;
+/** #2379: the order of `arrived` and `closed` together, newest arrival first; the cards stay in those two lists. */
+const finishedOf = (ix, trains) => trains.map(({ n, state, version }) => ({ n, state, version, arrived_at: arrivedAt(ix, n) })).sort(byArrival);
+
 /** `closed` newest first, none of them drawn in another list, so a train is listed once and the status's closed one too (#1555). */
 export function lineView(raw, ix = indexOf(raw)) {
   const summary = (t) => summaryOf(ix, t);
   const drawn = new Set([...ix.arrived, ...ix.running, ...ix.queue].map((t) => t.train));
   const closed = (ix.board?.trains ?? []).filter((b) => b.state === 'closed' && !drawn.has(b.train)).map(closedOf).sort((a, b) => vnum(b.version) - vnum(a.version));
-  return { meta: metaOf(raw, ix), arrived: ix.arrived.map(summary), closed, running: ix.running.map(summary), next: ix.queue.map(summary), signal: signalOf(ix), manual: openSteps(ix) };
+  const arrived = ix.arrived.map(summary);
+  return { meta: metaOf(raw, ix), arrived, closed, finished: finishedOf(ix, [...arrived, ...closed]), running: ix.running.map(summary), next: ix.queue.map(summary), signal: signalOf(ix), manual: openSteps(ix) };
 }
 
 const barOf = (pct) => Math.min(100, Math.max(0, pct));

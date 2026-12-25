@@ -176,7 +176,7 @@ export function materialize({ folder, rev, file, git, tested = null }) {
 }
 
 /** @param {string} tool @param {string} folder @param {string} base @returns {ProductAdapter} */
-function declared(tool, folder, base) {
+export function declared(tool, folder, base) {
   const file = `${folder}/${tool}.json`;
   const at = path.join(base, file);
   let declaration;

@@ -10,19 +10,20 @@ import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { systemFolderOf } from '../ci/system-smoke.mjs';
 import { clearPendingNames, readJson, stateDir, whatRuns, writePendingNames } from '../lib/files.mjs';
 import { refreshPlan, scopesOutside } from '../lib/plugin-refresh.mjs';
-import { ENV_FILE, isNewer, loadSettings, ownVersion, primaryCheckout, PRODUCT_FILE } from '../lib/settings.mjs';
+import { ENV_FILE, isNewer, loadSettings, ownVersion, primaryCheckout } from '../lib/settings.mjs';
 import { followsMain } from '../lib/session-hook.mjs';
 import { inRange, outsideLine, reinstallLine, supportedRange } from '../lib/version.mjs';
 import { keepMigrated, pinPlugin, rangeArgs, readLedger } from '../lib/update-migrations.mjs';
 import { compareVersions } from '../ci/copy-refresh.mjs';
 import { checkHealth, HEALTH_FILE, readActivation } from './activate.mjs';
-import { autopilotSaid, autopilotState, unattendedMerge } from './autopilot.mjs';
+import { autopilotSaid, autopilotState } from './autopilot.mjs';
 import { ARM_UNSET, armRead, LOCKED_ARM } from './one-test-run.mjs';
 import { quote, runner } from './command-result.mjs';
 import { COPY_VERSION, copyOf } from './copy-offer.mjs';
 import { dispatcherStep, namesLine } from './dispatch-cron.mjs';
 import { isHealthHold, PAUSED } from './dispatch-pause.mjs';
 import { config } from './dispatch.mjs';
+import { permissionOnMain } from './queue-holds.mjs';
 import { VERDICTS } from './update-health.mjs';
 import { copyVerifyCommand } from './copy-update.mjs';
 import { display, NO_LINE, parse } from './versions.mjs';
@@ -248,22 +249,13 @@ export function pushOwn(u, head) {
   return bad ? { code: 1, closed: false, why: `the commits it made are not pushed: ${firstOf(bad.r.stderr || bad.r.stdout)}` } : null;
 }
 
-/**
- * The deployment's merge permission as origin/main's product file gives it now (#2673): never this checkout's, which may be
- * behind main or hold an edit nobody merged. @param {Here} u @returns {{ allowed: boolean, why: string }}
- */
-function permissionOf(u) {
-  const bad = gitSteps(u, u.base, [['fetch', '-q', 'origin', '+refs/heads/main:refs/remotes/origin/main']]);
-  const conf = bad ? bad.r : u.git(u.base, ['show', `origin/main:${PRODUCT_FILE}`]);
-  if (conf.status !== 0) return { allowed: false, why: `RT_AUTOPILOT not read (${firstOf(conf.stderr || `git exited ${conf.status}`)})` };
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'update-permission-'));
-  try {
-    fs.writeFileSync(path.join(dir, PRODUCT_FILE), conf.stdout);
-    const { allowed, why } = unattendedMerge(autopilotState(loadSettings({ env: u.env, root: null, repoRoot: dir, localDir: null })));
-    return { allowed, why: why.replaceAll(`${dir}${path.sep}`, '') };
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+/** The merge permission as it was read, said as it happens and in the summary. @param {Here} u @param {{ allowed: boolean, why: string }} permission */
+function permissionSaid(u, { allowed, why }) {
+  u.withheld = `the merge is withheld with nobody at the terminal, by origin/main's ${why}`;
+  const line = allowed ? `the merge: allowed with nobody at the terminal, by origin/main's ${why}` : u.withheld;
+  u.log(line);
+  u.s.did.push(line);
+  return allowed;
 }
 
 /** The yes a merge waits for: the person's, or under --unattended the deployment's permission alone, asking nobody (#2673). @param {Here} u @param {string} question @returns {Promise<boolean>} */
@@ -272,12 +264,24 @@ export async function mayMerge(u, question) {
     u.withheld = 'nobody said yes';
     return Boolean(u.o.yes || (await u.ask(question)));
   }
-  const { allowed, why } = permissionOf(u);
-  u.withheld = `the merge is withheld with nobody at the terminal, by origin/main's ${why}`;
-  const line = allowed ? `the merge: allowed with nobody at the terminal, by origin/main's ${why}` : u.withheld;
-  u.log(line);
-  u.s.did.push(line);
-  return allowed;
+  return permissionSaid(u, permissionOnMain((args) => u.git(u.base, args), u.env));
+}
+
+/**
+ * The product's queue on a pull request. With nobody at the terminal it reads the permission again before its merge, and one it
+ * finds taken back is said here as mayMerge's own (#2710). @param {Here} u @param {{ worktree: string, pr: string, repo: string | null, local?: string | null }} at
+ * @returns {Promise<{ status: number | null, withheld: boolean }>}
+ */
+async function throughQueue(u, at) {
+  if (!u.o.unattended) return { status: (await u.queue(at)).status, withheld: false };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'update-withheld-'));
+  const heldTo = path.join(dir, 'why');
+  try {
+    const { status } = await u.queue({ ...at, heldTo });
+    return { status, withheld: fs.existsSync(heldTo) && !permissionSaid(u, { allowed: false, why: fs.readFileSync(heldTo, 'utf8') }) };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** What this run pushed, for the one that takes it up. @param {Here} u @param {Partial<import('./update-trial.mjs').Kept>} [change] */
@@ -380,7 +384,7 @@ export function runtimeRefused(u, again) {
 export async function startRefused(u, again) {
   const refused = runtimeRefused(u, again);
   if (refused != null || !u.stand.down || !u.repo) return refused;
-  const r = await allowOutFirst({ ...rulesResumed(u), root: u.root, base: u.base, deployment: u.deployment, from: u.stand.from, to: u.stand.to, check: Boolean(u.o.check), yes: false, repo: u.repo, pinned: u.pinned, git: u.git, own: (args) => ownGh(u, args), state: (pr) => stateOf(u, pr), ask: (question) => mayMerge(u, question), queue: u.queue, run: u.run, log: u.log });
+  const r = await allowOutFirst({ ...rulesResumed(u), root: u.root, base: u.base, deployment: u.deployment, from: u.stand.from, to: u.stand.to, check: Boolean(u.o.check), yes: false, repo: u.repo, pinned: u.pinned, git: u.git, own: (args) => ownGh(u, args), state: (pr) => stateOf(u, pr), ask: (question) => mayMerge(u, question), queue: (at) => throughQueue(u, at), run: u.run, log: u.log });
   u.s.did.push(...r.did);
   u.s.left.push(...r.left);
   Object.assign(u, { t: null, kept: null });
@@ -689,16 +693,19 @@ function queueMerged(u, n, r, q) {
 
 /** The queue's exit and the PR's state decide. @param {Here} u @param {{ n: string, url: string }} pr @param {Release} r */
 async function queued(u, { n, url }, r) {
-  const q = await u.queue({ worktree: u.t.worktree, pr: n, repo: u.repo, local: u.local });
+  const q = await throughQueue(u, { worktree: u.t.worktree, pr: n, repo: u.repo, local: u.local });
   const state = stateOf(u, n);
   if (state === 'MERGED') return queueMerged(u, n, r, q);
   keepQueueHead(u);
-  if (state === 'OPEN') return held(u, n, queueStop(u, q.status));
+  if (state === 'OPEN') return held(u, n, q.withheld ? leftOpen(u) : queueStop(u, q.status));
   u.s.did.push(`PR #${n}: the queue exited ${q.status}, and the PR reads ${state}; the trial is kept`);
   u.s.left.push(`look at PR #${n} before anything else (${url}): do not run the queue again until it reads open and unmerged`, `once it is merged: ${u.again}`);
   outcome(u, state === 'CLOSED' ? 'waiting' : 'failed', `PR #${n} reads ${state} after the queue exited ${q.status}`, `gh pr view ${n} -R ${u.repo}`);
   return end(u, 1);
 }
+
+/** A merge nobody said yes to, or withheld. @param {Here} u @returns {Parameters<typeof held>[2]} */
+const leftOpen = (u) => ({ why: 'left open, not released', because: u.withheld, code: 0 });
 
 /** Why the queue left the PR open. @param {Here} u @param {number | null} status @returns {Parameters<typeof held>[2]} */
 const queueStop = (u, status) => QUEUE_WAITS[/** @type {3 | 75} */ (status)] ?? { why: `the queue stopped (exit ${status}), not merged`, first: [`fix what the queue's "release stopped at" line names on ${u.t.branch}, in ${u.t.worktree}: run as it stands, the queue stops the same way`] };
@@ -714,7 +721,7 @@ export async function releaseThroughQueue(u, n, url, r) {
     if (lowered != null) return lowered;
   }
   begins(u, 'merge');
-  if (!(await mayMerge(u, `Release PR #${n} through the queue now? [y/N] `))) return held(u, n, { why: 'left open, not released', because: u.withheld, code: 0 });
+  if (!(await mayMerge(u, `Release PR #${n} through the queue now? [y/N] `))) return held(u, n, leftOpen(u));
   return queued(u, { n, url }, r);
 }
 

@@ -112,7 +112,7 @@ function github(issues, { comments = {} } = {}) {
 
 const go = () => ({ go: true, text: 'GO' });
 /** @param {ReturnType<typeof github>} w @param {ReturnType<typeof journal>} j @param {Record<string, any>} [over] */
-const tickOf = (w, j, over = {}) => tick({ gh: w.gh, read: j.read, gate: go, dir, notify: () => true, ...over });
+const tickOf = (w, j, over = {}) => tick({ gh: w.gh, read: j.read, gate: go, dir, notify: () => true, pause: () => {}, ...over });
 const failing = (/** @type {any} */ r) => r.conditions.filter((/** @type {any} */ c) => !c.ok).map((/** @type {any} */ c) => c.id);
 const textOf = (/** @type {any} */ r, /** @type {string} */ id) => r.conditions.find((/** @type {any} */ c) => c.id === id)?.text ?? '';
 /** @param {string[]} log */
@@ -258,6 +258,62 @@ test('#212: --set-state with no board and a refused journal write exits 1; the n
   noBoard(w.log);
 });
 
+/** The index as each read finds it, the last one from then on. @param {any[][]} indexes */
+function moving(...indexes) {
+  const j = journal();
+  /** @type {any[]} */
+  const seen = [];
+  const read = (/** @type {string} */ sql) => (sql.includes('.trains_latest`') ? (seen.push('index'), indexes.length > 1 ? indexes.shift() : indexes[0]) : j.read(sql));
+  return { j: { ...j, read }, seen, pause: (/** @type {number} */ ms) => seen.push(ms) };
+}
+const DRAFT_9800 = row(9800, 'draft', '0.7.20', 'Next');
+
+// protects: a second read that leaves out the previous train only the new row asks for, so the false red moves from J to 2 (integration)
+test('[2616-9e497a] a row that lands during the one bounded pause is read with the previous train it needs', () => {
+  const later = { number: 9900, title: 'Autopilot train: Later 0.7.21', state: 'CLOSED', body: body({ state: 'closed', version: '0.7.21', name: 'Later' }) };
+  const past = [row(9707, 'closed', '0.7.19', 'Before'), row(9900, 'closed', '0.7.21', 'Later')];
+  const m = moving([...past, DRAFT_9800], [...past, INDEX[1]]);
+  const w = github([before('closed'), later, next()]);
+  const r = tickOf(w, m.j, { pause: m.pause, owners: null });
+  assert.ok(!failing(r).includes('J'), r.line);
+  assert.match(textOf(r, '2'), /^the previous train, #9707 \(Before 0\.7\.19\), has arrived$/);
+  assert.equal(m.seen.length, 3);
+  assert.deepEqual([m.seen[0], m.seen[2]], ['index', 'index']);
+  assert.ok(m.seen[1] > 0 && m.seen[1] <= 10_000, 'one short pause, between the two reads');
+});
+
+// protects: a false red on a second train that moves while the tick waits for the first (integration)
+test('[2616-9e497a] a train that moves during the pause is read again too', () => {
+  const m = moving([row(9707, 'running', '0.7.19', 'Before'), DRAFT_9800], INDEX);
+  const w = github([before('arrived'), next('draft')]);
+  const pause = () => { w.byNumber.get(9800).body = next('ready').body; };
+  const r = tickOf(w, m.j, { pause, owners: null });
+  assert.equal(r.train, 9800, r.line);
+  assert.ok(!failing(r).includes('J'), r.line);
+});
+
+// protects: a false red when another train's Kind changes, line and row, while the tick waits (integration)
+test('[2616-9e497a] a train whose Kind is recorded anew during the pause is read again too', () => {
+  const m = moving([row(9707, 'running', '0.7.19', 'Before'), INDEX[1]], [INDEX[0], { ...INDEX[1], kind: 'ambulance' }]);
+  const w = github([before('arrived'), next()]);
+  const pause = () => { w.byNumber.get(9800).body = `**Kind:** ambulance\n${next().body}`; };
+  const r = tickOf(w, m.j, { pause, owners: null });
+  assert.equal(r.train, 9800, r.line);
+  assert.ok(!failing(r).includes('J'), r.line);
+});
+
+// protects: every tick paying the pause, or a lasting disagreement waited on for ever (integration)
+test('[2616-cd1630] two that agree are never waited on, and a lasting disagreement is waited on once, then red', () => {
+  const agree = moving(INDEX);
+  tickOf(github([before('arrived'), next()]), agree.j, { pause: agree.pause, owners: null });
+  assert.deepEqual(agree.seen, ['index']);
+  const lasting = moving([INDEX[0], DRAFT_9800]);
+  const r = tickOf(github([before('arrived'), next()]), lasting.j, { pause: lasting.pause, owners: null });
+  assert.equal(lasting.seen.length, 3);
+  assert.deepEqual([r.outcome, failing(r)], ['red', ['J']]);
+  assert.match(textOf(r, 'J'), /^#9800 \(Next 0\.7\.20\): its State line says ready, the journal draft: the body and the journal's row disagree/);
+});
+
 // protects: rt#1990: with a board the move the journal did not record fails too, its reason in the answer the dispatcher reads
 test('#1990: with the board, the same refused journal write exits 1 and names the journal', async (t) => {
   t.after(() => {
@@ -287,6 +343,38 @@ test('#1990: with the board, the same refused journal write exits 1 and names th
     process.stderr.write = warned;
   }
   assert.ok(log.some((q) => q.startsWith('mutation { addProjectV2ItemById')));
+});
+
+// protects: a row that waits for the board's writes, so the move outlasts the tick's one pause (integration)
+test('[2616-9e497a] with the board, --set-state writes the row before it asks the board for anything', async (t) => {
+  t.after(() => { process.env.RT_BOARD_NUMBER = 'none'; });
+  process.env.RT_BOARD_NUMBER = '2';
+  const fields = [{ id: FIELDS['Train state'], name: 'Train state', options: [{ id: 'ts-ready', name: 'ready' }] }];
+  /** @param {boolean} refused */
+  const move = async (refused) => {
+    const issue = { id: 'I_9800', number: 9800, title: 'Autopilot train: Next 0.7.20', state: 'OPEN', body: next('draft').body, repository: { nameWithOwner: REPO }, projectItems: { nodes: [] }, subIssues: { nodes: [] } };
+    /** @type {string[]} */
+    const order = [];
+    const gh = (/** @type {string[]} */ args) => {
+      const q = String(args.find((a) => a.startsWith('query=')) ?? '');
+      if (args[0] === 'issue') return (order.push('line'), '');
+      if (!q.includes('mutation')) return JSON.stringify({ data: { repository: { issue } } });
+      order.push('board');
+      if (refused) throw new Error('HTTP 502');
+      return JSON.stringify({ data: { addProjectV2ItemById: { item: { id: 'item-9800' } } } });
+    };
+    const write = async () => {
+      await null;
+      order.push('row');
+      return { ok: true };
+    };
+    return { order, answer: await moveAnswer(9800, () => setState(9800, 'ready', { gh, write, board: 'PVT_test', fields, rowFirst: true })) };
+  };
+  const moved = await move(false);
+  assert.deepEqual(moved, { order: ['line', 'row', 'board', 'board'], answer: { code: 0, line: '== #9800: draft -> ready (the State line; put on the board; the journal written)' } });
+  const failed = await move(true);
+  assert.equal(failed.answer.code, 1);
+  assert.match(failed.answer.line, /^== #9800: the State line moved, the board did not \(.*502.*\); the journal written$/);
 });
 
 // protects: rt#212: a default `gh auth login` token, refused the board, runs every no-board path

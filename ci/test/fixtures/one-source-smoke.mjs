@@ -1,11 +1,15 @@
 // @ts-check
 // #1601: the stand-ins of One Source's smoke that no earlier smoke gives.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import { FAKE } from '../../../lib/test-names.mjs';
+import { stateDir } from '../../../lib/files.mjs';
+import { compareReleases, RELEASE_TAG } from '../../../lib/release.mjs';
 import { openDatabase } from '../../../lib/sqlite.mjs';
+import { systemRoot } from '../../../lib/system-root.mjs';
 import { planRoster } from '../../../quality/project-fields.mjs';
 import { query, readyJournal, stored } from '../../../quality/sqlite-journal.mjs';
 import { registerBigQueryFunctions } from '../../../quality/sqlite-functions.mjs';
@@ -97,4 +101,37 @@ export function previousJournal(dir) {
     return () => db.exec(`ALTER TABLE "${table}_aside" RENAME TO "${table}"; PRAGMA legacy_alter_table = OFF`);
   };
   return { db, record, ask, columns, aside, tables: () => void ensureTables(db), views: () => void readyJournal(db) };
+}
+
+const PACKED = 'ci/previous-release.tgz';
+
+/** The release cloud-test.sh packs, archived from `root`'s own tags. @param {string} root @param {string} to @returns {string} the archive */
+function archived(root, to) {
+  const git = (/** @type {string[]} */ ...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  if (git('rev-parse', '--show-prefix').trim()) throw new Error(`${root} is a product's copy, whose tags are not the system's releases`);
+  const own = fs.readFileSync(path.join(root, 'VERSION'), 'utf8').trim();
+  const releases = git('tag', '--list', 'v*').split('\n').flatMap((t) => RELEASE_TAG.exec(t)?.[1] ?? []);
+  const version = releases.filter((v) => compareReleases(v, own) <= 0).sort(compareReleases).at(-1);
+  if (!version) throw new Error(`${root} has no release tag at or below ${own} (a shallow clone has none)`);
+  git('archive', '--format=tar', '-o', to, `refs/tags/v${version}`, '--', '.', ':(exclude)docs');
+  return to;
+}
+
+/**
+ * #2336: the previous release as the station, and the environment its processes run in; its home and state are inside `dir`.
+ * @param {string} dir @param {{ root?: string }} [o]
+ * @returns {{ why: string } | { why?: undefined, dir: string, version: string, env: NodeJS.ProcessEnv }}
+ */
+export function previousStation(dir, { root = systemRoot() } = {}) {
+  const [station, home] = ['release', 'home'].map((name) => path.join(dir, name));
+  for (const made of [station, stateDir(home)]) fs.mkdirSync(made, { recursive: true });
+  let tar = path.join(root, PACKED);
+  try {
+    if (!fs.existsSync(tar)) tar = archived(root, path.join(dir, 'release.tar'));
+  } catch (error) {
+    return { why: `no previous release to run as the station: no ${PACKED} (cloud-test.sh packs it), and none archived: ${String(/** @type {any} */ (error)?.stderr || /** @type {Error} */ (error).message).trim()}` };
+  }
+  execFileSync('tar', ['-xf', tar, '-C', station]);
+  const version = fs.readFileSync(path.join(station, 'VERSION'), 'utf8').trim();
+  return { dir: station, version, env: { ...process.env, DISPATCH_SOURCE: station, HOME: home, RT_QUALITY_OFF: '1' } };
 }

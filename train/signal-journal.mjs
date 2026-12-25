@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import { ofRepo, TRAIN_STATES as STATES, trainStateRow } from '../quality/journal.mjs';
@@ -6,9 +7,12 @@ import { querySync } from '../quality/journal-sync.mjs';
 import { record } from '../quality/record.mjs';
 import { config } from '../lib/config.mjs';
 import { bqIso } from '../lib/time.mjs';
-import { systemPrefix } from '../lib/system-root.mjs';
+import { primaryCheckout } from '../lib/settings.mjs';
+import { productRoot, systemPrefix } from '../lib/system-root.mjs';
+import { LEAVE, watchSaid } from './arrival.mjs';
 import { ofThisRepo } from './board-id.mjs';
 import { firstLine } from './command-result.mjs';
+import { placesOf } from './dispatch-cron.mjs';
 import { byVersion, previousTrain } from './holds.mjs';
 import { label } from './signal-post.mjs';
 import { compare, parse } from './versions.mjs';
@@ -188,13 +192,54 @@ export function discovery(gh, { board, read, journal, valuesOf, title, size }) {
   return { found, rows, titled, full };
 }
 
-/** #2311: the bodies `want` picks, by number; one only a title found is placed by its body (`place`), and whatever its place needs is read too. */
-export function bodiesOf(gh, want, { rows, titled }, place) {
-  const issues = new Map();
+/** #2311: the bodies `want` picks, by number; one only a title found is placed by its body (`d.place`), and whatever its place needs is read too. */
+function bodiesOf(gh, want, { rows, titled, place }, issues = new Map()) {
   const read = (/** @type {number[]} */ numbers) => numbers.forEach((n) => issues.has(n) || issues.set(n, issueByNumber(gh, n, { lost: !rows.has(n) && !titled.has(n) })));
   read(want([...rows.values(), ...titled.values()]));
   read(want([...rows.values(), ...[...titled.values()].map((r) => (issues.get(r.number) ? { ...r, ...place(issues.get(r.number).body) } : r))]));
   return issues;
+}
+
+/** How long a tick waits for the row of a move whose State line it has seen. */
+const SETTLE_MS = 5_000;
+
+/** The trains whose State line and row name two states. @returns {number[]} */
+const apart = (issues, { rows, place }) =>
+  [...issues].filter(([n, issue]) => {
+    const [line, row] = [issue && place(issue.body).state, rows.get(n)?.state];
+    return line && row && line !== row;
+  }).map(([n]) => n);
+
+const told = (row) => [row?.state, row?.kind, row?.version].join(' ');
+
+/** The journal's trains read again into `d`, each keeping the closure its title search found. @returns {number[]} those whose row is another now */
+function rediscover(d, read) {
+  d.found = discoverTrains({ read });
+  const changed = d.found.rows.filter((r) => told(r) !== told(d.rows.get(r.number))).map((r) => r.number);
+  for (const r of d.found.rows) {
+    const open = (d.rows.get(r.number) ?? d.titled.get(r.number))?.open;
+    d.rows.set(r.number, open == null ? r : { ...r, open });
+    d.titled.delete(r.number);
+  }
+  return changed;
+}
+
+/**
+ * #2616: the bodies `want` picks. `--set-state` edits the line before it writes the row, so with a `pause` two that
+ * differ are read once more after it, the index first; what still differs is a disagreement.
+ * @param {(args: string[], ...rest: any[]) => string} gh @param {(rows: any[]) => number[]} want @param {any} d
+ * @param {{ read?: typeof querySync, pause?: ((ms: number) => unknown) | null }} o
+ */
+export function settledBodies(gh, want, d, { read, pause }) {
+  const issues = bodiesOf(gh, want, d);
+  if (!pause) return issues;
+  const moving = apart(issues, d);
+  if (!moving.length) return issues;
+  pause(SETTLE_MS);
+  // A row that changed during the pause stands beside a body read before it.
+  const again = [...moving, ...rediscover(d, read).filter((n) => issues.has(n))];
+  for (const n of again) issues.delete(n);
+  return bodiesOf(gh, (rows) => [...again, ...want(rows)], d, issues);
 }
 
 /** #2311: one train's issue by number over REST, its body with it; a pull request of that number is none. `lost`: one discovery no longer finds (a saved on-the-way train), read if it can be. */
@@ -252,6 +297,21 @@ export function moveLine(train, r, j) {
   if (j?.ok) return { ok: true, line: `== #${train}: ${r.from ?? 'no state'} -> ${r.to} (the State line${r.line ? '' : ' already said so'}; ${r.board}; the journal ${journalSaid(j)})` };
   if (r.board === 'no board') return { ok: false, line: `== #${train}: the State line moved; the journal, which is the index with no board, did not record it: run it again` };
   return { ok: false, line: `== #${train}: the State line moved (${r.board}); the journal did not record ${r.to}${j?.error ? ` (${String(j.error).replace(/\s+/g, ' ').slice(0, 200)})` : ''}: run it again` };
+}
+
+/**
+ * #2616: what `--set-state` prints: its answer, and after a move to `ready` this deployment's commands to watch the train and to attach to it.
+ * @param {number} train @param {string} state @param {{ code: number, line: string }} r @param {NodeJS.ProcessEnv} [env]
+ */
+export function moveSaid(train, state, r, env = process.env) {
+  if (state !== 'ready' || r.code !== 0) return r.line;
+  try {
+    const checkout = () => env.DISPATCH_CHECKOUT || primaryCheckout(productRoot(env)) || productRoot(env);
+    const said = watchSaid(placesOf({ env, home: env.HOME || os.homedir(), checkout }), train);
+    return `${r.line}\n${said.watch}\n${said.attach}   (${LEAVE})`;
+  } catch (error) {
+    return `${r.line}\n== the commands to watch #${train} are not known: ${oneLine(error)}`;
+  }
 }
 
 /** A board that failed after the line moved: the answer says what became of the row. @param {number} train @param {string} why @param {object | null | undefined} j */

@@ -64,6 +64,8 @@ function machine({ trial = true, signed = true, tmux = true, entry = {}, conf = 
   git(home, 'init', '-q', '-b', 'main', primary);
   git(primary, 'add', '-A');
   git(primary, 'commit', '-qm', 'one');
+  git(home, 'clone', '-q', '--bare', primary, 'origin.git');
+  git(primary, 'remote', 'add', 'origin', path.join(home, 'origin.git'));
   write(path.join(primary, 'rational-trains.env'), 'RT_DEPLOYMENT=shop\nRT_GCP_PROJECT=none\n');
   git(primary, 'worktree', 'add', '-q', '--detach', path.join(home, 'dispatcher-shop'));
   write(path.join(home, 'bin/crontab'), `#!/bin/sh\necho '4-59/20 * * * * ${home}/dispatcher-shop/rational-trains/train/dispatch.sh --tick >> /dev/null 2>&1  # #706 train dispatcher, deployment shop'\n`, 0o755);

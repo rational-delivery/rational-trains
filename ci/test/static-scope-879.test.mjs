@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { lintArgs } from '../static/eslint.mjs';
+import { lintArgs, lintRuns } from '../static/eslint.mjs';
 import { sourceFiles, sourceOf } from '../static/knip.mjs';
 import { foldersOf } from '../static/depcruise.mjs';
 import { notApplicable } from '../static/run.mjs';
@@ -123,4 +123,15 @@ test("this repository names its own scope: ESLint, knip and dependency-cruiser r
   for (const folder of ['ci', 'cloud-reviewer', 'lib', 'quality', 'train']) assert.ok(folders.includes(folder), folder);
   for (const folder of folders) assert.ok(fs.statSync(path.join(productRoot(), folder)).isDirectory(), folder);
   for (const tool of ['eslint', 'knip', 'depcruise']) assert.equal(await notApplicable(tool), null, tool);
+});
+
+// protects: [2452-0cea20] this repository's own files read by another command once a scope may name a sibling (unit)
+test("this repository's own scope is the one run, the folders and the kinds it was before a sibling could be named", { skip: ownRoot }, async () => {
+  const s = loadSettings({ env: {}, root: null, localDir: null });
+  const fact = (/** @type {string} */ key) => s.get(key);
+  const folders = fs.readFileSync(path.join(productRoot(), 'rational-trains.product.conf'), 'utf8').match(/^RT_STATIC_SOURCE=(.+)$/m)?.[1].split(' ') ?? [];
+  assert.ok(folders.length > 1, 'the file names the folders');
+  assert.deepEqual(await lintRuns(productRoot(), fact), [{ cwd: '.', config: path.join(productRoot(), 'eslint.factory.config.mjs'), args: [...folders, '--ext', '.mjs,.js,.ts,.mts'] }]);
+  assert.deepEqual(sourceOf(fact), { folders, extensions: ['.mjs', '.js', '.ts', '.mts'] });
+  assert.deepEqual(foldersOf(fact), folders);
 });

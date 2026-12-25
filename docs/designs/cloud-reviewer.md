@@ -2017,12 +2017,21 @@ OpenAI publishes no weekly limit for a ChatGPT plan, and a night of trains can
 reach it (Discussion #289). Without a fallback, a review that hits it does not
 run and the car waits for a person; the Platform key is kept for this.
 
-- **The limit is the stream's code, never its words.** A plan's run that
-  fails is a limit hit only when an `error` or `turn.failed` event of its JSON
-  stream carries `usage_limit_reached` (the 0.156 CLI's code), with its
-  `resets_at` when present (`limitOf` in `codex-train.mjs`). A message that
-  says "usage limit", stderr, or any other failure is not one: it is not
-  retried and fails as before. On an API-key login nothing is retried.
+- **The limit is the CLI's own error event, by its code or its sentence.** A
+  plan's run that fails is a limit hit only when an `error` or `turn.failed`
+  event of its JSON stream carries `usage_limit_reached` (the 0.156 CLI's
+  code), or when that event's message (`message`, `error.message`) opens with
+  "You’ve hit your usage limit", either apostrophe: the 0.166 CLI sends no
+  code (#2745). `limitOf` in `codex-train.mjs` reads the whole stream for
+  both. The CLI alone writes these events, so nothing the model writes spends
+  the key.
+- **Nothing else is a limit:** the sentence further inside a message or in
+  another event, a message that only names the code, stderr, any other
+  failure. It is not retried and fails as before, and so does a limit message
+  that a later CLI words otherwise and sends with no code. On an API-key login
+  nothing is retried.
+- **The reset time is `resets_at` alone.** Without it the time stays unknown,
+  never guessed from the sentence, which names no time zone.
 - **One retry, the key in that child alone.** The key is read only then,
   through the settings loader (`OPENAI_API_KEY`, the environment's, else
   `rational-trains.env`'s), and set as `CODEX_API_KEY` in the retried
@@ -3229,8 +3238,13 @@ skips its own run after a narrowed one** (#1318): `passedBefore()` in
 affected (its record's `selection.lanes.scope`), nor a journal row with
 `scope = affected` where the system's lanes run, since that one column cannot
 tell the lanes from the suite; an affected suite alone, where they are
-skipped, still lets a head that already passed through. Tests:
-`rational-trains/ci/test/system-lanes-1229.test.mjs`.
+skipped, still lets a head that already passed through. **Nor after one with no
+result of an enforced static tool** (#2341): the run's own record, of the same
+run id, must be on this machine and show every enforced tool's result, a tool
+only not installed aside, compared with the branch the car merges into
+([Static analysis](static-analysis.md#so-does-a-merge-into-a-train-branch-2341)). Tests:
+`rational-trains/ci/test/system-lanes-1229.test.mjs`,
+`rational-trains/ci/test/queue-static-2341.test.mjs`.
 
 **What the reach map lets a car's lanes skip (#1512)**: on a car's run,
 `select-tests.mjs` reads `<state folder>/test-reach.json` (#1511's map, by
@@ -3686,8 +3700,11 @@ version. `runner-tag.mjs` fills them from the product adapter
   whatever the adapter names its scripts manager (#1994 C3):
   `RUN npm install -g <manager>@<version>`, the version read from the root
   `package.json`'s `packageManager` (`pnpm@10.33.0`, a `+sha512…` suffix
-  left out), never typed in the system's file. npm's image has none; so has an
-  image whose declared command runs no manager of the adapter. A pin missing,
+  left out), never typed in the system's file. npm's image has none. A declared
+  command's image gets the manager the command runs, read past leading
+  `NAME=value` words (`CI=1 pnpm install`), and the adapter's scripts manager
+  where it is one the JS adapter knows (#2339); a command that runs neither
+  gets none. A pin missing,
   of another manager or not an exact version stops the tag in one sentence.
 - **The install slot** takes the adapter's install words for the lockfile it
   reads (`pnpm install --frozen-lockfile`, `npm ci`), the selectors, and the
@@ -3701,8 +3718,9 @@ version. `runner-tag.mjs` fills them from the product adapter
   after). Every other product's image moves once: npm's loses pnpm, and a
   pnpm product with no key installs its whole workspace instead of the first product's
   selectors, which named nothing there.
-- **`ci/link-modules.mjs` links nothing for a declared adapter that is not
-  JS**, whose install makes no `node_modules`, and says so on stderr. The
+- **`ci/link-modules.mjs` links nothing for a declared adapter whose install
+  makes no `node_modules`**, and says so on stderr: one that is not JS, unless
+  its installing lockfile at the root is npm's, pnpm's or yarn's (#2339). The
   declaration is read at the product's root, where the command starts
   (`local-run.sh`'s unpacked source), never in the workspace, which is still
   empty when it is linked (#1994 C1). Unset or `none`, it links what the

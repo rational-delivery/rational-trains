@@ -13,6 +13,8 @@ import { conductorCommand } from '../../train/dispatch.mjs';
 import { worktreePrefix } from '../../quality/sessions.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { copySystem } from '../../ci/test/fixtures/product.mjs';
+import { BRIEF_BODY, trainRepo } from '../../ci/test/fixtures/train-repo.mjs';
+import { promptText } from '../../lib/prompts.mjs';
 
 const root = productRoot();
 const SCRIPT = path.join(systemRoot(), 'train/brief-check.mjs');
@@ -20,6 +22,17 @@ const REAL = fs.readFileSync(path.join(systemRoot(), 'cloud-reviewer/test/fixtur
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 const flat = (s) => s.replace(/\s+/g, ' ');
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'brief-1734-'));
+const TEMPLATE = promptText('lane/brief');
+const LANE = { work: '/srv/lanes/work', template: TEMPLATE };
+
+/** brief-check.mjs --write in a product of its own, whose train branch it can fetch. */
+function product(version) {
+  const d = dir();
+  copySystem(path.join(d, 'rational-trains'), { tests: false });
+  fs.writeFileSync(path.join(d, 'rational-trains.product.conf'), 'RT_APP_DIR=.\nRT_INSTALL_COMMAND=none\n');
+  trainRepo(d, version);
+  return { d, write: (args) => spawnSync(process.execPath, ['rational-trains/train/brief-check.mjs', '--write', ...args], { cwd: d, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: d, ...NAMES_ENV } }) };
+}
 
 // Built at run time, piece by piece: written out whole, each is what the upload scan refuses.
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -94,7 +107,7 @@ test('#1960 a deployment token by its setting is rejected and scrubbed from body
     }
   }
 
-  const d = dir();
+  const { d, write } = product('0.5.36.2');
   const body = path.join(d, 'body.md');
   const brief = path.join(d, 'brief.md');
   const values = ['f0e1d2c3b4'.repeat(4), 'Hj7Kl9'.repeat(7) + 'a', 'Mn3_Op-5Qr'.repeat(4)];
@@ -104,7 +117,7 @@ test('#1960 a deployment token by its setting is rejected and scrubbed from body
     `CLOUDFLARE_API_TOKEN=${values[2]}`,
   ];
   fs.writeFileSync(body, `${REAL}${lines.join('\n')}\nthe Cloudflare token is CLOUDFLARE_API_TOKEN in rational-trains.env\n`);
-  const r = spawnSync(process.execPath, [SCRIPT, '--write', brief, '--body', body, '--car', '1960', '--title', 'T', '--branch', 'fix/1960-x', '--version', '0.5.36.2'], { encoding: 'utf8' });
+  const r = write([brief, '--body', body, '--car', '1960', '--title', 'T', '--branch', 'fix/1960-x', '--version', '0.5.36.2']);
   assert.equal(r.status, 1, r.stderr);
   assert.equal(r.stdout.match(/: secret setting line\n/g)?.length, 3, r.stdout);
   for (const v of values) assert.ok(!leaks(r.stdout + r.stderr, v), 'no part of a token is printed');
@@ -129,7 +142,7 @@ test('#1734 a missing or empty brief exits 2', () => {
 test('#1734 the generated brief carries the sandbox routes and the comment rule, and no cd into a git path', () => {
   const primary = '/srv/work/example.github.io';
   const wt = `/srv/work/${worktreePrefix()}1734`;
-  const brief = briefText({ car: '1734', title: 'A title', branch: 'feat/1734-x', version: '0.5.36.2', body: 'THE BODY\n', primary, appDir: 'app', manager: 'pnpm' });
+  const brief = briefText({ car: '1734', title: 'A title', branch: 'feat/1734-x', version: '0.5.36.2', body: 'THE BODY\n', primary, appDir: 'app', manager: 'pnpm', ...LANE });
   for (const line of [
     'You are the developer of car #1734 ("A title"). Read the issue first, in full (gh issue view 1734)',
     'two commands, each run on its own from your sandbox exactly as written, with no cd before it:\ngit fetch -q origin\n',
@@ -161,7 +174,7 @@ test('#1734 the generated brief carries the sandbox routes and the comment rule,
 
 // protects: [2144-f64e19] a mutation check that erases pending fixes, and a reviewer rerun past the read gate's one retry
 test('#2144 the brief and the exec prompt carry the mutation check; the brief the reviewer rerun, and still checks clean', () => {
-  const brief = flat(briefText({ car: '2144', title: 'A title', branch: 'feat/2144-x', version: '0.8.4', body: 'THE BODY\n', primary: '/srv/work/product', appDir: 'app', manager: 'npm' }));
+  const brief = flat(briefText({ car: '2144', title: 'A title', branch: 'feat/2144-x', version: '0.8.4', body: BRIEF_BODY, primary: '/srv/work/product', appDir: 'app', manager: 'npm', ...LANE }));
   const exec = flat(fs.readFileSync(path.join(systemRoot(), 'prompts/lane/exec.txt'), 'utf8'));
   for (const [name, text] of [['brief', brief], ['exec', exec]]) {
     for (const words of ['The mutation check (#2144)', 'an isolated copy of the exact implementation and tests under verification', 'never git archive', 'link node_modules into', 'confirm the intended test is there', 'restored from a cp backup made successfully before the mutation', 'register the cleanup only after that backup succeeds', 'restore on success, on failure and on interruption', 'a negative proof needs the intended test to run and fail as expected', 'a restoration that fails always fails the check', 'Never git checkout -- or git restore a mutated file.']) {
@@ -171,7 +184,7 @@ test('#2144 the brief and the exec prompt carry the mutation check; the brief th
   assert.ok(brief.includes('never in the worktree you edit') && brief.includes("the weekly-report skill's scratch index"), 'the brief: the copy method');
   assert.ok(brief.includes(`A reviewer's rerun (#2144): ${systemPrefix()}cloud-reviewer/claude-pr.mjs already gives an eligible Sonnet run that read too little one more run, its --focus naming the changed or unread files. Keep that retry and its limit: coverage still incomplete after it, or partial coverage that already satisfies the read gate, never starts another run.`), 'the brief: the rerun rule');
   const d = dir();
-  fs.writeFileSync(path.join(d, 'brief.md'), briefText({ car: '2144', title: 'A title', branch: 'feat/2144-x', version: '0.8.4', body: 'THE BODY\n', primary: '/srv/work/product', appDir: 'app', manager: 'npm' }));
+  fs.writeFileSync(path.join(d, 'brief.md'), briefText({ car: '2144', title: 'A title', branch: 'feat/2144-x', version: '0.8.4', body: BRIEF_BODY, primary: '/srv/work/product', appDir: 'app', manager: 'npm', ...LANE }));
   assert.equal(spawnSync(process.execPath, [SCRIPT, path.join(d, 'brief.md')], { encoding: 'utf8' }).status, 0, 'brief-check passes the brief');
 });
 
@@ -179,16 +192,16 @@ test('#2144 the brief and the exec prompt carry the mutation check; the brief th
 test('#395 an npm product\'s brief installs with npm ci, by the product\'s lockfile', () => {
   const primary = '/srv/work/example-product';
   const wt = `/srv/work/${worktreePrefix()}395`;
-  const brief = briefText({ car: '395', title: 'T', branch: 'fix/395-x', version: '0.7.15', body: 'B', primary, appDir: '.', manager: 'npm' });
+  const brief = briefText({ car: '395', title: 'T', branch: 'fix/395-x', version: '0.7.15', body: 'B', primary, appDir: '.', manager: 'npm', ...LANE });
   assert.ok(brief.includes(`- the install as npm --prefix ${wt} ci, with no redirect`), brief);
   assert.doesNotMatch(brief, /pnpm/);
-  const own = briefText({ car: '395', title: 'T', branch: 'fix/395-x', version: '0.7.15', body: 'B', primary, appDir: '.' });
+  const own = briefText({ car: '395', title: 'T', branch: 'fix/395-x', version: '0.7.15', body: 'B', primary, appDir: '.', ...LANE });
   assert.ok(own.includes(fs.existsSync(path.join(root, 'package-lock.json')) ? `npm --prefix ${wt} ci` : `pnpm -C ${wt} install`), 'unnamed, the checkout\'s own lockfile decides');
 });
 
 test('#604 RT_INSTALL_COMMAND: none is no install, a command runs in the worktree, unset keeps the lockfile\'s line', () => {
   const wt = `/srv/work/${worktreePrefix()}604`;
-  const brief = (o) => briefText({ car: '604', title: 'T', branch: 'fix/604-x', version: '0.7.18', body: 'B', primary: '/srv/work/example-product', appDir: '.', ...o });
+  const brief = (o) => briefText({ car: '604', title: 'T', branch: 'fix/604-x', version: '0.7.18', body: 'B', primary: '/srv/work/example-product', appDir: '.', ...LANE, ...o });
   const none = brief({ installCommand: 'none' });
   assert.ok(none.includes('- the install as none (no install: the product installs nothing), with no redirect'), none);
   assert.doesNotMatch(none, /npm --prefix|pnpm -C/);
@@ -202,7 +215,8 @@ test('#604 --write in a product with no lockfile: exit 2 naming the key, exit 0 
   const d = dir();
   copySystem(path.join(d, 'rational-trains'), { tests: false });
   fs.writeFileSync(path.join(d, 'package.json'), JSON.stringify({ name: 'colleague', private: true, scripts: { test: 'node --test' } }));
-  fs.writeFileSync(path.join(d, 'body.md'), 'THE BODY\n');
+  fs.writeFileSync(path.join(d, 'body.md'), BRIEF_BODY);
+  trainRepo(d, '0.7.18');
   const conf = path.join(d, 'rational-trains.product.conf');
   const args = ['rational-trains/train/brief-check.mjs', '--write', path.join(d, 'brief.md'), '--body', path.join(d, 'body.md'), '--car', '604', '--title', 'T', '--branch', 'fix/604-x', '--version', '0.7.18'];
   const write = () => spawnSync(process.execPath, args, { cwd: d, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: d, ...NAMES_ENV } });
@@ -221,7 +235,8 @@ test('#456 RT_PREPARE_COMMAND: a Python product\'s brief says uv sync with no lo
   const d = dir();
   copySystem(path.join(d, 'rational-trains'), { tests: false });
   fs.writeFileSync(path.join(d, 'pyproject.toml'), '[project]\nname = "colleague"\nversion = "0.1.0"\n');
-  fs.writeFileSync(path.join(d, 'body.md'), 'THE BODY\n');
+  fs.writeFileSync(path.join(d, 'body.md'), BRIEF_BODY);
+  trainRepo(d, '0.7.31');
   fs.writeFileSync(path.join(d, 'rational-trains.product.conf'), 'RT_APP_DIR=.\nRT_PREPARE_COMMAND=uv sync\nRT_PREPARE_OUTPUTS=.venv\n');
   const args = ['rational-trains/train/brief-check.mjs', '--write', path.join(d, 'brief.md'), '--body', path.join(d, 'body.md'), '--car', '456', '--title', 'T', '--branch', 'feat/456-x', '--version', '0.7.31'];
   const made = spawnSync(process.execPath, args, { cwd: d, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: d, ...NAMES_ENV } });
@@ -231,7 +246,7 @@ test('#456 RT_PREPARE_COMMAND: a Python product\'s brief says uv sync with no lo
   assert.match(text, /\n- the preparation after the install as uv sync \(run in \/\S+456\), which makes \.venv, before any test;\n/);
   assert.doesNotMatch(text, /npm --prefix|pnpm -C/);
 
-  const brief = (o) => briefText({ car: '456', title: 'T', branch: 'feat/456-x', version: '0.7.31', body: 'B', primary: '/srv/work/example-product', appDir: '.', installCommand: null, prepareCommand: null, prepareOutputs: null, ...o });
+  const brief = (o) => briefText({ car: '456', title: 'T', branch: 'feat/456-x', version: '0.7.31', body: 'B', primary: '/srv/work/example-product', appDir: '.', installCommand: null, prepareCommand: null, prepareOutputs: null, ...LANE, ...o });
   const lane = `/srv/work/${worktreePrefix()}456`;
   for (const [manager, line] of [['pnpm', `pnpm -C ${lane} install`], ['npm', `npm --prefix ${lane} ci`]]) {
     const plain = brief({ manager });
@@ -243,23 +258,24 @@ test('#456 RT_PREPARE_COMMAND: a Python product\'s brief says uv sync with no lo
 });
 
 test('#1734 --write makes the brief from the body, and a hit leaves both files scrubbed', () => {
-  const d = dir();
+  const { d, write } = product('0.5.36.2');
   const body = path.join(d, 'body.md');
   const brief = path.join(d, 'lanes', '1734', 'brief.md');
-  const args = ['--write', brief, '--body', body, '--car', '1734', '--title', 'A title', '--branch', 'feat/1734-x', '--version', '0.5.36.2'];
+  const args = [brief, '--body', body, '--car', '1734', '--title', 'A title', '--branch', 'feat/1734-x', '--version', '0.5.36.2'];
   fs.writeFileSync(body, REAL);
-  const clean = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' });
+  const clean = write(args);
   assert.equal(clean.status, 0, clean.stderr);
   assert.ok(fs.readFileSync(brief, 'utf8').endsWith(`\n\n${REAL}`));
   const { token, secret } = TOKENS[0];
   fs.writeFileSync(body, `${REAL}the token: ${token}\n`);
-  const hit = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' });
+  const hit = write(args);
   assert.equal(hit.status, 1, hit.stderr);
   assert.ok(!leaks(hit.stdout + hit.stderr, secret));
   for (const f of [brief, body]) assert.ok(!fs.readFileSync(f, 'utf8').includes(token), `${f} keeps the token`);
-  for (const bad of [['--car', 'x'], ['--branch', 'a b']]) {
-    const r = spawnSync(process.execPath, [SCRIPT, ...args, ...bad], { encoding: 'utf8' });
+  for (const bad of [['--car', 'x'], ['--branch', 'a b'], ['--version', '../../out']]) {
+    const r = write([...args, ...bad]);
     assert.equal(r.status, 2, bad.join(' '));
+    assert.match(r.stderr, /^usage: brief-check\.mjs/m);
   }
 });
 
@@ -280,4 +296,45 @@ test('#1734 the start prompt, trains.md and train-lanes.md §5 carry the write-t
   for (const words of ['**The brief is a file, generated and checked before the lane starts** (#1734)', '`lanes/<car>/body.md` in its own scratchpad', '`rational-trains/prompts/lane/brief.txt`', 'starts the lane **only on exit 0**', 'never its text, and leaves both files rewritten through `scrub()`', '**Exit 2** is a missing or empty file', '**the comment rule** (#1731)']) {
     assert.ok(five.includes(words), `§5: "${words}"`);
   }
+});
+
+// protects: [2340-6ad8f0] a lane that starts an unbounded load outside lane-run.mjs, or a conductor that does not know what a body carries and where a lost one is (unit)
+test('[2340-6ad8f0] the brief carries the load rule; the start prompt, the two headings and where a clean brief is kept', () => {
+  const brief = briefText({ car: '2340', title: 'T', branch: 'fix/2340-x', version: '0.8.10', body: BRIEF_BODY, primary: '/srv/work/product', appDir: '.', manager: 'npm', ...LANE });
+  const wt = `/srv/work/${worktreePrefix()}2340`;
+  const rules = brief.slice(brief.indexOf('How to run commands there'), brief.indexOf('The comment rule'));
+  assert.ok(rules.includes(`- a load, a loop or any command that uses more than one core or runs longer than a minute runs through node ${wt}/${systemPrefix()}train/lane-run.mjs --car 2340 --in ${wt} -- <command>, within the lane's test budget`), rules);
+  assert.match(rules, /never asks for a load without a bound/);
+  const r = { conductorModel: 'm', conductorEffort: 'medium', subagentModel: 's', developerEffort: 'high' };
+  const started = conductorCommand({ checkout: '/x', claude: 'claude', roles: r }, 1742, '🟢').at(-1);
+  assert.match(started, /The body carries the headings ## Authority and ## Rules, .*: exit 4 names the one that is missing or empty\. A clean brief is kept with its body in lane-briefs\/<version>\/<car>\/ under the state folder/);
+});
+
+// protects: [2340-fe9051] a lane given a folder and not told that the rest of the scratchpad is other lanes' (unit)
+test('[2340-fe9051] the brief says that nothing of the lane goes elsewhere in the scratchpad', () => {
+  const brief = briefText({ car: '2340', title: 'T', branch: 'fix/2340-x', version: '0.8.10', body: BRIEF_BODY, primary: '/srv/work/product', appDir: '.', manager: 'npm', ...LANE, work: '/srv/pad/lanes/2340/work' });
+  assert.ok(brief.includes("- your scratch folder is /srv/pad/lanes/2340/work, there already and kept when the lane starts again: every script, mutation copy, scratch index and note of yours goes there, and nothing of the lane goes elsewhere in the scratchpad, neither its root nor another car's folder"));
+});
+
+// protects: [2340-51d770] a state folder that cannot be written stopping every lane, or its brief called kept (integration)
+test('[2340-51d770] a clean brief whose copy cannot be kept still starts its lane, and says so', () => {
+  const { d, write } = product('0.8.10');
+  const body = path.join(d, 'body.md');
+  fs.writeFileSync(body, BRIEF_BODY);
+  const args = [path.join(d, 'brief.md'), '--body', body, '--car', '2340', '--title', 'T', '--branch', 'fix/2340-x', '--version', '0.8.10'];
+  assert.match(write(args).stdout, /^brief: kept with its body in \S+\/lane-briefs\/0\.8\.10\/2340$/m);
+  const kept = fs.readdirSync(d, { recursive: true }).map(String).find((f) => path.basename(f) === 'lane-briefs');
+  fs.rmSync(path.join(d, kept), { recursive: true });
+  fs.writeFileSync(path.join(d, kept), 'a file in its place');
+  const r = write(args);
+  assert.deepEqual([r.status, /^brief: no copy is kept, so a reboot would lose it \(/m.test(r.stdout)], [0, true], r.stdout + r.stderr);
+});
+
+// protects: [2340-ab4f10] a section of subheadings with text called empty, or one of headings alone called full (unit)
+test('[2340-ab4f10] text under a subheading is the section\'s; subheadings alone are none', () => {
+  const file = path.join(dir(), 'body.md');
+  const code = (text) => (fs.writeFileSync(file, text), checkBrief(file).code);
+  assert.equal(code('## Authority (the owner, 2026-12-24)\n### Merges\nyes\n## Rules\nr\n'), 0);
+  assert.equal(code('## Authority\n### Merges\n## Rules\nr\n'), 4);
+  assert.equal(code('## Authority of none\ny\n### Rules\nr\n'), 4);
 });

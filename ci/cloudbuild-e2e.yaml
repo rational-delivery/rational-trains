@@ -27,6 +27,8 @@ steps:
     env:
       # The app's .env secret (#1694) as the launcher resolved it: none takes out every line marked app-env.
       - 'RUN_APP_ENV_SECRET=${_APP_ENV_SECRET}'
+      # The build in force as the launcher resolved it (#1937); empty: a manual submit, the product's file decides.
+      - 'RUN_SWEEP_BUILD=${_SWEEP_BUILD}'
       - 'SWEEP_URL=${_URL}'
       - 'RT_DEPLOYMENT=${_DEPLOYMENT}'
       # The one Supabase project the build and the flows may use (#944).
@@ -69,6 +71,7 @@ substitutions:
   _FLOWS: ''
   _URL: ''
   _APP_ENV_SECRET: ''
+  _SWEEP_BUILD: ''
   _DEPLOYMENT: ''
   _EVIDENCE: ''
 tags: ['e2e-flows', '${_BRANCH_TAG}']

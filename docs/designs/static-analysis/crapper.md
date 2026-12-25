@@ -39,6 +39,8 @@ runner image ([#742](../cloud-reviewer.md#the-runner-image-carries-crapper-and-m
 | `crap_over_10` (a metric) | the functions above CRAP 10 | no |
 | `crap_over_30` (a metric) | the functions above CRAP 30, the rule's count as a figure | no: a class's [policy](../static-analysis.md#the-owners-policy-per-class-2603) judges the rule |
 | `crap_max` (a metric) | the highest score | no |
+| `files` (a metric) | the measured files | no |
+| `files_uncovered` (a metric) | the measured files the build's merged LCOV names nothing for | no: it says whether the build is [complete](#an-incomplete-coverage-build-is-taken-again-2342) |
 
 The metrics are journaled as `metric` rows, never held.
 
@@ -182,7 +184,7 @@ crapper and `RT_GATES` names it (`crapHeld()` in `train/queue-crap.mjs`, both
 read from the queue's worktree after the target is merged in, never from the
 settings the queue cached before the merge: #974), the release queue takes one
 more step after the tests **into `main`** (`crapStep()` in
-`train/release-queue.mjs`):
+`train/queue-crap.mjs`):
 
 - **a coverage build of that very commit**: the head's own, when
   `cloud-test.sh` recorded one (`<branch>.coverage.json` in the wrapper's
@@ -198,7 +200,9 @@ more step after the tests **into `main`** (`crapStep()` in
   that lowers it from that run.
 
 **A car's merge into a train branch takes neither** (#1227, the owner's
-decision on spike #1224): the queue logs one line, `crapper: checked at the
+decision on spike #1224), unless the car
+[changes coverage](#a-car-that-changes-coverage-is-read-before-it-merges-2342):
+the queue logs one line, `crapper: checked at the
 train's release into main`, and merges on the ordinary run. A coverage build
 took ~24 minutes after each car's ordinary run, in every merge's path; the release into
 `main` measures every car's change at once. So a function a car pushes above
@@ -225,6 +229,58 @@ release lowered from stops the release, and is run again.
 A product whose crapper is `report` or `off`, or whose `RT_GATES` leaves it
 out, takes no coverage build in the queue or at the release.
 
+## An incomplete coverage build is taken again (#2342)
+
+One build on train #1751 left the `system-reviewer` lane's LCOV alone. crapper
+scored every file it lacked as untested and read 879 functions over 30 against
+199, long-stable ones among them; the same commit's next build was within the
+baseline. crapper itself refuses only an LCOV that names no measured file at
+all, so the count of what a build left out is judged first:
+
+- **The build's count**: `files` and `files_uncovered`, in the adapter's
+  metrics and, through the ratchet's `brief`, in the run's record.
+- **The baseline's count**: `functions.uncovered` in `crapper.json`, the
+  `files_uncovered` of the coverage run its list came from, written by the
+  same lowering. A baseline with none, or a record with none, checks nothing,
+  and the reading says so: "whether the build is complete is not checked".
+- **The margin**: more uncovered files than the baseline's by more than 5, or
+  by more than 2% of the measured files where that is larger. Beyond it,
+  `crapRefusal()` says, before any count, "an incomplete coverage build: N of
+  M measured files have no coverage, against K in the baseline's build …: take
+  it again", with the command (`ci/cloud-test.sh --coverage`, or
+  `ci/coverage-worktree.sh train/<version>` at 0b), and names no function. A
+  car that adds that many files no test loads reads the same: load them in a
+  test.
+- **The queue takes its own incomplete build once more**, and a second one
+  holds, as incomplete. 0b takes none of its own.
+- **No baseline is lowered from one**: `ratchet.mjs --update crapper` refuses
+  such a run by name, so its larger count never becomes the baseline's. Only
+  an approved `--raise` takes it, for a tree whose files truly went uncovered.
+
+## A car that changes coverage is read before it merges (#2342)
+
+#1832 unset `NODE_V8_COVERAGE` in one test and took five unchanged functions
+out of the coverage crapper reads. Nothing read crapper before the close-out,
+whose fix car cost an hour and 40 minutes. So into a train branch too, where
+crapper is enforced, `crapStep()` reads the car's diff against its target
+(`train/coverage-touch.mjs`), and takes the coverage build and the gate before
+the merge, slack allowed, when the diff holds:
+
+- a file of **the coverage machinery**: `ci/cloud-test.sh`,
+  `ci/coverage-worktree.sh`, `ci/coverage.mjs`, `ci/lcov.mjs`,
+  `ci/reach-map.mjs`, `ci/reach-trace.mjs`, `ci/run-scope.mjs`,
+  `ci/run-tests.sh`, `ci/static/crapper.mjs`, `ci/static/functions.mjs` or
+  `ci/v8-lcov.mjs`; `ci/run-parts.mjs` and `ci/merge-parts.mjs` are not in it,
+  since a coverage build never runs in parts (#2236); or
+- **an added or removed line** naming `NODE_V8_COVERAGE`, `VITEST_COVERAGE`,
+  `--experimental-test-coverage`, `coverage.include` or `coverage.exclude`, in
+  any file but a Markdown page. A file only moved changes none.
+
+The queue's log names the file or the line. The build costs about half an
+hour; the car's own `ci/cloud-test.sh --coverage` at its head is reused when
+the merge changes nothing. The count it is held by is the whole tree's, so an
+excess an earlier car of the train brought in holds it too, its functions named.
+
 ## The close-out reads it at 0b, as the release will (#1430)
 
 Train #1296 met its one new function above 30 at the release, an hour and a
@@ -242,7 +298,7 @@ the close-out's step 0b is not optional, and its reading is the release's:
   crapper's reading is the step's exit, not the instrumented suite's.
 - **An excess names the functions the train added**, each with its file,
   line and score, against **the baseline's list**: `functions` in
-  `crapper.json`, `{ run, commit, list }`, the module and name of every
+  `crapper.json`, `{ run, commit, uncovered, list }`, the module and name of every
   function above 30 in the coverage run a lowering took (`ratchet.mjs
   --update crapper --run <run>`, or the release's from its coverage build),
   written only when no count of that tool was refused. Matching is by module
@@ -277,7 +333,7 @@ what one lane gives (#981); two processes whose ranges cross, one lane
 merging to what the two lanes give, in either order, a line counted only by
 the process that ran it, and a block one lane listed whole and another in
 parts keeping its own count (#1083); a namespace back to its file; the adapter with a stand-in `crapper` on the
-`PATH` (the four metrics, the findings, the unmapped entry counted, crapper's
+`PATH` (the six metrics, the findings, the unmapped entry counted, crapper's
 arguments, the tree left clean); through the stage, no LCOV not applicable
 and a missing `crapper` did not run; and, where `crapper` is installed (the
 runner image), the pinned tool itself over the fixture, where the function
@@ -293,7 +349,7 @@ build that failed with crapper within its baseline let through.
 `RT_GATES` read from the merged tree's own file, a crapper below its baseline
 refused into `main` only, and the release's lowering taking crapper from the
 coverage build and every other tool from the ordinary run; and the queue's
-step (#1227): into a train branch no build and no gate, only the one line;
+step (#1227): into a train branch no build and no gate for a car that leaves coverage as it is, only the one line;
 into `main` the build, and a count above or below the baseline refused; with
 crapper not held, neither target takes a step.
 `ci/test/closeout-crap-1430.test.mjs` holds 0b: a function's line by its
@@ -305,3 +361,8 @@ over the baseline failing 0b with the function named and no build, the fix
 passing at 0b and the release reusing that build; a head moved after a pass
 refused until 0b runs again; crapper in `report` exiting 3; and
 `coverage-worktree.sh` running one build, then the gate in the detached tree.
+`ci/test/crapper-completeness-2342.test.mjs` holds the counts from the LCOV to
+the record and the baseline, `cloud-reviewer/test/queue-crap-completeness-2342.test.mjs`
+the margin, the one more build and 0b's words, and
+`ci/test/coverage-touch-2342.test.mjs` which car is read before it merges, over
+real git diffs.

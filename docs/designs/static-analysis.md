@@ -47,16 +47,18 @@ Ambulance train's work (#661), not a car's.
    excess, which is not held until it is written
    ([ESLint](static-analysis/eslint.md#the-excess-beside-the-count-1232)).
    A count below the baseline passes, and
-   the report says the baseline can be lowered, with the command. A car that
-   lowers a count commits the lower baseline in the same PR. **Every release
-   into `main` lowers what the cars did not, and a release run with slack
+   the report says the release lowers the baseline. A car never does (#2341,
+   [below](#lowering-a-baseline)). **Every release into `main` lowers what the
+   cars paid down, and a release run with slack
    fails** (#1381, [below](#a-release-leaves-no-slack-1381)).
 4. **A tool that broke is not a violation.** One that crashed, ran past its
    time limit (120 seconds, [or its own](#a-tools-own-time-limit-1418)), or could not reach its database is reported as **did not
    run**, in red, and fails nothing in a car's run, as a failed BigQuery write
    fails nothing. The scorecard (#663) counts such runs. **A release into
    `main` does not open without every enforced tool's result** (#1700,
-   [below](#a-release-needs-every-enforced-tools-result-1700)).
+   [below](#a-release-needs-every-enforced-tools-result-1700)), and the queue
+   merges no car into a train branch without it (#2341,
+   [below](#so-does-a-merge-into-a-train-branch-2341)).
 5. **Time:** the stage runs beside Vitest. Each tool's seconds are printed. The
    whole cloud run may grow by at most 60 seconds on a clean run.
 6. **Versions are pinned:** the npm tools in the lockfile, the binaries and
@@ -290,9 +292,8 @@ it unseen (the L1 audit on #962). Two tools now read `rational-trains/` itself:
   app installs (`ctx.appBin`); in its own repository, whose app is its root,
   ESLint is its own devDependency (#2189).
 - **Same ratchet, same rules.** A new copy or a file growing past 800 fails
-  the run; a split or a folded copy lowers the baseline with
-  `ratchet.mjs --update rt-jscpd` (or `rt-max-lines`), which rewrites the file
-  in the folder that has it.
+  the run; a split or a folded copy leaves slack, which the release lowers
+  (#2341).
 - **The first baselines** are the counts of 2026-10-21 on `train/0.5.25`,
   after that train's two system cars (#1246 one time parser, #1247 the five
   largest files split): 471 duplicated lines, and 1 long file (a test).
@@ -359,7 +360,7 @@ knows no product's layout (#842). Each tool runs from the app's own
 
 | fact | what it is | unset |
 |---|---|---|
-| `RT_STATIC_SOURCE` | the folders under `RT_APP_DIR`, separated by spaces | `src`, for all three |
+| `RT_STATIC_SOURCE` | the folders, separated by spaces: a plain path is under `RT_APP_DIR`, one that opens with `:/` is from the repository's root (#2452, [below](#a-package-beside-the-app-2452)) | `src`, for all three |
 | `RT_STATIC_EXTENSIONS` | the extensions ESLint and knip's count read, separated by commas | ESLint `--ext .js,.jsx`, knip's count of source files `.js,.jsx,.ts,.tsx` |
 
 - **ESLint** lints the folders with `--ext` the extensions; its second pass
@@ -369,7 +370,7 @@ knows no product's layout (#842). Each tool runs from the app's own
 - **dependency-cruiser** cruises the folders whole, every kind of file it
   parses, set or not: a glob argument would skip its config's `exclude` and
   `doNotFollow`, so the config narrows the kinds. Only modules under the
-  folders count as the app's own.
+  folders count as the product's own.
 - This repository names its code folders and `.mjs,.js,.ts,.mts`; ESLint runs
   over them by `eslint.factory.config.mjs` (#880,
   [the factory's own lint](static-analysis/eslint.md#the-factorys-own-lint-880)),
@@ -383,6 +384,47 @@ knows no product's layout (#842). Each tool runs from the app's own
 - An unset key, and `RT_PRODUCT_FACTS=off`, read exactly as before the fact.
   The committed file reaches the cloud run with the source; a value set only
   in the environment does not cross the build, as `RT_IMPORT_ROOTS` does.
+
+### A package beside the app (#2452)
+
+A monorepo whose tools are installed in `apps/web` names a sibling package by
+its path from the repository's root, opened with `:/` (the same mark as in an
+end-to-end flow's `covers`, #2451):
+
+```
+RT_APP_DIR=apps/web
+RT_STATIC_SOURCE=src :/packages/domain/src
+```
+
+`src` is `apps/web/src`, as before; `:/packages/domain/src` is
+`packages/domain/src`. After the mark comes a plain path inside the
+repository: `:/` alone, `:/../x` and `../x` are refused. So is a `:/` entry
+that holds the app, or that holds or is held by another entry: its files would
+be read twice. Name **each package's own folder**, never a folder of packages
+(`:/packages`): the ESLint config's patterns are read from the package.
+
+What to set beside it, in the app's own configs:
+
+| tool | what the system does | what the product sets |
+|---|---|---|
+| ESLint | lints the sibling in a run of its own, from the sibling's package, by the app's config ([eslint](static-analysis/eslint.md#a-package-beside-the-app-2452)) | nothing where the config's patterns (`src/**`) fit both |
+| knip | counts the sibling's files into its floor | the sibling in `workspaces` of `knip.config.mjs`, as `'../../packages/domain'` ([knip](static-analysis/knip.md#a-package-beside-the-app-2452)) |
+| dependency-cruiser | cruises the sibling, its modules the product's own | an `exclude` that does not drop `../` ([depcruise](static-analysis/depcruise.md#a-package-beside-the-app-2452)) |
+| jscpd | nothing: it does not read `RT_STATIC_SOURCE` | the sibling in `path` of `.jscpd.json` (`["src", "../../packages/domain/src"]`) |
+
+**The counts are combined.** A tool's baseline holds one count per rule over
+every folder of the scope; there is no count per source root. Adding a sibling
+adds its findings to the app's: measure again and decide that debt in the same
+change. A finding's place still names its file from the repository's root.
+
+**To hold a new package at zero** while the app has debt, declare an adapter
+of the product's own over that package alone, beside the shipped tool: a
+declaration in the `RT_STATIC_ADAPTERS` folder under a name of its own (say
+`eslint-domain`; a declaration named `eslint` would replace the shipped tool),
+with its own baseline at 0
+([the registry](product-seams.md#the-registry-a-products-adapters-beside-the-systems-461)).
+Leave the package out of `RT_STATIC_SOURCE` for as long as its own adapter
+reads it, or its findings are counted in both.
 
 ## A product never measures the system's copy (#404)
 
@@ -672,7 +714,8 @@ classes](#the-owners-policy-per-class-2603) make them.
 |---|---|
 | `off` | nothing. The tool is not run, and a result lying there is not read |
 | in `report` | it runs. Its counts and their change against the baseline are shown. It fails nothing |
-| in `enforce`, every held rule at or below its baseline | passes. A rule below its baseline: "the baseline can be lowered", with the command. **In a release run into `main`** (#1381), a rule below its baseline **fails the run**, naming the rule, both numbers and the command |
+| in `enforce`, every held rule at or below its baseline | passes. A rule below its baseline: "the baseline can be lowered", and that the release lowers it. **In a release run into `main`** (#1381), a rule below its baseline **fails the run**, naming the rule, both numbers and the command |
+| in `enforce`, a baseline the car lowered below its merge base's, that base a train branch (#2341) | **a car's run FAILS**, by a row named by the file, with the rule and both counts ([below](#lowering-a-baseline)) |
 | in `enforce`, a held rule above its baseline | **the run FAILS**, naming the rule, the two numbers and the places |
 | in `enforce`, a figure past its class's `gate` (#2603) | **the run FAILS**, naming the class, the figure and the limit; with every finding of it drift, as the next row |
 | in `enforce`, a held rule above its baseline, every finding of it **drift** (#1781: the adapter marked it outside what the branch changed; only [osv](static-analysis/osv.md#drift-on-a-car-strict-on-a-release-1781) marks any) | **reported, not failed** in a car's run (`change: 'drift'`), and pushed to the phone once per advisory. **In a release run into `main`** it is an increase and **fails the run** |
@@ -730,12 +773,40 @@ tests line, and the Factory Center shows it first among the analysers.
 A tool that **did not run** fails nothing in a car's run, and is still worth a
 look: for as long as it does not run, nothing holds its rules. The red line
 says why. A release into `main` does not open without it
-([below](#a-release-needs-every-enforced-tools-result-1700)).
+([below](#a-release-needs-every-enforced-tools-result-1700)), and neither does
+the queue merge a car into a train branch without it.
 
 ## Lowering a baseline
 
-A car that removes findings commits the lower baseline in the same PR. The
-report gives the command, with the run it came from:
+**Only the train's release lowers a baseline** (#2341), on the merged tree
+([a release leaves no slack](#a-release-leaves-no-slack-1381)). A car that
+removes findings leaves the file as it is: a count taken on a car's tree is
+wrong as soon as another car merges first (#2060 used the last unit of a slack
+that #2061, in a parallel lane, had just lowered away).
+
+**A car's run fails on a baseline it lowered**, where its base is a train
+branch (`origin/train/…`): a row named by the file says each rule and both
+counts, and the route, put the count back
+(`it lowers complexity 5 → 3 below the merge base's: only the train's release
+lowers a baseline, on the merged tree (#2341): put the count back`). The tool's own row
+stays as it was judged. `cloud-test.sh` works the lowerings out with git before
+the upload, beside the raises, and the context carries them (`lowers`:
+`{ file, tool, rule, before, after, mode, sample }`; a file moved between
+folders is compared where it was), so the cloud judges them
+without `.git` (`ci/static/lowered.mjs`). It does not fail:
+
+- a release run, a survey, or a run whose base is `main`: a train branch's own,
+  a hotfix, an update;
+- a recorded copy's own baselines, which its refresh moves;
+- a baseline that is not enforced, a tool that is off, a rule its class's
+  `gate` holds (#2603), and a mutation baseline read over the whole code
+  (#2656): no release lowers them;
+- a rule taken out of depcruise's config, which leaves the baseline in the same
+  change ([depcruise](static-analysis/depcruise.md));
+- a rule no longer held at all, which is [a raise](#a-raise-needs-the-ceos-approval-1704).
+
+**By hand, outside a train** (a hotfix on `main`, or a whole-code mutation
+baseline), the command takes the run the counts came from:
 
 ```bash
 node rational-trains/ci/static/ratchet.mjs --update eslint --run <the cloud run's folder>
@@ -746,7 +817,9 @@ node rational-trains/ci/static/ratchet.mjs --update eslint --run <the cloud run'
   cloud counted. `--report <dir>` reads results from a folder instead, for a
   tool run locally (below).
 - **`--update` only lowers.** It rewrites the tool's own file: a count that
-  went down is written, a rule that reached 0 leaves the file, and the mode,
+  went down is written, but in a car's checkout, whose base is a train branch:
+  there a held rule's slack is left to the release and named (#2341), so a raise
+  the CEO approved writes that raise alone. A rule that reached 0 leaves the file, and the mode,
   the note and the `reportOnly` reasons stay as they are. A count **above** its
   baseline is refused and named, and the command exits 1.
 - **`--raise --approved <link>`** writes a higher count too. It is for a
@@ -757,8 +830,7 @@ node rational-trains/ci/static/ratchet.mjs --update eslint --run <the cloud run'
 - A count in the file can also be changed by hand. The next run checks it, and
   a count raised by hand is held like one raised with `--raise`.
 - **Lowering never needs an approval**, `--update`'s or the release's own
-  (`train-release.mjs`): a count that went down, or did not move, is never
-  judged.
+  (`train-release.mjs`): a count that went down, or did not move, is no raise.
 
 ### A raise needs the CEO's approval (#1704)
 
@@ -940,8 +1012,9 @@ released tree, so the next train starts with zero slack. Two pieces hold it:
 
    So a release that skipped step 1, or a baseline edited by hand, cannot
    land with slack. An enforced tool that did not run fails it too (#1700,
-   below). **Car runs into a train branch are unchanged**: a car may pay
-   debt down without lowering anything itself, and the release collects it.
+   below). **Car runs into a train branch pass with slack**: a car pays
+   debt down without lowering anything itself (#2341), and the release collects
+   it.
 
    **The mark reaches only the run's own report** (#1392). The context lands
    at the build tree's root, and the CI lane's own tests run in that same
@@ -981,19 +1054,19 @@ Action Review, #1697 §3.3). #1418 fixed the timeouts; the rule that let them
 through is this section's.
 
 - **In a release run** (the queue's `--release` run of a PR into `main`), a
-  tool in `enforce` that did not run **fails the run**. Its line names the tool
-  and why, then the rule:
+  tool in `enforce` that did not run **fails the run**, but for one the train
+  itself adds ([below](#so-does-a-merge-into-a-train-branch-2341), #2742). Its
+  line names the tool and why, then the rule:
 
   ```
   == static analysis: FAILED: 1 did not run (1 enforced, which fails a release), 8 ran
-  !! semgrep did not run (250.0 s): timed out after 250 s, and a release into main does not open without every enforced tool's result
+  !! semgrep did not run (300.0 s): timed out after 300 s, and a release into main does not open without every enforced tool's result
   ```
 
   The wrapper's lines say `STATIC semgrep did not run (which fails the run)`,
   the report page's tile `1 enforced did not run at a release`.
-- **Everything else is as before.** A car's run, and a car's merge into a
-  train branch, still pass a tool that did not run: the release run scans the
-  whole tree at the train's head, so it covers every car's code. A tool in
+- **Everything else is as before.** A car's own run still passes a tool that
+  did not run; the queue is what asks for its result (#2341, below). A tool in
   `report` or `off` holds nothing, a release's included. A tool that is **not
   applicable** (#1694: the product does not install it; #1753: a file it
   cannot run without is not there) is a result, never a refusal.
@@ -1006,8 +1079,46 @@ through is this section's.
   did not run (`onlyStaticFailed` in `summary.json`, and every failed tool
   `did not run`), it says so and runs the cloud tests once more. A second such
   failure stops the release, naming each tool and why. Any other failure
-  stops it at once, as before, and a merge into a train branch is never
-  retried (`runCloudTests` in `release-queue.mjs`).
+  stops it at once, as before (`runCloudTests` in `train/queue-static.mjs`).
+
+### So does a merge into a train branch (#2341)
+
+#1645's car run passed with semgrep and `rt-tsc` out of time, the queue reused
+it (#1780), and no run ever counted semgrep on that tree before it merged: the
+next cars were held for its findings. So, into a train branch:
+
+- **A car's run is reused only when its own record shows every enforced tool's
+  result**, compared with the branch it merges into (the record's
+  `staticAnalysis.base`). A tool that `did not run`, a run whose record is not
+  on this machine or carries no static results (its report did not reach the
+  store, #2742), or one made before the PR and compared with `main`, which
+  judged no lowering, makes the queue run the tests, and it says why. The code
+  host's own run ([product seams](product-seams.md)) never carries them, and is
+  reused.
+- **The queue's own run needs them too.** One that passed without an enforced
+  tool's result, or that failed for that alone under `RT_STATIC_MISSING=fail`,
+  is run once more. A second such run holds the car, merging nothing:
+  `the queue's run into train/0.8.10 has no result of semgrep (timed out after
+  300 s) twice`. A run whose summary could not be read has no tool's result,
+  and is held the same way.
+- **What never holds a car:** a tool only not installed, which a second run
+  would not install, one not applicable, one in `report` or `off`, and one the
+  car itself adds (below). A run
+  that left no record of its own says so in the queue's log and merges as
+  before.
+
+**A tool the car itself adds** (#2742) has no declaration at the merge base,
+where a run reads them, so no run before the merge has a result of it. The
+stage marks it `newTool` beside its "did not run", the queue leaves it out of
+the results it asks for and logs its name, and a release run into `main` does
+not fail on it, since the declaration reaches `main` by that release alone. It
+runs in the first run whose merge base has it. The mark is set only where the
+merge base's copy was read whole and has no declaration of it, the branch's
+tree has one that holds the contract, and the branch removed no file of the
+tool's elsewhere (a move is no new tool). A copy that is missing, changed or
+unreadable still holds the car.
+
+The car's own run keeps its verdict, and the limits are #2220's.
 
 ## A tool not installed on the machine (#745)
 
@@ -1311,9 +1422,20 @@ seconds are not enough for it. `run.mjs` reads it before it starts the tool.
 
 - **Per tool, never one raised for all.** A tool that genuinely hangs keeps its
   120 seconds; a global limit would hand the same slack to it.
-- **Argued next to the number, from the tool's measured times**: at least 1.5
-  times the worst observed (the repository's rule for a budget). Semgrep's
-  250 seconds are the only one today ([Semgrep, Time](static-analysis/semgrep.md#time)).
+- **Argued on the tool's page, from its measured times**: at least 1.5 times
+  the worst usual one (the repository's rule for a budget), or the cap where
+  that is above it, as for Semgrep.
+- **Four tools have one.** Every other tool has the 120 seconds of
+  `RT_STATIC_LIMIT_MS`, or what a deployment sets there; the setting never
+  changes these four:
+
+| tool | its limit | set from |
+|---|---|---|
+| [eslint](static-analysis/eslint.md#time) | 240 s | 61 to 80 s in the cloud when measured; 193.2 s on 8 cores (#2709) |
+| [mutator](static-analysis/mutator.md#the-time-limit) | 300 s | the cap: it uses the time it is given |
+| [rt-tsc](static-analysis/rt-tsc.md#time) | 240 s | 69 to 110 s usually, over 120 s on a slow machine (#2709) |
+| [semgrep](static-analysis/semgrep.md#time) | 300 s | the cap: 175 to 234 s usually, over 250 s on a slow machine (#2709) |
+
 - **At most `MAX_LIMIT_MS`, 300 seconds.** The stage's own `timeout` in
   `run-tests.sh` (330 s) is above it, so a tool at its limit is killed by its
   own timer and its "did not run" is written before the stage is stopped.
@@ -1331,7 +1453,7 @@ The 120 seconds, an adapter's own `LIMIT_MS`, `MAX_LIMIT_MS` and the stage's
 machine of fewer stretches them all by the same factor, its cores against 32
 (`os.availableParallelism()`, `REFERENCE_CORES` in `run.mjs`), at least 1 and at
 most `MAX_SCALE`, 4, so the first pass stays inside the shortest build's 1800 seconds: an
-`E2_HIGHCPU_8` car run gives a tool 480 seconds, semgrep 1000, the stage 1320.
+`E2_HIGHCPU_8` car run gives a tool 480 seconds, rt-tsc and eslint 960, semgrep 1200, the stage 1320.
 The pass after the tests takes the first pass's seconds at most, and only
 what is left of the build's 2400 seconds (of 1800 in the nightly train's build,
 which ends there, and the daily coverage's, which has steps of its own before
@@ -1420,8 +1542,8 @@ node rational-trains/ci/static/local.mjs [--context <static context>] [--out <fi
   usage error) is one warning line, and the run goes up.
 - **It writes nothing that lasts:** its results go to a scratch folder it
   removes, no baseline is rewritten, and nothing is written to the journal
-  (the cloud run is the record). It prints no lowering: that command names a
-  cloud run's results.
+  (the cloud run is the record). It prints no lowering, and fails on a baseline
+  the car lowered (#2341), as the cloud does.
 - **A tool that cannot run here is skipped and named**, with the adapter's own
   reason (Semgrep without its rules, OSV-Scanner or gitleaks without its
   binary: `not installed on this machine`, #745; deps by its `NOT_LOCAL`,
@@ -1573,7 +1695,7 @@ trailer it prints. The PR says which counts moved and that the code did not.
 
 `rational-trains/ci/test/static.test.mjs` (the runner lane, `pnpm run test:ci`), on a stand-in
 tool: an increase fails and names the rule; a decrease passes and says the
-baseline can be lowered; a rule missing from the baseline fails; a tool that
+release lowers the baseline; a rule missing from the baseline fails; a tool that
 crashed or ran out of time did not run and fails nothing; an enforced tool
 with no result fails a release run, naming the rule, and nothing else (#1700:
 not a car's run, not a tool in `report`, `off` or not applicable); a tool in `report`
@@ -1620,8 +1742,10 @@ exactly the released commit's; the release lowers, never raises, leaves a tool
 that did not run alone, and refuses without its run; a cart's and a
 train's release write the lowered baseline into their commit and their PR;
 and the queue runs a release run once more when only a missing enforced
-result failed it, on recorded summaries, never for another failure, a stale
-cache or a merge into a train branch (#1700).
+result failed it, on recorded summaries, never for another failure or a stale
+cache (#1700). `rational-trains/ci/test/queue-static-2341.test.mjs` holds the
+same of a merge into a train branch, with the runs the queue may reuse, and
+`static-lowered-2341.test.mjs` a baseline a car lowered (#2341).
 `rational-trains/ci/test/local-static.test.mjs` holds the check before the
 upload (#1779): its verdict and the cloud stage's agree on one stand-in tree; a
 tool with no binary is skipped with a line and fails nothing; it writes no

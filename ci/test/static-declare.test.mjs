@@ -103,7 +103,7 @@ test("the declaration carries the adapter's own exports", async () => {
   assert.match(deps.spec.module.notLocal, /network/);
   const semgrep = await declarationOf('semgrep', { env: { RT_SEMGREP_RULES: '/opt/rules' } });
   assert.equal(semgrep.enforcement, 'enforce');
-  assert.equal(semgrep.spec.limitMs, 250_000);
+  assert.equal(semgrep.spec.limitMs, 300_000);
   assert.deepEqual(semgrep.spec.applicable.onPath, ['semgrep']);
   assert.deepEqual(semgrep.spec.applicable.dirs, ['/opt/rules']);
   // protects: [1833-2f0eed] a semgrep declaration run through validate.mjs losing RT_SEMGREP_RULES for the image's default

@@ -170,11 +170,38 @@ is kept.
     therefore stops the tool**, and narrowing it means changing the adapter
     too: that is deliberate;
   - a list of findings is not as long as knip's counter for it.
+- **A folder that opens with `:/`** in `RT_STATIC_SOURCE` counts into the
+  floor from the repository's root
+  ([below](#a-package-beside-the-app-2452)).
 - **A kind the adapter does not know** (one added to `include`) is counted
   under its own name, `knip/<kind>`, never dropped. No baseline names it, so
   it is allowed 0 and the run fails until somebody decides.
 - **`files`** (a metric): how many files knip read. Shown and recorded, never
   held.
+
+### A package beside the app (#2452)
+
+knip runs in the app and reads what the app's `knip.config.mjs` says;
+`RT_STATIC_SOURCE=src :/packages/domain/src` raises only the floor. The
+product names the sibling in the config, as a workspace of its own:
+
+```js
+export default {
+  workspaces: {
+    '.': { entry: ['src/index.js'], project: ['src/**/*.js'] },
+    '../../packages/domain': { entry: ['src/index.js'], project: ['src/**/*.js'] },
+  },
+  include: ['files', 'exports', 'types', 'dependencies', 'unlisted', 'binaries'],
+};
+```
+
+- **`workspaces`, not a `../../` pattern in the app's `project`:** knip 6.38.0
+  reads the files of such a pattern and does not follow the imports between
+  them, so it reports used files as unused.
+- **A config that leaves the sibling out fails the run**, naming the floor.
+  The floor is a number of files, not a list: knip's count includes the config
+  files it reads, so a sibling of only a few files could be missing under it.
+  Check that `files` grew by the sibling's files when you add one.
 
 ## The first baseline (2026-10-13, train branch at `05a5b5ec`)
 
@@ -496,12 +523,8 @@ deletes is not reviewed. Delete by hand, file by file, as #1230 did.
 
 ## Lowering the baseline
 
-A car that deletes dead code commits the lower baseline in the same PR, with
-the command the report gives:
-
-```bash
-node rational-trains/ci/static/ratchet.mjs --update knip --run <the cloud run's folder>
-```
+A car that deletes dead code leaves the baseline as it is:
+[the train's release lowers it](../static-analysis.md#lowering-a-baseline) (#2341).
 
 Deleting an unused file often lowers `unused-dependencies` and
 `unused-exports` with it, and can raise nothing.

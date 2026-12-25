@@ -149,7 +149,6 @@ test('[2273-5ed1a2] the card draws the reply under its message, marked as the co
   assert.match(html, /<div class="msg"[^>]*><span class="tag st-answered"[^>]*>answered [^<]*<\/span><span class="txt"[^>]*>Hold the release\.<\/span>[\s\S]*?<\/div><div class="reply"[^>]*><span class="tag st-conductor"[^>]*>conductor [^<]*<\/span><span class="txt"[^>]*>Held: waiting for the smoke\.<\/span><a href="https:\/\/github\.com\/octo-org\/octo-repo\/issues\/7301#issuecomment-730101"/);
   assert.equal(page.saidHtml(7302), '', "another train's card shows nothing of it");
   assert.match(PAGE, /\$\{saidHtml\(t\.n\)\}/, 'every train card draws its conversations, running, arrived or closed');
-  assert.match(PAGE, /const hiddenClosed = closed\.filter\(\(t\) => !talked\.has\(t\.n\)\)\.slice\(more\.arrived\);/, 'a closed train with a conversation of the last day is never folded away, and "Show earlier" counts only the others');
 });
 
 // protects: an answer's toast pushed out unseen by a fourth toast, though it was kept as told

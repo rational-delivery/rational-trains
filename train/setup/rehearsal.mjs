@@ -2,7 +2,7 @@
 // @ts-check
 // node train/setup/rehearsal.mjs --create --owner <login> [--count 2] [--initial v<x.y.z> --target v<x.y.z> [--from <candidate>] [--source <owner/repo>]]
 //   | --install [--resume] [--via checkout|plugin] [--mode local,cloud] [--project <id>] [--yes proof,canary] [--from <url|path>] [--to v<x.y.z>]
-//   | --release-check [--owner <login>] [--initial v<x.y.z>] [--target v<x.y.z>] [--from <candidate>] [--source <owner/repo>] [--walk v<x.y.z>,v<x.y.z>]
+//   | --release-check [--owner <login>] [--initial v<x.y.z>] [--target v<x.y.z>] [--from <candidate>] [--source <owner/repo>] [--walk v<x.y.z>,v<x.y.z>] [--train <N>]
 //   | --delete --owner <login>; each [--scratch DIR].
 //   Exit 0 done, 1 a rung ❌, 2 refused, 3 waiting for your terminal or your yes, 4 every other rung ✅ and the repositories it could not delete left for the owner, 64 usage
 import { spawnSync } from 'node:child_process';
@@ -26,6 +26,7 @@ import { ledgerFile, readLedger } from '../../lib/update-migrations.mjs';
 import { ghText } from '../../quality/gh.mjs';
 import { outboxDir, tokenFile } from '../../quality/telemetry.mjs';
 import { MARK, notesFileOf, watchdogTimer } from '../deployment.mjs';
+import { manualStep } from '../manual-step.mjs';
 import { isHealthHold, PAUSED } from '../dispatch-pause.mjs';
 import { systemRepository } from '../release-artifact.mjs';
 import { ENV_EXAMPLE, KEPT } from '../uninstall.mjs';
@@ -34,7 +35,7 @@ import { HEALTH_FILE, VERDICTS } from '../update-health.mjs';
 import { catalog, CLAUDE_SETTINGS, copyRelease, enables, pinnedSource, readClaudeSettings, ruledIn, skillsIn, teammateSteps } from './plugin-settings.mjs';
 import { argsOf, misused, modeRefusal, stateRefusal, tagOf, USAGE, versionRefusal, VIAS, walkOf, walkRefusal } from './rehearsal-args.mjs';
 import { changedIn, checkRed, contentOf, digestOf, inside, layMachines, LOGIN, MACHINE_MARK, OWN_MACHINE, profileEnv, rulesLeft, SIGN_IN, ticksLines, trustOn, untouched, updateApart, updateEnv, updateWhere } from './rehearsal-machine.mjs';
-import { bad, carried, carryOn, create, deleteOf, deleteReleases, failedWhole, follow, gh, lastLine, leftIn, NAME, notesMoved, ok, OWED, owedOf, ownerStep, PREFIX, rehearses, repoAct, runTool, sayOwed, settle, TEAMMATES, TO_MAIN, tried, urlOf, WAIT, waiting, wizardCommits } from './rehearsal-repos.mjs';
+import { bad, carried, carryOn, create, deleteOf, deleteReleases, failedWhole, follow, gh, lastLine, leftBefore, leftIn, NAME, notesMoved, ok, otherOwner, OWED, owedOf, PREFIX, recordOwed, rehearses, repoAct, runTool, sayOwed, TEAMMATES, TO_MAIN, tried, urlOf, WAIT, waiting, wizardCommits } from './rehearsal-repos.mjs';
 import { pathsOf, reportOf, standInOf, writeReport } from './rehearsal-report.mjs';
 import { installedIn, sessionOf, trust } from './rehearsal-session.mjs';
 import { BRIDGE_WALK, HOOKS, WALK, WALK_RUNGS } from './rehearsal-walk.mjs';
@@ -61,7 +62,8 @@ const NODE = /^node(?:\.exe)?$/;
  * @typedef {{ status: number | null, stdout: string, stderr: string }} Ran
  * @typedef {{ run: (file: string, args: string[], o?: { cwd?: string, input?: string, timeoutMs?: number, env?: NodeJS.ProcessEnv }) => Ran, gh: (args: string[], input?: string) => string,
  *   say: (line: string) => void, ask: (question: string) => Promise<string>, tty: boolean, now: () => Date, home: string, env: NodeJS.ProcessEnv, platform: string,
- *   tool: (system: string, rel: string) => string[], copy: () => string | null }} Io copy: the product's prefix where this system is a product's copy (#1100)
+ *   tool: (system: string, rel: string) => string[], copy: () => string | null, manualStep: typeof manualStep }} Io copy: the product's prefix where this system is a product's copy (#1100)
+ * @typedef {{ owner: string, name: string }} Owed a repository left for its owner to delete
  * @typedef {{ mark: string, at: string, text: string, took?: number }} Rung took: its seconds (#1983)
  * @typedef {'checkout' | 'plugin'} Via
  * @typedef {{ name: string, tasks: { number: number, touches: string }[], mode?: 'local' | 'cloud', via?: Via, rungs: Record<string, Rung>, wait?: string[], presented?: boolean,
@@ -71,12 +73,13 @@ const NODE = /^node(?:\.exe)?$/;
  * @typedef {{ name: string, repo: string, dir: string, initial: string, target: string, real?: string, commit?: string, built?: string, walk?: string[], line?: Line, deleted?: string, owed?: string, uncommitted?: string }} System the rehearsal's own N and N+1 of the system (#781, #957), and the bridge walk's releases (#958); real: the candidate's own version where target, the number it is rehearsed under, is another (#2561); commit: the candidate's head (#1247); built: the commit N+1 was built from, once the candidate moved in its notes alone (#1422); owed: why the check could not delete it, left for the owner (#1095); uncommitted: what of the candidate's checkout N+1 left out (#1813)
  * @typedef {{ from: string, to: string, files: string[] } | { why: string }} Moved
  * @typedef {{ date: string, owner: string, project?: string | null, repos: Repo[], report?: string, via?: Via, system?: System, check?: boolean, created?: boolean, machine?: number,
- *   untouched?: { at: string, files: Record<string, string>, line?: string, between?: string } }} State machine: a release check's MACHINE_MARK (#1082)
+ *   untouched?: { at: string, files: Record<string, string>, line?: string, between?: string }, left?: Owed[], steps?: Step[] }} State machine: a release check's MACHINE_MARK (#1082); left: what earlier checks could not delete, steps: the manual steps that name what is owed (#2334)
+ * @typedef {{ title: string, names: string[], train?: number, id?: string }} Step id: once it is in the journal
  * @typedef {{ io: Io, scratch: string, state: State, resume: boolean, yes: Set<string>, project: string | null, from: string | null, to: string | null, checked: Map<string, string[]>, save: () => void }} Ctx
  * @typedef {{ mark: string, text: string, lines?: string[] }} Said
  * @typedef {import('./rehearsal-args.mjs').Args} Args
  * @typedef {import('./rehearsal-args.mjs').Plan} Plan
- * @typedef {Plan & { walk: string[], source: string | null, moved: Moved | null }} Started
+ * @typedef {Plan & { walk: string[], source: string | null, moved: Moved | null, left: Owed[] }} Started
  */
 
 /** @returns {Io} */
@@ -102,6 +105,7 @@ export const rehearsalIo = () => ({
   platform: platformOf(),
   tool: (system, rel) => (rel.endsWith('.sh') ? [path.join(system, rel)] : [process.execPath, path.join(system, rel)]),
   copy: () => tried(() => copyPrefix()),
+  manualStep,
 });
 
 /** @param {string} arg */
@@ -877,8 +881,9 @@ function planOf(io, a, kept) {
   const [initial, target] = [a.initial, a.target].map((v) => tagOf(v));
   const made = Boolean(kept?.repos?.length || kept?.system);
   const candidate = path.resolve(a.from ?? systemRoot());
-  const same = rehearses(io, kept, candidate, target);
-  const moved = a['release-check'] && kept?.check && made && !same && !finished(kept) ? notesMoved(io, kept, candidate, target) : null;
+  const other = otherOwner(a.owner, kept);
+  const same = !other && rehearses(io, kept, candidate, target);
+  const moved = a['release-check'] && kept?.check && made && !same && !finished(kept) ? other ?? notesMoved(io, kept, candidate, target) : null;
   const anew = Boolean(a['release-check']) && (!made || finished(kept) || !(same || (moved && 'to' in moved)));
   return { initial, target, made, anew, moved };
 }
@@ -894,17 +899,19 @@ function startOf(io, a, kept, scratch) {
   const source = a.source ?? tried(systemRepository);
   if ((plan.anew || (a.create && plan.initial)) && !source) return refused(io, "the system's repository is not read here: give --source <owner/repo>");
   carryOn(io, plan.moved, kept, scratch);
-  if (plan.anew && plan.made && !finished(kept) && settle(io, /** @type {State} */ (kept), scratch)) return 2;
-  return { ...plan, walk, source };
+  const left = a['release-check'] ? leftBefore(io, kept, scratch, plan.anew) : (kept?.left ?? []);
+  return left === true ? 2 : { ...plan, walk, source, left };
 }
 
-/** @param {Io} io @param {Args} a @param {string} scratch @param {State | null} keep null: a fresh one @returns {State} */
-function stateFor(io, a, scratch, keep) {
+/** @param {Io} io @param {Args} a @param {string} scratch @param {Started & { kept: State | null }} p @returns {State} */
+function stateFor(io, a, scratch, { anew, left, kept }) {
   const check = Boolean(a['release-check']);
   /** @type {State} */
   const fresh = { date: io.now().toISOString().slice(0, 10), owner: a.owner ?? '', repos: [], ...(check ? { check, machine: MACHINE_MARK } : {}) };
-  const state = keep ?? fresh;
+  const state = a.create || anew || !kept ? fresh : kept;
   for (let n = 2; state === fresh && fs.existsSync(path.join(scratch, reportOf(state))); n++) state.report = `rehearsal-${state.date}-${n}.md`;
+  if (left.length) Object.assign(state, { left, steps: kept?.steps });
+  else delete state.left;
   return state;
 }
 
@@ -934,9 +941,8 @@ async function installAll(c, check, sys) {
   }
   if (check && sys && !sys.deleted && state.repos.every((r) => [MARK.ok, OWED].some((m) => r.rungs.delete?.mark === m))) codes.push(deleteReleases(c, sys));
   for (const line of check ? pathsOf(c) : []) io.say(line);
-  const code = [1, 3, 4].find((n) => codes.includes(n)) ?? 0;
-  sayOwed(c, code);
-  return code;
+  if (check && state.left) codes.push(4);
+  return [1, 3, 4].find((n) => codes.includes(n)) ?? 0;
 }
 
 /** @param {Args} a @param {Started} p @returns {import('./rehearsal-repos.mjs').Versions} */
@@ -951,8 +957,12 @@ async function rehearse(c, a, p, count) {
   Object.assign(c, { from: sys || check ? null : (a.from ?? null), to: sys ? `v${sys.initial}` : (a.to ?? null) });
   const standIn = standInOf(sys);
   if (standIn) c.io.say(`== ${standIn}`);
-  if (a.install || (check && c.state.created)) return installAll(c, check, sys);
-  if (check) return /** @type {number} */ (code);
+  if (a.install || check) {
+    const ran = code ?? (await installAll(c, check, sys));
+    sayOwed(c, ran);
+    if (check) await recordOwed(c, a.train, ran);
+    return ran;
+  }
   const r = a.create ? create(c, count, p.initial && p.target ? versions : null) : await remove(c);
   c.io.say(`${r.mark} ${r.text}`);
   return r.mark === MARK.ok ? 0 : 1;
@@ -973,7 +983,7 @@ export async function main(argv, o = {}) {
   const p = startOf(io, a, kept, scratch);
   if (typeof p === 'number') return p;
   fs.mkdirSync(scratch, { recursive: true, mode: 0o700 });
-  const state = stateFor(io, a, scratch, a.create || p.anew ? null : kept);
+  const state = stateFor(io, a, scratch, { ...p, kept });
   const why = modeRefusal(a, kept);
   if (why) return refused(io, why);
   const c = ctxOf(io, a, state, scratch);

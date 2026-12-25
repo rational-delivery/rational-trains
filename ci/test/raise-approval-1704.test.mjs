@@ -57,7 +57,7 @@ test('a raised baseline holds only with the approval trailer on its commit', () 
     fs.writeFileSync(path.join(reportDir, 'static', `${tool}.json`), JSON.stringify({ status: 'ok', rules: Object.fromEntries(Object.entries(rules).map(([rule, n]) => [rule, { count: n, places: [] }])) }));
   };
   fs.writeFileSync(path.join(repo, '.gitignore'), 'report/\n');
-  const context = () => buildContext({ flagContext: { base: { ref: 'origin/train/0.5.34.3', mergeBase } }, git, root: repo, baselineDirs });
+  const context = () => buildContext({ flagContext: { base: { ref: 'origin/main', mergeBase } }, git, root: repo, baselineDirs });
   const judge = () => verdict({ reportDir, baselineDir: baselineDirs, changed: context() });
   found('rt-standin', { 'max-lines': 1 });
 

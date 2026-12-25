@@ -215,7 +215,7 @@ export function settingsRisks(before, after, file = PRODUCT_FILE) {
 }
 
 /** #2373: a file at `rev`, null where its tree holds none; throws where the tree or the file cannot be read. @param {Sh} sh @param {string} rev @param {string} file */
-function presentAt(sh, rev, file) {
+export function presentAt(sh, rev, file) {
   const listed = sh('git', ['--literal-pathspecs', 'ls-tree', '--full-tree', '--name-only', rev, '--', file]);
   return listed.trim() ? sh('git', ['show', `${rev}:${file}`]) : null;
 }

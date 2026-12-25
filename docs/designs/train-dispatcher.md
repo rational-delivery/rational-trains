@@ -310,6 +310,15 @@ read is now two steps (`readAll`, `train/signal.mjs`):
   the line (`--force` to move the journal back). A train with no row that only
   its title found is read and said: `… the journal's trains did not find it:
   only its title did`.
+- **A move half written is no disagreement** (#2616): `--set-state` edits the
+  State line first and writes the row after it, and on 2026-12-21 a tick that
+  ran between the two posted a red on condition `J` for #2426. A tick that
+  finds a train's State line and row in two states waits 5 seconds, once
+  (`settledBodies`), then reads the index and that train's body again, with
+  any other train whose row changed meanwhile. What still differs is red in the
+  words above. Only the tick waits; the other readers of `readAll` do not. With a
+  board, `--set-state` writes the row before it asks the board for anything
+  (`rowFirst`), so a slow board never outlasts the wait.
 - **A failed read names its call and its time** (`timedGh`): `gh api graphql
   -f (repository) failed after 19.8 s: …`, a journal that cannot be read
   `the journal's trains (trains_latest, its write store) could not be read
@@ -389,7 +398,26 @@ not ready**:
   no `depends on` may wait on an issue outside the train that is still open. A
   label that disagrees with where its touches land is a ⚠️, as the forming's
   side check (`touches.mjs --sides`) says it. An open PR for the car (a draft
-  built early) is an ℹ️, never an error.
+  built early) is an ℹ️, never an error. **What its touches say by their
+  names** (#2338, `train/plan-names.mjs`), after train #1751 renamed two
+  planned files in the middle and met three times on files no touches named:
+  - ❌ **a planned name a bare `node --test` collects** (`train/test-one.mjs`,
+    `lib/run_test.mjs`): a product's copy would run the file at the product's
+    root, and the rename is cheap only before the go. It is judged for a file
+    the car creates, on the system's side and outside any `test/` folder; a
+    file already on `main` is not (`lib/test-names.mjs` is collected on
+    purpose), and a fixture whose path ends the same does not stand for it. The patterns are Node 24's defaults, the TypeScript ones
+    included, and `plan-names-2338.test.mjs` holds them to a real run;
+  - ⚠️ **a touch whose companion the touches leave out** (`COMPANIONS`): the
+    file one of the repository's checks changes with it. They are
+    `quality/schema/*.json` and `types/journal.generated.d.ts`,
+    `lib/settings.mjs` and the [settings page](rational-trains-settings.md),
+    a skill's `SKILL.md` and its copy in `.claude/skills/`. Unnamed, two cars
+    that both write it look apart to the conflicts below. It only warns,
+    because an edit may leave the companion as it is: one of
+    `lib/settings.mjs` that changes no key changes no line of the page. A
+    folder or a glob is read as such a touch only where every file it names
+    is one, since a wide touch does not say which file changes.
 - **Done-when IDs** (#1509): each item of a car's "Done when" list (a `-`,
   `*` or `+` bullet, or a numbered line, `1.` or `1)`, one item each in a
   list that mixes them, #1838) starts
@@ -469,11 +497,15 @@ not ready**:
     permission prompt or a classifier refusal, and the car stops.
 
   Facts read without bodies (an older `--stand-in`) get no item here.
-- **Before the go** (#243), for a `standard` train that has not run (a cart
-  and an Ambulance get nothing), two questions, never a ❌:
+- **Before the go** (#243), for a train that has not run, two questions:
   - **The grill:** ✅ `grilled <date>: <verdict>` when the train has a comment
     headed `### 🔥 Grill of the plan` (the latest, its `**Verdict:**` line
-    quoted); ⚠️ `not grilled yet: train-groom step 9` without one. Since
+    quoted). ❌ when that comment says `NO GO`, gives none of the three
+    verdicts (`NO VERDICT`, as the tool wrote before #2615), or its table
+    holds a confirmed P1 or P2 that was not applied, which the line names.
+    Both hold for a cart and an Ambulance too (#2615). Without a comment, a
+    `standard` train reads ⚠️ `not grilled yet: train-groom step 9`, and a
+    cart or an Ambulance gets no line. Since
     #595 (PR #628) a train whose short name is `Proof` gets an information
     line instead, `not grilled: a proof train needs no grill`. The
     comment is the forming session's, not the lint's: the lint's command
@@ -481,7 +513,8 @@ not ready**:
     and never throws on it, so a comment that could not be read is a ⚠️ that
     says why. A stand-in with no `grill` read gets no item, and so does the
     start's re-read (`makeUpOf` alone).
-  - **The whole-train smoke:** ℹ️ naming the plan's last car when its title or
+  - **The whole-train smoke**, for a `standard` train alone and never a ❌:
+    ℹ️ naming the plan's last car when its title or
     body says "end to end" or "smoke"; otherwise ⚠️ `no whole-train smoke
     car: is this train one feature? (train-groom step 1)` for a train of five
     cars or more. Facts read without bodies get no item.
@@ -1118,7 +1151,13 @@ order:
    while the rounds table is missing, never read from the file; admitted once
    its fixes are verified at the head (#1575).
 6. The train's release into `main` admitted on the unmoved plan, refused after
-   a plan edit and after an untick, admitted again on a fresh go (#1592).
+   a plan edit and after an untick, admitted again on a fresh go (#1592). It is
+   then walked against the previous release's station (#2336): the queue's own
+   refresh runs that release's real `train/ingest.mjs` in a temporary home, and
+   a station that refuses `--refresh` holds the release, its version named.
+   `ci/cloud-test.sh` packs that release, the newest at or below `VERSION`, as
+   `ci/previous-release.tgz`; a checkout archives its tag, and with neither the
+   step skips and says why.
 7. An older SQLite journal upgraded when opened, its rows kept.
 
 Each assertion names the car whose check it holds: removing one car's check
@@ -3087,7 +3126,7 @@ a dispatcher finds it; a kicked tick passes one set in the environment on).
   the system's names (`OWN_STATE`: the heartbeats, lanes, doorbells, the
   dispatcher's files, the host clock, the signal, the snapshot, the inputs,
   the usage cache, the SQLite journal (`journal.db` with its `-wal` and
-  `-shm`), `gate-waits/` and every deployment's folder under
+  `-shm`), `gate-waits/`, `lane-briefs/` and every deployment's folder under
   `deployments/`) and leaves a link at each old name. A named deployment's
   folder moves whole, so its link carries reads and writes alike; a link to
   one of the root's files carries an older checkout's reads only, since a
@@ -3284,7 +3323,10 @@ from **this deployment's** paths (`watchSaid` in `rational-trains/train/arrival.
 - the attach line, `tmux -L <the deployment's socket> attach -t train-<N>`,
   with "leave with Ctrl+b, then d; Ctrl+C interrupts the conductor".
 
-Both are in the dispatcher's start comment and its start push;
+Both are in the dispatcher's start comment and its start push, and are the last
+lines `signal.mjs --set-state <N> ready` prints once the move is recorded
+(`moveSaid` in `rational-trains/train/signal-journal.mjs`, #2616; no other state
+and no refused move prints them);
 `node rational-trains/train/watch-command.mjs <N>` prints them, for
 `train-groom`'s go question (step 7) and anyone else. **`train-watch -l`**
 lists every deployment's train windows on the machine, each with both lines,
@@ -3991,12 +4033,25 @@ Enter) when all of this holds:
 4. **`rational-trains/train/gate.sh --check` says GO**: both windows are back above the
    reserve. Before the reset a nudge could only fail, so none is sent; this
    is the owner's "ping until the window starts" made into "one ping right after".
+   Since #2712 the gate is asked at every tick while a train runs, stalled or
+   not, for the second sign of condition 5.
 5. **The pane shows the limit's message and no question for a person**
    (`tmux capture-pane`, its last 40 lines: "hit your session limit", and none of
    "Do you want to", "(y/n)", "❯ 1.", "Esc to cancel", nor a question below
    Claude's input box as the prompt watch reads one, #832). An Enter typed into a
    permission prompt or a menu would answer it for someone, so a conductor
-   stalled for any other reason is left to the watchdog and to the owner.
+   stalled for any other reason is left to the watchdog and to the owner. The
+   whole capture is read as `standingAt` reads it too, so an unfamiliar dialog
+   of this start (#2308) holds the keys while it stands (#2712).
+   **Or, since #2712, the dispatcher saw the window shut itself**, whatever the
+   pane says: Claude Code may end a turn gently, and the model then says in its
+   own words that the limit is reached. A tick's WAIT for the 5-hour or the
+   weekly window is kept as `windowWait` (the train, the time its answer was
+   read, #2742, and the window) in `dispatch-state.json`; any other answer
+   changes nothing. It counts only for
+   its own train, and only when it is later than the last heartbeat, the lock's
+   start and its resume. Its limit: a stop and a reset that both fall between
+   two ticks are not seen, and the watchdog's notice stands for them.
    **Or, since #839, a wait loop lives under it** (`loopsOf`, below) and no
    question shows: a conductor idle on its own loop is stalled the same way,
    with no limit on its pane. Its line then names the loop:
@@ -4004,8 +4059,19 @@ Enter) when all of this holds:
    ждёт ли он сам себя`. On 2026-10-12 #836's conductor sat 30 minutes so and
    was never nudged, because the gate could not read (429) and said WAIT; with
    the shared reading the gate reads, and the nudge fires once.
+   The log names what held it: "its pane shows a question waiting for a person",
+   or "no sign of the usage limit" (#2712).
 6. **Not nudged in the last hour.** The time is in `dispatch-state.json`
    (`nudged`). A conductor that is still silent an hour later is nudged again.
+   **One that answered is not nudged again for the same stop** (#2742): it may
+   have worked with no heartbeat and stopped on a question to the owner, which
+   the line and its Enter would answer. A pane that shows anything but what it
+   showed at the nudge, the nudge's own words aside (`nudged.text`,
+   `nudged.pane`), is an answer, or cannot be told from one. From then on only a
+   WAIT later than that nudge counts, or a wait loop begun after it that is not
+   the one it named (`nudged.loop`): a limit message, the old one or the
+   conductor's own words on it, can stay in the pane. A stop and a reset between
+   two ticks are again left to the watchdog.
 
 **The 30 minutes are by the wall clock**, as the watchdog's are. A host that
 slept makes a heartbeat old without the conductor having been silent: the
@@ -4210,6 +4276,11 @@ the sandbox); this is the net under it.
     `~/.rational-trains/doorbell-<N>.json` (`ringDoorbell`: the question and the
     command's plain words as the comment has them, the time, which No of the
     run, the run's start time), written whole through a rename.
+  - **Two files, by who rings.** `doorbell-<N>.json` takes the dispatcher's
+    rings, a No and a retry (#1733), which are one run's.
+    `doorbell-<N>.owner.json` takes the train's: the owner's messages (#2007)
+    and the pushes handed to the conductor (#2378), kept until a doorbell
+    takes them. One doorbell takes both files.
   - **The doorbell ends, and that is the wake.** It takes the rings (under the
     train's doorbell lock, which every writer holds too, so a ring written
     meanwhile is the next doorbell's, never lost, #1939), prints the reason (`rational-trains/prompts/conductor/blocked.txt`:
@@ -4360,15 +4431,20 @@ with no key typed into its pane.
 - **The station rings, then appends.** The station (`ingest-inbox.mjs`) is
   the table's one writer, as for every kind (#1862). For a message it first
   rings the train's doorbell with an `owner` ring (the id, the text, the
-  sender, its time), then appends the row with `rung_at`; a ring that could
+  sender, its time), then appends the row with `rung_at`, the ring's own time:
+  where an append failed after the ring was written, the next tick finds the
+  ring waiting and takes its time, not its own (#2332; a ring the conductor
+  took meanwhile has its time in its read receipt, which
+  `owner_messages_latest` prefers). A ring that could
   not be written leaves the file, and no row, for the next tick (`not rung` in
   the tick's inbox line), so a failed ring is tried again and the row is
   never appended twice. A message of another repository (an inbox two
-  deployments share) is left, unclaimed, for that repository's station: this
-  host's doorbells are its own repository's trains'.
+  deployments share), its read receipt and its reply are left, unclaimed, for
+  that repository's station, which stamps them as its own: this host's
+  doorbells are its own repository's trains'.
 - **One lock per train's doorbell.** The dispatcher's rings, the station's and
-  the doorbell's take are each a read and a write of `doorbell-<N>.json`, from
-  separate processes, so each holds the kernel lock `doorbell-<N>.lock`
+  the doorbell's take are each a read and a write of `doorbell-<N>.json` or
+  `doorbell-<N>.owner.json`, from separate processes, so each holds the kernel lock `doorbell-<N>.lock`
   (`holdWithin`, 5 s) for it; the doorbell looks without the lock once a
   second and takes it only when a ring waits. An owner's ring is the train's,
   not a run's: a new run of the conductor and a dispatcher's ring keep it, and
@@ -4703,8 +4779,8 @@ stops the read with the file, the line and the nearest known name.
 |---|---|---|---|
 | `DISPATCH_CONDUCTOR_MODEL`, `_CONDUCTOR_EFFORT`, `_SUBAGENT_MODEL`, `_DEVELOPER_EFFORT` | `ROLES` above | `train/settings.mjs` (`configuredRoles`), `dispatch.mjs` | the start comment ("From: …"), the gate's settings step, the signal's `== settings:` line |
 | `DISPATCH_CLAUDE` | none: `~/.local/bin/claude` | `dispatch.mjs` | `settings.mjs --show` |
-| `DISPATCH_IDLE_MINUTES`, `_STALLED_MINUTES`, `_NUDGE_MINUTES`, `_PROMPT_MINUTES`, `_LOOP_MINUTES` | 15, 30, 60, 5, 20 | `dispatch.mjs` (`config()`) | `settings.mjs --show` |
-| `DISPATCH_KICK_WAIT_SECONDS` | 900 | `dispatch.mjs` (`kickEnv`) | `settings.mjs --show` |
+| `DISPATCH_IDLE_MINUTES`, `_STALLED_MINUTES`, `_NUDGE_MINUTES`, `_PROMPT_MINUTES`, `_LOOP_MINUTES` | 15, 30, 60, 5, 20 | `dispatch-kick.mjs` (`config()`) | `settings.mjs --show` |
+| `DISPATCH_KICK_WAIT_SECONDS` | 900 | `dispatch-kick.mjs` (`kickEnv`) | `settings.mjs --show` |
 | `DISPATCH_REFUSAL_PUSH_AFTER` | 3 | `doorbell.mjs` (`ringForRetry`) | `settings.mjs --show` |
 | `DISPATCH_BUSY_PUSH_AFTER` | 3 | `status/health-view.mjs` (`machineReads`, the `activation_lock` signal's streak, #1163) | `settings.mjs --show` |
 | `GATE_LANE_RESERVE_PCT`, `GATE_CODEX_LANE_RESERVE_PCT` | 5, 2 | `gate.sh` (`train/settings.mjs --reserves`), the snapshot (`status/local-facts.mjs`), the signal's line | the gate's `reserves from:` line, the signal's `== settings:` line |
@@ -5062,7 +5138,7 @@ the session waits at a prompt Claude shows at start, attach to it
 | `rational-trains/train/board-id.mjs` | the board the signal reads and sets (#1669): `boardId`, every deployment's own board by `RT_BOARD_NUMBER`, once per process (#470: no pinned board); `boardIdFor`, the rule `deployment.mjs --check` resolves it by too; `onBoard` and `ofThisRepo` (#1689), an issue's item on that board by the project's id and an issue of this repository, which the board readers keep to |
 | `rational-trains/train/signal-gate.mjs` | the signal's gate, condition 6, moved out of `signal.mjs` and re-exported by it (#1848): `runGate` (`gate.sh --check`, the weekly window off for a train that says so, #738, and `--account` for a train's own Claude account) and `gateOnce`, the gate asked once per reading (the weekly window and the account) |
 | `rational-trains/train/signal-board.mjs` | the board's writers, moved out of `signal.mjs` and re-exported by it (#212): the field ids (`FIELDS`), the lights, `addToBoard`, `readFields`, `setOption` and `ensureSignalField`, which refuses with no board |
-| `rational-trains/train/signal-journal.mjs` | the signal's journal (#212): the trains row each move writes (`journalState`); the index of trains (`journalIndex`), the discovery without bodies (#2311: `discoverTrains` from the write store, `boardRows` with the journal off, the metadata title searches), each reader's set (`signalWant`, `formedWant`), the reads by number (`issueByNumber`, `boardItems`), the journal hold (`disagreement`), a failed read's call and time (`timedGh`), and the rows a tick writes for a State line ahead of its row (`journalLines`) |
+| `rational-trains/train/signal-journal.mjs` | the signal's journal (#212): the trains row each move writes (`journalState`); the index of trains (`journalIndex`), the discovery without bodies (#2311: `discoverTrains` from the write store, `boardRows` with the journal off, the metadata title searches), each reader's set (`signalWant`, `formedWant`), the reads by number (`issueByNumber`, `boardItems`), the journal hold (`disagreement`), the second read of a move half written (`settledBodies`, #2616), what `--set-state` prints (`moveSaid`), a failed read's call and time (`timedGh`), and the rows a tick writes for a State line ahead of its row (`journalLines`) |
 | `rational-trains/train/signal-post.mjs` | what a tick writes, moved out of `signal.mjs` and re-exported by it (#1247): Train Guard's posting step (`unposted`, `postUnposted`), the signal's comment (`commentBody`, `upsertComment`), the idle notice (`idleNotice`, `nextSaved`), and a train's name as the signal says it (`label`, `byVersion`) |
 | `rational-trains/train/gate.sh` | the weekly window and `--check`; before a car, the train's own `**Weekly window:** ignored` line (#738); the line that says to read again in 5 minutes (#839); before a car, its settings and its train's models, `GATE: STOP` on a refused line (#989); before a car, the lane's lease, last, and every verdict's `gate_runs` row after its line (#946); a window the plan does not have, `none on this plan`, holds no car (#2197) |
 | `rational-trains/train/lease.mjs` | the lane lease on Cloud Storage: take (create if absent), renew, release, take over an expired one, each on the generation read, as a string; `show` and `break` by hand; the heartbeat's renewals and releases, the car's end (#946) |
@@ -5095,6 +5171,8 @@ the session waits at a prompt Claude shows at start, attach to it
 | `rational-trains/ci/test/update-177.test.mjs` | #182, a scratch product two releases behind with a bare origin, a local system with three tags, a stub `gh` and `systemctl`, a scratch HOME: `--check` changes nothing; `--yes` ends on the latest release, the dispatcher moved, the watchdog new, one summary; a held train lock is exit 3; a red setting and a failing smoke are exit 1 with nothing pushed; an era record updated with its changes; no terminal leaves the PR open, and `--machine` waits for its merge |
 | `rational-trains/cloud-reviewer/test/copy-offer-109.test.mjs` | #109: one push per new version, none for a product on it, none twice, one read a day; a source that cannot be read is a quiet line in a tick that still ends; a dry run writes nothing; no copy, no read; the two skills run the command |
 | `rational-trains/train/conductor-start.mjs` | a fifth part of `dispatch.mjs`, which re-exports its `trainRoles` (#1778): what a conductor starts with, the train's roles (#989) and its Claude account: `choiceOf` before the signal (the signed-in accounts, `usage.mjs --best`), `accountOf` at the start (the train's `**Claude account:**` line, its gate), `accountSaid` (the words), `gateFor` (the dispatcher's own gate, the nudge's too); `lineAccount`, the account the signal gates a train on, and `configDirOf`/`envWords`, `CLAUDE_CONFIG_DIR` set, or unset for the home's `~/.claude` (#1848); `startAfterLock`, a train offered by the tick that freed the lock left to the tick it kicks, whose activation runs first, and `onRelease`, the release a start's log line names (#1781); `resumeTrain`, `--resume-train`'s resume of a dead conductor from its lock's record, and `resumeHint`, the stale lock's and `--start`'s words naming it (#2376) |
+| `rational-trains/train/dispatch-kick.mjs` | a part of `dispatch.mjs`, which re-exports it (#2337): the dispatcher's settings and files (`config`, `filesOf`) and the tick asked for now (`kick`, `kickEnv`). No import of it leads to `dispatch.mjs` or `snapshot.mjs`, so `say.mjs` kicks through it and the status server imports `say.mjs` by name with no import cycle |
+| `rational-trains/train/conductor-nudge.mjs` | a part of `dispatch.mjs` (#2712): the nudge of a stalled conductor (`nudgeStalled`, #799, #839) and the window's WAIT it remembers (`windowWait`). It imports nothing from `dispatch.mjs` |
 | `rational-trains/train/dispatch-cron.mjs`, `conductor-pane.mjs`, `command-result.mjs` | three parts of `dispatch.mjs`, which re-exports them (#1247): the crontab line, `--install` and `--uninstall` (`cronLine`, `install`, `staleLine`); what a conductor's tmux session shows (`sessionAlive`, `silenceOf`, `loopsOf`, `promptOf`, `promptAt`, and `permissionIn`: whether a question is a permission prompt, its No's key and the command's plain words, #1534; `doorbellOf`, whether a conductor's doorbell is armed, #1565; `refusalAt`, the last call auto mode's classifier refused and whether it states a reason, #1733); how a command is run (`runner`, `quote`) |
 | `rational-trains/lib/files.mjs` | the machine's names a second deployment keeps its own (#1636): `stateDir` (`~/.rational-trains`, or `~/.rational-trains/deployments/<deployment>`), `named` (the socket, the worktree, the log, the units), `deploymentOf`, and `--deployment`, which `dispatch.sh` and the watchdog ask; `stateRoot` (`~/.gstack` until the move) and `--move-state`, the one move of the machine's state (#110); `--what-runs`, the tick, train and release running here (#179) |
 | `rational-trains/lib/state-db.mjs` | `state.db`, the state folder's transactional store: `readState`, `writeState`, `changeState` in one `BEGIN IMMEDIATE`, and `--list`, which prints no value (#220, [The machine's state](machine-state.md)) |

@@ -23,8 +23,8 @@ import { LATE_COLUMNS, lateRefused, refusedField } from './record.mjs';
  * @typedef {{ where: string, appended: number, shadowed: number, rejected: { file: string, reason: string }[],
  *   again: number, gone: number, left: number, stopped: { file: string, error: string } | null, rung: number, pushes: number, unrung: string[], foreign: string[], waiting: string[] }} Summary
  */
-/** @typedef {(row: Record<string, any>, at: string) => boolean} Ring */
-/** @typedef {(subject: Record<string, any>, row: Record<string, any>, at: string) => boolean} PushRing */
+/** @typedef {(row: Record<string, any>, at: string) => boolean | string} Ring  the ring's time, or true: this attempt's (#2332); false: not written */
+/** @typedef {(subject: Record<string, any>, row: Record<string, any>, at: string) => boolean | string} PushRing */
 
 export const LEDGER = 'inbox_ledger';
 
@@ -267,26 +267,28 @@ const ringPush = (subject, row, at) => ringDoorbell(bellOf(), subject.conductor,
 const LEFT = new Set(['unrung', 'foreign']);
 
 /**
- * #1939: an owner's message rung before its row is appended, which then carries rung_at; a receipt, a reply (#2271), or another kind, rings nothing;
+ * #1939: an owner's message rung before its row is appended, which then carries rung_at, the time of the ring its doorbell holds (#2332); a receipt, a reply (#2271), or another kind, rings nothing;
  * a push handed to a conductor rings its train's doorbell (#2378), its receipt nothing.
  * Another repository's message, receipt or reply is left for its own station, which stamps it as its own: this host's doorbell is this repository's trains' alone; so is
- * another installation's finding action (#2207). @param {Envelope} envelope @param {Ring | undefined} ring @param {string} at
+ * another installation's finding action (#2207). @param {Envelope} envelope @param {Ring | undefined} ring @param {string} tried
  * @param {{ repo: string, own: string | null, pushRings?: PushRing }} station its repository, its installation's stamp and its push ring
  * @returns {'rung' | 'pushed' | 'unrung' | 'foreign' | null}
  */
-function ringFirst(envelope, ring, at, { repo, own, pushRings }) {
+function ringFirst(envelope, ring, tried, { repo, own, pushRings }) {
   const action = actionOf(envelope);
   if (action) return action.install === own ? null : 'foreign';
   if (envelope.kind === PUSH_REQUEST) {
     if (envelope.repo !== repo) return 'foreign';
     if (envelope.subject.receipt !== undefined) return null;
-    return (pushRings ?? ringPush)(envelope.subject, envelope.rows.notifications[0], at) ? 'pushed' : 'unrung';
+    return (pushRings ?? ringPush)(envelope.subject, envelope.rows.notifications[0], tried) ? 'pushed' : 'unrung';
   }
   if (envelope.kind !== OWNER_MESSAGE) return null;
   if (envelope.repo !== repo) return 'foreign';
   const [message] = envelope.rows.owner_messages.filter((r) => r.read_at == null && r.source !== REPLY);
   if (!message) return null;
-  if (!(ring ?? ringOwner)(message, at)) return 'unrung';
+  const rang = (ring ?? ringOwner)(message, tried);
+  if (!rang) return 'unrung';
+  const at = rang === true ? tried : rang;
   envelope.rows.owner_messages = [{ ...message, rung_at: at }];
   return 'rung';
 }

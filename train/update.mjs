@@ -72,7 +72,7 @@ export function receiverInputs(system) {
  * @typedef {import('./update-run.mjs').Here} Here
  * @typedef {import('./update-run.mjs').Outcome} Outcome
  * @typedef {import('./update-release.mjs').Release} Release
- * @typedef {(o: { worktree: string, pr: string, repo: string, local?: string | null }) => { status: number | null } | Promise<{ status: number | null }>} Child its output shown, never through `run`'s 300 s
+ * @typedef {(o: { worktree: string, pr: string, repo: string, local?: string | null, heldTo?: string }) => { status: number | null } | Promise<{ status: number | null }>} Child its output shown, never through `run`'s 300 s; heldTo: the queue's alone, with nobody at the terminal, the file for why it withheld the merge (#2710)
  * @typedef {(o: { worktree: string, env: NodeJS.ProcessEnv }) => { ok: boolean, line: string, lines: string[] } | null} Sync null: the installed copy has no such tool
  * @typedef {(o: { worktree: string, env: NodeJS.ProcessEnv, repo: string | null, version: string }) => { ok: boolean, line: string } | null} Receiver null: not the factory's receiver to deploy
  */
@@ -84,7 +84,14 @@ const childEnv = (worktree, repo, local) => ({ ...process.env, RT_PRODUCT_ROOT: 
 export const cloudTests = ({ worktree, repo, local }, spawn = spawnSync) => spawn(path.join(worktree, SYSTEM_DIR, 'ci/cloud-test.sh'), ['update'], { cwd: worktree, stdio: 'inherit', timeout: CALL_LIMIT_MS.inherit, killSignal: 'SIGKILL', env: childEnv(worktree, repo, local) });
 
 /** @param {Parameters<Child>[0]} o @param {typeof spawnSync} [spawn] */
-export const releaseQueue = ({ worktree, pr, repo, local }, spawn = spawnSync) => spawn(process.execPath, [path.join(worktree, SYSTEM_DIR, QUEUE), '--pr', pr], { cwd: worktree, stdio: 'inherit', env: childEnv(worktree, repo, local) });
+export function releaseQueue({ worktree, pr, repo, local, heldTo }, spawn = spawnSync) {
+  const queue = path.join(worktree, SYSTEM_DIR, QUEUE);
+  if (heldTo && !fs.readFileSync(queue, 'utf8').includes('--unattended <file>')) {
+    fs.writeFileSync(heldTo, "RT_AUTOPILOT not read again before the merge: this older release's queue cannot, so the merge is a person's");
+    return { status: 3 };
+  }
+  return spawn(process.execPath, [queue, '--pr', pr, ...(heldTo ? ['--unattended', heldTo] : [])], { cwd: worktree, stdio: 'inherit', env: childEnv(worktree, repo, local) });
+}
 
 /** #951: the installed copy's own job-sync, its deploy's output shown as it runs. @type {Sync} */
 const jobSync = ({ worktree, env }) => {

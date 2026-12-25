@@ -9,6 +9,7 @@ import path from 'node:path';
 
 import { main, testStep } from '../car-evidence.mjs';
 import { readJson } from '../../lib/files.mjs';
+import { promptText } from '../../lib/prompts.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 import { rowsFor } from '../../quality/write-test-run.mjs';
 import { carLastRun, skipIfPassed } from '../../train/queue-skip.mjs';
@@ -16,6 +17,7 @@ import { reviewsRefusal } from '../../train/queue-reviews.mjs';
 import { postedData, readyToDeploy, renderCar } from '../../cloud-reviewer/car-report.mjs';
 import { briefText } from '../../train/brief-check.mjs';
 import { copySystem } from './fixtures/product.mjs';
+import { BRIEF_BODY, trainRepo } from './fixtures/train-repo.mjs';
 
 const X = 'abc1234'.padEnd(40, '0');
 const Y = 'def5678'.padEnd(40, '0');
@@ -115,13 +117,14 @@ test('#1198 a failed check, a head not pushed, no PR: exit 1, never passed', asy
 test('#1198 brief-check --write: a cloud product keeps the cloud-test.sh line, a ci product names car-evidence.mjs after the push', () => {
   const d = tmp();
   copySystem(path.join(d, 'rational-trains'), { tests: false });
-  fs.writeFileSync(path.join(d, 'body.md'), 'THE BODY\n');
+  fs.writeFileSync(path.join(d, 'body.md'), BRIEF_BODY);
+  trainRepo(d, '0.7.31');
   const write = (conf) => {
     fs.writeFileSync(path.join(d, 'rational-trains.product.conf'), `RT_APP_DIR=.\nRT_INSTALL_COMMAND=none\n${conf}`);
     const args = ['rational-trains/train/brief-check.mjs', '--write', path.join(d, 'brief.md'), '--body', path.join(d, 'body.md'), '--car', '1198', '--title', 'T', '--branch', 'feat/1198-x', '--version', '0.7.31'];
     const r = spawnSync(process.execPath, args, { cwd: d, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: d, ...NAMES_ENV } });
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^brief: clean \(\d+ lines\)\n$/);
+    assert.match(r.stdout, /^brief: clean \(\d+ lines\)$/m);
     return fs.readFileSync(path.join(d, 'brief.md'), 'utf8');
   };
   const cloud = write('');
@@ -132,7 +135,7 @@ test('#1198 brief-check --write: a cloud product keeps the cloud-test.sh line, a
   assert.match(ci, /\n- the full suite as node (\/\S+-wt-1198)\/rational-trains\/train\/lane-run\.mjs --car 1198 --in \1 -- node rational-trains\/ci\/car-evidence\.mjs, in the car's worktree: [^\n]+\(#1108\);\n- the tests are the product's own CI \(RT_TEST_SOURCE=ci:ci\/checks\.json, #1198\): push the branch and open its PR first, then run the step above, [^\n]+; never rational-trains\/ci\/cloud-test\.sh nor gcloud builds submit by hand;\n- the \.env copy/);
   assert.equal(ci.split('\n').length, cloud.split('\n').length + 1, 'one line more, every other line kept');
 
-  const brief = (testSource) => briefText({ car: '1198', title: 'T', branch: 'feat/1198-x', version: '0.7.31', body: 'B', primary: '/srv/work/example-product', appDir: '.', installCommand: 'none', prepareCommand: null, prepareOutputs: null, testSource });
+  const brief = (testSource) => briefText({ car: '1198', title: 'T', branch: 'feat/1198-x', version: '0.7.31', body: 'B', primary: '/srv/work/example-product', appDir: '.', installCommand: 'none', prepareCommand: null, prepareOutputs: null, testSource, work: '/srv/lanes/work', template: promptText('lane/brief') });
   assert.equal(brief(null), brief('cloud'));
   assert.ok(brief(null).includes(` -- ${systemPrefix()}ci/cloud-test.sh, in the car's worktree`));
 });

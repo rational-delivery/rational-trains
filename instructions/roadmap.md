@@ -13,9 +13,12 @@ closes.
 
 **Every PR that touches issues or roadmap state leaves the board and docs
 consistent:** (1) the issue's Milestone is the phase the work happened in,
-(2) it has a `P1`/`P2`/`P3` label, (3) a newly filed issue is added to the
+(2) it has a `P1`/`P2`/`P3` label, (3) where the deployment has a board
+(`RT_BOARD_NUMBER` is a number; `none` or unset is no board), a newly filed
+issue is added to the
 Roadmap board (`gh project item-add`, **not** automatic) with its Status set
-explicitly, (4) new or changed docs are linked from `docs/README.md`.
+explicitly; with none the journal holds the state and nothing is added,
+(4) new or changed docs are linked from `docs/README.md`.
 The reasons are the product's Roadmap Process page
 (`docs/designs/roadmap-process.md`: a product page, which stays with it, #1612).
 

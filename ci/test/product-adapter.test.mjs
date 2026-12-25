@@ -191,7 +191,24 @@ test("[1935-8add1b] each lockfile declares its format and OSV's reading of it; O
   assert.deepEqual(scannedLockfile(root({ 'package-lock.json': NPM_LOCK }), 'none'), { notApplicable: 'RT_PRODUCT_ADAPTER is none: no adapter declares a lockfile to scan' });
   assert.throws(() => lockfilePackages('', 'poetry.lock', 'poetry-lock'), /poetry\.lock is a poetry-lock lockfile, which the OSV gate has no parser for/);
   assert.deepEqual(lockfilesNamed(declared, 'adapter.json'), ['deps.lock', 'poetry.lock'], "the stage's FROM_ROOT: the declared adapter's lockfiles");
-  assert.deepEqual([lockfilesNamed(declared, null), lockfilesNamed(declared, 'none'), lockfilesNamed(declared, 'missing.json')], [JS.lockfiles.map((l) => l.file), JS.lockfiles.map((l) => l.file), JS.lockfiles.map((l) => l.file)], "the reference's where none is declared, or the declaration cannot be read");
+  assert.deepEqual([lockfilesNamed(declared, null), lockfilesNamed(declared, 'none'), lockfilesNamed(declared, 'missing.json')], [JS.lockfiles.map((l) => l.file), JS.lockfiles.map((l) => l.file), []], "the reference's where none is declared; none where the declaration cannot be read");
+});
+
+// protects: an adapter declaration nobody can read switching the vulnerability gate off on a root with no JS lockfile (integration)
+test('[2339-ad1d32] an unreadable declaration keeps the OSV gate applicable, in this tree and another, and the gate refuses with its error', () => {
+  const dir = root({ 'adapters/broken.json': '{', 'poetry.lock': '' });
+  copySystem(path.join(dir, 'rational-trains'), { tests: false });
+  const probe = `node --input-type=module -e "Promise.all([import('./rational-trains/ci/static/osv.mjs'), import('./rational-trains/ci/static/run.mjs')]).then(async ([o, r]) => {
+    const at = { root: process.cwd(), appDir: '.' };
+    const other = { ...at, fact: (key) => (key === 'productAdapter' ? 'adapters/gone.json' : null) };
+    const refusal = await o.run({ root: process.cwd(), tmp: process.cwd(), rel: (f) => f, exec: () => { throw new Error('scanned'); } }).catch((e) => e.message);
+    process.stdout.write(JSON.stringify([o.FROM_ROOT, await r.notApplicable('osv', at), o.fromRootOf(other), await r.notApplicable('osv', other), refusal]));
+  })"`;
+  const out = bash(dir, { RT_PRODUCT_ROOT: dir, RT_PRODUCT_ADAPTER: 'adapters/broken.json' }, probe, 'rational-trains');
+  assert.equal(out.status, 0, out.stderr);
+  const [files, here, theirs, there, refusal] = JSON.parse(out.stdout);
+  assert.deepEqual([files, here, theirs, there], [[], null, [], null]);
+  assert.match(refusal, /^adapters\/broken\.json \(RT_PRODUCT_ADAPTER\) cannot be read: /);
 });
 
 // protects: a declared adapter's lockfile outside the reference's names skipped by the static stage, so OSV scans nothing (#1935 R1 C1)

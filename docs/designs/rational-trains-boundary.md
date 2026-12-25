@@ -414,7 +414,8 @@ two labels:
 
 **A train's record is the product's** (#1641, the owner's decision on train #1647,
 option 1). A train's control issue, its close-out, its known-issues list and the
-issues an Ambulance makes from them take the product's label, whatever their cars' sides:
+issues an Ambulance makes from them take the product's label, whatever their cars' sides
+(those issues but for [the Ambulance's own rule](#an-item-found-in-a-product-is-filed-by-its-side-122)):
 they are the record of the product's road (its version, its board numbers, the
 journal's rows), and the product's trains still run in its repository after the
 move. "Where the change lands" does not fit them, so they are not placed by it.
@@ -560,8 +561,13 @@ goes there.
   list and the source line say where it went (`backlog <owner/name>#N`).
   Without the setting it is labelled `rational-trains` in the product, unless
   the product holds a copy, where there is no system side and it stays
-  with the product's label. A **car** keeps its rule (the product's label, relabelled at its forming by its
-  touches), and so do the records.
+  with the product's label. In a product an item naming no file keeps its group
+  on the product's side, so nothing leaves on a guess. In the system's own
+  repository (the `root` layout, #2253) such an item is neutral: the items that
+  name a place decide, and a group where none does keeps the product's label.
+  A **car** takes the product's label in a product, relabelled at its forming
+  by its touches, and `rational-trains` at the root, where every car is the
+  system's. The train's own records keep their rule.
 - **A known issue** (`known-issue.mjs`): with `RT_SYSTEM_REPO` set, an item
   whose place and title name only the system's files goes to the system's one
   open list "Known issues reported from <owner/name>", labelled

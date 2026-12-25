@@ -126,7 +126,7 @@ a lane's executor (§2.2).
 |---|---|
 | **is** | one session per car, on the developers' model (`DISPATCH_SUBAGENT_MODEL`, or the train's `**Developer model:**` line) at the car's effort (`**Developer effort:**` on the car, else `DISPATCH_DEVELOPER_EFFORT`). It takes its car to Ready for Deployment and stops |
 | **started by** | the conductor: one Agent call with `isolation: "worktree"` and `effort`, its prompt the text of `brief.md` unchanged (#1734) |
-| **input** | **the brief**: `prompts/lane/brief.txt` filled by `briefText` (`train/brief-check.mjs`): `car`, `title`, `branch`, `worktree`, `version`, `rt` (the system's prefix), `install`, `preparation`, `testStep`, `testSource`, `envFrom`, `envTo`, then the conductor's `body` (the gate's settings lines, the Authority and Rules, the other lanes, the test budget, where to stop, what to report). **Then it reads**: the car's issue (`gh issue view`), and in its worktree `instructions/trains.md`, `reviews.md`, `cloud-tests.md`. **The tree**: `origin/train/<V>` |
+| **input** | **the brief**: `prompts/lane/brief.txt` filled by `briefText` (`train/brief-check.mjs`): `car`, `title`, `branch`, `worktree`, `version`, `rt` (the system's prefix), `install`, `preparation`, `testStep`, `testSource`, `envFrom`, `envTo`, `work` (the lane's scratch folder, #2340), then the conductor's `body` (the gate's settings lines, the Authority and Rules, the other lanes, the test budget, where to stop, what to report). **Then it reads**: the car's issue (`gh issue view`), and in its worktree `instructions/trains.md`, `reviews.md`, `cloud-tests.md`. **The tree**: `origin/train/<V>` |
 | **output** | (1) the branch `feat/<car>-<slug>` or `fix/…`, pushed, never force-pushed (#1503); (2) a PR into `train/<V>`; (3) the changelog fragment, `changelog.d/<car>.md`, with its `**Change:**` kind for a system car; (4) its authorship, one entry with the role `developer` in `authors-<car>.json` in the reviews' cache (`execution-identity.mjs --author <car>`); (5) the review rounds and the car report on the PR (`car-report.mjs --post`), with every verdict a fresh session's (§2.4); (6) the verified known issues in the train's one known-issues issue (`known-issue.mjs`); (7) **the hand-back**, `train/car-result.mjs`: one inbox file of kind `car-result`, subject `{car, pr, head, hand_back}`, its rows `car_events` at the stage `handed_back`: one for the status (`ready`, or `blocked: <why>`), one per refused command, one per round-1 reviewer still running; (8) its final message, a summary for people. The conductor acts on (7), never on (8) |
 | **may** | write in its car's worktree only; run git's writing commands only there, and in its sandbox only the first act (#1534); reach GitHub through `gh` (as the operator, or as the car through `train/car-identity.mjs run` where `RT_CAR_TOKEN_FILE` is set, #1463), the package registry for the install, and the review and test tools. It reads no credential, merges nothing and runs no release queue |
 | **limits** | each wait through `train/wait-for.mjs` with `--timeout`, capped by `RT_WAIT_CEILING_MIN` (20); each command it starts in the background through `train/lane-run.mjs`, stopped with its children at `RT_STEP_CEILING_MIN` (45, exit 124, one `⛔ BLOCK` push); the review ladder (two rounds, three only with `**Review rounds:** 3`). A refused command is a stop, reported, never retried in another shape. **No clock bounds the whole lane** |
@@ -240,7 +240,7 @@ given no credential and you read none", the lane brief).
 hand: `node rational-trains/train/lane-exec.mjs --turn --car <n> --worktree <dir>
 --base origin/train/<V> [--executor codex|command] [--command <script>] [--number <n>]
 [--execution <id>] [--model <m>] [--effort <e>] [--train <T>] [--pr <PR>] [--fix <file>]
-[--failed <file>] [--test-one <command>]`. It prints the result as JSON
+[--failed <file>] [--test-one <command>] [--scratch <dir>]`. It prints the result as JSON
 (`status`, `block`, `execution`, `turns`, `answer`) and exits 0 on `done`, 2 on
 a block, 64 on wrong arguments. The details as built:
 
@@ -273,13 +273,19 @@ a block, 64 on wrong arguments. The details as built:
   124 at `RT_STEP_CEILING_MIN`) gets the next turn number with
   `failed.answer` saying why. A second such run is a block. The plan's limit
   is a block at once (`plan limit: …`).
+- `--scratch` is the lane's scratch folder (#2340), `work/` beside the brief,
+  made when it is not there and never cleared: the turn file's `scratch`, named
+  with its rule in the prompt, writable for Codex by an `--add-dir` of its own.
+  Its files stay across turns and the driver's restarts, unlike the turn's
+  `TMPDIR`, emptied before each turn. With no `--scratch` it is
+  `node_modules/.lane/work` in the worktree, which a restart's install may clear.
 - The turn's files sit beside its input: `turn-<n>.answer.md` and
   `turn-<n>.events.jsonl`, the events scrubbed.
 
 **Built: the car's loop** (#1747), steps 1 and 5 to 8 around the turn: `node
 rational-trains/train/lane-exec.mjs --car <n> --train <T> --base origin/train/<V>
 [--executor codex|command] [--command <script>] [--worktree <dir>] [--branch <b>]
-[--model <m>] [--effort <e>] [--verifier-model <m>] [--turns <n>]`. It prints the
+[--model <m>] [--effort <e>] [--verifier-model <m>] [--turns <n>] [--scratch <dir>]`. It prints the
 result as JSON (`status` `ready` or `blocked`, `block`, `execution`, `pr`, `head`,
 `turns`, `handBack`, the line `car-result.mjs` printed) and exits 0 on `ready`, 2 on
 a block. The details as built:
@@ -355,7 +361,7 @@ a block. The details as built:
 2. Writes the turn's input (below) to `<worktree>/node_modules/.lane/turn-<n>.json`.
 3. Runs the executor in the worktree, under `lane-run.mjs`, with the
    developer's prompt and that file. Codex: `codex exec -s workspace-write
-   -C <worktree> --json -o <answer> -c model=… -c model_reasoning_effort=… -`.
+   -C <worktree> --add-dir <temp> --add-dir <scratch> --json -o <answer> -c model=… -c model_reasoning_effort=… -`.
 4. Reads the answer (below). `blocked` ends the car as blocked. `done` goes on.
 5. Checks the diff: no release file, no change outside the worktree, the
    fragment present. A refused check is one more turn with its reason, then a
@@ -385,7 +391,8 @@ a block. The details as built:
   "fix": [
     { "id": "R1S1", "severity": "P2", "where": "lib/x.mjs:42", "title": "…", "text": "the reviewer's words", "verdict": "real", "note": "the verifier's evidence" }
   ],
-  "failed": { "suite": "the failing files and their last lines" }
+  "failed": { "suite": "the failing files and their last lines" },
+  "scratch": "/<the conductor's scratchpad>/lanes/1583/work"
 }
 ```
 
@@ -411,14 +418,14 @@ unreadable block is one more turn with the parse error, then a block.
 
 **The executor's prompt** is the lane brief's rules that still apply to the
 model, kept in `prompts/lane/exec.txt`: the comment rule (#2160), the
-Done-when IDs (#1510), the test budget, the change's fragment, "never ask a
+Done-when IDs (#1510), the test budget, the scratch folder (#2340), the change's fragment, "never ask a
 person", and "a refused command is a stop". The rules for git, the sandbox,
 waits and the hand-back go away, because the model no longer does those
 things.
 
 **What the conductor sees does not change.** It starts the driver under
 `lane-run.mjs --lane --car <car>`, not with an Agent call, its brief's body
-handed over as `--body` (the turn file's `brief`), and reads the same
+handed over as `--body` (the turn file's `brief`) and its scratch folder as `--scratch`, and reads the same
 `car-result` file, the same car report and the same lane watch (built in
 #1736: [Train lanes §4](train-lanes.md#a-lane-on-another-executor-1736)). A train chooses the developers' executor with a head
 line, `**Developer executor:** codex` (`claude` when absent), because the

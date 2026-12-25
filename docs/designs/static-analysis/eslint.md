@@ -196,7 +196,7 @@ without `complexity`.
 tool's limit, counted from the adapter's start; past it, or if it breaks, the
 metrics are absent (NULL in the scorecard) and the counts stand. Measured on
 this machine: the first pass 31 s, the tool 40.6 s with the second, inside the
-shared 120 s. The check before the upload (#1779) runs it too: about a third
+120 s it had then. The check before the upload (#1779) runs it too: about a third
 more for ESLint there, not double, so it is not skipped.
 
 **Telemetry, never a gate**: the counts already gate. The scorecard
@@ -282,7 +282,7 @@ for why it can never be one).
 **Inside the pass's deadline.** It shares the second pass's 85% of the tool's
 limit; past it every MI row is absent (NULL in the journal) and the counts
 stand. Measured on this machine on 2026-10-30, the tool took 48.7 s before and
-52.1 s with the rule, inside the shared 120 s; in the cloud, 61 to 76 s in the
+52.1 s with the rule, inside the 120 s it had then; in the cloud, 61 to 76 s in the
 day's runs before it and 80.5 s in the car's first run with it.
 
 ## Why a held rule is a warning
@@ -380,6 +380,28 @@ and its JSON output:
 - **It throws** when ESLint exits with anything but 0 or 1, when its output
   cannot be read, and when it read no file. The stage then says "did not run"
   and holds nothing for that run.
+
+### A package beside the app (#2452)
+
+A folder of `RT_STATIC_SOURCE` that opens with `:/` is outside the app, and
+ESLint ignores a file outside its working folder. So the app's folders are
+linted from the app, as ever, and **each folder outside it in a run of its
+own**, never all from a common ancestor: a config's `files: ['src/**']` would
+match nothing there, and its findings would vanish.
+
+- **The working folder** is the nearest one at or above the folder with a
+  `package.json`, short of one that holds the app; else the folder's parent.
+  So `src/**` means `packages/domain/src/**` there.
+- **The config** is the app's, by `--config`: `RT_ESLINT_CONFIG`, else the file
+  ESLint's own lookup finds from the app. A config the lookup finds **above
+  both** (at the monorepo's root) is run from its own folder, which its
+  patterns are written from.
+- **ESLint and its plugins are the app's.** The sibling installs none.
+- **Both passes do so**, and their results are joined: one count per rule, one
+  `files`, one complexity distribution (its figures are left out where one run
+  could not measure them).
+- **A sibling for whose files the config turns no rule on did not run**, by
+  name: zero findings there would look clean.
 
 **Tests are counted like the rest of `src/`.** A test file over 800 lines or
 a test helper written twice is a finding (six of the eight long files at the
@@ -538,8 +560,8 @@ limit, those in the files a branch changed named first.
    for a first baseline, a moved pin and a changed limit (below), each with
    the CEO's approval.
 
-A car that removes findings lowers the baseline in the same PR:
-`node rational-trains/ci/static/ratchet.mjs --update eslint --run <the cloud run's folder>`.
+A car that removes findings leaves the baseline as it is:
+[the train's release lowers it](../static-analysis.md#lowering-a-baseline) (#2341).
 
 ## Running it locally
 
@@ -558,6 +580,12 @@ About 15 seconds locally, single-threaded. In the cloud run it is one process
 beside Vitest, like the lint lane, which the new rules made a few seconds
 slower. Neither is what the run waits for: Vitest takes about two minutes.
 Each run's report gives the tool's seconds.
+
+**Its limit is 240 seconds** (`LIMIT_MS` in `eslint.mjs`, #2709), not the shared
+120: the runs measured in the cloud took 61 to 80.5 s
+([above](#the-maintainability-index-2029)), too near it for a slow machine. On
+`E2_HIGHCPU_8`, where the limits are four times as long, a run of 2026-12-24
+took 193.2 s of its 960.
 
 ## Changing a rule, a limit or the plugin's version
 

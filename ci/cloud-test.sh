@@ -103,6 +103,16 @@ if [ "$rt" = . ] && [ -f ci/test/factory-era-update-1969.test.mjs ]; then
     git archive --format=tar.gz -o "$tmp/extra/ci/factory-era.tgz" "$era" -- . ':(exclude)docs'; } ||
     echo "== WARNING: no v0.7 release could be packed: the factory-era update's test (factory-era-update-1969) skips in the cloud"
 fi
+# The newest release at or below VERSION, the station One Source's smoke releases into main against (#2336).
+if [ "$rt" = . ]; then
+  { previous=$(git tag --list 'v*' | node --input-type=module -e '
+      import fs from "node:fs";
+      import { compareReleases, RELEASE_TAG } from "./lib/release.mjs";
+      const [own, tags] = ["VERSION", 0].map((f) => fs.readFileSync(f, "utf8").trim());
+      console.log(tags.split("\n").flatMap((t) => RELEASE_TAG.exec(t)?.[1] ?? []).filter((v) => compareReleases(v, own) <= 0).sort(compareReleases).at(-1) ?? "");') && [ -n "$previous" ] &&
+    git archive --format=tar.gz -o "$tmp/extra/ci/previous-release.tgz" "refs/tags/v$previous" -- . ':(exclude)docs'; } ||
+    { rm -f "$tmp/extra/ci/previous-release.tgz"; echo "== WARNING: no previous release could be packed: One Source's smoke (one-source-smoke-1601) skips its station's step in the cloud"; }
+fi
 # The plugin as git archive ships it, for the same reason: the plugin lane (ci/factory-lanes.json) checks this file and fails
 # without it, so a run that cannot have it does not go up (#2547).
 if [ "$rt" = . ]; then

@@ -59,7 +59,8 @@ own, `RULES`.
 - **A rule lost from the config is said, not read as 0.** A rule the tool's
   baseline names (held or report-only) that the run did not apply makes the
   tool **did not run**, naming it: the change that takes a rule out of the
-  config takes it out of the baseline too, a lowering, in the same diff. A
+  config takes it out of the baseline too, in the same diff, the one lowering a
+  car makes (#2341). A
   rule held at 0 is named in no baseline: taking it out is a change to the
   config alone, in the diff a reviewer reads.
 - **The applied rules are the report's `ruleSetUsed`** (#973): the
@@ -172,6 +173,20 @@ config, not `RT_STATIC_EXTENSIONS`, narrows the kinds of file.
 - **Three figures are metrics, shown and never held:** `modules` (the app's
   files that were read), `imports`, and `unresolved` (every import the tool
   could not follow, below).
+
+### A package beside the app (#2452)
+
+A folder of `RT_STATIC_SOURCE` that opens with `:/` is cruised with the app's,
+as `../../packages/domain/src` from the app's folder. Its modules count as the
+product's own (`modules`, `imports`, `unresolved`), an import from one root
+into the other is followed, and a cycle through both is counted. The tool's
+report names the sibling's files as `../../…`; the adapter's places are paths
+from the repository's root.
+
+**A config whose `exclude` drops `../` drops the sibling**, so a sibling with
+no module cruised fails the run, naming the folder. An import of the sibling by
+its package's name is followed where the package manager links it into the
+app's `node_modules`; one that is not linked is counted in `unresolved`.
 
 ### How a cycle is counted
 
@@ -523,12 +538,8 @@ baseline, and in a copy of the tree with no `.git`).
 
 ## Lowering the baseline
 
-A car that takes imports out commits the lower baseline in the same PR, with
-the command the report gives:
-
-```bash
-node rational-trains/ci/static/ratchet.mjs --update depcruise --run <the cloud run's folder>
-```
+A car that takes imports out leaves the baseline as it is:
+[the train's release lowers it](../static-analysis.md#lowering-a-baseline) (#2341).
 
 ## When it says "did not run"
 
@@ -545,7 +556,8 @@ lasts nothing holds its rules.
 | `baseline holds the rule …, which … no longer names` | a rule the baseline holds is gone from the config, or renamed. It would count 0 from then on, and somebody would lower the baseline to it: take it out of the baseline in the same change, or put it back |
 | `names no rule in its forbidden list` | the config has no `forbidden` list, or an empty one: the cruise would hold nothing |
 | `could not follow N imports of the app's own files` | the tool no longer resolves the app's imports (`tsconfig.json`'s `baseUrl`, or the extensions). Every import it cannot follow is one no rule saw |
-| `cruised no file of <app>/src/` | the config excludes the source, or the folder moved |
+| `cruised no file of <app>/src` | the config excludes the source, or the folder moved |
+| `cruised no file of packages/domain/src: check exclude` | the config's `exclude` drops a folder beside the app (`../`) |
 | `reports a finding of a kind this adapter does not count` | a rule about folders or reachability was added to the config. The adapter counts imports and files |
 | `disagrees with itself` | the report's summary lists a finding its list of imports does not have: a report that was cut short |
 

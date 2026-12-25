@@ -111,7 +111,7 @@ test('#748 a coverage build to the journal, with stand-ins: the lanes’ LCOV, b
     assert.match(lcov, /^DA:10,0$/m, `${tool}: label stays uncovered`);
   }
   const { crapper, mutator } = later;
-  assert.deepEqual([crapper.status, crapper.total, crapper.rules[CRAP].places, crapper.metrics], ['ok', 1, ['lib/grade.mjs'], { functions: 3, crap_over_10: 1, crap_over_30: 1, crap_max: 72 }]);
+  assert.deepEqual([crapper.status, crapper.total, crapper.rules[CRAP].places, crapper.metrics], ['ok', 1, ['lib/grade.mjs'], { functions: 3, crap_over_10: 1, crap_over_30: 1, crap_max: 72, files: 2, files_uncovered: 0 }]);
   assert.deepEqual([mutator.status, mutator.metrics], ['ok', { files: 1, files_skipped: 0, sites: 10, killed: 2, survived: 1, uncovered: 7, caught: 2, unviable: 0, timed_out: 0, skipped: 0, failed: 0, sample: 'changed', complete: true, baseline: 'passed', score_pct: 66.7 }]);
   assert.deepEqual([mutator.rules[SURVIVED].places, mutator.rules[SURVIVED].descriptions], [['lib/grade.mjs:2'], [{ place: 'lib/grade.mjs:2', text: '> -> >= in isPositive' }]]);
 

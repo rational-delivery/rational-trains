@@ -23,6 +23,7 @@ import { REPO_ROOT, systemRepo as systemRepoSetting } from '../lib/product.mjs';
 import { config } from '../lib/config.mjs';
 import { qualify } from '../move/issues.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
+import { isSystemKnownList, knownIssuesOf } from '../lib/issue-refs.mjs';
 
 
 export const issueTitle = (train) => `Known issues from train #${train} (P3)`;
@@ -149,6 +150,17 @@ export function fileInSystem(lines, { repo, from, gh = ghText }) {
   const number = Number(url.match(/\/issues\/(\d+)/)?.[1]);
   if (!number) throw new Error(`could not read the new issue's number from "${url}"`);
   return { issue: number, added: full, created: true };
+}
+
+/**
+ * An issue's state, and the known-issues list it is, by the mark or the title written above; null for any other (#2333).
+ * @param {number} number @param {Function} json @returns {{ state: string | undefined, list: string | null }}
+ */
+export function issueAsList(number, json) {
+  const { state, body, title } = json(['issue', 'view', String(number), '--repo', config().repo, '--json', 'state,body,title']) ?? {};
+  const train = knownIssuesOf(body, title);
+  if (train != null) return { state, list: `a known-issues list (train #${train})` };
+  return { state, list: isSystemKnownList(title) ? 'a known-issues list' : null };
 }
 
 export function knownIssueEvents({ train, pr, items, stage, issue = null, at = new Date(), repoUrl = null }) {

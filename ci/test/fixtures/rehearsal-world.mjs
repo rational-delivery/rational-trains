@@ -366,6 +366,8 @@ export function world() {
   let typed = [];
   /** @type {[string, string][]} */
   const tools = [];
+  /** @type {{ train: number, action: string, title: string }[]} */
+  const steps = [];
   const io = {
     ...rehearsalIo(),
     run: (/** @type {string} */ file, /** @type {string[]} */ args, /** @type {any} */ o = {}) => {
@@ -383,6 +385,8 @@ export function world() {
     tool: (/** @type {string} */ system, /** @type {string} */ rel) => (tools.push([system, rel]), rel === 'lib/plugin-version.mjs' ? [process.execPath, path.join(system, rel)] : [process.execPath, path.join(bin, 'tools.cjs'), rel]),
     /** The system's own checkout, even where a product's lanes run these tests (#1100). @type {() => string | null} */
     copy: () => null,
+    /** Never the machine's own journal (#2334). */
+    manualStep: async (/** @type {any} */ o) => ({ ok: true, wrote: true, lines: [`== ${o.train}:m${steps.push(o)} added, open: ${o.title}`] }),
   };
   const scratch = path.join(root, 'scratch');
   const w = {
@@ -392,6 +396,7 @@ export function world() {
     scratch,
     said,
     tools,
+    steps,
     /** @type {(() => void) | null} */
     onAsk: null,
     /** The module whose main runs: the checkout's, or a built copy's. */

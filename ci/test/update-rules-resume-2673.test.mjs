@@ -47,11 +47,11 @@ function product() {
   return { base, origin, commit, g, gh, trial: path.join(at, 'rational-trains-update-product') };
 }
 
-/** What comes before a rollback's trial, with nobody at the terminal. @param {ReturnType<typeof product>} p @param {() => { status: number }} [queue] */
+/** What comes before a rollback's trial, with nobody at the terminal. @param {ReturnType<typeof product>} p @param {(at: { heldTo: string }) => { status: number }} [queue] */
 async function before(p, queue = () => ((p.g.state = 'MERGED'), { status: 0 })) {
   const u = {
     o: { unattended: true }, root: p.base, base: p.base, repo: REPO, deployment: null, env: process.env, pinned: `GH_REPO=${REPO}`, run: runCommand, gh: p.gh, log: () => {},
-    git: (cwd, args) => runCommand('git', ['-C', cwd, ...args]), ask: () => assert.fail('--unattended asked a question'), queue: () => ((p.g.queued += 1), queue()),
+    git: (cwd, args) => runCommand('git', ['-C', cwd, ...args]), ask: () => assert.fail('--unattended asked a question'), queue: (at) => ((p.g.queued += 1), queue(at)),
     runtime: { ok: true, line: 'runtime: ok' }, stand: { from: '0.8.4', to: '0.8.3', down: true }, s: { did: [], left: [] }, out: newOutcome(), t: null, kept: null, withheld: '',
   };
   const code = await startRefused(/** @type {any} */ (u), 'again');
@@ -87,8 +87,12 @@ test("[2673-9f4c5c] a rollback run again takes up its own rules pull request: le
   const stopped = await before(p, own);
   assert.deepEqual([stopped.code, stopped.out.state, p.g.queued], [1, 'failed', 1], stopped.text);
 
+  const takenBack = await before(p, ({ heldTo }) => (fs.writeFileSync(heldTo, 'RT_AUTOPILOT=soft (its reason)'), { status: 3 }));
+  assert.deepEqual([takenBack.code, takenBack.out.state, takenBack.out.stage, takenBack.out.command, fs.existsSync(p.trial)], [0, 'waiting', 'merge', queueLine, true], takenBack.text);
+  assert.match(takenBack.out.why, /left open, not released, so the rollback waits: the merge is withheld with nobody at the terminal, by origin\/main's RT_AUTOPILOT=soft \(its reason\)$/);
+
   const r = await before(p);
-  assert.deepEqual([r.code, p.g.opened, p.g.queued, fs.existsSync(p.trial)], [null, 1, 2, false], r.text);
+  assert.deepEqual([r.code, p.g.opened, p.g.queued, fs.existsSync(p.trial)], [null, 1, 3, false], r.text);
   assert.match(r.did, /^PR #7: .* released through the queue ahead of the rollback$/);
 });
 

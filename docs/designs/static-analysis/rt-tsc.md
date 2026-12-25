@@ -161,9 +161,14 @@ to `quality/journal.mjs`'s 4, the baseline lowered from the car's cloud run.
 
 ## Time
 
-About 12 seconds over the system's 232 files, and about 6 more for the
-strict project, well inside the stage's 120 seconds; it sets no limit of
-its own. Since #886 the strict project takes about as long as the main
+**Its limit is 240 seconds** (`LIMIT_MS` in `rt-tsc.mjs`, #2709). On the
+release's `E2_HIGHCPU_32` it usually takes 69 to 110 s, and on 2026-12-24 a
+release's build on a slow machine of that type passed the shared 120 s and
+lost the run (#2453). On `E2_HIGHCPU_8`, where the limits are four times as
+long, a run of the same day took 132.0 s of its 960.
+
+Its first runs took about 12 seconds over the system's 232 files, and about
+6 more for the strict project. Since #886 the strict project takes about as long as the main
 one (17 and 20 seconds on an 8-core machine at a load of 3): `lib/`'s
 imports reach most of the code. Its `--showConfig` takes under a second.
 

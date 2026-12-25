@@ -44,6 +44,9 @@ export function changedTrains(beforeStatus, nowStatus) {
   return [...[...b].filter(([n, k]) => a.get(n) !== k).map(([n]) => n), ...[...a.keys()].filter((n) => !b.has(n))];
 }
 
+/** #2331: a record's own good status, else the last good one it carries through failed reads. */
+const seenStatus = (raw) => raw?.calls?.status?.data?.status ?? raw?.status_seen;
+
 export function heavyPlan({ prev, mode, changed, now }) {
   const at = prev?.heavy_at ? Date.parse(prev.heavy_at) : NaN;
   if (mode === 'full') return { all: true, trains: changed, why: 'asked' };
@@ -150,7 +153,9 @@ export async function refreshQuick(callTool, prev, { mode = 'auto', now = Date.n
   for (const name of QUICK.filter(picked)) raw.calls[name] = await ask(name);
   Object.assign(raw.calls, keptHeavy(prev, picked), keptPerTrain(prev));
   if (raw.calls.status?.ok) raw.calls.ride_check = keptRides(raw.calls.ride_check, trainsOf(raw));
-  raw.changed = changedTrains(prev?.calls?.status?.data?.status, raw.calls.status?.data?.status);
+  const seen = seenStatus(prev);
+  if (seen && !raw.calls.status?.ok) raw.status_seen = seen;
+  raw.changed = changedTrains(seen, raw.calls.status?.data?.status);
   const plan = heavyPlan({ prev, mode, changed: raw.changed, now });
   raw.heavy_due = dueOf(raw, plan, selectedOf(raw, reads));
   log(`heavy: ${dueWords(raw.heavy_due)} (${plan.why})`);

@@ -32,15 +32,26 @@ export const SESSION_MARK = 'RT_UPGRADE_SESSION';
  * @typedef {Omit<Saved, 'deployments'> & { live: boolean, deployments: Record<string, Shown> }} Upgrade
  */
 
+/** Whether an error is readUpgrade's own, a record not read, which is never no run (#2710). @param {unknown} error */
+export const isUnread = (error) => Boolean(/** @type {{ unread?: boolean } | null} */ (error)?.unread);
+
+/** @param {string} file @returns {Saved | undefined} undefined: no run was recorded */
+function savedIn(file) {
+  try {
+    return fs.statSync(file, { throwIfNoEntry: false }) ? /** @type {Saved | undefined} */ (readState(NAME, { file })) : undefined;
+  } catch (error) {
+    throw Object.assign(new Error(`the upgrade's record is not read (${file}: ${String(/** @type {Error} */ (error).message).split('\n')[0]})`, { cause: error }), { unread: true });
+  }
+}
+
 /**
  * The record as it stands: `live` while its run's process is there, by its start time too, since a pid is used again; else what
  * it left queued or running reads `stopped`. A session is `live` by the same rule until it has said its last words. Null where
- * nothing was upgraded, and no file is made.
+ * nothing was upgraded, and no file is made. Throws where it is not read (isUnread).
  * @param {string} [home] @param {(pid: number) => string | null} [start] @returns {Upgrade | null}
  */
 export function readUpgrade(home = os.homedir(), start = startOf) {
-  const file = stateDbFile(home);
-  const saved = fs.existsSync(file) ? /** @type {Saved | undefined} */ (readState(NAME, { file })) : undefined;
+  const saved = savedIn(stateDbFile(home));
   if (!saved) return null;
   const there = (/** @type {{ pid: number, start: string | null } | null | undefined} */ p) => Boolean(p) && p?.start !== null && start(/** @type {number} */ (p?.pid)) === p?.start;
   const live = there(saved.process);

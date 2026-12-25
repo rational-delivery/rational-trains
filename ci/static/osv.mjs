@@ -13,8 +13,8 @@ import { CONTEXT_FILE, readContextFile } from './context.mjs';
 export const LOCKFILES = Object.freeze(Object.fromEntries(JS.lockfiles.filter((l) => l.installs).map((l) => [l.manager, l.file])));
 export const LOCKFILE = LOCKFILES.pnpm;
 /**
- * The lockfiles the gate needs one of (#1935): the declared adapter's, the reference's where none is; a declaration
- * that cannot be read keeps the reference's, and run() refuses it.
+ * The lockfiles the gate needs one of (#1935): the declared adapter's, the reference's where none is; none for a
+ * declaration that cannot be read, so the gate applies and run() refuses it.
  * @param {string} root @param {string | null} [adapter] RT_PRODUCT_ADAPTER; null: unset @returns {string[]}
  */
 export function lockfilesNamed(root, adapter = declared()) {
@@ -22,13 +22,15 @@ export function lockfilesNamed(root, adapter = declared()) {
     return (selection(root, adapter).adapter ?? JS).lockfiles.map((l) => l.file);
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
-    return JS.lockfiles.map((l) => l.file);
+    return [];
   }
 }
+/** @param {string[]} names @returns {string[][]} */
+const oneOf = (names) => (names.length ? [names] : []);
 /** No lockfile, no packages to check: not applicable. */
-export const FROM_ROOT = [lockfilesNamed(REPO_ROOT, productGiven() ? declared() : null)];
+export const FROM_ROOT = oneOf(lockfilesNamed(REPO_ROOT, productGiven() ? declared() : null));
 /** @public FROM_ROOT of another tree (#2659): run.mjs reads it through import(), which knip cannot follow @param {{ root: string, fact: (key: string) => string | null }} tree */
-export const fromRootOf = ({ root, fact }) => [lockfilesNamed(root, fact('productAdapter'))];
+export const fromRootOf = ({ root, fact }) => oneOf(lockfilesNamed(root, fact('productAdapter')));
 /** Its one binary, in the runner image: a machine without it surveys osv as not applicable. */
 export const FROM_PATH = ['osv-scanner'];
 /** @public the analysis classes it serves (#2589): run.mjs and declare.mjs read it through import(), which knip cannot follow */

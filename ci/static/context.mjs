@@ -42,6 +42,12 @@ const isRaise = (r) => {
   return count(r.before) && (count(r.after) || (r.after === null && typeof r.unheld === 'string'));
 };
 
+/** A count the branch lowers below its merge base's (lowered.mjs, #2341). @param {any} l */
+const isLowering = (l) => isObject(l) && [l.file, l.tool, l.rule, l.mode].every((s) => typeof s === 'string') && count(l.before) && count(l.after) && l.after < l.before && (l.sample === null || typeof l.sample === 'string');
+
+/** A list of the context's that is there, each entry of its shape; nothing where it is not. @param {any} data @param {string} key @param {(v: any) => boolean} shaped */
+const shapedList = (data, key, shaped) => (Array.isArray(data?.[key]) ? { [key]: data[key].filter(shaped) } : {});
+
 export function readContextFile(file) {
   let data = null;
   try {
@@ -49,10 +55,9 @@ export function readContextFile(file) {
   } catch {
     // None, or not JSON: the changed files are not known, and it is no release.
   }
-  const raises = Array.isArray(data?.raises) ? data.raises.filter(isRaise) : null;
   const lists = Object.fromEntries(['lockfile', 'removed', 'added'].filter((k) => Array.isArray(data?.[k])).map((k) => [k, strings(data[k])]));
   return {
-    changed: Array.isArray(data?.files) ? { files: strings(data.files), base: data.base ?? null, ...(raises ? { raises } : {}), ...lists } : null,
+    changed: Array.isArray(data?.files) ? { files: strings(data.files), base: data.base ?? null, ...shapedList(data, 'raises', isRaise), ...shapedList(data, 'lowers', isLowering), ...lists } : null,
     release: data?.release === true,
   };
 }

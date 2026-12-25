@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 import { config, timeZone } from '../../lib/config.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
+import { bounded } from '../../train/ops/core/refresh.mjs';
 import { body, viewName } from './fixture.mjs';
 import { ACTIVATION } from './provenance.mjs';
 
@@ -182,6 +183,43 @@ async function viewMissed(name, message, ctx) {
 /** @param {ReadonlySet<string> | null | undefined} changed @param {Record<string, string>} sql */
 const ownOf = (changed, sql) => (changed ? Object.fromEntries(Object.entries(sql).filter(([n]) => changed.has(n))) : null);
 
+/** Items planned side by side: one after another, a slow BigQuery day outlives the queue's call limit (#2333). */
+export const AT_ONCE = 6;
+
+/**
+ * `run` over each item, at most AT_ONCE at once, its lines said in the items' order; the first throw, once all are said.
+ * @template I, R @param {readonly I[]} items @param {Ctx} ctx @param {(item: I, ctx: Ctx) => Promise<R>} run @returns {Promise<R[]>}
+ */
+async function inOrder(items, ctx, run) {
+  const slot = bounded(AT_ONCE);
+  /** @type {(() => void)[][]} */
+  const lines = items.map(() => []);
+  /** @param {number} i @returns {Ctx} */
+  const buffered = (i) => ({
+    ...ctx,
+    say: (ok, line) => void lines[i].push(() => ctx.say(ok, line)),
+    hold: (line) => void lines[i].push(() => ctx.hold(line)),
+    note: (line) => void lines[i].push(() => ctx.note(line)),
+  });
+  const ends = await Promise.allSettled(items.map((item, i) => slot(() => run(item, buffered(i)))));
+  for (const print of lines.flat()) print();
+  return ends.map((end) => {
+    if (end.status === 'rejected') throw end.reason;
+    return end.value;
+  });
+}
+
+/** @param {string} name @param {Record<string, string> | null} own @param {Ctx} ctx */
+async function planView(name, own, ctx) {
+  if (!(name in ctx.sql)) return ctx.note(`NOTE  ${name}: its file is gone: nothing to plan`);
+  try {
+    await ctx.plan(own ? chained(name, own, ctx) : body(ctx.sql[name]));
+    sayPlanned(name, `${name}: dry run${own ? ' over its changed files' : ''}`, ctx);
+  } catch (error) {
+    await viewMissed(name, String(error?.message ?? error), ctx);
+  }
+}
+
 /**
  * Each view planned on BigQuery; with `changed`, over the chain of the changed view files it reads (#1480).
  * @param {readonly string[]} names @param {ReadonlySet<string> | null} changed @param {Ctx} ctx
@@ -189,18 +227,7 @@ const ownOf = (changed, sql) => (changed ? Object.fromEntries(Object.entries(sql
 export async function dryRunViews(names, changed, ctx) {
   await unchanged();
   const own = ownOf(changed, ctx.sql);
-  for (const name of names) {
-    if (!(name in ctx.sql)) {
-      ctx.note(`NOTE  ${name}: its file is gone: nothing to plan`);
-      continue;
-    }
-    try {
-      await ctx.plan(own ? chained(name, own, ctx) : body(ctx.sql[name]));
-      sayPlanned(name, `${name}: dry run${own ? ' over its changed files' : ''}`, ctx);
-    } catch (error) {
-      await viewMissed(name, String(error?.message ?? error), ctx);
-    }
-  }
+  await inOrder(names, ctx, (name, to) => planView(name, own, to));
 }
 
 const QUERY = '(query)';
@@ -251,9 +278,8 @@ async function planEntry(query, ctx) {
 /** @param {readonly Query[]} queries @param {Ctx} ctx @returns {Promise<{ planned: number, total: number }>} */
 export async function dryRunQueries(queries, ctx) {
   await unchanged();
-  let planned = 0;
-  for (const query of queries) if (await planEntry(query, ctx)) planned += 1;
-  return { planned, total: queries.length };
+  const planned = await inOrder(queries, ctx, planEntry);
+  return { planned: planned.filter(Boolean).length, total: queries.length };
 }
 
 /** The views, then the registered queries, of `only` (selectFor's), or of everything. @param {ReturnType<typeof selectFor>} only @param {Ctx} ctx */

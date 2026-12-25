@@ -5,7 +5,7 @@ description: Form an autopilot train (a cart, an Ambulance) and accept its make-
 
 # train-groom: a train is formed from a list of issues, and every line the tools read is filled
 
-It forms an autopilot train (or a 🛒 cart, or a 🚑💉 Ambulance) of this repo from a list of issues, to the templates' format, with every value and element the tools read, and accepts its make-up before the go: (1) read the cars and make each one ready (one side label, priority, milestone, board Status, its developer effort with a reason, its touches from the code), (2) take the next free version, (3) write the control issue's body from the template as written, with the head lines, the plan table and the manual tail, (4) check the draft, (5) file it, link the cars as sub-issues, form it as `draft`, put it on Train Guard, (6) check it reads to Train Guard as meant, (7) show the owner what was filled and ask for their go, (8) accept it: the make-up lint (`plan-lint.mjs --post`) on the train issue until every item is ✅, (9) grill it: an independent read of the plan against the code (Codex, or a fresh session of the same model at high), only verified edits applied. It is also the skill for "собери поезд", "причеши поезд", "сделай тележку" and "train-groom". Any request to form, extend (add a car to) or give the go to a train runs the acceptance too, and any later change to a plan its grill again. It ticks a go box only on the owner's direct instruction, after a green make-up: the go is the owner's.
+It forms an autopilot train (or a 🛒 cart, or a 🚑💉 Ambulance) of this repo from a list of issues, to the templates' format, with every value and element the tools read, and accepts its make-up before the go: (1) read the cars and make each one ready (one side label, priority, milestone, board Status where the deployment has a board, its developer effort with a reason, its touches from the code), (2) take the next free version, (3) write the control issue's body from the template as written, with the head lines, the plan table and the manual tail, (4) check the draft, (5) file it, link the cars as sub-issues, form it as `draft`, put it on Train Guard, (6) check it reads to Train Guard as meant, (7) show the owner what was filled and ask for their go, (8) accept it: the make-up lint (`plan-lint.mjs --post`) on the train issue until every item is ✅, (9) grill it: an independent read of the plan against the code (Codex, or a fresh session of the same model at high), only verified edits applied. It is also the skill for "собери поезд", "причеши поезд", "сделай тележку" and "train-groom". Any request to form, extend (add a car to) or give the go to a train runs the acceptance too, and any later change to a plan its grill again. It ticks a go box only on the owner's direct instruction, after a green make-up: the go is the owner's.
 
 **Needs:** a checkout whose root holds `rational-trains/`, `rational-trains.env` (the deployment's names) in this checkout or in the primary checkout (a linked worktree with none of its own reads the primary's), `gh` signed in, and the journal: `gcloud` on the project that file names, or, with `RT_GCP_PROJECT=none` (`node rational-trains/lib/config.mjs cloud` says which), the SQLite journal on this machine, which needs no `gcloud`. When one is missing, say which in one sentence and stop, before any tool runs into a stack trace (#1445). When the root holds no `rational-trains/` and is not the system's own repository, Rational Trains is not installed here: say so in one sentence, name `/rational-trains:rt-setup` as what installs it, and stop.
 
@@ -187,7 +187,10 @@ plan:
 - **A priority label** and **the milestone** of the phase the work will happen
   in.
 - **On the Roadmap board with a Status set explicitly** (`gh project item-add`,
-  then the Status: a new item has none; `roadmap.md`, Roadmap).
+  then the Status: a new item has none; `roadmap.md`, Roadmap), only where the
+  deployment has a board (`RT_BOARD_NUMBER` is a number; `none` or unset is no
+  board): with none the
+  journal holds the state and nothing is added, here and in every board step below.
 - **Its developer effort, with the reason** (the system's owner's standing
   rule since 2026-10-12: *"when planning, state the level you recommend"*): a head line
   on the car's own issue, the value alone on it, and the reason on the lines
@@ -223,7 +226,12 @@ plan:
   `rational-trains/quality/views/`). That is what the release queue, the start's touches check,
   the plan check at a start and the side check read; prose in that cell ("the
   journal writer") is read by none of them. A file the car will create is
-  written where it will be.
+  written where it will be. They name too **the files the repository's rules
+  change with them** (#2338): a generated file, a registry's page, a skill's
+  tracked copy, the design page that describes the behaviour. A new file
+  outside a `test/` folder never takes a name a bare `node --test` collects
+  (`test-one.mjs`, `locked-test.mjs`, `test.mjs`): a product's copy would run
+  it as a test.
 - **A car that adds a metric adds its weekly-report line** (#2142, the
   owner's rule of 2026-10-30): a metric nobody reports is a metric nobody acts
   on. Its touches then carry `rational-trains/report/queries.sql` (the query
@@ -598,10 +606,11 @@ point 2); `rational-trains` was the rule until then. Then, in this order:
    The numeric database id, never the issue number or the node id.
 2. **Form it**: `node rational-trains/train/signal.mjs --set-state <train> draft`.
    It refuses a Kind line that is not one word, records the train in the
-   journal (its kind, short name and version, from the lines), sets the board's
-   "Train state", the one key a tick finds a vehicle by, and puts the issue on
-   the board first. Never form it by editing the State line alone (#1071).
-   Then set the train issue's own board Status explicitly (`Todo`).
+   journal (its kind, short name and version, from the lines), and, with a
+   board, sets its "Train state" and puts the issue on it first; with none the
+   journal's row is the key a tick finds a vehicle by. Never form it
+   by editing the State line alone (#1071).
+   Then, with a board, set the train issue's own Status explicitly (`Todo`).
 3. **The manual tail into the journal**: each step of the `**Manual:**` line,
    `node rational-trains/train/manual-step.mjs --train <train> --add "<the step>"`
    (`--blocks next-train` for a migration or an access change; it holds
@@ -610,7 +619,8 @@ point 2); `rational-trains` was the rule until then. Then, in this order:
    writes it from the cars' own lines. A level typed in the table moves to its
    car's issue; a refused line reads `refused (issue)`: fix it on the car.
 5. **Train Guard**: `node rational-trains/quality/train-board.mjs --train <train> --post`
-   gives every car its `Train` and its `Car #`.
+   gives every car its `Train` and its `Car #`; with no board it only checks the
+   links, and `Car #` is the plan's order.
 6. **Tick each to-do item the train took** (step 1), one command per item,
    on the car's own **Candidates for cars** item (its rev from `--show`),
    never on a **Next stage** line that names the car (#1411):
@@ -702,7 +712,8 @@ is the message's last line.
 The skill ends there. Once the boxes are ticked, by the owner or by this
 session on their direct instruction, the train is moved to `ready` (`node rational-trains/train/signal.mjs --set-state <train> ready`,
 which holds the Kind line to its allowlist again and refuses a red make-up,
-step 8), the Authority's date is filled, and `node rational-trains/train/signal.mjs`
+step 8; its last two lines are the commands to watch the train and to attach to
+it, #2616: repeat both to the owner, as printed), the Authority's date is filled, and `node rational-trains/train/signal.mjs`
 shows its light: the dispatcher starts it on green, in the queue's order.
 
 ## 8. Acceptance: the make-up, before the go
@@ -725,7 +736,7 @@ the checklist, ✅/❌ per item and per car (`docs/designs/train-dispatcher.md`,
 "Accepting a train's make-up", has every rule). Then:
 
 1. **Fix every ❌ where it is written**, as steps 1 to 5 say: an effort line,
-   a label, the milestone or a board Status on the **car's own issue**; a
+   a label, the milestone or, with a board, its Status on the **car's own issue**; a
    placeholder or stale touches cell, a missing row, or a missing `depends on`
    in **the plan table**; the train's own side label (the product's, step 5)
    on **the train issue**.
@@ -894,10 +905,14 @@ green, before step 7's message.
    | G1 #229: the store reads every row as no state | CONFIRMED, P1 | #229: the reader's rule added |
    ```
 
-   Step 8's lint reads its heading and its `**Verdict:**` line (✅ "grilled
-   <date>: <verdict>"; ⚠️ "not grilled yet" on a `standard` train without
-   one; nothing for a cart or an Ambulance). Then **run step 8's lint again**
-   with `--post`: the edits may have moved a size, a touch or a chain.
+   Step 8's lint reads its heading, its `**Verdict:**` line and its table:
+   ✅ "grilled <date>: <verdict>"; ❌ for `NO GO`, for a verdict that is none
+   of the three words, and for a confirmed P1 or P2 that was not applied
+   (#2615), on a cart and an Ambulance too; ⚠️ "not grilled yet" on a
+   `standard` train without one, and no line for a cart or an Ambulance
+   without one. A ❌ is cleared by correcting the plan and grilling it again,
+   never by editing the comment. Then **run step 8's lint again** with
+   `--post`: the edits may have moved a size, a touch or a chain.
 4. **Several trains at once:** their grills run in parallel, one worktree and
    one run folder each.
 5. **Every later change to a plan** is grilled again (#2141; the owner,

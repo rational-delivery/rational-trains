@@ -200,7 +200,7 @@ test('readJson, stateDir, gcloudToken and REPO_ROOT: one each', () => {
     if (file === 'lib/product.mjs' || file === 'ci/flag-context.mjs') continue;
     for (const [n, line] of codeLines(text)) {
       if (/path\.resolve\(path\.dirname\(fileURLToPath\(import\.meta\.url\)\), '\.\.(\/\.\.|', '\.\.)'\)/.test(line)) hits.push(`${file}:${n} resolves the repository's root itself`);
-      if (/^(export )?(const|function) (readJson|gcloudToken|stateDir)\b/.test(line) && !['lib/files.mjs', 'lib/gcloud.mjs', 'train/dispatch.mjs', 'train/watchdog.mjs', 'quality/write-test-run.mjs'].includes(file)) hits.push(`${file}:${n} defines ${line.match(/(readJson|gcloudToken|stateDir)/)[1]} itself`);
+      if (/^(export )?(const|function) (readJson|gcloudToken|stateDir)\b/.test(line) && !['lib/files.mjs', 'lib/gcloud.mjs', 'train/dispatch-kick.mjs', 'train/watchdog.mjs', 'quality/write-test-run.mjs'].includes(file)) hits.push(`${file}:${n} defines ${line.match(/(readJson|gcloudToken|stateDir)/)[1]} itself`);
     }
   }
   assert.deepEqual(hits, []);

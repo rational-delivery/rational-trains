@@ -137,7 +137,7 @@ test('[1819-b9ce38] an edit whose text is empty or missing is refused and leaves
 const GO = { train: 1900, head: { state: 'draft', stateWord: 'draft', kind: 'standard', version: '0.5.50', kindRefusal: null, shortName: 'G', manual: 'none' }, whatsNew: { found: true, text: 'x' }, lanes: 2, lanesWhy: null, collaborators: [], milestone: 'P', subIssues: [], outside: {}, vehicles: [], prs: [], check: { head: 'f'.repeat(16), stale: [], unplaced: [], version: { main: '0.5.49.0' } }, files: [] };
 test("a train's run folder: edits on its cars, one comment whose Verdict plan-lint reads", () => {
   const folder = tmp();
-  fs.writeFileSync(path.join(folder, 'answer.md'), '## Findings\n...\n\n## Verdict\nGO WITH CHANGES, because.\n');
+  fs.writeFileSync(path.join(folder, 'answer.md'), '## Findings\n### G1 [P1] #601: old rows\n### G2 [P2] #601: no\n### G3 [P1] #999: elsewhere\n\n## Verdict\nGO WITH CHANGES, because.\n');
   fs.mkdirSync(path.join(folder, 'brief'));
   fs.writeFileSync(path.join(folder, 'brief', 'car-601.md'), 'x');
   const stray = { id: 'G3', title: 'elsewhere', verdict: 'CONFIRMED', severity: 'P1', edit: { ...EDIT, on: 999 } };
@@ -149,13 +149,13 @@ test("a train's run folder: edits on its cars, one comment whose Verdict plan-li
   assert.equal(done.rows[2].change, 'not applied: #999 is neither the subject nor a car of its brief');
   const again = applyRun({ folder, subject: subjectOf('500'), runner: 'Codex, high', date: '2026-11-04', store: { ...store, read: () => wrote[0][1] } });
   assert.equal(again.comment.split('\n')[2], done.comment.split('\n')[2], 'a second apply reports the same');
-  assert.match(done.comment, /^\*\*Verdict:\*\* GO WITH CHANGES: 1 verified P1\/P2 applied, 1 rejected \(Codex, high\)\.$/m);
+  assert.match(done.comment, /^\*\*Verdict:\*\* GO WITH CHANGES: 1 verified P1\/P2 applied, 1 not applied \(G3\), 1 rejected \(Codex, high\)\.$/m);
   assert.equal(grillOf(() => `${JSON.stringify(done.comment)}\n`, 'o/r', 500).body, done.comment);
   const body = table([[11, ['a/0.mjs']]]);
   const plan = planOf(body, 1900);
   const cars = { 11: { title: 'car', body: 'A car.', open: true, effort: 'medium', size: { lines: 40 }, refused: [], labels: ['P2', 'rational-trains'], milestone: 'P', onBoard: true, status: 'Todo' } };
   const items = lintMakeUp({ ...GO, body, plan, cars, grill: { body: done.comment } }).sections.find((s) => s.name === 'Before the go').items;
-  assert.deepEqual(items.map((i) => `${i.level} ${i.text}`), ['ok grilled 2026-11-04: GO WITH CHANGES: 1 verified P1/P2 applied, 1 rejected (Codex, high).']);
+  assert.deepEqual(items.map((i) => `${i.level} ${i.text}`), ['error grilled 2026-11-04: GO WITH CHANGES: 1 verified P1/P2 applied, 1 not applied (G3), 1 rejected (Code… (G3: confirmed at P1 or P2 and not applied): grill the plan again once it is corrected, train-groom step 9']);
   assert.equal(verdictWord('## Verdict\n\n**NO GO**: redo it'), 'NO GO');
 });
 
@@ -210,7 +210,7 @@ test("a plan file's edits stay in the file, whatever issue the verifier names; a
   const folder = tmp();
   const file = path.join(folder, 'plan.md');
   fs.writeFileSync(file, 'The plan of #601.');
-  fs.writeFileSync(path.join(folder, 'answer.md'), '## Verdict\nGO WITH CHANGES\n');
+  fs.writeFileSync(path.join(folder, 'answer.md'), '## Findings\n### G1 [P2] t\n\n## Verdict\nGO WITH CHANGES\n');
   fs.writeFileSync(path.join(folder, 'verified.md'), JSON.stringify([{ id: 'G1', title: 't', verdict: 'CONFIRMED', severity: 'P2', edit: { ...EDIT, on: 123 } }]));
   const subject = subjectOf(`plan:${file}`);
   applyRun({ folder, subject, runner: 'r', date: 'd', store: subjectStore(subject, () => assert.fail('no issue is touched')) });

@@ -166,8 +166,10 @@ catches the close-out's fixes.
 cell set to `↪️ moved to #N` (the train or issue it went to), and its
 sub-issue is detached from the train. That mark is read: the roster, the
 plan order, the signal's car count and the make-up lint leave the row out.
-A car done by hand with no PR stays a sub-issue: once closed, the board reads
-it Done.
+A car done by hand with no PR stays a sub-issue: once closed, it reads
+Done, on the board too where the deployment has one (`RT_BOARD_NUMBER` is a
+number; `none` or unset is no board); with none the journal holds the state and
+nothing is added.
 
 **When a train has started, the owner is given the command to watch it**
 (#111), this deployment's own: the dispatcher's start comment and its start
@@ -201,7 +203,12 @@ when asked".
   alone releases, through the queue. The queue also plans a car's changed
   BigQuery views and registered queries on BigQuery before it merges (#1480,
   [Quality metrics](/docs/designs/quality-metrics.md#a-cars-views-and-queries-dry-run-on-bigquery-before-it-merges-1480)):
-  a FAIL stops the car, no answer holds it.
+  a FAIL stops the car, no answer holds it. Where crapper is enforced, a car
+  whose diff changes how tests run under coverage (the coverage machinery, or
+  a line naming `NODE_V8_COVERAGE` and its like) is read by crapper on a
+  coverage build of the merged tree before it merges, about half an hour, and
+  the queue's log names the file or line that asked for it (#2342,
+  [crapper](/docs/designs/static-analysis/crapper.md#a-car-that-changes-coverage-is-read-before-it-merges-2342)).
 - **The order of two Ready cars at the queue is the conductor's, never a
   question to the owner** (#1873; the Authority's, #2203): two cars Ready
   for Deployment that share a file are released with the plain queue
@@ -251,9 +258,15 @@ when asked".
   to `car_events` as the stage `handed_back`. Before the queue the conductor
   runs `node <car worktree>/rational-trains/train/car-result.mjs read --car <car> --pr <PR>`
   and acts on its status, refused commands and running reviewers; the
-  lane's prose is a summary for people. No file (exit 1, or a car with no
-  PR) means the prose is all there is, read as before
-  ([Train lanes §5](/docs/designs/train-lanes.md#5-the-lane-brief)).
+  lane's prose is a summary for people. The queue takes a car into a
+  train's branch only with that file, `ready`, at the PR's head (#2620), or
+  at the commit the queue itself built that head from. With none, an older
+  one or a `blocked` one it refuses the car at its start and prints the
+  command that writes it: once the car is ready at that head, its lane, or
+  the conductor for a car with no lane left, runs it from the car's worktree.
+  A commit pushed after the hand-over needs a new one, a clean merge of the
+  train's branch aside. A release PR needs none
+  ([Train lanes §6](/docs/designs/train-lanes.md#6-what-the-conductor-keeps)).
 - **The sandbox rule** (#1534): the Agent sandbox lives inside the primary
   checkout's path, so a lane runs **no mutating git command in it** but its
   first act, from the sandbox with no `cd`: `git fetch -q origin && git
@@ -287,10 +300,16 @@ when asked".
   `lanes/<car>/body.md` in its scratchpad, and
   `rational-trains/train/brief-check.mjs --write <scratchpad>/lanes/<car>/brief.md --body … --car … --title … --branch … --version …`
   makes `brief.md` from the template (the car, the sandbox rule and §4's
-  routes, the comment rule) and checks it for secrets.
+  routes, the comment rule), fetched from `origin/train/<Version>` and never
+  the conductor's own checkout's (#2340), and checks it for secrets.
   **A lane starts only on a clean check** (exit 0), its prompt the file's text unchanged; exit 1
   names each hit's shape and line, leaves both files scrubbed, and the body is
-  written again with a credential's name or where it lives, never its value
+  written again with a credential's name or where it lives, never its value;
+  exit 4 names a `## Authority` or `## Rules` heading the body lacks or left
+  empty. A clean brief and its body are kept in the deployment's state folder,
+  `lane-briefs/<Version>/<car>/`, where a reboot that cleared the scratchpad
+  leaves them, and `lanes/<car>/work/` beside the brief is the lane's one
+  scratch folder
   ([Train lanes §5](/docs/designs/train-lanes.md#5-the-lane-brief)).
 - **A lane starts by the train's executor** (#1736): with no
   `**Developer executor:**` line, or `claude`, as above, an Agent call. With
@@ -299,7 +318,7 @@ when asked".
   conductor's subagents keep their Claude model), and on the brief's clean
   check the conductor starts, in place of the Agent call and with
   `run_in_background`, the command the gate's last `settings:` line prints:
-  `node rational-trains/train/lane-run.mjs --lane --car <car> -- node rational-trains/train/lane-exec.mjs … --body <scratchpad>/lanes/<car>/body.md`.
+  `node rational-trains/train/lane-run.mjs --lane --car <car> -- node rational-trains/train/lane-exec.mjs … --body <scratchpad>/lanes/<car>/body.md --scratch <scratchpad>/lanes/<car>/work`.
   The lane has no step deadline; each turn, test and review in it keeps
   `RT_STEP_CEILING_MIN`, and `lane-stop.mjs` stops the lane with all of them.
   It hands back through `car-result.mjs` like any lane
@@ -322,7 +341,10 @@ when asked".
   or unchanged), a **silent lane** (30 minutes with no commit, push, PR
   comment, test run or log while no test, review or build of its car runs; a
   source that cannot be read leaves it unjudged), an **outside wait past its
-  timeout** (the wait rule below, #2106). A flag names the pid, lane,
+  timeout** (the wait rule below, #2106), a **load past the lane's budget** (the
+  car's processes older than 5 minutes average over a core more than
+  `lane-budget.mjs` gives the lane, #2340: stopped by the `lane-stop.mjs`
+  command its route names, or by the lane where it names none). A flag names the pid, lane,
   car, age and route, never the command. **At every beat the conductor reads
   these lines**: on a wait it messages the lane (`SendMessage`) to stop that
   task (`TaskStop`) and wait on a PID or the line a script prints, and records
@@ -363,7 +385,8 @@ when asked".
   command only with `node train/lane-stop.mjs --car <n> --pid <p>
   [--reason ceiling|wait|stuck]`, which this repository's
   `.claude/settings.json` allows: it signals only a group registered for that
-  car at its start (TERM, then KILL), refuses an unregistered group, another
+  car at its start (TERM, then KILL), whether the pid leads it or is inside it
+  (#2340), refuses an unregistered group, another
   car's, or one that holds the conductor (exit 3, nothing signalled), and
   writes one journal row and one `⛔ BLOCK` push, its pid, age and reason
   alone. Never a general `kill`.
@@ -496,8 +519,10 @@ worked in order:
    fix car of step 2, named with its file and line. Its pass holds for that
    head only: after the last fix car and merge from `main`, `node
    rational-trains/train/queue-crap.mjs --check --branch train/<version>`
-   reads it again before 2b, and a moved head is 0b again. "Not needed" only
-   where crapper is not enforced.
+   reads it again before 2b, and a moved head is 0b again. A build refused as
+   incomplete (#2342: far more measured files with no coverage than in the
+   baseline's own build) names no function and is no fix car: run the command
+   it prints again. "Not needed" only where crapper is not enforced.
 1. Codex over the whole train, before any migration: `node
    rational-trains/cloud-reviewer/codex-train.mjs --from <last main commit before the
    train> --to <its last merge> --post <close-out issue>`; DeepSeek beside
@@ -515,8 +540,9 @@ worked in order:
    #2117), whose open P0 to P2 findings, or a review missing or failed at
    its head, hold the release PR in the queue; and between its release PR and the queue's
    merge, 2c (#959), the factory's own trains only: `node
-   rational-trains/train/setup/rehearsal.mjs --release-check` on the release
-   PR's head, its update, health, rollback and walk rungs ✅ before the queue
+   rational-trains/train/setup/rehearsal.mjs --release-check --train <train
+   issue>` on the release PR's head (what it could not delete becomes the
+   train's manual step, #2334), its update, health, rollback and walk rungs ✅ before the queue
    merges it. A product's close-out reads 2c "not needed" (#1100).
 3. Migrations by hand.
 4. Supabase functions.

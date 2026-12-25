@@ -16,15 +16,17 @@ import { fileURLToPath } from 'node:url';
 
 import { stateDir } from '../../lib/files.mjs';
 import { pollUntil } from '../../lib/supervise.mjs';
-import { PUBLIC_SOURCE, SYSTEM_FOLDER } from '../../lib/system-root.mjs';
+import { PUBLIC_SOURCE, SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
 import { readRecord } from '../../train/fetched-release.mjs';
 import { addressFile, hubAddress, runningHub } from '../../train/ops/hub-address.mjs';
+import { prune } from '../../train/release-prune.mjs';
 import { readUpgrade } from '../../train/upgrade-record.mjs';
 import { NODE, nameNode, nodeArchive, toolsWithoutNode } from './fixtures/node-archive.mjs';
 import { N, N1, SOURCE, world } from './fixtures/seamless/world.mjs';
 
 const LIMIT_MS = 10 * 60_000;
-const OLDER = '0.8.9';
+// Never a number a release, a tag or another test has: rt prune keeps a release that any live process names (#2716).
+const OLDER = '0.0.2716';
 const OLD_NODE = '24.0.1';
 const FAKES = fileURLToPath(new URL('fixtures/seamless/fakes.mjs', import.meta.url));
 const BLANK = fileURLToPath(new URL('fixtures/blank-product', import.meta.url));
@@ -34,6 +36,8 @@ const write = (/** @type {string} */ file, /** @type {string} */ text, mode = 0o
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text, { mode });
 };
+
+const VERSION = read(path.join(systemRoot(), 'VERSION')).trim();
 
 /** Both releases, built once; the newer one brings a newer launcher. */
 let archiveSum = '';
@@ -194,6 +198,14 @@ async function signedIn(root, act) {
   }
 }
 
+/** A live process that names this repository's own release, as another test's may. @param {import('node:test').TestContext} t */
+async function namesOwnRelease(t) {
+  const child = spawn(process.execPath, ['-e', "process.stdin.resume(); console.log('up')", `v${VERSION}`], { stdio: ['pipe', 'pipe', 'inherit'] });
+  t.after(() => child.kill('SIGKILL'));
+  await once(child.stdout, 'data', { signal: AbortSignal.timeout(LIMIT_MS) });
+  return child;
+}
+
 /** @type {import('node:child_process').ChildProcess | null} */
 let firstHub = null;
 after(async () => {
@@ -205,7 +217,7 @@ after(async () => {
 });
 
 // protects: [2680-a2b15b] a step of the path that passes alone and breaks where the one before it ends (end to end)
-test('[2680-a2b15b] an empty home to two updated deployments: the install, rt setup, rt check, rt upgrade, the hub and rt prune', async () => {
+test('[2680-a2b15b] an empty home to two updated deployments: the install, rt setup, rt check, rt upgrade, the hub and rt prune', async (t) => {
   publish(N);
   assert.notEqual((await run(['sh', '-c', 'command -v node'])).code, 0, 'no Node on this PATH');
   assert.match(await sh(INSTALL_LINE), /^installed$/m);
@@ -257,8 +269,11 @@ test('[2680-a2b15b] an empty home to two updated deployments: the install, rt se
   assert.match(second, new RegExp(`^${path.join(bin, 'rt')}: launcher \\d+ → 999$`, 'm'));
 
   await sh(String(entry('blog').command));
+  const other = await namesOwnRelease(t);
   const third = await passes(['rt', 'upgrade', '--all']);
-  for (const line of [`shop: updated, on ${N1}`, `blog: updated, on ${N1}`, `rt prune: removed release ${OLDER} (${older})`]) assert.ok(third.includes(`${line}\n`), third);
+  assert.equal(other.exitCode ?? other.signalCode, null, 'alive all through the prune');
+  for (const line of [`shop: updated, on ${N1}`, `blog: updated, on ${N1}`]) assert.ok(third.includes(`${line}\n`), third);
+  if (!third.includes(`rt prune: removed release ${OLDER} (${older})\n`)) assert.fail(`${third}release ${OLDER} stayed; rt prune --dry-run says:\n${(await run(['rt', 'prune', '--dry-run'])).text}`);
   assert.deepEqual([holds('shop'), holds('blog')], [[N1, N1], [N1, N1]]);
   for (const name of ['shop', 'blog']) assert.doesNotMatch(read(path.join(checkout(name), 'rational-trains.env')), /POSTHOG_HOST/, `${name}'s own migration`);
   assert.equal((await runningHub({ home }))?.pid, moved?.pid, 'on the release already');
@@ -285,4 +300,18 @@ test('[2680-0af55c] with the installed Node\'s link gone neither the tick nor th
     fs.symlinkSync(kept, linked);
   }
   tickReached(await tick('shop'));
+});
+
+// protects: [2716-c12adc] the walk's old release held by any process that names this repository's own release (process)
+test("[2716-c12adc] a live process that names this repository's own release holds that number, and never the walk's old one", async (t) => {
+  const own = path.join(w.dir, 'numbers');
+  const versions = path.join(own, '.local/share/rational-trains/versions');
+  const newest = '999.0.0';
+  for (const version of [VERSION, OLDER, newest]) write(path.join(versions, version, 'manifest.json'), JSON.stringify({ version }));
+  write(path.join(own, 'crontab'), '#!/bin/sh\nexit 0\n', 0o755);
+  await namesOwnRelease(t);
+  const { lines, kept } = prune({ home: own, env: { ...process.env, HOME: own, DISPATCH_CRONTAB: path.join(own, 'crontab') } });
+  assert.deepEqual(lines, [`removed release ${OLDER} (${path.join(versions, OLDER)})`]);
+  assert.match(kept.join('\n'), new RegExp(`^kept release ${VERSION}: process \\d+ runs from it$`, 'm'));
+  assert.deepEqual(fs.readdirSync(versions).sort(), [VERSION, newest].sort());
 });

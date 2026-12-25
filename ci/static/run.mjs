@@ -16,8 +16,8 @@ import { isExcess } from './excess.mjs';
 import { lcovFiles } from '../lcov.mjs';
 import { onPath } from './on-path.mjs';
 import { CLASSES_OFF, modeUnder } from './policy.mjs';
-import { BASELINE_DIRS, CONTEXT_FILE, NOT_INSTALLED, ROOT, SYSTEM_DIR, baselineFile, listTools, readBaseline, readContextFile } from './ratchet.mjs';
-import { NOT_RUN, SCOPE, asExports, boundsMutation, configDigest, invoke, mutationRun, noAdapter, productAdapters, scopeAsked, scratchCopy } from './registry.mjs';
+import { BASELINE_DIRS, CONTEXT_FILE, NOT_INSTALLED, ROOT, SYSTEM_DIR, baselineFile, listTools, newOf, readBaseline, readContextFile } from './ratchet.mjs';
+import { NOT_RUN, SCOPE, asExports, boundsMutation, configDigest, declared, invoke, mutationRun, noAdapter, productAdapters, scopeAsked, scratchCopy } from './registry.mjs';
 import { readJson } from '../../lib/files.mjs';
 import { product, productFact } from '../../lib/product.mjs';
 import { checksOf } from '../../lib/seams/checks.mjs';
@@ -479,7 +479,7 @@ export function resultOf(tool, mode, run) {
   if (mode === 'off') return { ...base, status: 'off', reason: run?.reason ?? null, version: null, seconds: null, total: null, rules: {}, metrics: {} };
   if (run.notApplicable) return { ...base, status: 'not applicable', reason: run.reason, ...notDue(run), version: null, seconds: null, total: null, rules: {}, metrics: {} };
   // #745: not installed stays "did not run" in the result and the journal, its missing names beside the reason.
-  if (!run.ok) return { ...base, status: run.state ?? 'did not run', reason: run.reason, ...(run.notInstalled ? { notInstalled: run.notInstalled } : {}), ...(run.cause ? { cause: run.cause } : {}), version: null, seconds: run.seconds ?? null, total: null, rules: {}, metrics: {} };
+  if (!run.ok) return { ...base, status: run.state ?? 'did not run', reason: run.reason, ...(run.notInstalled ? { notInstalled: run.notInstalled } : {}), ...(run.cause ? { cause: run.cause } : {}), ...newOf(run), version: null, seconds: run.seconds ?? null, total: null, rules: {}, metrics: {} };
   return { ...base, status: run.state ?? 'ok', reason: run.reason ?? null, version: run.version, seconds: run.seconds, total: run.total, rules: run.rules, metrics: run.metrics, ...(run.functions ? { functions: run.functions } : {}) };
 }
 
@@ -533,11 +533,30 @@ async function madeOf(tool, { root, staticDir, adapters }) {
 }
 
 /**
+ * Whether the branch adds the tool (#2742), asked of one the registry holds no entry for: a merge base copy it could not read, or
+ * one changed, gives each of the tree's an entry that refuses it. One whose declaration, adapter or baseline the branch only moved is not new.
+ * @param {string} tool @param {Record<string, any>} options stageTool's
+ */
+function addedHere(tool, { root, adapters, changed }) {
+  if (!adapters?.names.includes(tool)) return false;
+  if (changed?.removed?.some((/** @type {string} */ f) => [`${tool}.json`, `${tool}.mjs`].includes(path.posix.basename(f)))) return false;
+  return !declared(tool, adapters.folder, root).refused;
+}
+
+/** Why a tool that is on has nothing to run; null where it has. @param {string} tool @param {Record<string, any>} options stageTool's */
+function lackingRun(tool, { root, staticDir, adapters, changed }) {
+  const own = adapters?.tools.get(tool);
+  if (own) return own.refused ? { ok: false, reason: own.refused } : null;
+  if (fs.existsSync(path.join(staticDir, `${tool}.mjs`))) return null;
+  return { ok: false, reason: noAdapter(tool, adapters), ...newOf({ newTool: addedHere(tool, { root, adapters, changed }) }) };
+}
+
+/**
  * A tool's mode before it is run, and its run where the files alone settle it: a baseline that cannot be read, RT_GATES, every
  * class of it off (#2603), no adapter. An adapter is loaded only for a tool that is on. @param {string} tool @param {Record<string, any>} options stageTool's
  * @returns {Promise<{ mode: string | null, run?: Record<string, any>, made?: Awaited<ReturnType<typeof madeOf>> }>}
  */
-async function standingOf(tool, { root, staticDir, baselineDir, gates, adapters, record }) {
+async function standingOf(tool, { root, staticDir, baselineDir, gates, adapters, record, changed }) {
   let mode;
   try {
     mode = readBaseline(baselineDir, tool).mode;
@@ -548,9 +567,8 @@ async function standingOf(tool, { root, staticDir, baselineDir, gates, adapters,
   if (mode === 'off') return { mode };
   const made = await madeOf(tool, { root, staticDir, adapters });
   if (modeUnder({ mode, served: made.classes, record }) === 'off') return { mode: 'off', run: { ok: false, reason: CLASSES_OFF }, made };
-  const own = adapters?.tools.get(tool);
-  const lacking = own ? own.refused : fs.existsSync(path.join(staticDir, `${tool}.mjs`)) ? null : noAdapter(tool, adapters);
-  return { mode, made, ...(lacking ? { run: { ok: false, reason: lacking } } : {}) };
+  const run = lackingRun(tool, { root, staticDir, adapters, changed });
+  return { mode, made, ...(run ? { run } : {}) };
 }
 
 /**
@@ -592,7 +610,7 @@ async function turnOf(tool, own, made, { root, whole = readContextFile(path.join
  * @param {{ root: string, staticDir: string, baselineDir: readonly string[], limitMs: number, scale?: number, running: Set<() => void> | null, timers: typeof globalThis, appDir?: string, local: boolean, changed?: { files?: string[], removed?: string[] } | null, afterTests: boolean, lcov: string[], has: (bin: string) => boolean, gates: string | null, adapters?: import('./registry.mjs').Adapters | null, reportDir?: string | null, whole?: boolean, record?: import('./policy.mjs').ClassRecord }} options
  */
 export async function stageTool(tool, { root, staticDir, baselineDir, limitMs, scale, running, timers, appDir, local, changed, afterTests, lcov, has, gates, adapters = null, reportDir = null, whole, record = classRecord(root, productFact('analysisClasses')).classes }) {
-  const { mode, made, ...stood } = await standingOf(tool, { root, staticDir, baselineDir, gates, adapters, record });
+  const { mode, made, ...stood } = await standingOf(tool, { root, staticDir, baselineDir, gates, adapters, record, changed });
   let run = stood.run;
   const own = adapters?.tools.get(tool);
   let limit = limitMs;

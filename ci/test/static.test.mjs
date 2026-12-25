@@ -211,20 +211,21 @@ test('an increase fails the run and names the rule, the two numbers and the plac
   assert.match(html, /<div class="tile bad"><div class="v">1 above baseline<\/div><div class="l">static analysis<\/div>/);
 });
 
-test('a decrease passes and says the baseline can be lowered, with the command', async () => {
+// protects: [2341-cd3f33] a car handed the command that lowers a baseline on its own tree
+test('[2341-cd3f33] a decrease passes and says the release lowers the baseline, with no command', async () => {
   const s = stage({ standin: { baseline: { mode: 'enforce', rules: { complexity: 5, 'max-lines': 1, 'duplicated-lines': 40, 'gone-rule': 2 } } } });
   await s.run();
   const v = s.judge();
   assert.equal(v.verdict, 'PASSED');
   assert.deepEqual(v.tools[0].lowerable.map((r) => [r.rule, r.baseline, r.count]), [['complexity', 5, 2], ['gone-rule', 2, 0]]);
   assert.deepEqual(v.tools[0].held, { count: 43, baseline: 48, delta: -5 });
-  assert.match(logLines(v).join('\n'), new RegExp(`^ {6}the baseline can be lowered \\(complexity 5 → 2, gone-rule 2 → 0\\): node ${systemPrefix()}ci/static/ratchet\\.mjs --update standin$`, 'm'));
-  assert.match(logLines(v, { run: RUN }).join('\n'), new RegExp(`node ${systemPrefix()}ci/static/ratchet\\.mjs --update standin --run ${RUN}$`, 'm'));
+  assert.match(logLines(v).join('\n'), /^ {6}the baseline can be lowered \(complexity 5 → 2, gone-rule 2 → 0\): the train's release lowers it on the merged tree, never a car$/m);
+  assert.doesNotMatch(logLines(v, { run: RUN }).join('\n'), /--update/);
 
   const env = greenReport(s.reportDir);
   const summary = summarise(s.reportDir, env, { baselineDir: s.baselineDir });
   assert.equal(summary.verdict, 'PASSED');
-  assert.match(renderReport(summary), new RegExp(`the baseline can be lowered \\(complexity 5 → 2, gone-rule 2 → 0\\): <code>node ${systemPrefix()}ci/static/ratchet\\.mjs --update standin --run ${RUN}</code>`));
+  assert.match(renderReport(summary), /the baseline can be lowered \(complexity 5 → 2, gone-rule 2 → 0\): the train's release lowers it on the merged tree, never a car<\/p>/);
 });
 
 test('a rule missing from the baseline fails: its baseline is 0', async () => {

@@ -14,7 +14,7 @@ import { isBehind, isLaid, readRecord } from '../../fetched-release.mjs';
 import { LAY_MS, liveCopies, noLogin } from '../../release-fetch.mjs';
 import { actOnFinding } from '../../say.mjs';
 import { startOf } from '../../status/mcp-sessions.mjs';
-import { readUpgrade } from '../../upgrade-record.mjs';
+import { isUnread, readUpgrade } from '../../upgrade-record.mjs';
 import { startUpgrade } from '../../upgrade-start.mjs';
 import { copyText } from '../core/components.mjs';
 import { ALL, CATCH_UP, catchUpStep, FETCH, inHand, onItsWay } from '../core/upgrade.mjs';
@@ -443,6 +443,17 @@ async function view(c, fresh) {
   return { ...read, machine: await machineView(c, read.hop), catch_up: catchUpOf(c, read.hop), dir: where(c), commands: await partCommands(c), read_at: new Date(c.up.at).toISOString(), runs: c.up.runs, running: c.up.running };
 }
 
+/** #2710: `answer`, or `said` of why the run's record is not read. @template T, S @param {Promise<T>} answer @param {(why: string) => S} said @returns {Promise<T | S>} */
+const orUnread = (answer, said) => answer.catch((error) => {
+  if (!isUnread(error)) throw error;
+  return said(error.message);
+});
+
+/** With no machine and no hop in it, so the page keeps the last ones it read. @param {Ctx} c @param {string} unread */
+const unreadView = (c, unread) => ({ hop: null, unread, dir: where(c), runs: c.up.runs, running: c.up.running });
+/** @param {string} why @returns {Answer & { after: () => Promise<void> }} */
+const unreadPress = (why) => ({ status: 409, body: { refused: `${why}: nothing was started` }, after: none });
+
 /**
  * #2209: the upgrade screen's hop, read again at most every HOP_MS (it asks GitHub), and each step a button ran, by id, for
  * the hop's target, kept in the state folder so the restart a step causes keeps it (#2399).
@@ -452,5 +463,5 @@ export function upgradeRuns({ product, stateDir, hub, log, run = runChild, prefi
   /** @type {Ctx} */
   const c = { product, stateDir, hub, log, run, prefix, now, release, home, launch, up: { read: null, at: 0, reading: null, runs: {}, running: null, partsAt: 0, owed: { key: null, steps: [] }, offers: new Map() } };
   c.up.runs = restored(readJson(runsFile(c), null));
-  return { up: c.up, view: (/** @type {boolean} */ fresh) => view(c, fresh), start: (/** @type {string} */ id) => start(c, id), asked: (/** @type {any} */ body) => asked(c, body) };
+  return { up: c.up, view: (/** @type {boolean} */ fresh) => orUnread(view(c, fresh), (why) => unreadView(c, why)), start: (/** @type {string} */ id) => orUnread(start(c, id), unreadPress), asked: (/** @type {any} */ body) => orUnread(asked(c, body), unreadPress) };
 }

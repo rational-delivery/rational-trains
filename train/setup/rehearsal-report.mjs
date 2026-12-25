@@ -59,9 +59,12 @@ export function standInOf(sys) {
   return `The candidate's own version is v${sys.real}, rehearsed here as v${sys.target}, never as v${sys.real} itself: a product at ${names} reads three parts, passes over a four-part release and gets this code as the next three-part one (#2548)`;
 }
 
-/** No value of any setting: the owner and the project by name. @param {Ctx} c @param {string} text */
+/** The owners of what earlier checks left, each under a name of its own (#2334). @param {State} state */
+const earlierOwners = (state) => [...new Set((state.left ?? []).map((o) => o.owner))].filter((o) => o !== state.owner).map((o, i) => [o, '<earlier owner N>'.replace('N', String(i + 1))]);
+
+/** No value of any setting: the owners and the project by name. @param {Ctx} c @param {string} text */
 const plain = (c, text) =>
-  [[c.state.owner, '<owner>'], [c.project, '<project>']]
+  [[c.state.owner, '<owner>'], [c.project, '<project>'], ...earlierOwners(c.state)]
     .filter(([v]) => v)
     .sort(([a], [b]) => String(b).length - String(a).length)
     .reduce((t, [v, n]) => t.split(String(v)).join(String(n)), text);

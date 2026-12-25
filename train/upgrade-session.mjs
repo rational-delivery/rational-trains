@@ -30,7 +30,7 @@ import { commandOf, outliving } from './upgrade-start.mjs';
  * @typedef {import('./update-repair.mjs').Workspace} Workspace
  * @typedef {{ ok: boolean, why: string | null, attach: string | null }} Said
  * @typedef {{ why: string, attach?: string }} Refused
- * @typedef {{ e: Shown, at: Workspace }} Handed
+ * @typedef {{ e: Shown, at: Workspace, owners: string[] }} Handed  owners: the paths closed to the session, by origin/main as it is now (#2710)
  */
 
 const USAGE = 'usage: upgrade-session.mjs --deployment <id> --root <its checkout> [--check | --ended <session>]';
@@ -91,7 +91,7 @@ function handed(c, run, id) {
   const at = e.trial && workspaceAt({ root: c.repo, version: e.to, deployment: c.deployment });
   if (!e.trial || !at || real(at.path) !== real(e.trial.path)) return { why: `the update left no trial to repair at ${e.stage ?? 'its start'}` };
   const bad = unfit(at) ?? [at.path, e.log].filter((p) => !PLAIN.test(p)).map((p) => `${p} holds a character that a permission rule would read`)[0];
-  return bad ? { why: bad } : { e, at };
+  return bad ? { why: bad } : { e, at, owners: ownersPaths(at.primary) };
 }
 
 /** The Claude accounts that could take it: signed in, with this checkout trusted; or why none can. @param {any} c @param {any} run @param {Workspace} at @returns {Promise<{ accounts: { name: string, dir: string }[] } | Refused>} */
@@ -109,10 +109,9 @@ async function accountsFor(c, run, at) {
  * tmux's words for the session: the conductor's own start (its login shell, its account, its model), under the rules above.
  * @param {any} c @param {string} id @param {Handed & { uuid: string, account: { name: string, dir: string } }} o @returns {Promise<string[]>}
  */
-async function commandFor(c, id, { e, at, uuid, account }) {
+async function commandFor(c, id, { e, at, owners, uuid, account }) {
   const { envWords, KEY_HELPER, onKey, shellLine } = await import('./conductor-start.mjs');
   const resume = commandOf({ home: c.home, to: e.to, args: ['--deployment', id] }).join(' ');
-  const owners = ownersPaths(at.primary);
   const own = commandsIn(at.path);
   const settings = {
     ...(onKey(c) ? { apiKeyHelper: KEY_HELPER } : {}),
@@ -141,14 +140,14 @@ async function chosen(c, run, accounts) {
 async function begin(c, run, id) {
   const again = handed(c, run, id);
   if ('why' in again) return refusal(again);
-  const { e, at } = again;
+  const { e, at, owners } = again;
   const can = await accountsFor(c, run, at);
   if ('why' in can) return refusal(can);
   const account = await chosen(c, run, can.accounts);
   const uuid = randomUUID();
   const { prepared } = await import('./conductor-start.mjs');
   prepared(c, account, { dry: false });
-  const words = await commandFor(c, id, { e, at, uuid, account });
+  const words = await commandFor(c, id, { e, at, owners, uuid, account });
   const undo = openRepair(at);
   // A stood-in tmux (a test's) never reaches a real launcher.
   const env = { ...userBus(), XPC_SERVICE_NAME: undefined };

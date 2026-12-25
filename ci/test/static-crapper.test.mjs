@@ -188,7 +188,7 @@ test('#743 a namespace back to its file: module, module.Class, and none when no 
 });
 
 // protects: the findings and metrics read off crapper's snapshot, and crapper never left to run the suite itself
-test('#743 the adapter: crap-over-30 findings and the four metrics, the tree left clean', async () => {
+test('#743 the adapter: crap-over-30 findings and the six metrics, the tree left clean', async () => {
   const dir = repo();
   const { bin, log } = standIn();
   const tmp = scratch('rt-743-tmp-');
@@ -198,7 +198,7 @@ test('#743 the adapter: crap-over-30 findings and the four metrics, the tree lef
     { rule: RULE, severity: 'warning', file: 'lib/calc.mjs' },
     { rule: RULE, severity: 'warning' },
   ]);
-  assert.deepEqual(result.metrics, { functions: 5, crap_over_10: 3, crap_over_30: 2, crap_max: 72 });
+  assert.deepEqual(result.metrics, { functions: 5, crap_over_10: 3, crap_over_30: 2, crap_max: 72, files: 2, files_uncovered: 1 });
   assert.equal(result.reason, '1 function counted with no file: no one measured file is its module');
   const seen = log();
   assert.deepEqual(seen.args, ['--use-existing-coverage', '--root', path.join(tmp, 'root'), 'lib/calc.mjs', 'lib/shapes.mjs']);

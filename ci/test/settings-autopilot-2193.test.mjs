@@ -11,6 +11,7 @@ import { conductorCommand } from '../../train/dispatch.mjs';
 import { manualStep } from '../../train/manual-step.mjs';
 import { autopilotNow } from '../../train/plan-digest.mjs';
 import { ROLES } from '../../train/settings.mjs';
+import { promptText } from '../../lib/prompts.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 
 /** A folder with `files`, removed after the test. @param {import('node:test').TestContext} t @param {Record<string, string>} [files] */
@@ -54,7 +55,7 @@ test('[2193-a56559] the rendered start prompt and the lane brief name the mode, 
     const prompt = conductorCommand({ ...c, autopilot: mode }, 2202, '🟢', ROLES).at(-1);
     assert.ok(prompt.includes(`The mode (#2193): #2202 runs in RT_AUTOPILOT=${mode}; in soft,`), prompt);
     assert.ok(!prompt.includes("'"), 'the start prompt holds no apostrophe');
-    const brief = briefText({ car: '2193', title: 'T', branch: 'feat/2193-x', version: '0.8.3', body: 'B', primary: '/x/checkout', appDir: '.', manager: 'npm', autopilot: mode });
+    const brief = briefText({ car: '2193', title: 'T', branch: 'feat/2193-x', version: '0.8.3', body: 'B', primary: '/x/checkout', appDir: '.', manager: 'npm', work: '/srv/lanes/work', template: promptText('lane/brief'), autopilot: mode });
     assert.ok(brief.includes(`The mode (#2193): this train runs in RT_AUTOPILOT=${mode}. In soft,`), brief);
     const listed = await manualStep({ train: 7, action: 'list', token: 't', queryImpl: async () => [], gh: () => '[]', autopilot: mode });
     assert.ok(listed.lines.some((l) => l.startsWith(`== RT_AUTOPILOT=${mode} (#2193): a tripwire step`)), listed.lines.join('\n'));

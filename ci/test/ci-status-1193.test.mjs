@@ -197,7 +197,7 @@ test('#1193 queue-skip and car-report read a ci record as a cloud run of the sam
   const result = await readWith([seen('test', 'passed')]);
   const ci = cacheRecord(result, 'feat/1193-ci-status', { at, suffix: 'a1b2c3' });
   assert.deepEqual([ci.run, ci.commit, ci.verdict, ci.exit, ci.report], ['2026-11-18T10-00-00-000Z_feat-1193-ci-status_abc1234_ci_a1b2c3', X, 'PASSED', 0, report]);
-  const cloud = { commit: X.slice(0, 7), branch: 'feat/1193-ci-status', coverageBuild: false, run: '2026-11-18T09-00-00Z_feat-1193-ci-status_abc1234_ff', verdict: 'PASSED', exit: 0, report };
+  const cloud = { commit: X.slice(0, 7), branch: 'feat/1193-ci-status', coverageBuild: false, run: '2026-11-18T09-00-00Z_feat-1193-ci-status_abc1234_ff', verdict: 'PASSED', exit: 0, report, staticAnalysis: { tools: [] } };
   const last = (record) => carLastRun('feat/1193-ci-status', { queryImpl: async () => [], token: () => 't', readCache: () => record });
   const [fromCi, fromCloud] = [await last(ci), await last(cloud)];
   assert.deepEqual({ ...fromCi, run: '', commit: '' }, { ...fromCloud, run: '', commit: '' });

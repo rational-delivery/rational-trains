@@ -5,8 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { JS, selection } from '../lib/seams/product-adapter.mjs';
+import { JS, lockfilesHeld, selection } from '../lib/seams/product-adapter.mjs';
 
+/** The managers whose install makes node_modules. */
+const MAKES_MODULES = ['npm', 'pnpm', 'yarn'];
 // The lane's own folder holds a driver's turn logs, the developer's diff (#1825): it never goes into another tree.
 const LANE = '.lane';
 
@@ -66,14 +68,17 @@ function linkEntry(from, real, to, rel) {
 }
 
 /**
- * Why the product's declared adapter makes no node_modules tree (#1936): only JS's install makes one. Null for JS, and
- * for none or no adapter, whose image installs as JS's does: what `from` holds is linked as before (review S2, C1).
+ * Why the product's declared adapter makes no node_modules tree (#1936): the manager of its installing lockfile at the
+ * root makes none, or it holds none and is not JS. Null for JS, and for none or no adapter, whose image installs as JS's
+ * does: what `from` holds is linked as before (review S2, C1).
  * @param {string} root the product's root, where a declaration is read @param {string | null} [value] RT_PRODUCT_ADAPTER;
  * null: unset, left out: the facts' @returns {string | null}
  */
 function noModules(root, value = undefined) {
   const { adapter, value: named } = selection(root, value);
-  return adapter && adapter.id !== JS.id ? `the product adapter ${adapter.id} (${named}) is not JS, whose install makes node_modules` : null;
+  if (!adapter || adapter.id === JS.id) return null;
+  const lock = lockfilesHeld(adapter, (file) => fs.existsSync(path.join(root, file))).find((l) => l.installs);
+  return !lock || !MAKES_MODULES.includes(lock.manager) ? `the product adapter ${adapter.id} (${named}) is not JS, whose install makes node_modules` : null;
 }
 
 /**

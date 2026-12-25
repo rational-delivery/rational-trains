@@ -221,7 +221,7 @@ test('#1585 the readers: a stand-in /proc, ps, the conductor above, and a lane\'
     fs.mkdirSync(path.join(dir, '400'));
     fs.mkdirSync(path.join(dir, 'self'));
     const procs = readProc(dir);
-    assert.deepEqual(procs, [{ pid: 100, ppid: 1, seconds: 900, args: '/home/x/.local/bin/claude --model m', cwd: CONDUCTOR }, { pid: 300, ppid: 100, seconds: 300, args: `/bin/bash -c ${INCIDENT}`, cwd: null }]);
+    assert.deepEqual(procs, [{ pid: 100, ppid: 1, seconds: 900, args: '/home/x/.local/bin/claude --model m', cwd: CONDUCTOR, cpu: 0 }, { pid: 300, ppid: 100, seconds: 300, args: `/bin/bash -c ${INCIDENT}`, cwd: null, cpu: 0 }]);
     assert.equal(conductorRoot(procs, 300), 100);
     assert.equal(conductorRoot(procs, 999), null);
   } finally {
@@ -282,4 +282,64 @@ test('#1585 watchLanes keeps what it learns and never throws', () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const LOADED = 900;
+/** A process of 15 minutes, `cores` busy. */
+const burning = ([pid, ppid, cores, args, cwd]) => ({ pid, ppid, seconds: LOADED, args, cwd, cpu: cores * LOADED });
+const loaded = (procs, more = {}) => watch({ procs: [p([100, 1, 300, 'claude', CONDUCTOR]), ...procs], root: 100, prefix: PREFIX, lanes: { 1: 1727, 2: 1590, 3: 1595 }, budget: 2, now: NOW, io: io(), ...more }).flags;
+const groupFor = (car, pid) => ({ car, pid, minutes: 15, ceilingMinutes: 45, overdue: false });
+
+// protects: [2340-874ce6] a load whose route names no way to stop it, or another car's group; a driver's lane left out (unit)
+test('[2340-874ce6] a load names its registered group, else the lane; a driver started from the conductor\'s folder is its car\'s by its group', () => {
+  const lane = [burning([300, 100, 0, 'node train/lane-run.mjs', WT(1727)]), burning([301, 300, 0.1, 'sh load.sh', WT(1727)]), burning([302, 301, 4, 'node burn.mjs', WT(1727)])];
+  const [flag, ...rest] = loaded(lane, { groups: [groupFor(1727, 301)] });
+  assert.deepEqual([rest, flag.kind, flag.pid, flag.car, flag.lane, flag.minutes], [[], KIND.load, 302, 1727, '1', 15]);
+  assert.match(flag.route, /node train\/lane-stop\.mjs --car 1727 --pid 301 --reason stuck$/);
+  assert.match(flag.why, /average 4\.1 cores, over a core more than the lane's budget of 2;/);
+  assert.doesNotMatch(loaded(lane, { groups: [groupFor(1590, 301)] })[0].route, /lane-stop/, "another car's group is never offered");
+
+  const driver = [burning([500, 100, 0, 'node train/lane-run.mjs --lane', CONDUCTOR]), burning([501, 500, 0, 'node train/lane-exec.mjs', CONDUCTOR]), burning([502, 501, 5, 'codex', WT(1595)])];
+  assert.deepEqual(loaded(driver, { groups: [groupFor(1595, 501)] }).map((f) => [f.kind, f.pid, f.car]), [[KIND.load, 502, 1595]]);
+  assert.deepEqual(loaded(driver), [], "the conductor's own processes are no lane's");
+});
+
+// protects: [2340-874ce6] a lane stopped at night for a load within its budget (unit)
+test('[2340-874ce6] three lanes on 8 cores have 2 each: 3 cores together pass, a tick more does not, and a CPU time that is no number counts for nothing', () => {
+  const three = (last) => loaded([1, 1, last].map((cores, i) => burning([300 + i, 100, cores, 'node x', WT(1727)])));
+  assert.deepEqual(three(1), []);
+  assert.equal(three(1.1).length, 1);
+  assert.deepEqual(loaded([{ ...burning([300, 100, 9, 'node x', WT(1727)]), cpu: NaN }]), []);
+  assert.deepEqual(loaded([burning([300, 100, 2.5, 'node x', WT(1727)]), burning([301, 100, 2.5, 'node x', WT(1590)])]), [], "two cars' loads are not one");
+});
+
+// protects: [2340-874ce6] equal processes whose heaviest changes at every beat never pushed, or pushed at every beat (integration)
+test('[2340-874ce6] a load is pushed once while it lasts, whichever process is the heaviest, and again once it came back', () => {
+  const dir = tmp('load-push-2340-');
+  try {
+    const said = [];
+    const beat = (flags, before) => pushUnanswered(2329, flags, before, { dir, push: (text) => (said.push(text), true) });
+    const of = (pid) => loaded([300, 301].map((n) => burning([n, 100, n === pid ? 2.1 : 2, 'node x', WT(1727)])));
+    assert.deepEqual([of(300)[0].pid, of(301)[0].pid], [300, 301]);
+    beat(of(300), []);
+    assert.equal(said.length, 0);
+    beat(of(301), of(300));
+    beat(of(300), of(301));
+    assert.equal(said.length, 1);
+    assert.match(said[0], /^⛔ BLOCK #2329 lane 1 \(#1727\): a load past the lane's budget \(pid 301, 15 min\)/);
+    beat([], of(300));
+    beat(of(300), []);
+    assert.equal(said.length, 1);
+    beat(of(300), of(300));
+    assert.equal(said.length, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// protects: [2340-874ce6] a macOS or a long CPU time misread, or a command cut where ps gave no time (unit)
+test("[2340-874ce6] ps's cumulative time in each of its forms, the command left whole", () => {
+  const read = (time) => readPs(() => ({ status: 0, stdout: `  300   100   05:00 ${time}node x 1:02 y\n` }), () => null)[0];
+  for (const [time, cpu] of [['0:12.34 ', 12.34], ['75:04.5 ', 4504.5], ['0:01,25 ', 1.25], ['01:02:03 ', 3723], ['1-00:00:01 ', 86_401], ['', null]]) assert.deepEqual([read(time).cpu, read(time).args], [cpu, 'node x 1:02 y'], time);
+  assert.deepEqual(readPs(() => ({ status: 0, stdout: '  300   100   05:00 0:00.00\n' }), () => null)[0].args, '');
 });

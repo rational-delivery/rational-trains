@@ -5,7 +5,7 @@ const DAY_MS = 86_400_000;
 
 /**
  * @typedef {{ id: string, train?: number, text: string, sent_at: string | null, rung_at: string | null, read_at: string | null,
- *   reply_text?: string | null, replied_at?: string | null, reply_url?: string | null }} Said
+ *   reply_text?: string | null, replied_at?: string | null, reply_url?: string | null, kept?: boolean }} Said  kept: keptSaid's
  */
 /** @typedef {'answered' | 'read' | 'rung' | 'sent'} Receipt */
 /** @typedef {{ id: string, train: number | null, text: string, state: Receipt, at: string | null, reply: { text: string, at: string | null, url: string | null } | null }} Line */
@@ -32,6 +32,17 @@ const lastWordOf = (m) => Math.max(...[timeOf(m.sent_at), timeOf(m.replied_at)].
 export const recentOf = (list, now = Date.now()) => (list ?? []).filter((m) => now - lastWordOf(m) <= DAY_MS);
 
 /**
+ * #2332: a read's list with each message of the last day the card showed that the read lacks (the station took its file and the
+ * journal's copy has no row yet), kept with its last receipt until a read holds it again.
+ * @param {Said[]} before @param {Said[]} got @param {number} [now] @returns {Said[]}
+ */
+export function keptSaid(before, got, now = Date.now()) {
+  const held = new Set(got.map((m) => m.id));
+  const kept = recentOf(before, now).filter((m) => !held.has(m.id)).map((m) => ({ ...m, kept: true }));
+  return [...got, ...kept].sort((a, b) => String(b.sent_at).localeCompare(String(a.sent_at)));
+}
+
+/**
  * The card's lines: the last day's conversations, newest first, each with its receipt, that receipt's time and the conductor's answer.
  * @param {Said[] | null | undefined} list @param {number} [now] @returns {Line[]}
  */
@@ -43,8 +54,8 @@ export function receipts(list, now = Date.now()) {
   });
 }
 
-/** A receipt still to come, so the card asks again soon. @param {Said[] | null | undefined} list @param {number} [now] */
-export const awaited = (list, now = Date.now()) => receipts(list, now).some((m) => m.state !== 'read' && m.state !== 'answered');
+/** A receipt still to come, or a kept message's row, so the card asks again soon. @param {Said[] | null | undefined} list @param {number} [now] */
+export const awaited = (list, now = Date.now()) => recentOf(list, now).some((m) => m.kept || ['sent', 'rung'].includes(receiptOf(m)));
 
 /**
  * #2273: the answers to tell once, a later answer to the same message again, and what the browser keeps of those told: each message's

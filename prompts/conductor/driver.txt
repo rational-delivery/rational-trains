@@ -1,1 +1,1 @@
-node {{rt}}train/lane-run.mjs --lane --car {{car}} -- node {{rt}}train/lane-exec.mjs --car {{car}} --train {{train}} --base origin/train/{{version}} --executor codex{{model}} --effort {{effort}} --body <scratchpad>/lanes/{{car}}/body.md
+node {{rt}}train/lane-run.mjs --lane --car {{car}} -- node {{rt}}train/lane-exec.mjs --car {{car}} --train {{train}} --base origin/train/{{version}} --executor codex{{model}} --effort {{effort}} --body <scratchpad>/lanes/{{car}}/body.md --scratch <scratchpad>/lanes/{{car}}/work

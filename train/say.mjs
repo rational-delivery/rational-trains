@@ -109,7 +109,7 @@ export async function refusalOf(train, text, stateOf = journalState) {
  */
 async function kickNow(env) {
   try {
-    const dispatch = await import('./dispatch.mjs');
+    const dispatch = await import('./dispatch-kick.mjs');
     return dispatch.kick(dispatch.config(env)).text;
   } catch (error) {
     return `no tick kicked (${messageOf(error)}): the dispatcher's next tick takes it`;

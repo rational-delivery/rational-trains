@@ -6,7 +6,6 @@ import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 
 import { hotFiles, namedOverlap, parseCars, plannedTouches, rowsWithoutTouches, startCheck, unreadableCars } from './release-queue.mjs';
-import { readStatus } from '../quality/statuses.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { carSide, copyEdits, holdsCopy, layoutOf, SIDE_LABELS, sideOfLabel, treeFiles } from '../lib/boundary.mjs';
 import { COPY_FILE } from '../ci/copy-integrity.mjs';
@@ -117,6 +116,7 @@ export function sidesReport({ plan, files, labelsOf = null, train = null }) {
 
 const liveLabels = (car) => JSON.parse(ghText(['issue', 'view', String(car), '--json', 'labels', '--jq', '[.labels[].name]']));
 
+/** `journal: true` reads the Statuses from this machine's journal, as a live check does (#2711). */
 export function standIn(s) {
   /** @type {((cmd: string, args: string[]) => string) & { fetched?: string }} */
   const sh = (cmd, args) => {
@@ -134,12 +134,13 @@ export function standIn(s) {
     if (cmd === 'git' && args[0] === 'diff') return (s.diffs?.[sh.fetched] ?? []).join('\n');
     throw new Error(`the stand-in has no answer for ${cmd} ${a}`);
   };
-  return { sh, readStatusImpl: (n) => ({ status: s.statuses?.[n] ?? null }) };
+  return { sh, readStatusImpl: s.journal ? undefined : (n) => ({ status: s.statuses?.[n] ?? null }) };
 }
 
-const live = { sh: (cmd, args) => (cmd === 'gh' ? ghText(args) : execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 })), readStatusImpl: readStatus };
+const live = { sh: (cmd, args) => (cmd === 'gh' ? ghText(args) : execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 })) };
 
-export function report({ train, car, allow = [], sh = live.sh, readStatusImpl = live.readStatusImpl, hot = hotFiles(), files = null }) {
+/** @param {{ train: any, car: any, allow?: any[], sh?: any, readStatusImpl?: any, hot?: any, files?: any }} o */
+export function report({ train, car, allow = [], sh = live.sh, readStatusImpl, hot = hotFiles(), files = null }) {
   let r;
   try {
     r = startCheck({ train, car, allow, sh, readStatusImpl, files });

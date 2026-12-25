@@ -265,12 +265,8 @@ baseline, and in a copy of the tree with no `.git`).
 
 ## Lowering the baseline
 
-A car that removes copies commits the lower baseline in the same PR, with the
-command the report gives:
-
-```bash
-node rational-trains/ci/static/ratchet.mjs --update jscpd --run <the cloud run's folder>
-```
+A car that removes copies leaves the baseline as it is:
+[the train's release lowers it](../static-analysis.md#lowering-a-baseline) (#2341).
 
 ## What it cannot see
 

@@ -492,6 +492,15 @@ test('#122 an Ambulance backlog item naming only system files is the system\'s; 
   assert.match(made()[1].title, /\(Ambulance #960\)$/, 'the car, labelled as before');
 });
 
+// protects: a car filed with the product's label in the system's own repository, where the queue refuses it (integration)
+test("[2253-70a169] a car is the system's at the root, the product's in a copy and beside the system", () => {
+  for (const [files, label] of [[['lib/boundary.mjs', 'train/gate.sh'], 'rational-trains'], [[...SIDE_TREE, 'rational-trains.copy'], OLD_PRODUCT_LABEL], [SIDE_TREE, OLD_PRODUCT_LABEL]]) {
+    const { w, made } = sideWorld();
+    assert.deepEqual(apply(960, { gh: w.gh, now: NOW, pace: 0, sleep: () => {}, files, systemRepo: null }).failed, []);
+    assert.deepEqual(made().filter((m) => m.title.endsWith('(Ambulance #960)')).map((m) => m.labels), [['P3', label]]);
+  }
+});
+
 test('#122 a copy-holding product files the system\'s backlog item in RT_SYSTEM_REPO, its references in full, and only with it set', () => {
   const copy = [...SIDE_TREE, 'rational-trains.copy'];
   const unset = sideWorld();

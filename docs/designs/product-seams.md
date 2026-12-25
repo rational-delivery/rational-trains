@@ -285,7 +285,7 @@ adapter: ... Set RT_INSTALL_COMMAND`). A declared adapter,
 | `ci/run-tests.sh` | `node rational-trains/ci/runner-tag.mjs --words`, the successor of `--manager`: the run command (`pm`), the separator (`run_sep`) and the exec words before `vitest` (`vitest_bin`), asked only where a lane, a check or the suite runs a package script (#457), never for a script in `package.json` no check runs; a local run's prepare command stands in for a lockfile the root lacks (#456) |
 | `ci/local-run.sh` | `node rational-trains/lib/seams/product-adapter.mjs --held`: the checkout's `node_modules` are linked only beside a lockfile of the adapter's |
 | the runner's image (`ci/runner-tag.mjs`) | `managerOf`, still exported, a thin call into the adapter; since #1936 also the lockfile it reads and its manager's install words, which fill the system Dockerfile's install slot, and the manager it installs where Node does not bring one |
-| `ci/link-modules.mjs` (#1936) | whether the adapter declared at the product's root is one other than JS, whose install makes no `node_modules`: it links nothing and says so; unset, `none` and JS link what the image installed |
+| `ci/link-modules.mjs` (#1936) | whether the adapter declared at the product's root makes a `node_modules`: JS does, and one whose installing lockfile at the root is npm's, pnpm's or yarn's (#2339); any other links nothing and says so; unset and `none` link what the image installed |
 
 **Resolved once, at launch** (G5): `cloud-test.sh` reads the value
 (`product.mjs --fact productAdapter`, the environment over the file) and
