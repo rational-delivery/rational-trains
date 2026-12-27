@@ -14,7 +14,8 @@ import { releaseArtifact, releaseTags } from '../lib/code-host/github/releases.m
 import { repoCodes, systemRepo as systemRepoSetting } from '../lib/product.mjs';
 import { movedSource, sourceMoves } from '../lib/update-migrations.mjs';
 import { config as deployment } from '../lib/config.mjs';
-import { productRoot } from '../lib/system-root.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
+import { installationOf, productRoot } from '../lib/system-root.mjs';
 import { ghText } from '../quality/gh.mjs';
 import { CHECK_EVERY_MS, readObject as readState } from './watch/release-check.mjs';
 import { activationStop } from './ops/core/components.mjs';
@@ -28,11 +29,13 @@ const UPDATE = 'train/update.mjs';
 export const COPY_VERSION = `${SYSTEM_DIR}/VERSION`;
 
 /** @typedef {(args: string[]) => string} Gh */
-/** @typedef {{ state: 'absent' } | { state: 'unsourced' } | { state: 'current', version: string } | { state: 'behind', product: string, before: string, version: string, changes: number | null, breaking: number | null, source?: string, update?: true }} Offer */
-/** @typedef {{ state: 'copy', version: string, source: string, commit: string } | { state: 'before-releases', source: string, commit: string }} Copy */
+/** @typedef {{ state: 'absent' } | { state: 'unsourced' } | { state: 'current', version: string, pinned?: true } | { state: 'behind', product: string, before: string, version: string, changes: number | null, breaking: number | null, source?: string, update?: true, pinned?: true }} Offer */
+/** @typedef {{ state: 'copy', version: string, source: string, commit: string | null, pinned?: true } | { state: 'before-releases', source: string, commit: string }} Copy */
 
-/** A record with no x.y.z rational-trains/VERSION is a copy from before the system's own releases: rt#178 @param {string} root @returns {Copy | null} */
+/** What the pin names, laid or not, else the recorded copy. A record with no x.y.z rational-trains/VERSION is a copy from before the system's own releases: rt#178 @param {string} root @returns {Copy | null} */
 export function copyOf(root) {
+  const held = installationOf(root);
+  if (held?.kind === 'pin') return { state: 'copy', version: held.release, source: held.pin.source, commit: null, pinned: true };
   const file = path.join(root, COPY_FILE);
   if (!fs.existsSync(file)) return null;
   const { source, commit } = parseRecord(fs.readFileSync(file, 'utf8'));
@@ -99,8 +102,9 @@ export function offerOf({ root, gh, product, systemRepo = systemRepoSetting }) {
   const source = releaseSource({ copy, systemRepo });
   const before = copy.state === 'copy' ? copy.version : FLOOR;
   const latest = eligibleTarget({ gh, source, from: before, releases: releasesOf(gh, source) }).to;
-  if (!latest || compareVersions(latest, before) <= 0) return { state: 'current', version: before };
-  const update = fs.existsSync(path.join(root, SYSTEM_DIR, UPDATE)) ? { update: /** @type {const} */ (true) } : {};
+  const pinned = copy.state === 'copy' && copy.pinned ? { pinned: copy.pinned } : null;
+  if (!latest || compareVersions(latest, before) <= 0) return { state: 'current', version: before, ...pinned };
+  const update = pinned ?? (fs.existsSync(path.join(root, SYSTEM_DIR, UPDATE)) ? { update: /** @type {const} */ (true) } : {});
   return { state: 'behind', product: product(), before, version: latest, ...countsOf(gh, source, before, latest), ...(copy.state === 'copy' ? {} : { source }), ...update };
 }
 
@@ -119,9 +123,18 @@ const onText = (version) => (version === FLOOR ? "a copy from before the system'
 
 const UNSOURCED = "a copy from before the system's releases: set RT_SYSTEM_REPO=<owner/name>";
 
+/** What takes the release up: rt upgrade lays a pinned one by itself. @param {Extract<Offer, { state: 'behind' }>} o */
+function commandOf(o) {
+  if (o.pinned) return 'To update: rt upgrade';
+  return o.update ? `To update: node ${SYSTEM_DIR}/${UPDATE}` : `Proposed for the next train: a copy refresh, node ${SYSTEM_DIR}/ci/copy-refresh.mjs`;
+}
+
+/** @param {{ pinned?: true }} o */
+const heldAs = (o) => (o.pinned ? 'the pin' : 'the copy');
+
 /** @param {Extract<Offer, { state: 'behind' }>} o */
 export const offerText = (o) =>
-  `Rational Trains ${o.version} is out; ${o.product} is on ${onText(o.before)}: ${o.changes == null ? 'its changes could not be read' : `${o.changes} change${o.changes === 1 ? '' : 's'}, ${o.breaking} breaking`}. ${o.update ? `To update: node ${SYSTEM_DIR}/${UPDATE}` : `Proposed for the next train: a copy refresh, node ${SYSTEM_DIR}/ci/copy-refresh.mjs`} --to v${o.version}${o.source ? ` --source ${o.source}` : ''}`;
+  `Rational Trains ${o.version} is out; ${o.product} is on ${onText(o.before)}: ${o.changes == null ? 'its changes could not be read' : `${o.changes} change${o.changes === 1 ? '' : 's'}, ${o.breaking} breaking`}. ${commandOf(o)} --to v${o.version}${o.source ? ` --source ${o.source}` : ''}`;
 
 /** @returns {string} the product's own repository code, else its repository's name */
 function productName() {
@@ -155,7 +168,7 @@ function activationText(stop, hop, screen) {
           ? [`Nothing else of the upgrade ${hop.from} → ${hop.to} waits on you.`]
           : [];
   return [
-    `Rational Trains ${stop.version ?? 'the new release'}: its activation failed at its step ${stop.step ?? 'unknown'}; the release before it stays installed, and each tick tries again.`,
+    `Rational Trains ${stop.version ?? 'the new release'}: its activation failed at its step ${stop.step ?? 'unknown'}; ${stop.unfinished ? 'this machine is between two releases' : 'the release before it stays installed'}, and each tick tries again.`,
     ...stop.lines,
     ...(stop.commands.length ? ['Run:', ...stop.commands] : []),
     ...then,
@@ -231,7 +244,7 @@ function releaseOffer({ root, gh, notify, state, now, dry, product }) {
     if (offer.state === 'absent') return null;
     if (offer.state === 'unsourced') line = `copy offer not read (${UNSOURCED})`;
     if (offer.state === 'behind' && !(offered && compareVersions(offer.version, offered) <= 0)) {
-      if (dry) return `would propose Rational Trains ${offer.version} (the copy is on ${onText(offer.before)}): one push`;
+      if (dry) return `would propose Rational Trains ${offer.version} (${heldAs(offer)} is on ${onText(offer.before)}): one push`;
       const sent = notify(offerText(offer));
       if (sent === null) {
         offered = offer.version;
@@ -260,9 +273,9 @@ if (isMain(import.meta.url)) {
   }
   try {
     const offer = offerOf({ root: a.root ? path.resolve(a.root) : productRoot(), gh: (args) => ghText(args), product: productName });
-    if (offer.state === 'absent') console.log(`copy offer: none (no ${COPY_FILE}: the system is not a copy here)`);
+    if (offer.state === 'absent') console.log(`copy offer: none (no ${PIN_FILE} and no ${COPY_FILE}: the system is not a copy here)`);
     else if (offer.state === 'unsourced') console.log(`copy offer: not read (${UNSOURCED})`);
-    else if (offer.state === 'current') console.log(`copy offer: none (the copy is on ${offer.version}, the system's latest release)`);
+    else if (offer.state === 'current') console.log(`copy offer: none (${heldAs(offer)} is on ${offer.version}, the system's latest release)`);
     else console.log(`copy offer: ${offerText(offer)}`);
   } catch (error) {
     console.log(`copy offer: not read (${String(/** @type {Error} */ (error)?.message ?? error).split('\n')[0]})`);

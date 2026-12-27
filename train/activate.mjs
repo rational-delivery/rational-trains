@@ -15,18 +15,23 @@ import { compareVersions, TAG } from '../ci/copy-refresh.mjs';
 import { systemFolderOf } from '../ci/system-smoke.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { activationFile, activationHolder, activationLock, clearPendingNames, deploymentOf, heldBy, holdLock, markActivation, readJson, stateDir, tickLock, trainLock, writePendingNames } from '../lib/files.mjs';
+import { layWorktree, moveLaid } from '../lib/lay-worktree.mjs';
 import { holdWithin, letGo } from '../lib/lock.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
 import { REHEARSAL, rehearsalProfile } from '../lib/plugin-refresh.mjs';
-import { isRelease } from '../lib/release.mjs';
 import { runtimeVerdict } from '../lib/runtime.mjs';
 import { COPIED, copyDir, withEntry } from '../lib/session-hook-install.mjs';
-import { ENV_FILE, isNewer, ownVersion, PENDING_NAMES, primaryCheckout, PRODUCT_FILE, readIfThere } from '../lib/settings.mjs';
+import { ENV_FILE, isNewer, PENDING_NAMES, primaryCheckout, PRODUCT_FILE, readIfThere } from '../lib/settings.mjs';
 import { configFolders } from '../lib/skill-pointers.mjs';
 import { commandRoot, productRoot, systemRoot } from '../lib/system-root.mjs';
 import { bridgedDown, bridgeRefusal, keepMigrated, keepRolledBack, ledgerFile, namesOut, rangeArgs, readLedger, restoreOwned, rollbackBridges, valueBridges } from '../lib/update-migrations.mjs';
+import { installedAt, layCandidate, moveBack, targetAt, wayBack } from './activate-lay.mjs';
+import { quote } from './command-result.mjs';
 import { moveTickMinute, placesOf } from './dispatch-cron.mjs';
 import { isHealthHold, PAUSED } from './dispatch-pause.mjs';
 import { hubFiles, hubLaid, hubRecord, hubStep, hubUnits, relaunchHub, restoreHubUnits, retireLegacy, watchdogFiles } from './machine.mjs';
+import { LAUNCHER_SINCE } from './schedule-command.mjs';
+import { followed } from './schedule-move.mjs';
 import { digestOf, pullBack, REFRESH_UNKILLED, TICK_READER } from './update-migrate.mjs';
 import { checkMarks, keepLocally, LOCAL_SETTINGS, localFiles, markLine, MIGRATE, runCommand, settingsStep, smokeStep } from './update-trial.mjs';
 import { readUpgrade } from './upgrade-record.mjs';
@@ -43,7 +48,7 @@ export const TICK_WAIT_MS = 5 * 60_000;
 const STAGE = 'rational-trains-activation';
 const SHA = /^[0-9a-f]{40}$/;
 /** The step a failed activation's record names. */
-const STEPS = Object.freeze({ fetch: 'reading origin/main', restore: "the rollback's restore", candidate: 'the candidate checkout', names: "the candidate's names", runtime: 'the runtime', prepare: 'the staged migration', check: 'the deployment check', smoke: 'the smoke', switch: 'the switch', install: 'the machine step', record: 'the record' });
+const STEPS = Object.freeze({ fetch: 'reading origin/main', restore: "the rollback's restore", candidate: 'the candidate checkout', lay: 'laying the release', names: "the candidate's names", runtime: 'the runtime', prepare: 'the staged migration', check: 'the deployment check', smoke: 'the smoke', switch: 'the switch', install: 'the machine step', record: 'the record' });
 /** The installed release's own installers, run again after a rollback that reached the install; true: on Claude's HOME (#1484). */
 const INSTALLERS = Object.freeze(/** @type {[string, string, boolean][]} */ ([['train/machine.mjs', '--watchdog', false], ['lib/skills.mjs', '--pointers', true], ['lib/session-hook-install.mjs', '--install', true]]));
 
@@ -52,7 +57,9 @@ const INSTALLERS = Object.freeze(/** @type {[string, string, boolean][]} */ ([['
  * @typedef {keyof typeof STEPS} Step
  * @typedef {{ version: string | null, sha: string | null }} Release
  * @typedef {{ version: string | null, sha: string, at: string, caller: string }} Good
- * @typedef {Partial<Good> & { rolledBack?: string, failed?: Release & { step: Step, why: string, at: string } }} Record  rolledBack: the release a tag's rollback left, held until a later one (#953)
+ * @typedef {Release & { step: Step, why: string, at: string }} Failure
+ * @typedef {Failure & { from: Release, migrated: string | null, commands: string[] }} Unfinished  a failure whose way back failed too: from, the release that way led to; migrated, the ledger's once its files were put back; commands, the way back by hand
+ * @typedef {Partial<Good> & { rolledBack?: string, failed?: Failure, unfinished?: Unfinished }} Record  rolledBack: the release a tag's rollback left, held until a later one (#953)
  * @typedef {'tick' | 'update' | 'install' | 'check'} Caller
  * @typedef {{ verdict: string, line: string, paused?: string | null }} Health
  * @typedef {{ code: 0 | 1 | 3, state: 'activated' | 'current' | 'none' | 'failed' | 'busy', caller: Caller, version?: string | null, sha?: string | null, from?: Release, step?: Step, why?: string, health?: Health | null, did: string[], left: string[], lines: string[] }} Activation
@@ -62,8 +69,11 @@ const INSTALLERS = Object.freeze(/** @type {[string, string, boolean][]} */ ([['
  * @typedef {{ from: string, to: string }} Range
  * @typedef {{ caller: Caller, run: Run, home: string, deployment: string | null, now: () => Date, wt: string, pauses: string, lines: string[], end: (r: Outcome) => Activation, tag?: string, keepNames?: boolean }} Given  pauses: the dispatcher's state folder; tag: the release tag activated in place of origin/main; keepNames: the pending names are the caller's to clear (#1041)
  * @typedef {Given & { git: (dir: string, args: string[]) => import('./update-trial.mjs').Ran, env: NodeJS.ProcessEnv, claude: NodeJS.ProcessEnv, here: string, head: string,
- *   installed: Release, state: string, record: string, cand: string, ledger: string, target: Release, step: Step, saved: Saved[],
- *   switched: boolean, installing: boolean, stage: string, did: string[], left: string[], down: boolean, tickMoved?: boolean, restored: string[], hub: import('./machine.mjs').HubUnits }} Pass one activation's state as it goes
+ *   installed: Release, pinned: boolean, pin: import('../lib/pin.mjs').Pin | null, laid: boolean, open: Unfinished | null, stands: string, state: string, record: string, cand: string, ledger: string, target: Release, step: Step, saved: Saved[],
+ *   switched: boolean, installing: boolean, stage: string, did: string[], left: string[], down: boolean, tickMoved?: boolean, scheduleBack?: boolean, restored: string[], hub: import('./machine.mjs').HubUnits }} Pass one activation's state as it goes
+ *   pinned: the installed commit names its release by a pin; pin: the target commit's; laid: the commit the worktree stands at does
+ *   open: the unfinished activation the worktree is left in; `head` and `installed` are then the release it began from, so this one is that one over again
+ *   stands: the worktree's own commit, `head` but for an unfinished activation's
  *   down: a rollback, the target below the installed release; restored: the files its restore wrote, put back on a failure;
  *   hub: the Factory Center hub's units before the install, put back with its files (#2011)
  *   env: on the ticks' HOME; claude: the Claude installers' env, on the env's own HOME where RT_TICKS_HOME sets the ticks' apart (#1484)
@@ -76,6 +86,22 @@ export const readActivation = (home, deployment) => readJson(activationFile(home
 
 /** @param {Record | null} r @returns {Good | null} */
 const goodOf = (r) => (typeof r?.sha === 'string' && SHA.test(r.sha) ? { version: r.version ?? null, sha: r.sha, at: r.at ?? '', caller: r.caller ?? '' } : null);
+
+/** @typedef {{ head: string, version: string | null, migrated: string | null, before: () => Release }} Here  before: the release the worktree stood at before `head` */
+
+/** The activation left unfinished with the worktree at its commit, or half way back at the one it began from; null once a machine step passed there, a person's too. @param {Record | null} was @param {Here} here @returns {Unfinished | null} */
+function openAt(was, here) {
+  const mark = was?.unfinished ?? unmarked(was, here);
+  if (!mark || !SHA.test(mark.from?.sha ?? '') || ![mark.sha, mark.from.sha].includes(here.head)) return null;
+  return here.migrated === here.version && mark.migrated !== here.version ? null : mark;
+}
+
+/** The mark of a record from before it, which names the failure alone. @param {Record | null} was @param {Here} here @returns {Unfinished | null} */
+function unmarked(was, { head, before }) {
+  if (was?.failed?.sha !== head) return null;
+  const { version, sha } = goodOf(was) ?? before();
+  return sha === head ? null : { ...was.failed, from: { version, sha }, migrated: version, commands: [] };
+}
 
 /** @param {string} text */
 const firstLine = (text) => String(text ?? '').trim().split('\n')[0];
@@ -166,20 +192,6 @@ function restore(saved) {
 }
 
 /**
- * The system's folder and version at a commit, the product's copy first: a product's own VERSION is never the system's.
- * @param {(args: string[]) => { status: number | null, stdout: string }} git @param {string} sha @returns {{ dir: string, version: string } | null}
- */
-function systemAt(git, sha) {
-  for (const dir of [SYSTEM_DIR, '']) {
-    const at = (/** @type {string} */ file) => `${sha}:${dir ? `${dir}/` : ''}${file}`;
-    if (git(['cat-file', '-e', at('lib/system-root.mjs')]).status !== 0) continue;
-    const version = git(['show', at('VERSION')]).stdout.trim();
-    return isRelease(version) ? { dir, version } : null;
-  }
-  return null;
-}
-
-/**
  * #1101: a tick waits for the machine's lock, `waitMs` or TICK_WAIT_MS; every other caller takes it at once. Refused, the
  * words name its holder by its note (#1163). @param {string} home @param {Caller} caller @param {number} [waitMs] @returns {{ fd: number, why?: undefined } | { fd: null, why: string }}
  */
@@ -248,6 +260,7 @@ function activateHeld(given, env) {
     refreshPlugin(x);
     moveHub(x);
   }
+  if (r.state === 'activated' || r.state === 'current') x.lines.push(...moveSchedule(x, {}, r));
   return { x, r };
 }
 
@@ -266,8 +279,13 @@ function withHealth({ x, r }) {
 /** @param {Pass} x @returns {Activation} */
 function activateOnce(x) {
   try {
-    if (readTarget(x) === x.head) return current(x);
+    const target = readTarget(x);
+    endWayBack(x);
+    const same = target === x.head && !x.open;
+    layInstalled(x);
+    if (same) return current(x);
     const held = holdOf(x);
+    if (held && x.open) throw new Error(held);
     // #1045 L15: --install keeps the release the hold leaves installed; a target below it stays a person's rollback.
     if (held && x.caller === 'install' && !x.down) {
       x.lines.push(`activation: current, ${held}`);
@@ -275,6 +293,7 @@ function activateOnce(x) {
     }
     if (held) return x.end({ code: 0, state: 'none', why: held, version: x.installed.version, sha: x.installed.sha });
     const range = rangeOf(x);
+    cut(x);
     if (x.down) restoreDown(x);
     const candidate = prepare(x, range);
     validate(x, candidate.view);
@@ -296,18 +315,31 @@ function passOf(given, env) {
   const head = git(wt, ['rev-parse', 'HEAD']).stdout.trim();
   const state = stateDir(home, deployment);
   const ticks = { ...env, HOME: home, RT_DEPLOYMENT: deployment ?? '' };
+  const inWorktree = (/** @type {string[]} */ args) => git(wt, args);
+  const { version, pinned } = installedAt(inWorktree);
+  const ledger = ledgerFile(home, deployment);
+  const before = () => {
+    const sha = inWorktree(['rev-parse', '-q', '--verify', 'HEAD@{1}']).stdout.trim();
+    return { version: installedAt(inWorktree, sha).version, sha };
+  };
+  const open = openAt(readActivation(home, deployment), { head, version, migrated: readLedger(ledger).migrated ?? null, before });
   return {
     ...given,
     git,
     env: ticks,
     claude: env.RT_TICKS_HOME && env.HOME && env.HOME !== home ? { ...ticks, HOME: env.HOME, RT_TICKS_HOME: home } : ticks,
     here,
-    head,
-    installed: { version: ownVersion(path.join(wt, here, 'VERSION')), sha: SHA.test(head) ? head : null },
+    head: open?.from.sha ?? head,
+    installed: open?.from ?? { version, sha: SHA.test(head) ? head : null },
+    pinned: open ? installedAt(inWorktree, String(open.from.sha)).pinned : pinned,
+    pin: null,
+    laid: pinned,
+    open,
+    stands: head,
     state,
     record: activationFile(home, deployment),
     cand: path.join(state, CANDIDATE),
-    ledger: ledgerFile(home, deployment),
+    ledger,
     target: { version: null, sha: null },
     step: 'fetch',
     saved: [],
@@ -335,15 +367,36 @@ function readTarget(x) {
   const fetched = git(wt, ['fetch', '-q', 'origin', ref]);
   if (fetched.status !== 0) throw new Error(`git fetch failed (${firstLine(fetched.stderr)})`);
   const sha = git(wt, ['rev-parse', '--verify', '-q', `${name}^{commit}`]).stdout.trim();
-  const at = SHA.test(sha) ? systemAt((args) => git(wt, args), sha) : null;
-  if (!at) throw new Error(`${tag ?? name} (${sha.slice(0, 12) || 'unreadable'}) holds no system with a VERSION, in ${SYSTEM_DIR}/ nor at its root`);
+  const at = SHA.test(sha) ? targetAt(inWt(x), sha) : null;
+  if (!at) throw new Error(`${tag ?? name} (${sha.slice(0, 12) || 'unreadable'}) holds no system: no ${PIN_FILE}, and no VERSION in ${SYSTEM_DIR}/ nor at its root`);
   x.target = { version: at.version, sha };
+  x.pin = at.pin;
   x.down = x.installed.version != null && compareVersions(at.version, x.installed.version) < 0;
   return sha;
 }
 
+/** @param {Pass} x */
+const inWt = (x) => (/** @type {string[]} */ args) => x.git(x.wt, args);
+
+/** @param {Pass} x @returns {import('./activate-lay.mjs').Laying} */
+const laying = (x) => ({ home: x.home, env: x.env, log: (line) => x.lines.push(`the release: ${line}`) });
+
+/** The worktree's folder as its pin has it, laid again where it is not. Where another commit waits a failure is a line alone, since that one may mend it. @param {Pass} x */
+function layInstalled(x) {
+  if (!x.laid) return;
+  try {
+    layWorktree(x.wt, laying(x));
+  } catch (error) {
+    if (x.open || x.target.sha !== x.head) return void x.lines.push(`the installed release: ${messageOf(error)}`);
+    x.step = 'lay';
+    throw error;
+  }
+}
+
 /** #953: why this activation leaves the installed release: a tick never rolls back, and a tag rolled back to holds. @param {Pass} x @returns {string | null} */
 function holdOf(x) {
+  // The worktree stands there already: what is left is to end it, whoever began it.
+  if (x.open && x.stands === x.target.sha) return null;
   if (x.down && (x.caller === 'tick' || x.caller === 'install')) return `${x.tag ?? 'origin/main'}'s ${shown(x.target)} is below the installed ${shown(x.installed)}: a rollback is a person's, ${x.here ? `node ${x.here}/train/update.mjs --machine` : `node train/update.mjs --to v${x.target.version}`} (#953)`;
   const past = readActivation(x.home, x.deployment)?.rolledBack;
   if (x.tag || typeof past !== 'string' || compareVersions(String(x.target.version), past) > 0) return null;
@@ -361,6 +414,18 @@ function tickBack(x) {
   x.tickMoved = true;
   if (typeof moved === 'string') x.did.push(`the rollback's tick: ${moved}`);
   else x.left.push(`the rollback's tick: ${moved.left}`);
+}
+
+/**
+ * The schedule's command by what the worktree holds now, or, `back`, the script an older release's check and installers read. A
+ * failure is left and undoes nothing: the next activation, a current one too, tries again.
+ * @param {Pass} x @param {{ back?: boolean, ownTick?: boolean }} [o] @param {{ did: string[], left: string[] }} [r] @returns {string[]} its line, none where nothing moved
+ */
+function moveSchedule(x, o, r = x) {
+  const moved = followed({ home: x.home, deployment: x.deployment, worktree: x.wt, env: x.env, ...o });
+  if (!moved) return [];
+  (moved.left ? r.left : r.did).push(`the schedule: ${moved.line}`);
+  return [`the schedule: ${moved.line}`];
 }
 
 /** #2260: a failed activation's tick where the installed release keeps it: a rollback's move undone, an update's 0.8.7 step reversed. @param {Pass} x @returns {string[]} */
@@ -404,6 +469,10 @@ function restoreDown(x) {
   if (compareVersions(above, TICK_SINCE) < 0) {
     tickBack(x);
     x.did.push(...pullBack({ home: x.home, deployment: x.deployment, env: x.env }));
+  }
+  if (compareVersions(above, LAUNCHER_SINCE) < 0) {
+    x.scheduleBack = true;
+    moveSchedule(x, { back: true, ownTick: false });
   }
   x.lines.push(...r.lines.map((l) => `the rollback's restore: ${l}`));
   x.did.push(`the settings newer than ${above}: ${r.restored.length} record(s) restored${r.left.length ? `, ${r.left.length} left` : ''}`);
@@ -450,13 +519,20 @@ function rangeOf(x) {
   return { from, to: compareVersions(to, from) < 0 && !x.down ? from : to };
 }
 
+/** The target commit beside the installed one, with the release it pins; nothing live has changed yet, a rollback's settings neither. @param {Pass} x */
+function cut(x) {
+  x.step = 'candidate';
+  dropCandidate(x);
+  const added = x.git(x.wt, ['worktree', 'add', '-q', '-f', '--detach', x.cand, String(x.target.sha)]);
+  if (added.status !== 0) throw new Error(`git worktree add failed (${firstLine(added.stderr)})`);
+  if (!x.pin) return;
+  x.step = 'lay';
+  layCandidate(x.cand, x.pin, laying(x));
+}
+
 /** @param {Pass} x @param {Range} range */
 function prepare(x, range) {
   const { git, run, cand } = x;
-  x.step = 'candidate';
-  dropCandidate(x);
-  const added = git(x.wt, ['worktree', 'add', '-q', '-f', '--detach', cand, String(x.target.sha)]);
-  if (added.status !== 0) throw new Error(`git worktree add failed (${firstLine(added.stderr)})`);
   const there = systemFolderOf(cand);
   const sys = path.join(cand, there);
   const env = { ...x.env, RT_PRODUCT_ROOT: cand };
@@ -540,8 +616,7 @@ function install(x, range, there, files) {
   saveOnce(x, [...live, ...snapshot([x.ledger, ...watchdogFiles({ home: x.home, deployment: x.deployment }), ...hubFiles({ home: x.home })]), ...hookFiles(x)]);
   x.hub = hubUnits({ home: x.home, run: x.run });
   x.switched = true;
-  const checkedOut = x.git(x.wt, ['checkout', '-q', '--detach', sha]);
-  if (checkedOut.status !== 0) throw new Error(`git checkout failed (${firstLine(checkedOut.stderr)})`);
+  moveLaid(x.wt, sha, inWt(x), laying(x));
   x.step = 'install';
   x.installing = true;
   for (const f of files) {
@@ -662,21 +737,37 @@ const reinstall = (x) =>
     return [`${r.status === 0 ? 'laid again' : 'NOT laid again'} by ${path.join(x.here, script)} ${flag}: ${last || `exit ${r.status}`}`];
   });
 
-/** @param {Pass} x @returns {string[]} */
+/** Those installers for a person, where the worktree is not back: its own are another release's, and would write over the restored files. @param {Pass} x */
+const installersByHand = (x) => `cd ${quote(x.wt)} && ${INSTALLERS.map(([script, flag]) => `node ${path.join(x.here, script)} ${flag}`).join(' && ')}`;
+
+/** A way back that reached its commit and no further, or whose first command a person ran, is tried again: once it ends, nothing is unfinished. @param {Pass} x */
+function endWayBack(x) {
+  if (!x.open || x.stands !== x.head || x.open.sha === x.head) return;
+  const { back, line } = moveBack({ ...backOf(x), ...laying(x) });
+  x.lines.push(String(line));
+  if (!back) return;
+  x.lines.push(...reinstall(x));
+  x.open = null;
+  put(x.record, `${JSON.stringify({ ...readActivation(x.home, x.deployment), unfinished: undefined })}\n`, 0o644);
+}
+
+/** Where a failure takes the worktree. @param {Pass} x */
+const backOf = (x) => ({ wt: x.wt, head: x.head, pinned: x.pinned, laid: x.laid || x.pin !== null, git: inWt(x) });
+
+/** @param {Pass} x @returns {{ back: boolean, lines: string[] }} back: the installed release is the worktree's again */
 function rollback(x) {
-  /** @type {string[]} */
-  const lines = [];
-  if (x.switched) {
-    const back = x.git(x.wt, ['checkout', '-q', '--detach', x.head]);
-    lines.push(back.status === 0 ? `the dispatcher's worktree is back at ${x.head.slice(0, 8)}` : `the dispatcher's worktree is NOT back at ${x.head.slice(0, 8)} (${firstLine(back.stderr)}): git -C ${x.wt} checkout --detach ${x.head}`);
-  }
+  const { back, line } = x.switched ? moveBack({ ...backOf(x), ...laying(x) }) : { back: !x.open, line: null };
+  const lines = line ? [line] : [];
   // Before the install the pending names and a rollback's restored settings are all this run wrote: any other change is someone else's.
   const pending = path.join(x.state, PENDING_NAMES);
   const was = x.installing ? hubRecord(x.home) : null;
   const r = restore(x.installing ? x.saved : x.saved.filter((s) => s.file === pending || x.restored.includes(s.file)));
   if (r.put.length) lines.push(`put back as they were: ${r.put.join(', ')}`);
   if (x.installing) lines.push(...hubBack(x, r.put, was));
-  return [...lines, ...r.failed, ...tickUndo(x), ...(x.installing ? reinstall(x) : [])];
+  lines.push(...r.failed, ...tickUndo(x), ...(x.scheduleBack ? moveSchedule(x, { ownTick: false }) : []));
+  // What an unfinished activation could not lay again waits for this way back.
+  if (x.installing || (x.open && x.switched)) lines.push(...(back ? reinstall(x) : [`NOT laid again: the installers of ${shown(x.installed)}. Once the worktree is back: ${installersByHand(x)}`]));
+  return { back, lines };
 }
 
 /**
@@ -692,18 +783,38 @@ function hubBack(x, put, was) {
   return lines.map((l) => `the hub: ${l}`);
 }
 
+/**
+ * What is unfinished after this failure, for the next activation and every reader: one that never switched leaves what it found, one
+ * that switched and is not back is unfinished itself. @param {Pass} x @param {Record | null} was @param {boolean} back @param {Failure} failure @returns {Unfinished | null}
+ */
+function unfinishedAfter(x, was, back, failure) {
+  // A failed fetch proves nothing.
+  const found = x.open ?? (failure.sha === null ? was?.unfinished : null) ?? null;
+  const commands = () => [wayBack(backOf(x)), ...(x.installing || x.open ? [installersByHand(x)] : [])];
+  if (!x.switched) return found && { ...found, commands: found.commands.length ? found.commands : commands() };
+  if (back) return null;
+  // A newer target the worktree never reached leaves it at the older one.
+  const { version, sha, step, why, at } = x.open && inWt(x)(['rev-parse', 'HEAD']).stdout.trim() === x.open.sha ? { ...x.open, ...(failure.sha === x.open.sha ? failure : {}) } : failure;
+  return { version, sha, step, why, at, from: x.installed, migrated: readLedger(x.ledger).migrated ?? null, commands: commands() };
+}
+
 /** @param {Pass} x @param {string} why @returns {Activation} */
 function failed(x, why) {
-  x.lines.push(...rollback(x));
+  const { back, lines } = rollback(x);
+  x.lines.push(...lines);
   const at = x.now().toISOString();
   const was = readActivation(x.home, x.deployment);
   const good = goodOf(was) ?? baseline(x, at);
+  const failure = { ...x.target, step: x.step, why, at };
+  const unfinished = unfinishedAfter(x, was, back, failure);
+  if (unfinished && !x.switched) x.lines.push(`still unfinished: the activation of ${shown(unfinished)}, failed at ${STEPS[unfinished.step]} (${unfinished.why}). The next one tries it again; back to ${shown(unfinished.from)} by hand: ${unfinished.commands.join(' ; then ')}`);
   try {
-    put(x.record, `${JSON.stringify({ ...good, ...(typeof was?.rolledBack === 'string' ? { rolledBack: was.rolledBack } : {}), failed: { ...x.target, step: x.step, why, at } })}\n`, 0o644);
+    // A failure that read no target never takes the place of an unfinished one's.
+    put(x.record, `${JSON.stringify({ ...good, ...(typeof was?.rolledBack === 'string' ? { rolledBack: was.rolledBack } : {}), failed: (unfinished && failure.sha === null && was?.failed) || failure, ...(unfinished ? { unfinished } : {}) })}\n`, 0o644);
   } catch (error) {
     x.lines.push(`the record is not written (${messageOf(error)})`);
   }
-  x.lines.push(`activation: FAILED at ${STEPS[x.step]} (${why}); ${shown(x.installed)} stays installed`);
+  x.lines.push(`activation: FAILED at ${STEPS[x.step]} (${why}); ${back ? `${shown(x.installed)} stays installed` : `the dispatcher's worktree is NOT back at ${shown(x.installed)}`}`);
   return x.end({ code: 1, state: 'failed', step: x.step, why, version: x.target.version, sha: x.target.sha, from: x.installed, did: x.did, left: x.left });
 }
 

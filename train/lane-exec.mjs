@@ -29,6 +29,7 @@ import { config } from '../lib/config.mjs';
 import { oldSwitchName, switchName, SWITCHES } from '../lib/env-names.mjs';
 import { EXPLICIT, executionOf, recordAuthor } from '../lib/execution-identity.mjs';
 import { guarded, readIssue } from '../lib/issue-guard.mjs';
+import { layWorktree } from '../lib/lay-worktree.mjs';
 import { NONE, productFact } from '../lib/product.mjs';
 import { prompt } from '../lib/prompts.mjs';
 import { reviewsDir } from '../lib/reviewers.mjs';
@@ -320,15 +321,16 @@ const firstLine = (/** @type {unknown} */ e) => String(/** @type {Error} */ (e)?
 /** @param {number} car @param {string} title */
 export const branchName = (car, title) => `feat/${car}-${String(title).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).slice(0, 5).join('-') || 'car'}`;
 
-/** Step 1: the worktree from the train branch; one already on the car's branch is the car's own, kept. @param {{ repo: string, worktree: string, branch: string, base: string }} o */
+/** Step 1: the worktree from the train branch, with the release it pins; one already on the car's branch is the car's own, kept. @param {{ repo: string, worktree: string, branch: string, base: string }} o */
 function makeWorktree({ repo, worktree, branch, base }) {
   if (fs.existsSync(worktree)) {
     const at = branchOf(worktree);
     if (at !== branch) throw new Error(`${worktree} is there on ${at ?? 'no branch'}, not on ${branch}`);
-    return;
+  } else {
+    gitIn(repo)(['fetch', '-q', 'origin']);
+    gitIn(repo)(['worktree', 'add', '-q', '-b', branch, worktree, base]);
   }
-  gitIn(repo)(['fetch', '-q', 'origin']);
-  gitIn(repo)(['worktree', 'add', '-q', '-b', branch, worktree, base]);
+  layWorktree(worktree);
 }
 
 /** The product's install, as the lane brief words it; null for none. @param {string} worktree @param {string | null} [command] RT_INSTALL_COMMAND @returns {[string, string[]] | null} */

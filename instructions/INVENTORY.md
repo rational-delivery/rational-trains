@@ -110,7 +110,7 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | "The train skills are named `train-<name>`" | instructions/trains.md | #1040; the pointer skills `factory`, `rt-setup`, `market-evaluation`, `report-pdf` are not (#1841), nor `engineering-principles` (#2326), nor `writing-tests` (#2606) |
 | "A reviewer never reads this file" | always | extended by #1443 to the instruction files, which the harnesses remove too (`NOT_FOR_REVIEWERS`) |
 | § Working in this repo: every task gets a worktree | instructions/sessions.md | #2139: the recipe moved for any deployment, which the plugin alone never gave it; a product takes its own copy out of `AGENTS.md` (the release's manual tail) |
-| **Do every task in its own git worktree** | instructions/sessions.md | #2139: with the two-line recipe |
+| **Do every task in its own git worktree** | instructions/sessions.md | #2139: with the two-line recipe; in a pinned product `rt lay` after it (#2760) |
 | **Two env files, one copy.** | instructions/sessions.md | #2139: every worktree needs both, whatever its task |
 | "A train's car (#605) starts from `origin/train/0.5.<x>` instead" | instructions/trains.md | |
 | "Directory `<RT_WORKTREE_PREFIX><issue>`, branch `feat/<issue>-<slug>`" | instructions/sessions.md | #2139 |
@@ -169,7 +169,7 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 
 | rule | home | note |
 |---|---|---|
-| **The sandbox rule** | instructions/trains.md | #1534: a lane runs no mutating git in its Agent sandbox but its first act, `git worktree add` to an absolute path; a refusal goes to the conductor, never to the owner |
+| **The sandbox rule** | instructions/trains.md | #1534: a lane runs no mutating git in its Agent sandbox but its first act, `git worktree add` to an absolute path, and in a [pinned](../docs/glossary.md#pin) product `rt lay` after it (#2760); a refusal goes to the conductor, never to the owner |
 | **The lane brief is a file, checked before the lane starts** | instructions/trains.md | #1734: written to the conductor's scratchpad from the train branch's template and the conductor's body, checked by `brief-check.mjs` for secrets and for its Authority and Rules (#2340); a lane starts only on exit 0, and exit 1 leaves the files scrubbed for the body to be written again with a credential's name, never its value |
 | **A lane hands its car back as a file** | instructions/trains.md | #1854: the lane's last act puts a `car-result` file into the inbox with `car-result.mjs`; the conductor reads it with `car-result.mjs read` before the queue, the prose a summary for people; the queue takes a car into a train's branch only with it, `ready`, at the head it merges (#2620) |
 | **A refusal that states no reason is retried, never a stop** | instructions/trains.md | #1569: the identical command at every heartbeat, one line per attempt, a push after 3; a refusal with a reason stays a block, a variant is never a retry |
@@ -213,7 +213,7 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | **The system's version is the release's to write** | instructions/release.md | #1748: `train-release.mjs` takes it from the system's fragments and writes `rational-trains/VERSION`, `plugin.json` and its entry; the queue tags the merge `rt-v<version>`; a hotfix runs `--system` |
 | **Where the system is the repository's root** | instructions/release.md | #2208: one side, `changelog.d/` read once, one version (the system's next patch), one `CHANGELOG.md` entry and `plugin.json`, no client notes; `RT_VERSION_LINE=none`, three-part `VERSION`, the tag `v<version>` |
 | **A hotfix or a cart of the system takes the fourth digit** | instructions/release.md | #2548: `--system --system-bump hotfix`, or a cart's Version line; `versions.mjs next --manual`; the same four parts in `VERSION`, `plugin.json`, the changelog and the tag |
-| **Where the product holds the system as a copy** | instructions/release.md | #86: the copy is the product's; no system release or tag from it, no note in its `changelog.d/`, no system side (`touches.mjs --sides` holds a `rational-trains` label) |
+| **Where the product holds the system as a copy** | instructions/release.md | #86: the [copy](../docs/glossary.md#system) is the product's; no system release or tag from it, no note in its `changelog.d/`, no system side (`touches.mjs --sides` holds a `rational-trains` label) |
 | "Whether a copy's update is a release of the product" | instructions/release.md | #412, and #599: the product's `RT_COPY_UPDATE_RELEASE`, inside **Where the product holds the system as a copy**; under `version`, `update-release.mjs` writes the next manual version and both notes in the trial, the baselines are lowered from a cloud run of the PR's head, and the product's queue alone merges; no version file: the PR merged as before |
 | **A product's release moves nothing but the product** | instructions/release.md | #1153: the copy, the plugin's pin, Claude Code and external skills move only by their own update, on their owner's word; an update may take a product version, a product's release never takes an update |
 | **A key renamed or removed, or a change to what the machine step installs, ships with its migration** | instructions/release.md | #561: an entry in `lib/update-migrations.mjs` (its version, the names renamed and removed, the machine steps' ids in `train/update-migrate.mjs`), which the update runs in release order; the note's kind is `breaking` |
@@ -258,6 +258,7 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | **The report's head says the tier** | instructions/cloud-tests.md | #1827: `Tests: affected, N of M files` or `Tests: full`; health figures count full runs only (#1826) |
 | **A product's browsers go into the runner image, at `/opt/ms-playwright`** | instructions/cloud-tests.md | #2534: the system's image sets `PLAYWRIGHT_BROWSERS_PATH`; the product's install command puts them there, as root alone |
 | **Train #1837 ships `RT_TEST_SCOPE=full`** | instructions/cloud-tests.md | #1835 flips the default after the manual tail |
+| **A pinned product's run carries the release its pin names** | instructions/cloud-tests.md | #2753: `rt` [lays](../docs/glossary.md#lay) the release of the [pin](../docs/glossary.md#pin) before the bundle is packed, an edit there is laid over and named, and a run with no such release stops before anything goes up |
 
 ## `rational-trains/instructions/reviews.md`
 

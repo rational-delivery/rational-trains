@@ -1,4 +1,4 @@
--- twin of quality/views/v_pr_size.sql 8cbd81720f26
+-- twin of quality/views/v_pr_size.sql 4f3baeacacfc
 -- bool: release_pr, recorded, bare_partial, large
 -- max_code_lines (#801): the row's cap, else 250 inside pr-size.mjs's legacy window, else NULL.
 CREATE VIEW v_pr_size AS
@@ -14,7 +14,7 @@ WITH files AS (
     type_comment_additions,
     moved_deletions,
     CASE
-      WHEN regexp_contains(path, '^rational-trains/|^rational-trains\.copy$') THEN 'copy'
+      WHEN regexp_contains(path, '^rational-trains/|^rational-trains\.copy$|^rational-trains\.pin$') THEN 'copy'
       WHEN regexp_contains(path, '(^|/)changelog\.d/|(^|/)({{release_files}})$') THEN 'release'
       WHEN regexp_contains(path, '(^|/)(npm-shrinkwrap\.json|bun\.lockb|[^/]*[-.]lock(\.json|\.yaml|\.yml)?)$|\.generated\.[^/]+$|(^|/)dist/') THEN 'generated'
       WHEN regexp_contains(path, '^(docs|\.github)/|\.md$') THEN 'docs'

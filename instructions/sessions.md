@@ -10,10 +10,12 @@ recorded on #2131.
 
 **Do every task in its own git worktree** of `origin/main`, never in the
 primary checkout: `git fetch -q origin`, then
-`git worktree add -b <branch> ../<prefix><issue> origin/main`. A train's car
-takes its train branch as the base instead ([`trains.md`](trains.md)). The
-primary checkout is never pulled, never checked out on another branch, and
-never written in.
+`git worktree add -b <branch> ../<prefix><issue> origin/main`. In a product with
+`rational-trains.pin`, run `~/.local/bin/rt lay --root <the worktree>` next
+(`~/.local/bin/rational-trains` where `rt` is another program).
+A train's car takes its train branch as the base instead
+([`trains.md`](trains.md)). The primary checkout is never pulled, never
+checked out on another branch, and never written in.
 
 Directory `<RT_WORKTREE_PREFIX><issue>`, branch `feat/<issue>-<slug>` (`fix/`
 for a bug). The prefix is the deployment's, `worktreePrefix()` in

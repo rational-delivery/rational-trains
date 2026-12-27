@@ -28,11 +28,11 @@ const read = (/** @type {string} */ f) => fs.readFileSync(path.join(root, f), 'u
 /** Whether the selector runs every lane test for `rel` because the setup imports it. @param {string} rel */
 const bySetup = (rel) => coveringTests({ file: `${prefix}${rel}`, suite: 'system', files, read, prefix }).reason === `${prefix}${rel} is in ${prefix}lib/test-names.mjs's imports, which every lane test runs first`;
 
-// protects: the one list every lane test loads and every car's run is full for stays at three files
-test("[2609-a59470] the setup's import closure, as the selector reads it, is itself, env-names.mjs and system-root.mjs", () => {
+// protects: the one list every lane test loads and every car's run is full for stays at five small files
+test("[2609-a59470] the setup's import closure, as the selector reads it, is itself, env-names.mjs and system-root.mjs with the two it reads the pin by", () => {
   const modules = files.filter((f) => f.startsWith(prefix) && f.endsWith('.mjs') && !f.includes('/test/')).map((f) => f.slice(prefix.length));
   assert.ok(modules.length > 400, `${modules.length} modules of the system`);
-  assert.deepEqual(modules.filter(bySetup).toSorted(), ['lib/env-names.mjs', 'lib/system-root.mjs', 'lib/test-names.mjs']);
+  assert.deepEqual(modules.filter(bySetup).toSorted(), ['lib/env-names.mjs', 'lib/pin.mjs', 'lib/release.mjs', 'lib/system-root.mjs', 'lib/test-names.mjs']);
 });
 
 // protects: a change to the core is judged by the tests that reach it, never by the setup

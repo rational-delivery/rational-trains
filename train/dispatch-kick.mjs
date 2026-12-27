@@ -7,14 +7,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { runner } from './command-result.mjs';
-import { installedSettings, noSchedule, placesOf, readSchedule, staleLine, taggedLines } from './dispatch-cron.mjs';
+import { installedSettings, linesOf, noSchedule, placesOf, readSchedule, staleLine, taggedLines } from './dispatch-cron.mjs';
 import { PAUSED } from './dispatch-pause.mjs';
 import { startTick, waitedTick } from './kick-tick.mjs';
+import { launcherOf, runs, scheduleCommand } from './schedule-command.mjs';
 import { configuredRoles, settingsOf, systemDefault } from './settings.mjs';
 import { conductorClaude } from '../lib/config.mjs';
 import { jobEnv, platformOf } from '../lib/platform.mjs';
 import { loadFacts } from '../lib/product.mjs';
-import { productRoot, systemPrefix } from '../lib/system-root.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
+import { productRoot, systemFolderOf, systemPrefix } from '../lib/system-root.mjs';
 import { QUALITY_OFF, qualityOff } from '../quality/record.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -102,7 +104,7 @@ export function readJson(file) {
 
 export const KICK_WAIT_SECONDS = Number(systemDefault('kickWaitSeconds'));
 
-/** Cron's environment, nothing of the session that asked: a conductor's CLAUDECODE and TMUX must not reach the next one; `installed`, the schedule's own settings (#2127). */
+/** Cron's environment, nothing of the session that asked: a conductor's CLAUDECODE and TMUX must not reach the next one; `installed`, the schedule's own PATH and settings (#2127). */
 export function kickEnv(c, train = null, platform = platformOf(), installed = {}) {
   const PATH = platform === 'darwin' ? jobEnv({ home: c.home, platform }).PATH : '/usr/bin:/bin';
   // #1185: macOS finds Claude's Keychain login by $USER; without it the conductor starts logged out.
@@ -116,27 +118,36 @@ export function kickEnv(c, train = null, platform = platformOf(), installed = {}
   return Object.fromEntries(Object.entries({ ...out, ...installed }).filter(([, v]) => v != null && v !== ''));
 }
 
+export { launcherOf };
+
+/** What a kick starts: the launcher in a pinned worktree, whose laid folder may be gone, where it finds a Node on the kick's PATH; else the script; or why neither can run. @param {any} c @param {string | undefined} PATH @param {typeof runner} run @returns {{ words: string[] } | { why: string }} */
+function tickCommand(c, PATH, run) {
+  const script = path.join(c.worktree, `${systemPrefix()}train/dispatch.sh`);
+  const pinned = systemFolderOf(c.worktree) !== '' && fs.existsSync(path.join(c.worktree, PIN_FILE));
+  const { words, lacks } = scheduleCommand({ home: c.home, worktree: c.worktree, script, launcher: pinned, PATH, run });
+  if (words[0] !== script || runs(script)) return { words };
+  return { why: `${script} is not there to run${lacks ? `, nor can the launcher that lays it: ${lacks}` : ''}` };
+}
+
 /** In the background and cron's environment, so the conductor neither waits for it nor lends it its session; `wait`, in the foreground. */
 export function kick(c, { run = runner, start = startTick, train = null, wait = false } = {}) {
   const p = readJson(filesOf(c).paused);
   if (p.exists) return { ok: !wait, kicked: false, text: `paused${p.value?.at ? ` since ${p.value.at}` : ''}${p.value?.reason ? ` (${p.value.reason})` : ''}: no tick kicked; nothing starts until --resume` };
   let tagged, installed;
   try {
-    tagged = taggedLines(readSchedule(c, run), c.deployment);
-    installed = installedSettings(c, tagged);
+    const schedule = readSchedule(c, run);
+    tagged = taggedLines(schedule, c.deployment);
+    installed = installedSettings(c, tagged, linesOf(schedule), run);
   } catch (error) {
     return { ok: false, kicked: false, text: `no tick kicked: ${error.message}` };
   }
   if (!tagged.length) return { ok: false, kicked: false, text: `no tick kicked: the dispatcher is not installed (${noSchedule(c)}; the owner runs ${systemPrefix()}train/dispatch.sh --install)` };
   const stale = staleLine(c, tagged);
-  const script = path.join(c.worktree, `${systemPrefix()}train/dispatch.sh`);
-  try {
-    fs.accessSync(script, fs.constants.X_OK);
-  } catch {
-    return { ok: false, kicked: false, text: `no tick kicked: ${script} is not there to run${stale ? `; ${stale}` : ''}` };
-  }
+  const env = kickEnv(c, train, platformOf(), installed);
+  const command = tickCommand(c, env.PATH, run);
+  if ('why' in command) return { ok: false, kicked: false, text: `no tick kicked: ${command.why}${stale ? `; ${stale}` : ''}` };
   fs.mkdirSync(path.dirname(c.cronLog), { recursive: true });
-  if (wait) return waitedTick(script, kickEnv(c, train, platformOf(), installed), c, stale);
-  const pid = start(script, kickEnv(c, train, platformOf(), installed), c.cronLog);
+  if (wait) return waitedTick(command.words, env, c, stale);
+  const pid = start(command.words, env, c.cronLog);
   return { ok: true, kicked: true, text: `kicked: the dispatcher's tick runs now in the background (pid ${pid ?? '?'}), as cron's does${train ? `, for #${train}` : ''}; it waits up to ${c.kickWaitSeconds / 60} min for a tick already running, and its line lands in ${c.log}${stale ? `. But ${stale}` : ''}` };
 }

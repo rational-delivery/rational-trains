@@ -59,7 +59,7 @@ const origin = (trains) => {
   return { d, bare, head: (b) => git(work, 'rev-parse', '--short=8', b) };
 };
 
-test('#1828 the clone step takes the newest train branch ahead of main', () => {
+test('#1828 the clone step takes the newest train branch ahead of main, and the lay step gives it a full selection', () => {
   const repo = origin([['train/0.5.9', 1], ['train/0.5.39', 2], ['train/0.5.40', 0]]);
   try {
     const ws = path.join(repo.d, 'ws');
@@ -73,6 +73,8 @@ test('#1828 the clone step takes the newest train branch ahead of main', () => {
     assert.equal(git(path.join(ws, 'src'), 'rev-parse', '--short=8', git(path.join(ws, 'src'), 'merge-base', 'HEAD', 'origin/main')), repo.head('main'));
     assert.equal(git(path.join(ws, 'src'), 'rev-parse', '--is-shallow-repository'), 'false');
     assert.match(r.log, /== train\/0\.5\.39 at [0-9a-f]{8}, the newest train branch ahead of main \(train\/0\.5\.9 train\/0\.5\.39\)/);
+    const laid = step('lay', { ws });
+    assert.equal(laid.status, 0, laid.log);
     const { selection, related } = runScope({ text: fs.readFileSync(path.join(ws, 'src', 'rational-trains', 'ci', 'test-selection.json'), 'utf8'), root: ws });
     assert.deepEqual([selection.scope, selection.reason, related], ['full', 'the nightly runs the whole suite on the train branch', []]);
     assert.equal(scopeColumns(selection, 120).scope, 'full', "the journal's row reads scope=full");
@@ -89,7 +91,7 @@ test('#1828 the clone step takes the newest train branch ahead of main', () => {
     assert.equal(fs.readFileSync(path.join(ws, 'branch'), 'utf8'), '\n');
     assert.match(r.log, /== no train branch is ahead of main: no train is running, nothing to test/);
     assert.ok(!fs.existsSync(path.join(ws, 'src')), 'nothing is cloned to test');
-    assert.equal(step('runner', { ws }).status, 0, 'the runner step skips');
+    for (const id of ['lay', 'runner']) assert.equal(step(id, { ws }).status, 0, `the ${id} step skips`);
     const unread = step('clone', { ws: path.join(idle.d, 'ws2'), remote: path.join(idle.d, 'missing.git'), env: { DEPLOY_KEY: 'k' } });
     assert.notEqual(unread.status, 0, 'a remote that cannot be read fails the build');
   } finally {

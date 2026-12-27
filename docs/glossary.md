@@ -294,12 +294,36 @@ more, and `RT_APP_DIR` names only its app.
 ### system
 
 Rational Trains itself: the rules, scripts and records that run trains,
-written in its own repository and held by a product as a copy in
-`rational-trains/`. The owner also calls it the factory. More:
-[The boundary](designs/rational-trains-boundary.md).
+written in its own repository. A product holds it as the release its
+[pin](#pin) names, [laid](#lay) in `rational-trains/`. A product that has not
+moved to a pin yet holds a **copy** there instead: the folder committed, with its
+record, `rational-trains.copy`, beside it. The owner also calls the system the
+factory. More: [The boundary](designs/rational-trains-boundary.md).
 
-**Avoid:** "copy" for the system: the copy is one product's
-`rational-trains/` folder, a release of the system at one version.
+**Avoid:** "copy" for the system, or for a laid folder: a copy is committed, and
+is what a product holds in the window before its pin.
+
+### pin
+
+`rational-trains.pin` at a product's root: the one file that says which release
+of the [system](#system) the product runs, by its version, the digest of its
+manifest and the repository that publishes it. An update moves it by a pull
+request. More:
+[The pin](designs/binary-install.md#the-pin-replaces-the-committed-copy-step-3-2444).
+
+**Avoid:** "pin" alone for the plugin's version in `.claude/settings.json`, or
+for an image's digest: say "the plugin's pin", "the image's pin".
+
+### lay
+
+To write the release a [pin](#pin) names into the checkout's `rational-trains/`,
+which git ignores, and check every file against the release's manifest. `rt`
+does it before it runs a command; an edit in a laid folder is written over, its
+file named. More:
+[How a release is laid](designs/binary-install.md#how-a-release-is-laid-2749).
+
+**Avoid:** "install" for lay: the installer puts a release on the machine, once
+for all its products; a lay puts it into one checkout.
 
 ### seam
 

@@ -12,6 +12,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
 import { systemRepo } from '../lib/product.mjs';
 import { compareReleases, isRelease, RELEASE_HEAD, RELEASE_TAG } from '../lib/release.mjs';
 import { runtimeVerdict } from '../lib/runtime.mjs';
@@ -247,6 +248,15 @@ function removeFile(folder, file) {
   for (let dir = path.dirname(file); dir.startsWith(`${folder}${path.sep}`) && fs.readdirSync(dir).length === 0; dir = path.dirname(dir)) fs.rmdirSync(dir);
 }
 
+/** The copy as a refresh finds it, or absent; Refused where one would lose an edit, or lay over a folder that is no recorded copy. @param {string} root @param {string} folder */
+function standing(root, folder) {
+  const state = check(root);
+  if (state.pinned) throw new Refused(`${PIN_FILE} names the release this product runs, so no copy is laid over ${SYSTEM_DIR}/ and nothing is fetched: rt upgrade moves the pin to another release`);
+  if (state.state === 'failed') throw new Refused([`${SYSTEM_DIR}/ differs from ${COPY_FILE}, so a refresh would lose it: put the edit in the system's repository, keep a note beside the folder, never in it`, ...integrityLines(state)].join('\n'));
+  if (state.state === 'absent' && fs.existsSync(folder)) throw new Refused(`${SYSTEM_DIR}/ is there with no ${COPY_FILE}: record it first (copy-integrity.mjs --write), or move it away for a first copy`);
+  return state;
+}
+
 /**
  * @param {{ root: string, tag: string, source?: string, from?: string, gh?: Gh, log?: (line: string) => void }} o
  * @returns {{ version: string, before: string | null, commit: string, added: string[], changed: string[], removed: string[] }}
@@ -256,9 +266,7 @@ export function refresh({ root, tag, source, from, gh, log = console.log }) {
   if (!wanted) throw new Refused(`--to takes a release tag of the system, v<major>.<minor>.<patch>, never a branch: ${JSON.stringify(tag)}`);
   if (path.resolve(root) === systemRoot()) throw new Refused("the system's own repository holds no copy of itself: --root names the product's checkout");
   const folder = path.join(root, SYSTEM_DIR);
-  const state = check(root);
-  if (state.state === 'failed') throw new Refused([`${SYSTEM_DIR}/ differs from ${COPY_FILE}, so a refresh would lose it: put the edit in the system's repository, keep a note beside the folder, never in it`, ...integrityLines(state)].join('\n'));
-  if (state.state === 'absent' && fs.existsSync(folder)) throw new Refused(`${SYSTEM_DIR}/ is there with no ${COPY_FILE}: record it first (copy-integrity.mjs --write), or move it away for a first copy`);
+  const state = standing(root, folder);
   const installed = versionAt(path.join(folder, 'VERSION'));
   const era = state.state === 'ok' && !installed;
   const src = source ?? (era ? systemRepo({ settings: loadSettings({ root, repoRoot: root }) }) : state.source);

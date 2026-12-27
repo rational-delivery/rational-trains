@@ -16,6 +16,7 @@ import { fakeUsage, gateEnv, gateHome, LIMITED, writeReading } from './fake-usag
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { stubsInto } from '../../ci/test/fixtures/stubs.mjs';
 import { copySystem } from '../../ci/test/fixtures/product.mjs';
+import { pinned, putAll, unlayable } from '../../ci/test/fixtures/laid-release.mjs';
 import { activations, standInActivation } from '../../ci/test/fixtures/activation.mjs';
 import { stateDir } from '../../lib/files.mjs';
 import { writeUi } from '../../train/watch/ui-settings.mjs';
@@ -909,6 +910,7 @@ test('#494 in cron’s environment, a machine from before the names: the old wor
   }
 });
 
+// protects: [2763-2e4864] a committed copy's kick starting anything but its worktree's own script (process)
 test('#1013 a retrospective posted, a kick: the next train starts now, not at the next 20-minute mark', () => {
   const w = cronWorld();
   const RED_988 = [4, '#988 🔴 red: 1. #972 (Load & Lanes 0.5.17.1) is running (released, but no comment opens with `## Retrospective` yet (#662)); 2. the previous train, #972 (Load & Lanes 0.5.17.1), has not arrived\n'];
@@ -2436,6 +2438,36 @@ test('#1565 dispatch.sh --doorbell ends with the reason when the No rings it', a
     assert.ok(!fs.existsSync(doorbellFile(c, 708)));
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// protects: a tick that dies, a conductor started without its rules, or a home path posted, where the release origin/main pins cannot be read (integration)
+test('#2760 a pinned release that is not installed starts no conductor, and the owner is told what installs it', () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-pin-'));
+  const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { stdio: 'ignore' });
+  putAll(repo, pinned(unlayable('0.9.7')));
+  git('init', '-q', '-b', 'main');
+  git('add', '-A');
+  git('commit', '-qm', 'x');
+  git('remote', 'add', 'origin', repo);
+  git('fetch', '-q', 'origin');
+  const w = world({ env: { DISPATCH_SOURCE: repo } });
+  try {
+    const at = path.join(w.home, '.local/share/rational-trains/versions/0.9.7');
+    putAll(at, { 'manifest.json': '{}' });
+    assert.match(w.tick(), /not started: its conductor's rules cannot be read \(the installed release 0\.9\.7 is not the one rational-trains\.pin names, .* remove ~\/\.local\/share\/rational-trains\/versions\/0\.9\.7, then /);
+    assert.ok(!w.comments[0][1].includes(w.home), 'the comment names no home path');
+    fs.rmSync(at, { recursive: true });
+    fs.rmSync(w.f.state);
+    w.comments.length = 0;
+    assert.match(w.tick(), /not started: its conductor's rules cannot be read \(release 0\.9\.7 is not installed on this machine: .* installs it\); reported/);
+    assert.deepEqual([w.started(), w.lock(), w.states[708]], [0, null, 'ready']);
+    assert.match(w.comments[0][1], /\*\*The dispatcher did not start #708:\*\* its conductor's rules cannot be read/);
+    assert.match(w.tick(), /reported 2026-/, 'said once');
+    assert.equal(w.comments.length, 1);
+  } finally {
+    w.done();
+    fs.rmSync(repo, { recursive: true, force: true });
   }
 });
 

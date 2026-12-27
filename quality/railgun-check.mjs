@@ -51,6 +51,7 @@ const NEUTRAL = Object.freeze([
   ['rational-trains/cloud-reviewer/test/railgun-1084.test.mjs', 'copy'],
   ['rational-trains/quality/railgun.mjs', 'copy'],
   ['rational-trains.copy', 'copy'],
+  ['rational-trains.pin', 'copy'],
 ]);
 
 /**

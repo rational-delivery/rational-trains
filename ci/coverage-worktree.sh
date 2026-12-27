@@ -14,6 +14,7 @@ commit=$(git -C "$root" rev-parse -q --verify "refs/remotes/origin/$ref^{commit}
 wt=$(mktemp -d)
 trap 'cd "$root"; git -C "$root" worktree remove --force "$wt" > /dev/null 2>&1 || true; rm -rf "$wt"' EXIT
 git -C "$root" worktree add -q --detach "$wt" "$commit"
+node "$rt/lib/lay.mjs" --root "$wt"
 echo "== coverage of $ref at ${commit:0:12}, in a detached worktree $wt"
 cd "$wt"
 # On this machine the run needs the worktree's own install; the cloud runner installs from the lockfile itself.

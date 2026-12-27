@@ -1,6 +1,7 @@
 // @ts-check
 // What the tripwire trips on (#1980), and the trips a car's plan predicts, which the go approves as its scope (#2167).
 import { globRe } from '../lib/glob.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
 import { loadSettings, NONE, PRODUCT_FILE, testGlobList } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { migrationsDir } from '../quality/migration-ledger.mjs';
@@ -30,7 +31,7 @@ export const decisionRecord = (value = loadSettings().get('checkDecisions')) => 
 /** @typedef {{ prefix?: string, migrations?: string | null, extra?: string[] }} Where */
 
 /** @param {Where} o */
-const placesOf = ({ prefix = systemPrefix(), migrations = migrationsDir(), extra = productPaths() } = {}) => ({ dir: migrations?.replace(/\/+$/, '') || null, policy: [PRODUCT_FILE, ...POLICY.map((p) => `${prefix}${p}`)], extra });
+const placesOf = ({ prefix = systemPrefix(), migrations = migrationsDir(), extra = productPaths() } = {}) => ({ dir: migrations?.replace(/\/+$/, '') || null, policy: [PRODUCT_FILE, PIN_FILE, ...POLICY.map((p) => `${prefix}${p}`)], extra });
 
 /**
  * The kind a changed path trips, its path from the product's root; null for one that trips nothing.
@@ -39,6 +40,7 @@ const placesOf = ({ prefix = systemPrefix(), migrations = migrationsDir(), extra
 export function pathTrips(o = {}) {
   const { dir, policy, extra } = placesOf(o);
   // #2060: the product file sets RT_TRIPWIRE_PATHS and the queue reads the car's own, so it is policy at the product's root in either layout.
+  // #2761: a changed pin replaces every file of POLICY at once, with none of them in the diff.
   const [mine, product] = [policy.map(globRe), extra.map(globRe)];
   const matches = (/** @type {string} */ file, /** @type {RegExp[]} */ res) => res.some((re) => re.test(file));
   return (file) => (file.startsWith(WORKFLOWS) ? 'workflow' : dir && (file === dir || file.startsWith(`${dir}/`)) ? 'migration' : matches(file, mine) ? 'policy' : matches(file, product) ? 'product' : null);
@@ -89,8 +91,8 @@ export function keysChanged(body) {
   return SECURITY_KEYS.filter((key) => sentences.some((s) => new RegExp(`\\b${key}\\b`).test(s) && CHANGE_WORD.test(s)));
 }
 
-/** #2373: whether a car's planned touches hold the product file or the system's defaults. @param {string[]} touches @param {Where} [where] */
-export const holdsSettings = (touches, { prefix = systemPrefix() } = {}) => touches.some((t) => [PRODUCT_FILE, `${prefix}${DEFAULTS}`].some((f) => touchHolds(t, f)));
+/** #2373: whether a car's planned touches hold the product file, the system's defaults or the pin that names their release. @param {string[]} touches @param {Where} [where] */
+export const holdsSettings = (touches, { prefix = systemPrefix() } = {}) => touches.some((t) => [PRODUCT_FILE, PIN_FILE, `${prefix}${DEFAULTS}`].some((f) => touchHolds(t, f)));
 
 /** #2602: the record of check decisions a car's planned touches hold, a security change as the settings above are; null for none. @param {string[]} touches @param {{ decisions?: string | null }} [where] */
 export const recordHeld = (touches, { decisions = decisionRecord() } = {}) => (decisions && touches.some((t) => touchHolds(t, decisions)) ? decisions : null);

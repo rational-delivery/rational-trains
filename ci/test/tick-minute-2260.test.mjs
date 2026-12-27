@@ -42,7 +42,7 @@ test('[2260-e2d027] the update moves an installed 4-59/20 crontab line to its mi
   const tab = fakeCrontab(dir, `${others}${tick('shop')}\n`);
   const entry = MIGRATIONS.find((e) => e.machine.includes('tick-minute'));
   assert.equal(entry?.version, '0.8.7');
-  assert.equal(MIGRATIONS.at(-1)?.version, entry?.version, "among the newest release's entries, #2261's after it");
+  assert.deepEqual(MIGRATIONS.filter((e) => e.version === entry?.version).flatMap((e) => e.machine), ['tick-minute', 'journal-pull'], "#2261's after it");
   const env = { DISPATCH_CRONTAB: tab.bin, [TICK_READER]: '1' };
   const dry = MACHINE['tick-minute']({ home: dir, deployment: 'shop', env, dry: true });
   assert.match(String(dry), /would move/);

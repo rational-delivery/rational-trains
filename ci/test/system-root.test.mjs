@@ -8,12 +8,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 
-const HELPER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../lib/system-root.mjs');
+const LIB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../lib');
 
 function layout(scratch, name, folder, { git = true } = {}) {
   const checkout = path.join(scratch, name);
   fs.mkdirSync(path.join(checkout, folder, 'lib'), { recursive: true });
-  fs.copyFileSync(HELPER, path.join(checkout, folder, 'lib', 'system-root.mjs'));
+  for (const f of ['system-root.mjs', 'pin.mjs', 'release.mjs']) fs.copyFileSync(path.join(LIB, f), path.join(checkout, folder, 'lib', f));
   if (git) assert.equal(spawnSync('git', ['init', '-q', checkout]).status, 0);
   return { checkout, file: path.join(checkout, folder, 'lib', 'system-root.mjs') };
 }

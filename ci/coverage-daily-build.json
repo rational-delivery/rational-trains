@@ -11,6 +11,16 @@
       ]
     },
     {
+      "id": "lay",
+      "name": "node:24@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496",
+      "entrypoint": "bash",
+      "secretEnv": ["NTFY_TOPIC"],
+      "args": [
+        "-c",
+        "set -euo pipefail; export -n NTFY_TOPIC; red() { rc=$$?; [ \"$$rc\" -ne 0 ] && [ -n \"$${release+x}\" ] && [ -n \"$${NTFY_TOPIC:-}\" ] || return 0; if printf 'coverage-daily red on main %s: release %s, which rational-trains.pin names, is not laid, so no test ran; the log of build %s says why\\n' \"$$(cat /workspace/commit)\" \"$$release\" \"$BUILD_ID\" | curl -fsS --max-time 30 --retry 2 -o /dev/null -H \"Title: coverage-daily red\" -H \"Priority: high\" -H \"Tags: rotating_light\" --data-binary @- -K <(printf 'url = \"https://ntfy.sh/%s\"\\n' \"$$NTFY_TOPIC\") 2>/dev/null; then echo \"== pushed: coverage-daily red\"; else echo \"== the push did not go out (curl exit $$?): the build stays red\"; fi; }; trap red EXIT; export HOME=/workspace/home; cd /workspace/src\nif [ -f rational-trains.pin ]; then\n  release=$$(sed -n 's/^RT_PIN_RELEASE=v//p' rational-trains.pin)\n  installer=$$(mktemp)\n  curl -fsSL --proto '=https' --connect-timeout 30 --retry 2 -o \"$$installer\" \"https://github.com/rational-delivery/rational-trains/releases/download/v$$release/install.sh\" &&\n    RT_VERSION=\"$$release\" sh \"$$installer\" --release-only &&\n    node \"$$HOME/.local/share/rational-trains/versions/$$release/rational-trains/train/rt.mjs\" lay --root . || {\n    echo \"release $$release, which rational-trains.pin names, is not laid: nothing else runs\" >&2\n    exit 1\n  }\nfi"
+      ]
+    },
+    {
       "id": "journal",
       "name": "node:24@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496",
       "dir": "/workspace/src",

@@ -11,6 +11,8 @@ import { parseArgs } from 'node:util';
 
 import { check, COPY_FILE, integrityLines, SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { versionAt } from '../ci/copy-refresh.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
+import { installedManifest, systemAt } from '../lib/system-at.mjs';
 import { productRoot, systemPrefix } from '../lib/system-root.mjs';
 import { COPY_VERSION } from '../train/copy-offer.mjs';
 
@@ -451,10 +453,29 @@ export async function noProduction(a, { endImpl = carEnd, ledgerLines = async ()
   if (a.pr) await endImpl({ pr: Number(a.pr), detail: `${a.version}: ${NO_PRODUCTION}`, link: null, key: `release:${a.version}` });
 }
 
-/** @param {string} sha */
+/** @typedef {{ version: string | null, integrity: import('../ci/copy-integrity.mjs').Integrity }} CopyAt */
+
+/** The release a commit's pin names, held to the installed one's manifest; null where the commit has no pin. @param {string} sha @param {import('../lib/system-at.mjs').Show} show @returns {CopyAt | null} */
+function pinAt(sha, show) {
+  try {
+    const pin = systemAt(show, sha)?.pin;
+    if (!pin) return null;
+    const { commit, files } = installedManifest(pin);
+    return { version: pin.release, integrity: { state: 'ok', pinned: true, release: pin.release, source: pin.source, commit, files: Object.keys(files).length } };
+  } catch (error) {
+    return { version: null, integrity: { state: 'failed', pinned: true, reason: /** @type {Error} */ (error).message } };
+  }
+}
+
+/** @param {string} sha @returns {CopyAt} */
 export function copyAt(sha, { run = spawnSync, root = productRoot() } = {}) {
   const failed = (/** @type {string} */ why) => ({ version: null, integrity: /** @type {import('../ci/copy-integrity.mjs').Integrity} */ ({ state: 'failed', reason: why }) });
   if (run('git', ['-C', root, 'cat-file', '-e', `${sha}^{commit}`]).status !== 0) run('git', ['-C', root, 'fetch', '-q', 'origin', sha]);
+  const pinned = pinAt(sha, (rev, file) => {
+    const r = run('git', ['-C', root, 'show', `${rev}:${file}`], { encoding: 'utf8' });
+    return r.status === 0 ? r.stdout : null;
+  });
+  if (pinned) return pinned;
   const tar = run('git', ['-C', root, 'archive', '--format=tar', sha, '--', SYSTEM_DIR, COPY_FILE], { maxBuffer: 512 * 1024 * 1024 });
   if (tar.status !== 0) return failed(`git archive of ${sha.slice(0, 8)} failed: ${String(tar.stderr ?? '').trim().split('\n')[0]}`);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'copy-at-'));
@@ -465,6 +486,15 @@ export function copyAt(sha, { run = spawnSync, root = productRoot() } = {}) {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/** Whether the merge holds `version`, said of its pin or of its copy. @param {CopyAt} held @param {{ version: string, at: string }} o */
+function heldLine({ version: held, integrity }, { version, at }) {
+  const [what, file, by] = integrity.pinned ? ['pin', PIN_FILE, "the installed release's manifest"] : ['copy', COPY_VERSION, 'its record'];
+  const not = `${what.toUpperCase()} NOT VERIFIED at ${at}`;
+  if (integrity.state !== 'ok') return { what, ok: false, line: `${not}: ${integrityLines(integrity)[0]}` };
+  if (held !== version) return { what, ok: false, line: `${not}: ${file} reads ${held ?? 'nothing'}, not ${version}` };
+  return { what, ok: true, line: `${what.toUpperCase()} ${version} at ${at}: ${integrity.files} files from ${integrity.source} at ${integrity.commit}, as ${by} says` };
 }
 
 /**
@@ -480,9 +510,9 @@ export async function verifyCopyUpdate({ version, sha, pr = null, timeoutMs }, {
     return 1;
   };
   const c = copy(sha);
-  if (c.integrity.state !== 'ok') return fail(`COPY NOT VERIFIED at ${at}: ${integrityLines(c.integrity)[0]}`);
-  if (c.version !== version) return fail(`COPY NOT VERIFIED at ${at}: ${COPY_VERSION} reads ${c.version ?? 'nothing'}, not ${version}`);
-  log(`COPY ${version} at ${at}: ${c.integrity.files} files from ${c.integrity.source} at ${c.integrity.commit}, as its record says`);
+  const { what, ok, line } = heldLine(c, { version, at });
+  if (!ok) return fail(line);
+  log(line);
   let link = null;
   if (!target) log(`NO PRODUCTION: nothing is deployed to wait for (RT_PRODUCTION_URL=none)`);
   else if (!project) log(`no deployment to read: RT_PREVIEW_PROJECT is none, so nothing ties ${target.url} to ${at}`);
@@ -510,7 +540,7 @@ export async function verifyCopyUpdate({ version, sha, pr = null, timeoutMs }, {
     log(`DEPLOYED ${at}: ${project} (${link ?? 'no link'}), ${target.url} answers ${page.status}`);
   }
   if (pr) {
-    const row = eventRow({ id: `${pr}:copy_update_verified:${sha}`, stage: 'copy_update_verified', ts: new Date(), pr, head: sha, detail: `copy ${version}${target ? '' : `: ${NO_PRODUCTION}`}`, link, source: 'prod-verify' });
+    const row = eventRow({ id: `${pr}:copy_update_verified:${sha}`, stage: 'copy_update_verified', ts: new Date(), pr, head: sha, detail: `${what} ${version}${target ? '' : `: ${NO_PRODUCTION}`}`, link, source: 'prod-verify' });
     const done = await recordImpl({ car_events: [row] });
     if (!done?.ok) log(`!! the copy update's verification was not written to the journal (${String(done?.error ?? 'no answer').split('\n')[0]})`);
   }

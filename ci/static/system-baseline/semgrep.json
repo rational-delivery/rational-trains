@@ -7,7 +7,7 @@
     "javascript.lang.security.audit.detect-redos": 12,
     "javascript.lang.security.audit.prototype-pollution.prototype-pollution-loop": 1,
     "javascript.lang.security.audit.unsafe-dynamic-method": 7,
-    "javascript.lang.security.html-in-template-string": 125,
+    "javascript.lang.security.html-in-template-string": 124,
     "javascript.lang.security.insecure-object-assign": 1
   },
   "reportOnly": {}

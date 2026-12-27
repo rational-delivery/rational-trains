@@ -2,7 +2,7 @@
 
 > **Status:** approved · **Issue:** #2441
 >
-> **Built so far:** steps 1 and 2, whole. Step 1: what the installer reads from a release (#2667), the installer, `install.sh` (#2669), the launcher, `rt` (#2670), the installed Node for everything a host starts (#2671), and `rt setup` (#2672). Step 2: an update that merges with nobody at the terminal, where the owner allowed it (#2673), `rt check` (#2674), `rt upgrade` (#2675), the hub from the installed release (#2676), the one-button upgrade screen (#2677), a failed stage handed to a session (#2678), the launcher's own update and `rt prune` (#2679). `ci/test/one-line-smoke-2680.test.mjs` walks both, from an empty home to two updated deployments (#2680). Steps 3 to 5 are not built. Approved by the owner on 2026-12-14 after the grill of that day; built in steps #2442 to #2446.
+> **Built so far:** steps 1 and 2, whole. Step 1: what the installer reads from a release (#2667), the installer, `install.sh` (#2669), the launcher, `rt` (#2670), the installed Node for everything a host starts (#2671), and `rt setup` (#2672). Step 2: an update that merges with nobody at the terminal, where the owner allowed it (#2673), `rt check` (#2674), `rt upgrade` (#2675), the hub from the installed release (#2676), the one-button upgrade screen (#2677), a failed stage handed to a session (#2678), the launcher's own update and `rt prune` (#2679). `ci/test/one-line-smoke-2680.test.mjs` walks both, from an empty home to two updated deployments (#2680). Step 3's first half, 0.8.11 (#2454): the system reads, lays, checks and follows a pin, and no product runs from one yet. Its second half, 0.8.12 (#2767), moves a product to its pin. Steps 4 and 5 are not built. Approved by the owner on 2026-12-14 after the grill of that day; built in steps #2442 to #2446.
 
 The owner's direction of 2026-12-14: installing and updating the factory becomes one command, read from the
 release, with no administrator rights, as Orca installs and updates itself. It covers Linux and macOS, Claude Code
@@ -88,7 +88,7 @@ The first rule that matches decides:
 1. **`RT_VERSION`**, for a reproduction or a test.
 2. **The system's own checkout** runs its own tree, as now.
 3. **A checkout with a pin** (step 3) runs the pinned release, laid into its `rational-trains/` if that is missing or
-   differs.
+   differs. The release's own Node side lays it (`train/rt.mjs`), not the shell, which only picks the release.
 4. **A checkout with a committed copy** (before step 3) runs that copy's code.
 5. **Otherwise**, outside any product, it runs the newest installed release: for `rt setup`, `rt doctor`, `rt check`
    and the hub.
@@ -107,18 +107,19 @@ fresh login, a scheduled tick and an MCP start on a machine with no Node of its 
 
 ```
 $ rt version
-launcher  1
+launcher  4
 release   0.8.9 (this checkout's copy)  /home/<you>/code/product/rational-trains
 node      24.24.0  /home/<you>/.local/share/rational-trains/runtimes/node-24.24.0/bin/node
 $ rt doctor
 ```
 
-- **The rules it follows today** are 1, 2, 4 and 5 above; the pin's, 3, comes with step 3. The checkout is the first
+- **It follows the five rules above.** The checkout is the first
   folder upwards that holds git's `.git`, a file or a folder with its `HEAD`, so a linked worktree is a checkout of its
-  own. The system's own checkout, and a copy, are told by `lib/system-root.mjs`.
+  own. The system's own checkout, and a copy, are told by `lib/system-root.mjs`; a pin by `rational-trains.pin`
+  ([A pinned checkout](#a-pinned-checkout-2750)).
 - **`rt version`** is the shell's own answer. It fetches and starts nothing, and exits 0 with no release or no Node too,
   saying what is missing. `launcher` is the file's own number, not a release's.
-- **`setup`, `check`, `upgrade` and `prune` are the machine's**: they run the newest installed release wherever they are
+- **`setup`, `check`, `upgrade`, `prune`, `lay` and `tick` are the machine's**: they run the newest installed release wherever they are
   called, since a copy may be older than they are. `RT_VERSION` wins for them too.
 - **A release `RT_VERSION` names that is not installed** is laid first, by the newest installed release's own
   `bin/install.sh --release-only`; what it says goes to the error output. Where another install holds the lock, it stops
@@ -135,6 +136,56 @@ $ rt doctor
   holds the table of commands; one it does not know prints the list and exits 2.
 - **A copy or a release from before `train/rt.mjs`** answers `rt doctor`, by its own `train/doctor.mjs`, and nothing else.
 - **The doctor** warns where another program named `rt` comes first on the `PATH` ([The doctor](doctor.md#the-checks)).
+
+### A pinned checkout (#2750)
+
+```
+$ rt version
+launcher  4
+release   0.8.11 (this checkout's pin)  /home/<you>/.local/share/rational-trains/versions/0.8.11/rational-trains
+node      24.24.0  /home/<you>/.local/share/rational-trains/runtimes/node-24.24.0/bin/node
+```
+
+1. **The shell reads one key**, `RT_PIN_RELEASE`. Where it is not `v<release>`, or not there once, `rt` stops and names the
+   file. A pinned release that is not installed is fetched first, as one `RT_VERSION` names is.
+2. **It starts the installed release's `train/rt.mjs`**, never the laid folder's, so an edited file there never runs.
+3. **`train/rt.mjs` lays the release** ([How a release is laid](#how-a-release-is-laid-2749)) and starts the command from the
+   checkout's `rational-trains/train/`. What laying says goes to the error output; the command's own output is unchanged.
+
+- **A lay that fails** prints its reason, and the command does not run: exit 1. `rt doctor` alone goes on, from the installed
+  release, so you can still ask what is wrong. Where the pinned release cannot be fetched either, the doctor runs from the newest
+  installed one (#2800). A release that `RT_VERSION` names has no such way out.
+- **With `RT_VERSION`** the command runs from the release it names, and the laid folder stays as it was. `rt lay` and
+  `rt setup` lay the pin's release all the same.
+- **`rt lay [--root <dir>] [--no-fetch]`** lays and does nothing else, for a product's CI or a script. It takes the checkout it is
+  called in, or the one `--root` names. Its exits are [`lib/lay.mjs`'s](#how-a-release-is-laid-2749): with `--no-fetch`, a release
+  that is not installed is exit 3 and nothing is downloaded. Where there is no pin it says so and exits 0.
+
+**A launcher from before the pin** (number 1) knows no rule 3: it starts the laid folder's `train/rt.mjs`, or the newest
+release's where nothing is laid. Both send the command on to the pinned release's own, installed first where it is not, so it
+ends on the same files. `rt upgrade` renews the launcher. Until then two things differ:
+
+- An edit in the laid `train/rt.mjs` itself runs, since launcher 1 starts that file. Where the pinned release is not installed, the
+  laid folder's own code fetches and lays it, too.
+- Where a first lay was cut off before `train/rt.mjs` was written, launcher 1 calls the folder `older than rt`. Run `rt setup`, or
+  `RT_VERSION=<the pin's release> rt lay`, and the lay is finished.
+
+### The dispatcher's tick (#2763)
+
+```
+$ rt tick --checkout /home/<you>/code/rt-dispatcher-shop
+```
+
+The [dispatcher](train-dispatcher.md)'s schedule may call this in place of `rational-trains/train/dispatch.sh --tick`. Git ignores a pinned
+product's folder, so `git clean -fdx` or a lay that was cut off can leave no `dispatch.sh` to call. The launcher is outside the folder,
+so it puts the folder back and the tick goes on.
+
+- **`--checkout` is required**, and names the dispatcher's worktree. With none, `rt tick` prints its usage and exits 2.
+- **The newest installed release only lays and starts.** The tick itself is the `dispatch.sh` of the release the worktree pins, so a
+  deployment on an older pin keeps its own.
+- **It runs from any folder**, as cron starts it in HOME. A launcher with an older number works too when it is called from there.
+
+What it does, in what order, and where a failure is said: [What `rt tick` does](train-dispatcher.md#what-rt-tick-does-2763).
 
 ## The install (step 1, #2442)
 
@@ -233,6 +284,7 @@ It takes the next step by what the checkout holds, so it can be run again at any
 |---|---|
 | no copy | runs the installed release's `bootstrap.mjs` on this checkout, with `--to` that release: the first copy, in one commit on a branch of its own. It prints the push, the pull request and the way back to `main`, and ends with `rt setup` |
 | a copy | starts the wizard from that copy, whichever release it is of |
+| a pin | lays the pinned release, then starts the wizard from it, with `--dry-run` too ([A pinned checkout](#a-pinned-checkout-2750)) |
 | the install branch, still checked out after its pull request merged | the same: the wizard's own first line offers the way back to `main` (#656) |
 | `main`, not pulled since the merge, with that release's install branch still here | refuses, and names the pull |
 | the system's own checkout, or no git checkout | says why in one sentence, exits 2 and writes nothing |
@@ -469,28 +521,60 @@ with its `bin/node`) are looked at. Anything else there, a link included, stays 
 
 ## The pin replaces the committed copy (step 3, #2444)
 
+**Step 3 takes two releases.** 0.8.11 (#2454) is built: every tool of the system knows a [pin](../glossary.md#pin), and every product with a
+committed copy runs as before. 0.8.12 (#2767) brings the command that moves a product, `rt upgrade --pin`. A dispatcher from before
+0.8.11 stops at a commit that holds only a pin, so 0.8.11 has to be on every machine first.
+
 The repository only needs to say **which** release it runs, as `packageManager` or `.nvmrc` do for their tools.
 
 - **`rational-trains.pin`** at the product's root holds the release (`v<x>`), its artifact digest
   (`sha256:<manifest>`) and its source. An update's pull request changes the pin, the settings migrations and the
   train templates. It becomes small enough for an [operator](../glossary.md#operator) to read.
-- **`rational-trains/` is laid, never committed.** `rt` lays it from `versions/<pin>/`, with hard links where the file
-  system allows and copies elsewhere. It checks it against the manifest, and `.gitignore` names it.
+  - **Three keys, each once** (#2747), written in this order:
+
+    | key | shape | what it names |
+    |---|---|---|
+    | `RT_PIN_RELEASE` | `v<x.y.z>`, or `v<x.y.z.w>` for a hotfix or a cart | the release |
+    | `RT_PIN_MANIFEST` | `sha256:` and 64 lowercase hex digits | the digest of its artifact's `manifest.json` |
+    | `RT_PIN_SOURCE` | `owner/name` | the repository that publishes it |
+
+    ```
+    RT_PIN_RELEASE=v0.8.11
+    RT_PIN_MANIFEST=sha256:<64 hex digits>
+    RT_PIN_SOURCE=rational-delivery/rational-trains
+    ```
+
+    A line is `KEY=value`, with no space, quote or note in it; blank lines and lines that open with `#` pass. A key that is
+    missing, repeated or unknown, or a value of another shape, is refused, the key named and the value never shown.
+    These are keys of this file alone, never settings.
+  - **One reader:** `lib/pin.mjs` reads and checks it, in a checkout or at a commit, and writes its text. A commit git
+    cannot read is an error, never "no pin".
+  - **`installationOf()`** in `lib/system-root.mjs` says what a folder holds: the system's own tree, a pin or a copy. A
+    pin wins over a `rational-trains.copy` left beside it.
+- **`rational-trains/` is laid, never committed.** `rt` lays it from `versions/<pin>/`, checks it against the manifest, and
+  `.gitignore` names it ([How a release is laid](#how-a-release-is-laid-2749)).
+  - **Its files are copies, never hard links** (the owner, 2026-12-25). A linked file is one file with the installed release's,
+    and most programs write in place, so one edit in a laid folder would change that release for every product on the machine.
   - These are real files, not a symlink. Node resolves a module through a symlink to its real path, so a module that
     walks up to `.git` from its own path would find the install folder in place of the product.
   - With real files, each of the 515 `node rational-trains/…` calls in the instructions and skills keeps working
     unchanged.
 - **Where it is laid:** at any `rt` call in a checkout or worktree whose laid folder differs from its pin; by the
-  session hook; and where the dispatcher, the conductor or a lane cuts a worktree. A worktree on a train branch lays
+  session hook, in the primary checkout and the session's worktree
+  ([The release SessionStart lays](machine-state.md#the-release-sessionstart-lays-2764)); and where the dispatcher, the conductor or a lane cuts a worktree. A worktree on a train branch lays
   the train's pin, so a train finishes on the release it started on, with no lock on the machine.
 - **The schedule runs `rt`.** The dispatcher's schedule line calls `~/.local/bin/rt tick …` in place of a path inside
-  the copy, and a migration rewrites the line once. The shared schedule reader and writer
+  the copy. The activation that brings the pin rewrites the line, and a rollback below 0.8.11 writes the older one back
+  ([The schedule follows what the worktree holds](train-dispatcher.md#the-schedule-follows-what-the-worktree-holds-2765), #2765). The shared schedule reader and writer
   (`train/watch/schedule-line.mjs`) read both the legacy line and the launcher's, with the checkout named on it, and
   the readers installed on their own (the hub's deployment discovery, the watchdog) move in the same migration,
   keeping the deployment, environment, cadence and log paths. Tested on Linux and macOS (G6). <!-- the grill of 2026-12-14, verified -->
-- **The move off the committed copy** is one update. Its pull request runs `git rm -r --cached rational-trains/` and
-  adds the pin and the ignore line, and `rt` lays the folder before the merge, so nothing runs without it.
+- **The move off the committed copy** is one update, 0.8.12's. Its pull request runs `git rm -r --cached rational-trains/` and
+  adds the pin and the ignore line, and `rt` lays the folder before the merge, so nothing runs without it. It refuses
+  while a CI call is a blocker ([below](#who-calls-the-folder-from-outside-2759)).
   `rational-trains.copy` stays readable for one release window, then goes.
+- **`rt prune` keeps every release a pin names** (#2755), in any worktree of a deployment's checkout, and removes nothing
+  where a pin or the list of worktrees cannot be read.
 - **The readers of the copy move first (G8).** Before the copy is ignored, the installation, source and integrity
   readers learn the pin: `copyOf`, `copyPrefix`, the copy update's release checks and `ci/copy-integrity.mjs`'s
   inventory move together. A pinned installation is enumerated from the pin and its verified manifest, never from
@@ -501,13 +585,152 @@ The repository only needs to say **which** release it runs, as `packageManager` 
   checked in the candidate and live worktrees before their code runs, and a failed activation lays the previous
   release back. Tested: the migration, the activation after it, and the rollback. <!-- the grill of 2026-12-14, verified -->
 - **What reads the copy from outside the system** is listed in `ci/public-paths.json` ([Public paths](public-paths.md)).
-  A product's CI that calls a path in `rational-trains/` gets a step that installs and lays it (`install.sh`, then
-  `rt lay`). Step 3 lists each such caller here, with its route, before it is built.
-- **The test bundle carries the release (G7).** `ci/lib.sh`'s `pack_source` packs tracked files and untracked ones
-  git does not ignore, so an ignored copy would leave every local and cloud test bundle without the factory. It packs
-  the verified release the checkout's pin names as an explicit input, tested locally and in the cloud with no
-  developer's cache. <!-- the grill of 2026-12-14, verified -->
+  Each caller has its route in [the table below](#who-calls-the-folder-from-outside-2759). A product's CI that calls a path
+  in `rational-trains/` gets a step that installs and lays the release.
+- **The test bundle carries the release (G7, #2753).** Git lists no file of an ignored folder, so `ci/lib.sh`'s `pack_source`
+  takes the release's files from the laid folder, once `rt` has laid it and checked it against the pin. With no such
+  release the run stops before anything goes up ([Tests in the cloud](../../instructions/cloud-tests.md)). <!-- the grill of 2026-12-14, verified -->
 - **The system's own repository is unchanged**: it runs its own tree.
+
+### How a release is laid (#2749)
+
+```
+$ node rational-trains/lib/lay.mjs --root /home/<you>/code/product
+2 of the files in rational-trains/ differed, and are laid again as release 0.8.11 has them:
+   changed rational-trains/train/gate.sh
+   added rational-trains/notes.md
+/home/<you>/code/product/rational-trains is release 0.8.11 now: 1 written, 1 removed
+```
+
+`lib/lay.mjs` is the one writer of a laid folder: `lay(root)` for the system's code, the command for a shell. Where the folder
+is not there yet, run `rt lay`, or the command from an installed release, `~/.local/share/rational-trains/versions/<v>/`, with `--root`.
+With no `--root` it takes the checkout it lives in.
+
+| Exit | When |
+|---|---|
+| 0 | the release was laid, or was there already, or the checkout has no pin; its line says which |
+| 1 | it failed, or refused |
+| 2 | a wrong option, or `--root` names no folder |
+| 3 | with `--no-fetch`: the release is not installed on this machine, and nothing was downloaded |
+
+**The check** is `laidCheck()` in `lib/laid.mjs`. The laid folder carries the release's own `rational-trains/manifest.json`. That
+file's sha256 must be the pin's and its `version` the pin's release, and then every file must be as the manifest has it, with none missing
+and none beside them. So it needs no installed release, no network and no git, and a checkout in the cloud can be checked too. `node_modules` and the
+files `cloud-test.sh` adds are not counted, and stay: its records, and in a tree with no git the static adapters that
+`ci/static-adapters.json` names. Executable bits are not in the manifest: a lay sets them, the check does not
+read them.
+
+**An edit in a laid folder does not last.** The next lay puts the release's file back and names what it replaced or removed, 20
+files at most. When the pin moves to another release, only the files that differ from the release laid before are named.
+
+**The order.** A folder that passes the check is left alone, with no lock and nothing written. Otherwise:
+
+1. It takes the lock, `rt-lay.lock` in the checkout's own git folder, a linked worktree's in its own, and checks again. It waits a
+   minute for another lay. A move of the checkout (`moveLaid()`, the activation's way back, the session hook's merge) takes the same
+   lock where a side of it has a pin, so none runs under a lay that writes (#2800).
+2. It fetches the release with `bin/install.sh --release-only` where it is not installed, and waits while another install runs.
+3. It reads every file of the installed release and holds it to the manifest, looks at the checkout again, then lists what to write and
+   what to remove.
+4. Only then does it write: the folder's manifest goes first, then what the release does not have, then each file is written beside
+   its place and renamed over it, and the manifest comes back last. A lay that was killed leaves no manifest, so the next one
+   finishes it.
+
+**What it refuses**, each in one line with its remedy, and the folder stays as it was:
+
+- a folder git tracks (a committed copy), and one git does not ignore: the line for `.gitignore` is `/rational-trains/`;
+- a checkout whose own pin is not the one it had when the lay began: it moved on, or its product was uninstalled. The line names both
+  releases; run the lay again, and it goes by the pin as it is then (#2800);
+- a symbolic link anywhere in the folder, or the folder itself being one. A link that appears during the write stops the lay, which the
+  next one finishes;
+- a pin with one release's number and another's digest: the line names both (#2800);
+- an installed release whose manifest is not the pin's, or with a file that is damaged or gone;
+- a release that is not installed and comes from another source than `rational-delivery/rational-trains`, the only one the
+  installer reads;
+- the system's own checkout.
+
+The first three are asked at the start and again after each wait, for the lock and for the download.
+
+### Who calls the folder from outside (#2759)
+
+A laid folder is not in a fresh clone, so whatever calls a path in `rational-trains/` needs the folder laid first. This is every
+caller of the paths in `ci/public-paths.json`, by [kind](public-paths.md), and what lays the folder for it:
+
+| Who calls | Kind | Its route to the folder |
+|---|---|---|
+| a person, with `rt <command>` | `command` | the launcher, `~/.local/bin/rt`, lays the pin's release, then runs the command (#2750) |
+| a person or an agent, with `node rational-trains/…` from a skill, an instruction or a template | `command`, `bin` | the laid folder: the session hook lays it in the primary checkout and the session's worktree (#2764), the dispatcher and the lanes in each worktree they cut (#2752) |
+| the product's `package.json` scripts and Dockerfiles | `command`, `bin` | the laid folder of the checkout they run in |
+| the product's type check, over `ci/flag-context.mjs` | `product` | the laid folder |
+| the product's own CI | `ci`, `command` | the lay step ([below](#the-step-a-products-ci-needs)) |
+| the test, flow and sweep bundles | `command` | `rt` lays and checks the release before the bundle is packed (#2753) |
+| the two scheduled builds in Google Cloud | `command` | their own `lay` step, after the clone (#2757) |
+| the reviewer's image | `image`, `unit` | built from the laid folder, each file checked against the pin's manifest (#2754) |
+| the installed watchdog | `watchdog` | none: its files are copies outside the checkout and import nothing of the system |
+| the tools a file starts by its path, such as `lib/settings.mjs` | `spawn` | the laid folder beside the file that starts them; the launcher starts an installed release's own |
+| the dispatcher's schedule | `unit` | the launcher, `rt tick --checkout <worktree>` (#2763, #2765); a worktree that pins a release older than 0.8.11 keeps its `dispatch.sh` line |
+| the pre-push hook | `command` | the pushing worktree's laid folder, else that of the checkout which installed the hook |
+| the plugin's MCP server | `spawn`, `command` | the primary checkout's laid folder; it says to run `rt lay` where nothing is laid (#2755) |
+| an agent session on another machine, with no `rt` | `command` | a line in the product's `AGENTS.md`, which 0.8.12's move adds |
+
+### The step a product's CI needs
+
+An update never edits a product's workflows, so the product's people add the step, and they add it **before** the move. With no
+pin in the checkout the step does nothing, so it can be merged today, beside the committed copy.
+
+```
+$ node rational-trains/ci/pin-callers.mjs
+blocker  .github/workflows/ci.yml:31  no lay step comes before it in its job
+notice   package.json:12  a script runs where the folder is laid; a CI job that runs it is not found by reading, so look for one
+1 blockers, 1 notices, 0 ready in /home/<you>/code/product
+```
+
+Under these lines it prints the step (`laySnippet()` in `lib/pin-line.mjs`). Paste it as it is, as a step of its own after the
+checkout, in each job that calls the folder; it needs `curl`, `tar` and Node 24. For GitHub Actions:
+
+```yaml
+      - uses: actions/checkout@v4
+      - name: Lay Rational Trains
+        run: |
+          <the step>
+      - run: node rational-trains/ci/copy-integrity.mjs --check
+```
+
+In a Cloud Build step's `args` write each `$` of it as `$$`.
+
+**What it reads**, of the files git tracks: `.github/workflows/`, `.github/actions/`, `.gitlab-ci.yml`, `.circleci/`, each
+`cloudbuild*.yaml`, `.yml` or `.json`, each `Dockerfile*`, and the `scripts` of each `package.json`. The files of `rational-trains/`
+itself are the system's and are left out.
+
+| It says | When | Exit |
+|---|---|---|
+| `ready` | a CI call, and the lay step is sure to have run before it: the same job, the same checkout, above the call | 0 |
+| `notice` | a script or a Dockerfile, or a trigger's path filter, which matches no change in an ignored folder | 0 |
+| `blocker` | any other line of a CI file that names the folder | 1 |
+
+It exits 2 on a wrong option, or for a folder git does not read.
+
+**A call is a blocker until the order is proven**, and the line says what is missing:
+
+- The lay step comes later, stands in another job, is only in a comment, or was changed.
+- The lay step may be skipped (`if:`, `when:`), or may fail while the job goes on (`continue-on-error`).
+- The lay step runs in another folder than the call, or the call's script changes folder first.
+- The checkout is cloned, cleaned or moved to another commit between the two.
+- The call runs after a failure too (`always()`), so the lay step may never have run.
+- The file shares parts of jobs (anchors, `extends`), or the call's own step is written on one line in braces. A step in braces between the
+  lay step and the call is read for what it does to the checkout: `- { uses: actions/checkout@v4 }` there counts as moving it.
+
+Where the order cannot be read, put the step at the top of the same script as the call. That is read, but for a script with a YAML anchor in it, and
+in `.gitlab-ci.yml`, where the job's `before_script` runs first in the same shell, for two more:
+
+- What that `before_script` is may come from another job or file (`extends`, `include`, an `inherit` that is shared): give the job a
+  `before_script` of its own.
+- A `before_script` in the file changes folder, and another job may run the call's script after it, since it extends the job or refers to it:
+  give the call a job of its own, which nothing extends or refers to.
+
+**What it cannot see**: a CI job that runs a `package.json` script which calls the folder, a path built from variables, a file another one
+includes from elsewhere, and what an action does inside. Look for these by hand.
+
+`rt doctor` shows the blockers as a warning while the product holds a committed copy. The move to a pin, 0.8.12's, refuses while one is left.
 
 ## One channel for the skills (step 4, #2445)
 
@@ -581,7 +804,7 @@ the setup, the update and the executors. The owner judged that wording wrong on 
 - the system installs on the machine from its release, with one command and no administrator rights;
 - a product's repository records which release it runs, and the update moves that record by a pull request.
 
-Until step 3 is built, the record is still the committed copy.
+Until 0.8.12 moves a product to its pin, its record is still the committed copy.
 
 ## The steps, cheapest first
 

@@ -3,6 +3,7 @@
 //   | --kick [<train>] [--wait] | --doorbell <train> | --watch <train> | --start <train> | --resume-train <train> | --install | --uninstall | --schedule
 // Every 20 minutes from cron: the signal, and on 🟢 or 🚑 that train's conductor in tmux. It answers a permission prompt
 // No, never Yes, and types nothing after it; docs/designs/train-dispatcher.md has the rules.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,8 +26,11 @@ import { headLine, lanesWhy, visibleLines, whatsNewRead } from './head-lines.mjs
 import { collaboratorsOf } from './night-hazards.mjs';
 import { utcMinute } from '../lib/time.mjs';
 import { SETS } from '../lib/instructions.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
 import { prompt } from '../lib/prompts.mjs';
-import { systemPrefix } from '../lib/system-root.mjs';
+import { productRoot, releasesDir, SYSTEM_FOLDER, systemPrefix } from '../lib/system-root.mjs';
+import { systemAt } from '../lib/system-at.mjs';
+import { presentAt } from './tripwire.mjs';
 import { firstLine, quote, runner } from './command-result.mjs';
 import { lockedMove } from './signal-journal.mjs';
 import { agentStatus, install, linesOf, masked, noSchedule, onMac, readSchedule, remoteName, scheduleLines, staleLine, taggedLines, uninstall } from './dispatch-cron.mjs';
@@ -107,13 +111,31 @@ const said = (state) => (state == null ? 'unreadable' : state === 'none' ? 'no *
 /** Through a login shell for cron's missing PATH; the words are prompts/conductor/*.txt and hold no apostrophe. */
 export const startedOn = (light) => (light === LIGHTS.ambulance ? '🚑' : light === LIGHTS.red ? 'red, by hand' : 'green');
 
+/** Where the conductor reads its rules: git holds no file of a pinned release, so there they are the installed one's. @param {{ source?: string, home?: string }} c @param {readonly string[]} reads */
+function rulesFrom(c, reads) {
+  const inGit = `as origin/main has them (git show origin/main:${reads[0]} and so on)`;
+  const cwd = c.source ?? productRoot();
+  const sh = (cmd, args) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 });
+  let at;
+  try {
+    at = systemAt((rev, file) => presentAt(sh, rev, file), 'origin/main', { home: c.home });
+  } catch (error) {
+    // The dispatcher's worktree is at origin/main, so with no pin there an unread main pins none.
+    if (fs.existsSync(path.join(cwd, PIN_FILE))) throw error;
+  }
+  if (at?.kind !== 'pin') return inGit;
+  // Each read throws where the release is not installed, or is damaged.
+  for (const file of reads) at.text(`instructions/${path.basename(file)}`);
+  return `as the release ${at.release} has them, which origin/main pins (git holds none of them: the files are in ${path.join(releasesDir(c.home), at.release, SYSTEM_FOLDER, 'instructions')}/)`;
+}
+
 export function conductorCommand(c, n, light, r = c.roles, base = null, account = null, place = null, session = null) {
   const on = startedOn(light);
   // CLAUDE.md loads none of the system's rules; read from origin/main: the primary checkout is stale on purpose.
   const reads = SETS.conductor.reads;
   const plan = base ? ` ${prompt('conductor/plan', { base: String(base), n: String(n) })}` : '';
   const carIdentity = c.carIdentity ? ` ${prompt('conductor/car-identity', { rt: systemPrefix() })}` : '';
-  const values = { n: String(n), rt: systemPrefix(), light: String(light), on, conductorModel: r.conductorModel, conductorEffort: r.conductorEffort, subagentModel: r.subagentModel, developerEffort: r.developerEffort, reads: reads.join(', '), firstRead: reads[0], doorbell: doorbellCommand(c, n), plan, carIdentity, executor: executorPrompt(n, r), autopilot: c.autopilot ?? autopilotNow(), push: channelSaid(c.env, systemPrefix()) };
+  const values = { n: String(n), rt: systemPrefix(), light: String(light), on, conductorModel: r.conductorModel, conductorEffort: r.conductorEffort, subagentModel: r.subagentModel, developerEffort: r.developerEffort, reads: reads.join(', '), rulesFrom: rulesFrom(c, reads), doorbell: doorbellCommand(c, n), plan, carIdentity, executor: executorPrompt(n, r), autopilot: c.autopilot ?? autopilotNow(), push: channelSaid(c.env, systemPrefix()) };
   const start = prompt('conductor/start', values);
   const e = envWords(c, account);
   return ['-L', c.socket, 'new-session', '-d', '-s', sessionOf(n), '-x', '200', '-y', '50', '-c', place?.dir ?? c.checkout, 'bash', '-lc', shellLine(c), 'env', ...e.unset, `CLAUDE_CODE_SUBAGENT_MODEL=${r.subagentModel}`, ...e.set, `GH_REPO=${repoOf(c.env)}`, c.claude, ...keyFlags(c), ...(place?.flags ?? []), '--model', r.conductorModel, '--effort', r.conductorEffort, ...(onKey(c) ? [] : ['--remote-control', remoteName(n, c.deployment, c.systemName)]), '-n', `${remoteName(n, c.deployment, c.systemName)} conductor`, '--permission-mode', 'auto', ...(session ? ['--session-id', session] : []), start];
@@ -517,7 +539,14 @@ function start(c, run, notify, n, light, { dry, now, sleep, repo, planned = null
   const place = conductorPlace(c, run, n, on.account, { dry, keyed: onKey(c) });
   if (place.stop) return `not started: ${place.stop}; ${reportOnce(c, run, notify, `${n}:worktree:${place.cause}`, n, `**The dispatcher did not start #${n}:** ${place.stop}. #${n} stays \`ready\` and nothing is locked; the next tick starts it once that folder is a clean, detached worktree of this repository, or is deleted, even while git still lists it (#432, #538).`, { dry, now })}`;
   const prep = prepared(c, on.account, { dry });
-  const args = conductorCommand(c, n, light, roles, plan.base, on.account, place, newSession(dry));
+  let args;
+  try {
+    args = conductorCommand(c, n, light, roles, plan.base, on.account, place, newSession(dry));
+  } catch (error) {
+    // The report is a comment, which names no home path.
+    const why = `its conductor's rules cannot be read (${error.message.replaceAll(`${c.home}/`, '~/')})`;
+    return `not started: ${why}; ${reportOnce(c, run, notify, `${n}:rules`, n, `**The dispatcher did not start #${n}:** ${why}. No conductor was launched; the next tick starts it once that is put right.`, { dry, now })}`;
+  }
   const acct = on.said;
   if (dry) return [`would ${resume ? 'finish the start of' : 'start'} #${n}: the lock, --set-state ${n} running, then ${[c.tmux, ...args].map(quote).join(' ')}`, `the roles from ${levelsSaid(roles)}`, acct.access, acct.step, plan.summary, ...place.steps, ...prep].filter(Boolean).join('; ');
   // A plan that could not be checked could not read main, which the make-up reads too.

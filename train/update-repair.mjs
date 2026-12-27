@@ -4,6 +4,7 @@
 import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { globRe } from '../lib/glob.mjs';
 import { ENV_FILE, NONE, PRODUCT_FILE, testGlobList } from '../lib/settings.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
 import { COPY_FILE } from '../lib/system-root.mjs';
 import { readOnMain } from './queue-holds.mjs';
 import { keepRun, keptRun, runCommand, trialOf, trialPlace } from './update-trial.mjs';
@@ -15,8 +16,8 @@ import { keepRun, keptRun, runCommand, trialOf, trialPlace } from './update-tria
  * @typedef {(args: string[]) => { status: number | null, stdout: string }} Git  in the workspace
  */
 
-/** What no repair changes: the owner's settings, the copy whose checks judge the repair, and what GitHub and Claude Code run or allow by themselves. */
-const OWNERS = Object.freeze([PRODUCT_FILE, ENV_FILE, COPY_FILE, `${SYSTEM_DIR}/**`, '.claude/**', '.github/**']);
+/** What no repair changes: the owner's settings, the copy or the pinned release whose checks judge the repair, the ignore line that keeps that release out of git, and what GitHub and Claude Code run or allow by themselves. */
+const OWNERS = Object.freeze([PRODUCT_FILE, ENV_FILE, COPY_FILE, PIN_FILE, '.gitignore', `${SYSTEM_DIR}/**`, '.claude/**', '.github/**']);
 
 /**
  * The owner's paths of one product, globs from its root: with the system's, its database's migrations and what its file on origin/main

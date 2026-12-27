@@ -40,6 +40,7 @@ const SIZE_NEUTRAL = Object.freeze([
   ['rational-trains/CHANGELOG.md', 'copy'],
   ['rational-trains/package-lock.json', 'copy'],
   ['rational-trains.copy', 'copy'],
+  ['rational-trains.pin', 'copy'],
   ['supabase/migrations/20261020000000_x.sql', 'code'],
   ['web/typecheck-allowlist.json', 'code'],
   ['VERSION.txt', 'code'],

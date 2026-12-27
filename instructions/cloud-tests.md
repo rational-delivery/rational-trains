@@ -39,6 +39,21 @@ static analysis and Vitest, at the run's tier (below), with a one-page report: i
   report's line name where each run ran
   ([In the runner image](/docs/designs/cloud-reviewer.md#tests-in-the-cloud)).
 
+- **A pinned product's run carries the release its pin names** (#2753):
+  `cloud-test.sh`, `cloud-e2e.sh` and `cloud-sweep.sh` first have the
+  installed `rt` lay and check that release in `rational-trains/`
+  ([How a release is laid](/docs/designs/binary-install.md#how-a-release-is-laid-2749)),
+  then start again from it, once, before they read a setting. The bundle takes
+  the release's files from the checked folder, as git, which ignores them,
+  lists none. An edit made there is laid over and named, so it never reaches a
+  run. With no `rt` in `~/.local/bin`, a digest that is not the pin's, or a
+  release that cannot be fetched, the run stops with the reason and nothing
+  goes up. The build itself never lays and never fetches: its copy check holds
+  the unpacked folder to the pin. A product with a committed copy runs as
+  before. The two scheduled builds start from a clone, so their own `lay` step
+  installs and lays the release the clone's pin names, before anything runs
+  from the folder (#2757). A release that cannot be laid fails the build by its
+  name and pushes that line to the phone (#2801).
 - **Before a push, that is the whole test step**, once:
   `rational-trains/ci/cloud-test.sh`, which records its own run (the journal,
   the report, the inbox's result file; no gstack binary, #110). Do not also run the

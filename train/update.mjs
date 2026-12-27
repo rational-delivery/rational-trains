@@ -24,13 +24,14 @@ import { clearPendingNames, deploymentOf, stateDir } from '../lib/files.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { obsoleteOf, skipLine } from '../lib/deployment-obsolete.mjs';
 import { isRelease } from '../lib/release.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
 import { isNewer, parseRemote, primaryCheckout } from '../lib/settings.mjs';
+import { releaseAt } from '../lib/system-at.mjs';
 import { FACTORY_REPO } from '../lib/system-root.mjs';
 import { keepUpdate, ledgerFile, moveSources, readLedger, readsThreeParts, sourceMoves } from '../lib/update-migrations.mjs';
 import { ghText } from '../quality/gh.mjs';
 import { activate as activateRelease } from './activate.mjs';
 import { quote } from './command-result.mjs';
-import { COPY_VERSION } from './copy-offer.mjs';
 import { CALL_LIMIT_MS } from './release-queue.mjs';
 import { breakingOf, changesMarkdown, contextOf, MARKDOWN_CAP, rootAsked, shortOf, standLines, whereItStands } from './update-changes.mjs';
 import { CLAUDE_SETTINGS } from './setup/plugin-settings.mjs';
@@ -346,8 +347,14 @@ function unmerged(u, { place, worktree, branch, state }) {
 /** Whether an update of this machine to the same target still has its machine step to run. @param {Here} u */
 const rangeOpen = (u) => u.open?.to === u.stand.to;
 
-/** origin/main's copy, '' where it is not read. @param {Here} u */
-const mainCopy = (u) => (u.git(u.base, ['fetch', '-q', 'origin', '+refs/heads/main:refs/remotes/origin/main']).status === 0 ? u.git(u.base, ['show', `origin/main:${COPY_VERSION}`]).stdout.trim() : '');
+/** @param {Here} u @param {string} dir @returns {import('../lib/system-at.mjs').Show} */
+const showIn = (u, dir) => (rev, file) => {
+  const r = u.git(dir, ['show', `${rev}:${file}`]);
+  return r.status === 0 ? r.stdout : null;
+};
+
+/** origin/main's release, null where it is not read. @param {Here} u */
+const mainCopy = (u) => (u.git(u.base, ['fetch', '-q', 'origin', '+refs/heads/main:refs/remotes/origin/main']).status === 0 ? releaseAt(showIn(u, u.base), 'origin/main') : null);
 
 /**
  * An earlier run of this same update, taken up where its pull request stands (#2673); null where there is none to take up. A
@@ -495,6 +502,7 @@ function noRepo(u) {
 /** A product's update: what runs, the runtime, then the trial. @param {Here} u @returns {Promise<number>} */
 async function trialRoute(u) {
   begins(u, 'trial');
+  if (pinnedAlready(u)) return end(u, 0);
   if (!refuseIfRuns(u, 'nothing was changed')) return end(u, 3);
   u.s.did.push('nothing runs here');
   const unrun = await startRefused(u, `node ${SYSTEM_DIR}/train/update.mjs`);
@@ -564,22 +572,35 @@ async function trialPassed(u) {
   return changeRoute(u);
 }
 
-/** @param {string} onMain @param {any} stand */
+/** @param {string | null} onMain @param {any} stand */
 const onMainNewer = (onMain, stand) => isRelease(onMain) && (stand.down ? onMain === stand.to : compareVersions(stand.to, onMain) <= 0);
 
 /** origin/main already carries the target: the trial discarded, and main to pull. @param {Here} u */
 function onMainAlready(u) {
+  const onMain = releaseAt(showIn(u, u.t.worktree), 'HEAD');
+  if (!onMainNewer(onMain, u.stand)) return false;
+  pullMain(u, onMain);
+  return true;
+}
+
+/** The same of a pinned origin/main, asked before the trial, which lays no copy over a pin. @param {Here} u */
+function pinnedAlready(u) {
+  const onMain = mainCopy(u);
+  if (!onMainNewer(onMain, u.stand) || showIn(u, u.base)('origin/main', PIN_FILE) === null) return false;
+  pullMain(u, onMain);
+  return true;
+}
+
+/** @param {Here} u @param {string | null} onMain */
+function pullMain(u, onMain) {
   const { stand, s } = u;
-  const onMain = u.git(u.t.worktree, ['show', `HEAD:${COPY_VERSION}`]).stdout.trim();
-  if (!onMainNewer(onMain, stand)) return false;
   const line = `already on ${onMain} on origin/main: pull main`;
   u.log(line);
-  drop(u);
-  s.did.push(`the trial: ${line}; discarded, nothing was changed`, 'nothing to update');
-  const pull = `pull main here: this checkout's copy reads ${u.from}`;
+  if (u.t) drop(u);
+  s.did.push(`the trial: ${line}; ${u.t ? 'discarded' : 'none was made'}, nothing was changed`, 'nothing to update');
+  const pull = `pull main here: this checkout's ${stand.copy.pinned ? 'pin' : 'copy'} reads ${u.from}`;
   s.left.push(...(stand.down ? [`this machine's rollback first, from this checkout as it is, whose ${u.from} updater carries the rollback's steps: ${u.again}`, `then ${pull}`] : [pull, ...unfinished(u)]));
   standing(u);
-  return true;
 }
 
 /** @param {Here} u */

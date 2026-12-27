@@ -212,7 +212,12 @@ FAIL stops only the stages that need it:
   complete, and `--check`'s "This machine" lines.
 - `agents`, under a scratch HOME: `dispatch.sh --install` for the scratch
   deployment, its LaunchAgent loaded, linted and kicked into one tick line,
-  the watchdog loaded, both listed and then unloaded.
+  the watchdog loaded, both listed. Then the scratch product pins its own
+  system, installed there as a release that does not exist (999.0.0), and
+  the dispatcher's agent moves to the launcher's `rt tick` (#2765): its
+  minutes, environment and log kept, loaded, and kicked into one tick line.
+  A line that says no tick ran (`FAILED: rt tick`, `refused`, `skipped`) is a
+  FAIL. Both agents are then unloaded.
 - `release` (#2680), with no Node on the `PATH`: this checkout's own release, built and served from a local folder, then
   installed by its `install.sh` through a pipe into a home of its own in the scratch folder. Its Node is the one the release
   names, fetched from nodejs.org with its sha256 checked. Then `rt version`, a tick on the schedule's own `PATH` (it ends at
@@ -221,7 +226,8 @@ FAIL stops only the stages that need it:
 - `local`: SKIP until #208's rehearsal (0.7.13).
 
 **The `release` stage has not been run on a Mac.** It was written on Linux, where its test runs its commands with a local
-folder in place of nodejs.org. Its first run on a Mac is the owner's, at the close-out of train #2453.
+folder in place of nodejs.org. Its first run on a Mac is the owner's, at the close-out of train #2453. Nor has the move
+to `rt tick` in `agents` (#2765), whose test puts a stand-in in place of launchd.
 
 **It never touches** an existing LaunchAgent (it loads, kicks and boots out
 only labels ending in `rtcheck-<pid>`), a Keychain item (read only: attributes and exit

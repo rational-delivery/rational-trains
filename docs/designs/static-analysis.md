@@ -429,7 +429,8 @@ reads it, or its findings are counted in both.
 ## A product never measures the system's copy (#404)
 
 The owner's standing rule of 2026-11-04: in a product that holds the system as a
-copy (`rational-trains.copy` at its root), the copy, `rational-trains/`, is
+copy (`rational-trains.copy` at its root) or as a release laid from its pin
+(`rational-trains.pin`, #2444), that folder, `rational-trains/`, is
 never measured. No analyser, ratchet, baseline, report, metric or test run of
 the product reads it, as if it were in `.gitignore`. The system's code is
 measured in one place only, its own repository, by its own trains. It came
@@ -441,9 +442,9 @@ system's changelog.
 The rule lives in the code, so no product can forget it:
 
 - **One definition of the copy**: `copyPrefix()` in `lib/system-root.mjs`
-  answers `rational-trains/` where the record is at the product's root, and
+  answers `rational-trains/` where the record or the pin is at the product's root, and
   nothing where the system is the repository's root; `inCopy(path)` asks of
-  one path. `COPY_FILE` lives there too (`ci/copy-integrity.mjs` re-exports
+  one path. No adapter knows the pin: each asks these two (#2761). `COPY_FILE` lives there too (`ci/copy-integrity.mjs` re-exports
   it), and `ratchet.mjs`'s `isCopy()` calls it.
 - **The baseline folders are the product's own alone.** In a copy the
   stage's folders leave `system-baseline/` out, so the `rt-` tools have no row
@@ -484,6 +485,11 @@ takes (`node --test`, Jest, Vitest; `ci/test/copy-clean-404.test.mjs`), save
 none and prints nothing; and no credential-shaped sample in its Markdown,
 save one old entry of `CHANGELOG.md`, a file only the release writes, which
 the release rewords.
+
+**Unmeasured is not unchecked** (#2751): `copy-integrity` holds the folder to
+what the product says it is, a copy to its record's sha256 of each file, a laid
+release to the manifest its pin names, and fails the run on any difference
+([what each check compares with](updating.md#your-checks-never-measure-the-copy)).
 
 ## A comments-only proof for a cleanup PR (#2161)
 
@@ -1735,6 +1741,10 @@ counts one planted outside it; jscpd refuses a report naming a copy file in
 either clone order; depcruise's `imports` and `unresolved` are the same with
 and without a module followed into the copy; semgrep, gitleaks and deps leave
 the copy out; a refresh that moves the copy's baselines raises nothing.
+`rational-trains/ci/test/pin-not-measured-2761.test.mjs` holds the same of a
+pinned product with no record: the stage, over an adapter that reads the whole
+disk, gives the same numbers with and without a finding in the laid folder, in
+a checkout and in a tree with no `.git`.
 `rational-trains/ci/test/release-ratchet-1381.test.mjs` holds the release
 (#1381), with stand-in runs and no network: a release run with slack fails and
 a car run does not; only the queue's run into `main` is marked; the run is

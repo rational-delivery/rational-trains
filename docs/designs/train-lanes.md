@@ -525,13 +525,15 @@ From its own worktree, by the train's rules:
    `git switch fix/1531-…` there (and three like it before); after four blocks
    in a row Claude Code put a permission prompt in the conductor's pane, and it
    reached the owner's terminal. So:
-   - **The first act is these two commands, each on its own, from the sandbox
+   - **The first act is these commands, each on its own, from the sandbox
      itself, with no `cd` anywhere:**
      `git fetch -q origin`, then
      `git worktree add -b feat/<issue>-<slug> <primary's parent>/<prefix><issue> origin/train/<Version>`,
      the target written as an **absolute path** (for example
      `/home/<user>/src/<deployment>-wt-<issue>`, with the deployment's own
-     prefix). They are the only mutating git
+     prefix). In a pinned product a third follows, `<home>/.local/bin/rt lay
+     --root <the worktree>` (#2760; `rational-trains` in place of `rt` where that is another program's name): the new worktree holds no factory until
+     its release is laid, and every later command runs from there. The two are the only mutating git
      commands a lane runs in its sandbox, and they write nothing into it. A
      relative `../<prefix><issue>` from the sandbox resolves to
      `.claude/worktrees/<prefix><issue>`, inside the primary checkout, so it is
@@ -859,6 +861,51 @@ and a sandbox goes by the same guard, Claude Code's lock lifted once the
 process it names is gone, or is named with its command
 ([Removing](removing.md)).
 
+### A cut tree holds the release its commit pins (#2752)
+
+`git worktree add` gives a new worktree the tracked files only. A product that
+pins its release (`rational-trains.pin`) tracks none of `rational-trains/`, so
+its new worktree would hold no factory. **Every tool that cuts a tree and then
+runs or reads the factory in it calls `layWorktree(dir)`** (`lib/lay-worktree.mjs`)
+straight after the cut:
+
+- the dispatcher's worktree that `--install` makes, and a conductor's, made or moved;
+- a lane's worktree cut by `lane-exec.mjs`, a kept one too;
+- the night's runs, the close-out's coverage worktree
+  (`coverage-worktree.sh`, which runs `node rational-trains/lib/lay.mjs --root <dir>`),
+  the grooming's reading of `main`, the update's trial, and the tree a locked
+  test's author revises it in;
+- the queue's bring-in, where the merge moved the pin: the merged release is
+  laid first, then its settings are read.
+
+**The pin is the cut tree's own**, so a tree of `train/<Version>` holds the
+train's release and one of `origin/main` holds `main`'s. In the system's own
+repository and in a product with a committed copy the call does nothing.
+
+**A release that cannot be laid** stops the tool in its own way, the error
+naming the folder, the release and `rt lay --root <dir>`: the car is blocked, the
+night is red with nothing run, and a worktree made for that one use is removed.
+
+**A worktree that moves** goes through `moveLaid` in the same file. Git leaves an
+ignored folder where it is, so a move from a pin back to a committed copy takes
+the laid folder out first. Where a side of the move has a pin, the checkout runs
+under the lay's lock; one held for a minute refuses the move, with nothing
+changed (#2800). When the checkout or the lay fails, the worktree is back at
+the commit and the release it had. The queue's own way back, after a failure or a
+dry run, is such a move: the merge may have laid the target's release.
+
+**A tree a session cuts by hand** (#2760) is laid by the session: the lane
+brief, `instructions/sessions.md`, `instructions/trains.md` and the skills that cut a
+worktree name `rt lay --root <the worktree>` right after the add.
+`ci/test/session-words-pin-2760.test.mjs` fails on a shipped prompt, instruction,
+skill or template that shows a `git worktree add` and neither names it nor is listed
+there with a reason.
+
+A review's checkout is never laid: a review reads the product's change.
+`ci/test/lay-worktree-2752.test.mjs` lists every `git worktree add`,
+`checkout-index` and `git clone` in shipped code, and fails on one that neither
+lays its tree nor is named there with a reason.
+
 ## 5. The lane brief
 
 The Agent call itself carries `isolation: "worktree"` and **`effort`**, every
@@ -886,6 +933,11 @@ typed by hand carried a `cd` into a path naming *git* (train #1696's car
    fill, is exit 2 and no brief, the second naming the route: run
    `brief-check.mjs` from a worktree of `origin/train/<Version>`. Only a branch
    whose tree holds no such file gets the tool's own copy, said in one line.
+   Where that branch pins its release (#2760), the brief has the
+   lay command after the add, says that its failure is a block, and has the
+   mutation check's scratch copy laid too; a template with no place for the
+   command is refused with that same route, since its lane could not start.
+   In the system's own repository and over a committed copy the line is absent.
    The template carries the car, the sandbox rule with the car's worktree as an absolute path
    beside the primary checkout (the deployment's prefix, §4), §4's routes
    (every git command as `git -C <car worktree> …`, every argument spelled
@@ -955,7 +1007,7 @@ other way, with the same exits. The prompt carries, in this order:
 - **the sandbox rule** (#1534, §4), first, as the lane's first act: two
   lines, `git fetch -q origin`, then
   `git worktree add -b <branch> <absolute path>/<prefix><car> origin/train/<Version>`
-  with the path and the deployment's worktree prefix written out (§4), each run on its own (#2110), from the sandbox with no `cd`; "never run
+  with the path and the deployment's worktree prefix written out (§4), and in a pinned product `rt lay --root <that path>` as a third (#2760), each run on its own (#2110), from the sandbox with no `cd`; "never run
   any other mutating git command in the sandbox"; and "if a command is refused,
   do not retry it in another shape: stop that path and report the refusal, its
   words quoted". **Not** the old `cd <primary checkout> && git worktree add …`
@@ -2332,7 +2384,8 @@ the conductor's own transcript:
 | the verifier | `rational-trains/lib/execution-identity.mjs` (`executionOf`, its host adapters, `recordAuthor`, `authorsOf`), `rational-trains/cloud-reviewer/verify-findings.mjs`, `rational-trains/cloud-reviewer/lib/ladder.mjs` (`verifierHold`, `couldBeSame`) | each verdict's verifier and model kept with it through the store, the rounds and the car report; a verdict an author could have given holds the merge, naming that session (#1574) |
 | the touches check | `rational-trains/train/release-queue.mjs` (`touchesCheck`, `--allow-overlap`), `rational-trains/train/queue-order.mjs` | a car's real files against the moving cars' PRs, branches or planned touches; holds an overlap with a car In Progress, releases first over a Ready one, and reads docs pages and baselines as info (#1873) |
 | the held car's lane | `rational-trains/train/queue-held.mjs`, `rational-trains/train/lease.mjs` (`queueLanes`) | a car the queue stopped frees its lane after one beat, one the tripwire holds at once (#2167), and takes one again through the cap (#1873) |
-| the merged tree's settings | `rational-trains/train/queue-bring-in.mjs` (`readMergedSettings`) | right after the target is brought in, when that moved a settings file or `lib/`: the merged tree's own code judges its settings files, so a name no tree knows stops the queue before the tests, and the queue, which runs the car's code, reads by the merged registry from then on (#2702) |
+| the release in a cut tree | `rational-trains/lib/lay-worktree.mjs` (`layWorktree`, `moveLaid`) | a pinned product's worktree or scratch tree holds the release its own commit pins before any of its code runs; nothing in a committed copy (#2752, §4) |
+| the merged tree's settings | `rational-trains/train/queue-bring-in.mjs` (`readMergedSettings`) | right after the target is brought in, when that moved a settings file, `lib/` or the pin, whose release is laid first (#2752): the merged tree's own code judges its settings files, so a name no tree knows stops the queue before the tests, and the queue, which runs the car's code, reads by the merged registry from then on (#2702) |
 | the merge's wait | `rational-trains/train/release-queue.mjs` (`waitForHead`) | after the push, waits up to 2 minutes for GitHub to show the PR at the pushed commit (#652), then reads the target again: moved since the tests, nothing is merged (#727) |
 | the wait on a candidate's CI | `rational-trains/train/queue-ci.mjs` (`treeTests`, `publishHead`) | with `RT_TEST_SOURCE=ci:<file>.json`, the candidate pushed to the PR's head branch, then the product's CI read on that SHA alone within its declared minutes; anything but passed stops the queue, the candidate kept and named ([Product seams](product-seams.md#the-queues-wait-on-a-candidates-ci-1194), #1194) |
 | reports kept fresh | `rational-trains/cloud-reviewer/car-report.mjs` (`freshThroughMerges`) | `--train` counts a report whose PR moved on only by git's own merges of the base |

@@ -157,7 +157,7 @@ function deploy({ env = {}, envFile = null, jobModel = null, productLines = '' }
   const bin = path.join(box.dir, 'bin');
   const log = path.join(bin, 'gcloud.log');
   const state = path.join(bin, 'job-model');
-  write(path.join(bin, 'git'), '#!/usr/bin/env bash\ncase "$1" in rev-parse) echo abc1234 ;; status) ;; esac\n', 0o755);
+  write(path.join(bin, 'git'), '#!/usr/bin/env bash\n[ "$1" = -C ] && shift 2\ncase "$1" in rev-parse) echo abc1234 ;; check-attr) cat > /dev/null ;; ls-tree) printf "100644 blob %040d\\tVERSION\\0" 0 ;; esac\n', 0o755);
   write(path.join(bin, 'gcloud'), `#!/usr/bin/env bash
 echo "$*" >> ${JSON.stringify(log)}
 if [ "$1 $2 $3" = "run jobs deploy" ]; then

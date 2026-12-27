@@ -123,28 +123,31 @@ const reader = await import('./watch/schedule-line.mjs').catch(() => null);
 export const SCHEDULE_TAG = '# #706 train dispatcher';
 // lib/launchd.mjs's LABEL_PREFIX, copied: a test holds them equal.
 export const LABEL_PREFIX = 'software.omicron.rational-trains';
-/** #2094: the scheduled script last found gone, so its loss is pushed once. */
+/** #2094: what the schedule needs and last did not find, so its loss is pushed once. */
 const SCHEDULE_FILE = 'dispatcher-schedule.json';
 const XML = Object.freeze({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" });
 
+/** @typedef {NonNullable<typeof reader>} Reader */
+/** @typedef {NonNullable<ReturnType<Reader['readProgram']>>} Read */
+
 /**
- * #2094: the dispatch.sh this deployment's schedule runs: its LaunchAgent where there is one (macOS), else `crontab -l`; null
- * with no line. Throws where the schedule cannot be read. @param {string | null} deployment
+ * #2094: this deployment's schedule as read: its LaunchAgent where there is one (macOS), else `crontab -l`; null with no line
+ * that reads. Throws where the schedule cannot be read. @param {string | null} deployment @returns {Read | null}
  */
-export function scheduledScript(deployment, { home = os.homedir(), env = process.env } = {}) {
+export function scheduledLine(deployment, { home = os.homedir(), env = process.env } = {}) {
   const agent = path.join(home, 'Library', 'LaunchAgents', `${LABEL_PREFIX}.dispatcher${deployment == null ? '' : `.${deployment}`}.plist`);
-  return fs.existsSync(agent) ? agentScript(agent) : cronScript(deployment, env);
+  if (!reader) throw new Error(`the schedule's reader is not beside ${fileURLToPath(import.meta.url)}: install the watchdog again`);
+  return fs.existsSync(agent) ? reader.readProgram(programOf(fs.readFileSync(agent, 'utf8')), deployment) : cronRead(reader, deployment, env);
 }
 
-/** The first of the LaunchAgent's ProgramArguments, macOS's schedule; null with none. @param {string} agent */
-function agentScript(agent) {
-  const text = fs.readFileSync(agent, 'utf8');
-  const first = /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)<\/string>/.exec(text)?.[1];
-  return first ? first.replace(/&(amp|lt|gt|quot|apos);/g, (_, n) => XML[n]) : null;
+/** A LaunchAgent's ProgramArguments, macOS's schedule; [] with none. @param {string} text */
+function programOf(text) {
+  const words = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(text)?.[1] ?? '';
+  return [...words.matchAll(/<string>([^<]*)<\/string>/g)].map(([, word]) => word.replace(/&(amp|lt|gt|quot|apos);/g, (_, n) => XML[n]));
 }
 
-/** The script of this deployment's crontab line, a commented line never one; null with none. @param {string | null} deployment @param {NodeJS.ProcessEnv} env */
-function cronScript(deployment, env) {
+/** This deployment's crontab line, a commented line never one. @param {Reader} lines @param {string | null} deployment @param {NodeJS.ProcessEnv} env @returns {Read | null} */
+function cronRead(lines, deployment, env) {
   let text;
   try {
     text = execFileSync(env.DISPATCH_CRONTAB || 'crontab', ['-l'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 });
@@ -153,38 +156,51 @@ function cronScript(deployment, env) {
     if (/no crontab/i.test(said)) return null;
     throw new Error(`crontab -l failed (${said})`);
   }
-  if (!reader) throw new Error(`the schedule's reader is not beside ${fileURLToPath(import.meta.url)}: install the watchdog again`);
-  const read = text.split('\n').map(reader.readScheduleLine).find((r) => r != null && r.deployment === (deployment ?? null));
-  return read && 'script' in read ? read.script : null;
+  const read = text.split('\n').map(lines.readScheduleLine).find((r) => r != null && r.deployment === (deployment ?? null));
+  return read && 'script' in read ? read : null;
 }
 
-/**
- * #2094: one push at severity action when this deployment's scheduled dispatch.sh is not there, again only once it came back
- * or the line runs another; no train issue is commented, there is no train. An unread schedule says nothing.
- * @param {{ dir: string, deployment: string | null, dryRun?: boolean, push?: (message: string) => boolean, read?: () => string | null }} o
- */
-function scheduleAlarm({ dir, deployment, dryRun = false, push = pushAction, read = () => scheduledScript(deployment) }) {
-  let script;
+/** @param {string | null} deployment @param {Read} read @param {string} missing @param {string} install the launcher's install command */
+function goneSaid(deployment, read, missing, install) {
+  const folder = path.basename(read.system) === 'rational-trains' ? 'rational-trains/' : '';
+  const cure = missing === read.launcher ? `Install the launcher again, in manual mode: ${install}` : `Run dispatch.sh --install from its primary checkout (${folder}train/dispatch.sh --install), in manual mode.`;
+  return `Watchdog: the dispatcher's schedule${deployment ? ` of ${deployment}` : ''} runs ${missing === read.checkout ? 'in ' : ''}${missing}, which is not there: every tick fails, so no train starts. ${cure}`;
+}
+
+/** What this deployment's schedule runs, and what it needs and does not find, with the words for it; null where it is not read. @param {string | null} deployment */
+function scheduleNow(deployment) {
   try {
-    script = read();
+    const read = scheduledLine(deployment);
+    const missing = read && reader ? reader.missingOf(read, fs.existsSync) : null;
+    return { runs: read && (read.launcher ?? read.script), missing, message: read && reader && missing ? goneSaid(deployment, read, missing, reader.INSTALL_LAUNCHER) : '' };
   } catch {
     return null;
   }
+}
+
+/**
+ * #2094: one push at severity action when what this deployment's schedule runs, or the worktree it runs in, is not there, again
+ * only once it came back or the line names another; no train issue is commented, there is no train. An unread schedule says nothing.
+ * @param {{ dir: string, deployment: string | null, dryRun?: boolean, push?: (message: string) => boolean }} o
+ */
+function scheduleAlarm({ dir, deployment, dryRun = false, push = pushAction }) {
+  const now = scheduleNow(deployment);
+  if (!now) return null;
+  const { runs, missing, message } = now;
   const file = path.join(dir, SCHEDULE_FILE);
   const had = readHeartbeat(file);
   const keep = (/** @type {object} */ state) => {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(file, JSON.stringify(state));
   };
-  if (script == null || fs.existsSync(script)) {
-    if (had?.gone && !dryRun) keep({ path: script, gone: false, at: new Date().toISOString() });
+  if (missing === null) {
+    if (had?.gone && !dryRun) keep({ path: runs, gone: false, at: new Date().toISOString() });
     return null;
   }
-  if (had?.gone && had.path === script) return null;
-  const message = `Watchdog: the dispatcher's schedule${deployment ? ` of ${deployment}` : ''} runs ${script}, which is not there: every tick fails, so no train starts. Run dispatch.sh --install from its primary checkout (${path.basename(path.resolve(script, '..', '..')) === 'rational-trains' ? 'rational-trains/' : ''}train/dispatch.sh --install), in manual mode.`;
+  if (had?.gone && had.path === missing) return null;
   if (dryRun) return { train: null, message, delivered: false };
   const delivered = push(message) === true;
-  if (delivered) keep({ path: script, gone: true, at: new Date().toISOString() });
+  if (delivered) keep({ path: missing, gone: true, at: new Date().toISOString() });
   return { train: null, message, delivered };
 }
 

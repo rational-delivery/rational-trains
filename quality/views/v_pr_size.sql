@@ -3,7 +3,7 @@
 -- The classes, first match wins; pr-size.mjs sizeClassesOf mirrors them in the same order (pr-size-1254.test.mjs).
 -- The release names are the product's release files by their last part (release-files.mjs), as the twin's (#1973).
 -- Unlike railgun_lines, generated files are apart from code and release: a size is what a developer wrote.
--- copy: a product's copy of the system, in no count and not in total_lines: rt#407.
+-- copy: a product's copy of the system, its record and its pin, in no count and not in total_lines: rt#407.
 -- Lines are NULL, never 0, until the PR's diff is recorded (its commit rows). large: over max_code_lines bare code
 -- lines; nothing blocks on it. max_code_lines (#801): the cap the car report applied, its row's set_max_code_lines,
 -- else 250 for a car merged while 250 was the only cap (pr-size.mjs LEGACY_CAP_FROM, LEGACY_CAP_UNTIL), else NULL,
@@ -21,7 +21,7 @@ WITH files AS (
     type_comment_additions,
     moved_deletions,
     CASE
-      WHEN REGEXP_CONTAINS(path, r'^rational-trains/|^rational-trains\.copy$') THEN 'copy'
+      WHEN REGEXP_CONTAINS(path, r'^rational-trains/|^rational-trains\.copy$|^rational-trains\.pin$') THEN 'copy'
       WHEN REGEXP_CONTAINS(path, r'(^|/)changelog\.d/|(^|/)({{release_files}})$') THEN 'release'
       WHEN REGEXP_CONTAINS(path, r'(^|/)(npm-shrinkwrap\.json|bun\.lockb|[^/]*[-.]lock(\.json|\.yaml|\.yml)?)$|\.generated\.[^/]+$|(^|/)dist/') THEN 'generated'
       WHEN REGEXP_CONTAINS(path, r'^(docs|\.github)/|\.md$') THEN 'docs'

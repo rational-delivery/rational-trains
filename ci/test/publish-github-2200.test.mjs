@@ -54,7 +54,7 @@ test('[2200-35703e] the export retains the security policy and all four issue te
 });
 
 test('[2200-b33f51] the workflow hygiene check tolerates the published tree with no workflows directory', async (t) => {
-  const plan = planExport(entries(['lib/boundary.mjs', 'lib/system-root.mjs', HYGIENE]), excludeList());
+  const plan = planExport(entries(['lib/boundary.mjs', 'lib/pin.mjs', 'lib/release.mjs', 'lib/system-root.mjs', HYGIENE]), excludeList());
   if (!plan.published.some((entry) => entry.path === HYGIENE)) {
     assert.ok(plan.leftOut.find((entry) => entry.path === HYGIENE)?.why.trim(), 'an excluded hygiene suite needs its reason');
     return;

@@ -6,9 +6,12 @@ rt_gcp_account=$(node "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/gclo
 [ -z "$rt_gcp_account" ] || export CLOUDSDK_CORE_ACCOUNT=$rt_gcp_account
 
 # pack_source <tmp dir> [<extra dir>]: writes <tmp dir>/source.tgz, with <extra dir>'s files at their relative paths:
-# what the run needs that git does not carry (gitignored, so a stale local copy never goes up).
+# what the run needs that git does not carry (gitignored, so a stale local copy never goes up). A pinned product's release goes in
+# before them, unscanned: its bytes are the published manifest's, held to the pin (#2753).
 pack_source() {
   local tmp=$1 extra=${2:-}
+  : > "$tmp/release"
+  if [ -e rational-trains.pin ]; then node "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pack-release.mjs" --root "$PWD" --list "$tmp/release" || return $?; fi
   # The upload by git's own rules (tracked, and untracked not ignored). Before anything goes up: an untracked env-, key- or
   # credentials-shaped file is left out, and every file is scanned for scrub.mjs's secret shapes, which stop the upload.
   local scrub
@@ -65,6 +68,7 @@ pack_source() {
   ' "$tmp/tracked" "$tmp/untracked" "$tmp/upload" "$tmp/extra.list" "$extra" "$scrub" || return $?
   # BSD tar takes one -T per call, and adds ._ files unless COPYFILE_DISABLE is set: rt#190
   COPYFILE_DISABLE=1 tar --null -cf "$tmp/source.tar" -T "$tmp/upload" || return $?
+  if [ -s "$tmp/release" ]; then COPYFILE_DISABLE=1 tar --null -rf "$tmp/source.tar" -T "$tmp/release" || return $?; fi
   if [ -s "$tmp/extra.list" ]; then COPYFILE_DISABLE=1 tar --null -rf "$tmp/source.tar" -C "$extra" -T "$tmp/extra.list" || return $?; fi
   gzip -n -c "$tmp/source.tar" > "$tmp/source.tgz" && rm -f "$tmp/source.tar"
 }

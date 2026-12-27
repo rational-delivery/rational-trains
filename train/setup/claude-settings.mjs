@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { PIN_FILE } from '../../lib/pin.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
 
 export const CLAUDE_SETTINGS = '.claude/settings.json';
@@ -96,12 +97,12 @@ function parsed(text) {
 }
 
 /**
- * The factory rules the last update added: its own commit, the last to move the copy's VERSION, is the record, its parent the
+ * The factory rules the last update added: its own commit, the last to move the copy's VERSION or the pin, is the record, its parent the
  * structure before it; null where it added none. @param {(args: string[]) => string | null} git null where git fails @param {string} rev
  * @returns {Owned | null}
  */
 export function ownedAt(git, rev) {
-  const sha = git(['log', '-1', '--format=%H', rev, '--', COPY_VERSION])?.trim();
+  const sha = git(['log', '-1', '--format=%H', rev, '--', COPY_VERSION, PIN_FILE])?.trim();
   if (!sha) return null;
   const [was, now] = [`${sha}^`, sha].map((r) => parsed(git(['show', `${r}:${CLAUDE_SETTINGS}`])));
   const [before, ours] = [allowOf(was), factoryRules()];

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // @ts-check
 // node train/catch-up.mjs [--dry-run] [--repo DIR] [--to X.Y.Z]   brings this machine to origin/main's release (#2211), in order,
-//   each step saying what it did or why not: the primary checkout, fast-forward only; this project's Factory Center, restarted
+//   each step saying what it did or why not: the primary checkout, fast-forward only, with the release its pin names laid; this project's Factory Center, restarted
 //   through the hub; the hub itself, to the newest release a deployment here runs, by who launched it (#2217, #2676); the plugin in every scope it is installed in, by the refresh plan
 //   the upgrade screen shows (#2417); the open sessions whose status MCP is behind, listed by name with what each needs, never
-//   stopped or restarted. A refused move stops it before the restart. --dry-run fetches, moves, restarts and removes nothing. --to: the release it is asked for, which main may not hold yet.
+//   stopped or restarted. A refused move, or a release not laid yet, stops it before the restart. --dry-run fetches, moves, restarts and removes nothing. --to: the release it is asked for, which main may not hold yet.
 //   --in-page: the page's own server runs it, and the hub restarts that server once it ends.
 //   An installed release (#2668) brings up the checkout --repo or RT_PRODUCT_ROOT names, never the folder it is started in.
 //   Exit 0 done, 1 a step not done, 2 a usage error, 3 done but origin/main holds no --to yet.
@@ -14,12 +14,14 @@ import path from 'node:path';
 
 import { activationLock, holdActivation } from '../lib/files.mjs';
 import { main as refreshMain, refreshPlan } from '../lib/plugin-refresh.mjs';
+import { laidCheck } from '../lib/laid.mjs';
 import { guiDomain } from '../lib/launchd.mjs';
 import { platformOf } from '../lib/platform.mjs';
 import { isRelease } from '../lib/release.mjs';
-import { busyRunner, gitRunner, isDeploymentRepo, moveCheckout, moveSettings, primaryOf, servedCopy, startAfterMove, startRefresh } from '../lib/session-hook.mjs';
+import { AFTER_LOG, busyRunner, gitRunner, isDeploymentRepo, layPinned, moveCheckout, moveSettings, primaryOf, servedCopy, startAfterMove, startRefresh } from '../lib/session-hook.mjs';
 import { ConfigError, isMainModule, isNewer, stateFolder, stateRoot } from '../lib/settings.mjs';
-import { commandRoot, installedRelease, noProduct, productGiven, productRoot, SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
+import { releaseAt } from '../lib/system-at.mjs';
+import { commandRoot, installedRelease, noProduct, productGiven, productRoot, systemRoot } from '../lib/system-root.mjs';
 import { runner, withUserBus } from './command-result.mjs';
 import { HUB_UNIT, hubLaid, hubService, hubSource, hubStep } from './machine.mjs';
 import { codeLabel, codeOf } from './ops/code.mjs';
@@ -225,14 +227,12 @@ async function handedHub({ home, at, own, source, ops }, copy) {
   return { ok: false, line: `${at}: handed over, but the hub on ${r.url} reports ${now ? codeLabel(now) : 'nothing'}, not ${codeLabel(own)}` };
 }
 
-/** The system's version on origin/main, its product folder's, or the root's in the system's own repository: the copy a reconnected status MCP loads. @param {string} primary @param {Run} run */
+/** The release on origin/main, by a product's pin or copy, or the system's own tree: what a reconnected status MCP loads. @param {string} primary @param {Run} run */
 function copyOnMain(primary, run) {
-  for (const file of [`${SYSTEM_FOLDER}/VERSION`, 'VERSION']) {
-    if (file === 'VERSION' && !fs.existsSync(path.join(primary, 'train', 'dispatch.sh'))) continue;
-    const r = run('git', ['-C', primary, 'show', `origin/main:${file}`], { timeout: 10_000 });
-    if (r.status === 0) return isRelease(r.stdout.trim()) ? r.stdout.trim() : null;
-  }
-  return null;
+  return releaseAt((rev, file) => {
+    const r = run('git', ['-C', primary, 'show', `${rev}:${file}`], { timeout: 10_000 });
+    return r.status === 0 ? r.stdout : null;
+  }, 'origin/main');
 }
 
 /** @param {string} dir */
@@ -309,15 +309,21 @@ function pluginStep({ primary, copy, dryRun, pending, refresh }) {
 /** Main's release against the one asked for: a line and exit 3 while main holds an older one. @param {string | null} copy @param {string | null} to */
 const shortOf = (copy, to) => (to && (!copy || isNewer(to, copy)) ? [`origin/main holds ${copy ?? 'no release read'}, not ${to}: its update is not merged yet, so this machine is on main's; run this again once main holds ${to}`] : []);
 
-/** @param {import('../lib/session-hook.mjs').Moved} moved */
-const movedSaid = (moved) => (moved.state === 'current' ? 'holds origin/main already' : moved.state === 'refused' ? `not moved to origin/main: ${moved.why}` : moved.text);
+/** The move, with the release its pin names laid where nothing moved too; `stop`: why the steps after it wait. @param {Parameters<typeof moveCheckout>[0]} o @param {string} log @returns {{ state: import('../lib/session-hook.mjs').Moved['state'], said: string, stop: string | null }} */
+function broughtUp(o, log) {
+  const moved = moveCheckout(o);
+  if (moved.state === 'refused') return { state: moved.state, said: `not moved to origin/main: ${moved.why}`, stop: "nothing else ran: this project's Factory Center, the plugin and the sessions are left as they are" };
+  const { laid, text } = moved.state === 'current' ? layPinned({ dir: o.primary, env: o.env, log, run: o.run, follow: o.follow, dryRun: o.dryRun, isLaid: o.isLaid }) : moved;
+  const said = [...(moved.state === 'current' ? ['holds origin/main already'] : []), ...(text ? [text] : []), ...(o.dryRun && !laid ? ['the run itself would stop here until that release is laid'] : [])].join('; ');
+  return { state: moved.state, said, stop: laid || o.dryRun ? null : 'nothing else ran: run this again once that release is laid' };
+}
 
 /** #2676: a live rt upgrade, whose own step this may be, moves the hub once, after its last deployment. @param {Parameters<typeof bringHub>[0]} o */
 const hubTurn = async (o) => (readUpgrade(o.home)?.live ? { ok: true, line: 'left to the rt upgrade that runs, which moves it at its end' } : bringHub(o).catch((error) => ({ ok: false, line: `not moved (${firstLine(error)})` })));
 
 /**
  * The catch-up's steps in order: the lines said and the exit. Every effect comes in through `o`, so a test runs it whole.
- * @param {{ env: NodeJS.ProcessEnv, cwd: string, dryRun?: boolean, inPage?: boolean, to?: string | null, run?: Run, busy?: ReturnType<typeof busyRunner>, start?: typeof startAfterMove, refresh?: typeof startRefresh, hub?: HubAt, post?: typeof fetch, alive?: (pid: number) => string | null, where?: (pid: number) => string | null, ops?: Partial<HubOps>, plugin?: Refresh }} o
+ * @param {{ env: NodeJS.ProcessEnv, cwd: string, dryRun?: boolean, inPage?: boolean, to?: string | null, run?: Run, busy?: ReturnType<typeof busyRunner>, start?: typeof startAfterMove, refresh?: typeof startRefresh, follow?: Parameters<typeof moveCheckout>[0]['follow'], hub?: HubAt, post?: typeof fetch, alive?: (pid: number) => string | null, where?: (pid: number) => string | null, ops?: Partial<HubOps>, plugin?: Refresh }} o
  * @returns {Promise<{ code: number, lines: string[] }>}
  */
 export async function catchUp({ env, cwd, dryRun = false, inPage = false, to = null, ...seams }) {
@@ -337,10 +343,12 @@ export async function catchUp({ env, cwd, dryRun = false, inPage = false, to = n
     if (!(error instanceof ConfigError)) throw error;
     return { code: 1, lines: [`the primary checkout ${primary}: not moved, its settings cannot be read (${firstLine(error)}); nothing else ran`] };
   }
-  const moved = moveCheckout({ primary, env: there, state: stateRoot(home), settings, run, busy, start: ownStart, refresh, dryRun });
-  const said = `the primary checkout ${primary}: ${movedSaid(moved)}`;
-  if (moved.state === 'refused') return { code: 1, lines: [said, "nothing else ran: this project's Factory Center, the plugin and the sessions are left as they are"] };
   const deployment = settings.deployment || null;
+  /** @type {import('../lib/session-hook.mjs').IsLaid} */
+  const isLaid = (dir, pin) => laidCheck(dir, /** @type {import('../lib/pin.mjs').Pin} */ (pin)).state === 'ok';
+  const moved = broughtUp({ primary, env: there, state: stateRoot(home), settings, run, busy, start: ownStart, refresh, follow: seams.follow, dryRun, isLaid }, path.join(stateFolder(home, deployment), AFTER_LOG));
+  const said = `the primary checkout ${primary}: ${moved.said}`;
+  if (moved.stop) return { code: 1, lines: [said, moved.stop] };
   const id = deployment ?? FIRST;
   const server = await restartServer({ home, id, dryRun, inPage, hub, post });
   const copy = copyOnMain(primary, run);

@@ -21,7 +21,7 @@ import { discover } from '../../train/ops/hub.mjs';
 import { MACHINE } from '../../train/update-migrate.mjs';
 import { dispatcherCheckout } from '../../train/watch/rt-version.mjs';
 import { listOf, masked, readScheduleLine, scheduleLine } from '../../train/watch/schedule-line.mjs';
-import { scheduledScript } from '../../train/watchdog.mjs';
+import { scheduledLine } from '../../train/watchdog.mjs';
 
 const RT = systemRoot();
 const READER = path.join(RT, 'train/watch/schedule-line.mjs');
@@ -73,7 +73,7 @@ function home(name, text) {
   fs.writeFileSync(path.join(h, 'cron.txt'), `${text}\n`);
   fs.writeFileSync(path.join(h, 'bin/crontab'), `#!/bin/sh\ncat '${path.join(h, 'cron.txt')}'\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(h, 'bin/tmux'), '#!/usr/bin/env bash\ncase "$2" in rt-trains-shop) echo train-7 ;; *) exit 1 ;; esac\n', { mode: 0o755 });
-  fs.writeFileSync(path.join(h, 'bin/plutil'), `#!${process.execPath}\nconst t = require('fs').readFileSync(process.argv[7], 'utf8');\nconst m = /<key>ProgramArguments<\\/key>\\s*<array>\\s*<string>([^<]*)<\\/string>/.exec(t);\nif (!m || !/<\\/plist>\\s*$/.test(t)) process.exit(1);\nconsole.log(m[1]);\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(h, 'bin/plutil'), `#!${process.execPath}\nconst t = require('fs').readFileSync(process.argv[7], 'utf8');\nconst m = /<key>ProgramArguments<\\/key>\\s*<array>([^]*?)<\\/array>/.exec(t);\nif (!m || process.argv[3] !== 'ProgramArguments' || process.argv[4] !== 'json') process.exit(1);\nconsole.log(JSON.stringify([...m[1].matchAll(/<string>([^<]*)</g)].map((w) => w[1])));\n`, { mode: 0o755 });
   const env = { PATH: `${path.join(h, 'bin')}:${process.env.PATH}`, HOME: h, TERM: 'xterm', DISPATCH_CRONTAB: path.join(h, 'bin/crontab') };
   const sh = (/** @type {string} */ file, /** @type {string[]} */ args, more = {}) => spawnSync('bash', [file, ...args], { encoding: 'utf8', timeout: 60_000, env: { ...env, ...more } });
   return { home: h, env, sh, run: () => ok(text) };
@@ -91,13 +91,13 @@ function jsRows(m, text, deployments) {
     stateWriters: stateWriters(m.home, text).map((s, i) => row(deployments[i], sys(s))),
     dispatcherCheckout: deployments.map((d) => row(d, dispatcherCheckout(text, d, ''))),
     discover: discover({ home: m.home, env: { DISPATCH_CRONTAB: 'CRONTAB' }, run: /** @type {any} */ ((/** @type {string} */ cmd) => (cmd === 'CRONTAB' ? m.run() : { status: 1, stdout: '', stderr: '' })) }).projects.filter((p) => p.from === 'schedule').map((p) => row(p.deployment, p.system)),
-    watchdog: deployments.map((d) => row(d, sys(String(scheduledScript(d, { home: m.home, env: m.env }))))),
+    watchdog: deployments.map((d) => row(d, scheduledLine(d, { home: m.home, env: m.env })?.system ?? null)),
   };
 }
 
 // protects: [2127-71aa4a] a line with NAME=value before its script read as a path, or its assignments lost
 test('[2127-71aa4a] readScheduleLine reads a line with bare, single- and double-quoted assignments as the plain line, its env kept byte for byte', () => {
-  assert.deepEqual(readScheduleLine(PLAIN), { deployment: null, schedule: SCHEDULE, env: '', assignments: [], script: `${A}/train/dispatch.sh`, system: A, log: '/l/x.log', redirections: ['1>> /l/x.log', '2>&1'] });
+  assert.deepEqual(readScheduleLine(PLAIN), { deployment: null, schedule: SCHEDULE, env: '', assignments: [], launcher: null, checkout: A, script: `${A}/train/dispatch.sh`, system: A, log: '/l/x.log', redirections: ['1>> /l/x.log', '2>&1'] });
   const env = /** @type {any} */ (readScheduleLine(ENV));
   assert.deepEqual([env.deployment, env.system, env.env, env.assignments.map((/** @type {any} */ a) => [a.name, a.value])], ['shop', B, 'RT_OWNERS=a RT_BILLING_EXPORT=p.d.t', [['RT_OWNERS', 'a'], ['RT_BILLING_EXPORT', 'p.d.t']]]);
   assert.match(QUOTED, / X='a b' Y="c d" '.*\/it'\\''s 100\\%\/sys\/train\/dispatch\.sh' --tick /);

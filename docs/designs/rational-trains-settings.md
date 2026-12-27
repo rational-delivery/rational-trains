@@ -402,7 +402,7 @@ Invisible to a reader of the repository, so each is named here with the command 
 - **Set:** the board's own settings (a new field: `gh project field-create`, then its id in `./quality/board.mjs`'s FIELD_IDS)
 - **From the repository:** `./quality/board.mjs`, `./quality/project-fields.mjs`, `./quality/statuses.mjs`
 
-## Read from the environment, and not settings (195)
+## Read from the environment, and not settings (196)
 
 No file of any level sets these, and the loader refuses one there. Each group says why.
 
@@ -430,6 +430,7 @@ A switch, `RT_<name>` for each of `QUALITY_OFF`, `LEDGER_OFF`, `LEASES_OFF`, `TE
 | step | `NODE_OPTIONS`, `NODE_TEST_CONTEXT` | set by mutator's adapter on the mutator it starts and every test under it (#744): Node's options that keep a test run through a link in the overlay, and Node's test-runner context, dropped so a nested `node --test` runs its files |
 | step | `RT_VERSION`, `RT_NODE_MIRROR` | a person's word to one run of the install script, bin/install.sh, or of the launcher, bin/rt, before any checkout or settings file is read: the release it lays or runs, and a mirror in place of https://nodejs.org/dist (#2669, #2670) |
 | step | `RT_TEST_WORKERS` | a lane's test budget, from its brief's line (train/lane-budget.mjs), which the product's Vite config narrows its workers to (#964) |
+| step | `LAID_FOR` | cloud-test.sh, cloud-e2e.sh and cloud-sweep.sh hand it to themselves as they start again from the pinned release: their own process id, so they do it once (#2753) |
 | step | `RT_SEAM_INVOCATION`, `RT_SEAM_RESULT` | set by lib/seams/validate.mjs on the seam adapter it invokes, which ci/static/declare.mjs --run is for the factory's static adapters: the invocation's file and the result's, the seam's contract (#454, #455) |
 | step | `RT_HUB_SUPERVISED` | set by the Factory Center hub's unit and LaunchAgent (train/machine.mjs --hub) on the hub they start, so it alone exits on its checkout's new code, to be started again (#2011) |
 | step | `DISPATCH_KICK`, `DISPATCH_TICK_WAIT`, `DISPATCH_TICK_LOCKED`, `GATE_RESERVE_NOW`, `GATE_WEEKLY_RESERVE_NOW`, `GATE_SOURCE`, `GATE_USAGE_TRAIN`, `GATE_USAGE_CAR`, `GATE_USAGE_LANE`, `GATE_USAGE_SOURCE` | the dispatcher and the gate pass it to the script they call: what this tick is, the reserves already resolved, who asked and for which car |

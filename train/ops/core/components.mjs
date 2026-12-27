@@ -7,7 +7,7 @@ import { hash } from './base.mjs';
  *   applies false: this installation has no such component; differs: no version read, yet not the copy's
  * @typedef {Reading & { state: 'ok' | 'behind' | 'unreadable' | 'n/a' }} Component
  * @typedef {{ version: string | null, code: string | null }} Code
- * @typedef {{ key: string, version: string | null, sha: string | null, step: string | null, at: string | null, why: string, lines: string[], commands: string[] }} Stop
+ * @typedef {{ key: string, version: string | null, sha: string | null, step: string | null, at: string | null, why: string, lines: string[], commands: string[], unfinished?: true }} Stop  unfinished: its way back failed too, so the machine is between two releases
  */
 
 /**
@@ -16,17 +16,31 @@ import { hash } from './base.mjs';
  */
 const COMMAND = /\b(?:bash|sh|node|npx) [^\s,;()`'"]*[./][^\s,;()`'"]*(?: (?:--(?:only|set-state|take-job|fact|deployment|reviewer|tag|step) [\w.-]+|--?[\w-]+(?: (?:v?\d[\w.-]*|<[^>\s]+>|[\w.-]*\/[\w./-]*))?))*/g;
 
+/** What an activation left unfinished: the line that says so, and its way back by hand. @param {any} u @param {string} said the failure's own reason, told already */
+function unfinishedOf(u, said) {
+  if (!u) return null;
+  const at = `${u.version ?? 'a release'} (${String(u.sha ?? '?').slice(0, 8)})`;
+  const why = u.why === said ? '' : ` (${u.why})`;
+  return {
+    line: `The way back to ${u.from?.version ?? 'the release before it'} failed too, after ${at} failed at its step ${u.step ?? 'unknown'}${why}: this machine is between the two until an activation ends.`,
+    commands: Array.isArray(u.commands) ? u.commands.map(String) : [],
+  };
+}
+
 /**
- * #2210: activation.json's failed activation, its reason word for word, each ❌ item a line and each command it names once;
- * null where none failed since the last that succeeded. `key` is the incident: the same failure tick after tick is one.
+ * #2210: activation.json's failed activation, its reason word for word, each ❌ item a line and each command it names once, with the way
+ * back of one left unfinished; null where none failed since the last that succeeded. `key` is the incident: the same failure tick after tick is one.
  * @param {any} record @returns {Stop | null}
  */
 export function activationStop(record) {
   const f = record?.failed;
   if (typeof f?.why !== 'string' || !f.why.trim()) return null;
+  const open = unfinishedOf(record.unfinished, f.why);
   const text = (/** @type {unknown} */ v) => (typeof v === 'string' ? v : null);
   const lines = f.why.split(/\n|; (?=❌)/).map((/** @type {string} */ l) => l.trim()).filter(Boolean);
-  return { key: `${text(f.sha) ?? '?'}:${text(f.step) ?? '?'}:${hash(f.why)}`, version: text(f.version), sha: text(f.sha), step: text(f.step), at: text(f.at), why: f.why, lines, commands: [...new Set(f.why.match(COMMAND) ?? [])] };
+  const stop = { key: `${text(f.sha) ?? '?'}:${text(f.step) ?? '?'}:${hash(f.why)}`, version: text(f.version), sha: text(f.sha), step: text(f.step), at: text(f.at), why: f.why, lines, commands: [...new Set(f.why.match(COMMAND) ?? [])] };
+  if (!open) return stop;
+  return { ...stop, key: `${stop.key}:unfinished`, lines: [...lines, open.line], commands: [...new Set([...stop.commands, ...open.commands])], unfinished: true };
 }
 
 /** This page's server waits this long behind its copy for the hub's own restart, a minute apart (#1862), before the strip. */
@@ -133,7 +147,7 @@ export function serverGap(served) {
 /** #2210: a failed activation's strip, whole; its commands in the primary checkout `dir` (#2417). @param {Stop} activation @param {string | null | undefined} dir */
 const stopStrip = (activation, dir) => ({
   key: `activation:${activation.key}${dir ? '' : ':no-folder'}`,
-  text: `The activation of ${activation.version ?? 'the new release'} failed at its step ${activation.step ?? 'unknown'}; the release before it stays installed. Do what each line says, then the next tick tries again:`,
+  text: `The activation of ${activation.version ?? 'the new release'} failed at its step ${activation.step ?? 'unknown'}; ${activation.unfinished ? 'this machine is between two releases. The next tick tries again, or run each command in turn to go back' : 'the release before it stays installed. Do what each line says, then the next tick tries again'}:`,
   button: null,
   lines: activation.lines,
   commands: dir ? activation.commands.map((c) => `cd ${shellWord(dir)} && ${c}`) : [],

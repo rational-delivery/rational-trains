@@ -242,6 +242,7 @@ export async function withPrCheckout({ pr, name, out: outArg, allowOtherHead = f
   fs.mkdirSync(out, { recursive: true });
   let made = false;
   try {
+    // A pinned release is never laid here: a review reads the product's change, not what git ignores.
     git(repo, 'worktree', 'add', '--quiet', '--detach', checkout, view.headRefOid);
     made = true;
     const allFiles = withoutAgentInstructions(checkout, listFiles(checkout));

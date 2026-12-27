@@ -112,7 +112,7 @@ test('#732 on macOS the dispatchers are read from their LaunchAgents', () => {
   fs.writeFileSync(path.join(agents, `${LABEL_PREFIX}.dispatcher.plist`), `${first}/train/dispatch.sh\n`);
   fs.writeFileSync(path.join(agents, `${LABEL_PREFIX}.dispatcher.other.plist`), `${other}/train/dispatch.sh\n`);
   fs.writeFileSync(path.join(agents, `${LABEL_PREFIX}.watchdog.plist`), '/x/watchdog.sh\n');
-  fs.writeFileSync(path.join(m.home, 'bin', 'plutil'), '#!/bin/sh\n[ "$2" = ProgramArguments.0 ] && head -n 1 "$6"\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(m.home, 'bin', 'plutil'), '#!/bin/sh\n[ "$2" = ProgramArguments ] && [ "$3" = json ] && printf \'["%s","--tick"]\' "$(head -n 1 "$6")"\n', { mode: 0o755 });
   const r = m.tw(['-l'], { RT_PLATFORM_STANDIN: 'darwin' });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(r.stdout.trim().split('\n'), [`Shop\t-\t${first}/train/watch/train-watch`, `other\tother\t${other}/train/watch/train-watch`]);

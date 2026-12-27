@@ -814,11 +814,13 @@ function readStatus(rows, v) {
 
 /**
  * #2210: the deployment's failed activation, its train the one it holds back (the running one, else the next ready) or none;
- * one the dispatcher already runs, or with nothing left to activate (not behind main), is stale. @param {import('./ops/core/components.mjs').Stop | null} stop @param {Row[]} trains @param {State['versions']} versions
+ * one the dispatcher already runs, or with nothing left to activate (not behind main), is stale, but for one left unfinished, which
+ * its own end alone clears. @param {import('./ops/core/components.mjs').Stop | null} stop @param {Row[]} trains @param {State['versions']} versions
  */
 function failedActivation(stop, trains, versions) {
   const running = versions?.dispatcher?.sha;
-  if (!stop || versions?.dispatcher?.behind === 0 || (running && stop.sha?.startsWith(running))) return null;
+  if (!stop) return null;
+  if (!stop.unfinished && (versions?.dispatcher?.behind === 0 || (running && stop.sha?.startsWith(running)))) return null;
   return { ...stop, train: firstIn(trains, 'running') ?? readyFirst(trains) };
 }
 

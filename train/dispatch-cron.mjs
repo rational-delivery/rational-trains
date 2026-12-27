@@ -6,11 +6,14 @@ import { socketOf } from './arrival.mjs';
 import { clearPendingNames, deploymentOf, dispatcherWorktree, holdLock, named, stateDir, systemNameOf, tickLock, viewName } from '../lib/files.mjs';
 import { ENV_FILE, MACHINE_NAMES, ownVersion, PENDING_NAMES, primaryCheckout, REGISTRY } from '../lib/settings.mjs';
 import { agentFile, agentsOf, agentState, labelOf, loadAgent, looseAgent, minutesOf, readAgent, renderAgent, unloadAgent } from '../lib/launchd.mjs';
+import { layWorktree, moveLaid } from '../lib/lay-worktree.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
 import { jobEnv, platformOf } from '../lib/platform.mjs';
 import { doorbellTrain, processesUnder } from '../lib/processes.mjs';
 import { productRoot, SYSTEM_FOLDER, systemPrefix } from '../lib/system-root.mjs';
 import { VERSION_FILE } from '../lib/version.mjs';
-import { assignment, keptEnv, lineDeployment, masked, readScheduleLine, scheduleLine, TAG, unreadLine } from './watch/schedule-line.mjs';
+import { pathOf, scheduleCommand } from './schedule-command.mjs';
+import { assignment, bareDir, keptEnv, lineDeployment, masked, readProgram, readScheduleLine, runsIn, scheduleLine, TAG, unreadLine } from './watch/schedule-line.mjs';
 
 /** @param {string} worktree */
 const dispatchSh = (worktree) => path.join(worktree, `${systemPrefix()}train/dispatch.sh`);
@@ -28,6 +31,7 @@ export const remoteName = (n, deployment = null, name = null) => {
 export function placesOf({ env, home, checkout, deployment = undefined }) {
   let name = deployment;
   const d = () => (name === undefined ? (name = deploymentOf(env)) : name);
+  const asked = () => bareDir(env.DISPATCH_WORKTREE ?? '');
   const log = () => env.DISPATCH_LOG || path.join(home, '.claude', 'logs', `${named('dispatcher', d())}.log`);
   return {
     get deployment() {
@@ -54,11 +58,11 @@ export function placesOf({ env, home, checkout, deployment = undefined }) {
     },
     /** The one the schedule runs: its old name's while only that one is there (#494). */
     get worktree() {
-      return env.DISPATCH_WORKTREE || dispatcherWorktree(checkout(), d());
+      return asked() || dispatcherWorktree(checkout(), d());
     },
     /** The one --install makes. */
     get newWorktree() {
-      return env.DISPATCH_WORKTREE || path.join(path.dirname(checkout()), named(MACHINE_NAMES.dispatcher, d()));
+      return asked() || path.join(path.dirname(checkout()), named(MACHINE_NAMES.dispatcher, d()));
     },
   };
 }
@@ -79,8 +83,17 @@ export const tagOf = (deployment = null) => (deployment == null ? TAG : `${TAG},
 /** A named deployment's line is TAG plus `, deployment <name>`; each reader takes only its own deployment's lines. @param {string} line @param {string | null} [deployment] */
 export const ownLine = (line, deployment = null) => line.includes(TAG) && lineDeployment(line) === (deployment ?? null);
 
-/** @param {any} c @param {string} [env] the kept NAME=value text, as the line had it */
-export const cronLine = (c, env = '') => scheduleLine({ schedule: scheduleOf(c.deployment), env, script: dispatchSh(c.worktree), log: c.cronLog, deployment: c.deployment ?? null });
+/** @param {any} c @param {string[]} program @param {string} [env] the kept NAME=value text, as the line had it */
+const lineOf = (c, program, env = '') => scheduleLine({ schedule: scheduleOf(c.deployment), env, program, log: c.cronLog, deployment: c.deployment ?? null });
+
+/** What this deployment's schedule is installed to run, and what is said where a pinned one keeps its script. @param {any} c @param {{ PATH?: string, run?: Run }} [job] PATH: the schedule's own */
+function commandOf(c, job = {}) {
+  const { words, why } = scheduleCommand({ home: c.home, worktree: c.worktree, script: dispatchSh(c.worktree), ...job });
+  return { words, said: why ? [`== ${why}`] : [] };
+}
+
+/** @param {any} c @param {string} [env] */
+export const cronLine = (c, env = '') => lineOf(c, commandOf(c).words, env);
 
 /** #2075: the project-level settings the system's own deployment keeps in its schedule, as its product file leaves them out. */
 export const PROCESS_ONLY = Object.freeze(REGISTRY.filter((e) => e.processOnly).map((e) => e.variable));
@@ -109,20 +122,25 @@ function agentLines(home) {
     } catch (error) {
       return [unreadLine(`the LaunchAgent ${file} is not read (${error instanceof Error ? error.message : error})`, deployment)];
     }
-    const program = Array.isArray(agent?.program) ? agent.program : [];
-    if (typeof agent?.log !== 'string' || program.length !== 2 || program[1] !== '--tick' || typeof program[0] !== 'string') return [unreadLine(`the LaunchAgent ${file} runs no dispatch.sh --tick with a log`, deployment)];
+    if (typeof agent?.log !== 'string' || !readProgram(agent.program)) return [unreadLine(`the LaunchAgent ${file} runs no dispatch.sh --tick or rt tick --checkout with a log`, deployment)];
     if (agent.minutes?.some((m) => !Number.isInteger(m))) return [unreadLine(`the LaunchAgent ${file} runs on a calendar of more than minutes`, deployment)];
     const minutes = Array.isArray(agent.minutes) ? agent.minutes.join(',') : '-';
-    return [scheduleLine({ schedule: minutes === scheduled ? scheduleOf(deployment) : `${minutes} * * * *`, script: program[0], log: agent.log, deployment })];
+    return [scheduleLine({ schedule: minutes === scheduled ? scheduleOf(deployment) : `${minutes} * * * *`, program: agent.program, log: agent.log, deployment })];
   });
 }
 
-/** A command's runner, `runner` or an update's own: a schedule or a worktree's lock is read and written through either. @typedef {(cmd: string, args: string[], o?: { input?: string, timeout?: number }) => { status: number | null, stdout: string, stderr: string }} Run */
+/** A command's runner, `runner` or an update's own: a schedule or a worktree's lock is read and written through either. @typedef {(cmd: string, args: string[], o?: { input?: string, timeout?: number, env?: Record<string, string> }) => { status: number | null, stdout: string, stderr: string }} Run */
 
 /** @param {any} c its home and crontab @param {Run} [run] @returns {string} */
 export const readSchedule = (c, run = runner) => (onMac() ? agentLines(c.home).map((l) => `${l}\n`).join('') : readCrontab(c, run));
 
 export const scheduleLines = (c, run = runner) => linesOf(readSchedule(c, run)).filter((l) => l.includes(TAG)).join('\n');
+
+/** launchd.mjs reads a run's error as an Error; runner's is its message. @param {Run} run @returns {import('../lib/launchd.mjs').Run} */
+export const asLaunchd = (run) => (cmd, args) => {
+  const r = /** @type {any} */ (run(cmd, args));
+  return { ...r, error: r.error ? new Error(r.error) : undefined };
+};
 
 /** What --status says of this deployment's agent: launchd runs it, so no crontab line (#593). */
 export function agentStatus(c, run = runner) {
@@ -130,12 +148,7 @@ export function agentStatus(c, run = runner) {
   const agent = agentsOf(c.home, 'dispatcher').find((a) => a.label === label)?.agent;
   let state;
   try {
-    // launchd.mjs reads a run's error as an Error, runner's is its message.
-    const asLaunchd = (/** @type {string} */ cmd, /** @type {string[]} */ args) => {
-      const r = run(cmd, args);
-      return { ...r, error: r.error ? new Error(r.error) : undefined };
-    };
-    const s = agentState({ label, run: asLaunchd });
+    const s = agentState({ label, run: asLaunchd(run) });
     state = `${s.loaded ? 'loaded' : 'NOT loaded'}${s.disabled ? ', disabled in Login Items' : ''}`;
   } catch (error) {
     state = `whether loaded is not known: ${error.message}`;
@@ -173,9 +186,27 @@ export function readCrontab(c, run) {
   throw new Error(`crontab -l failed (${firstLine(r)})`);
 }
 
-function writeCrontab(c, run, text) {
+export function writeCrontab(c, run, text) {
   const r = run(c.crontab, ['-'], { input: text, timeout: 30_000 });
   if (r.status !== 0) throw new Error(`crontab - failed (${firstLine(r)})`);
+}
+
+/** Why a person's stopped agent is not loaded again; null for one that runs. @param {string} label @param {Run} run @returns {string | null} */
+export function stoppedAgent(label, run) {
+  const { loaded, disabled } = agentState({ label, run: asLaunchd(run) });
+  return loaded && !disabled ? null : loaded ? 'disabled' : 'not loaded';
+}
+
+/** An installed agent loaded with other keys; a load that fails puts the old one back. @param {{ home: string, had: string, agent: import('../lib/launchd.mjs').Agent, run: Run }} o had: its file's text */
+export function reloadAgent({ home, had, agent, run }) {
+  const { label } = agent;
+  const load = (/** @type {string} */ text) => loadAgent({ home, label, text, run: asLaunchd(run) });
+  try {
+    load(renderAgent(agent));
+  } catch (error) {
+    load(had);
+    throw error;
+  }
 }
 
 /**
@@ -190,20 +221,11 @@ function moveAgentMinute(home, deployment, run, { from, to, dry }) {
   const agent = readAgent(had);
   if (!agent) return { left: `the LaunchAgent ${file} is not read as written: dispatch.sh --install writes its minutes` };
   if (agent.minutes?.join(',') !== minutesOf(from).join(',')) return `the LaunchAgent ${label} runs at minutes ${agent.minutes?.join(',') ?? '-'}: left as it is`;
-  const asLaunchd = (/** @type {string} */ cmd, /** @type {string[]} */ args) => {
-    const r = /** @type {any} */ (run(cmd, args));
-    return { ...r, error: r.error ? new Error(r.error) : undefined };
-  };
-  const state = agentState({ label, run: asLaunchd });
-  if (!state.loaded || state.disabled) return { left: `the LaunchAgent ${label} is ${state.loaded ? 'disabled' : 'not loaded'}: its minutes move once dispatch.sh --install loads it` };
+  const stopped = stoppedAgent(label, run);
+  if (stopped) return { left: `the LaunchAgent ${label} is ${stopped}: its minutes move once dispatch.sh --install loads it` };
   const minutes = minutesOf(to);
   if (dry) return `would move the LaunchAgent ${label} to minutes ${minutes.join(',')}`;
-  try {
-    loadAgent({ home, label, text: renderAgent({ ...agent, minutes }), run: asLaunchd });
-  } catch (error) {
-    loadAgent({ home, label, text: had, run: asLaunchd });
-    throw error;
-  }
+  reloadAgent({ home, had, agent: { ...agent, minutes }, run });
   return `moved the LaunchAgent ${label} to minutes ${minutes.join(',')}`;
 }
 
@@ -232,11 +254,11 @@ export function moveTickMinute({ home, deployment, crontab, run = runner, dry = 
 
 const gitIn = (run, dir) => (args) => run('git', ['-C', dir, ...args], { timeout: 120_000 });
 
-/** A commit from #933 on carries the controller, and a rollback to it runs its own installers; an older one moves as before. */
+/** A commit from #933 on carries the controller, and so does every release a pin names; a rollback to it runs its own installers, an older one moves as before. */
 function controlled(run, dir) {
   const has = (/** @type {string} */ file) => gitIn(run, dir)(['cat-file', '-e', `HEAD:${file}`]).status === 0;
   const at = [`${SYSTEM_FOLDER}/`, ''].find((prefix) => has(`${prefix}lib/system-root.mjs`));
-  return at !== undefined && has(`${at}train/activate.mjs`);
+  return has(PIN_FILE) || (at !== undefined && has(`${at}train/activate.mjs`));
 }
 
 /** What a tick refuses, --install and an update refuse too: a person looks at local changes, nobody discards them. */
@@ -250,7 +272,7 @@ function refuseWorktree(c, run, wt) {
   if (changes.status !== 0 || changes.stdout.trim()) throw new Error(`${wt} has local changes, or its status could not be read (git -C ${quote(wt)} status): a tick refuses it too; nothing was changed`);
 }
 
-/** The worktree that is there, moved to the fetched origin/main; throws what a tick refuses. @returns {{ was: string | null, now: string | null, fetchFailed?: string }} */
+/** The worktree that is there, moved to the fetched origin/main with the release it pins; throws what a tick refuses. @returns {{ was: string | null, now: string | null, fetchFailed?: string }} */
 export function moveWorktree(c, run = runner) {
   const [git, inWt] = [gitIn(run, c.repo), gitIn(run, c.worktree)];
   refuseWorktree(c, run, c.worktree);
@@ -258,8 +280,7 @@ export function moveWorktree(c, run = runner) {
   if (fetched.status !== 0) return { was: null, now: null, fetchFailed: firstLine(fetched) };
   const head = () => inWt(['rev-parse', '--short', 'HEAD']).stdout.trim();
   const was = head();
-  const moved = inWt(['checkout', '-q', '--detach', 'origin/main']);
-  if (moved.status !== 0) throw new Error(`${c.worktree} did not move to origin/main (${firstLine(moved)})`);
+  moveLaid(c.worktree, 'origin/main', inWt, { home: c.home, env: c.env });
   return { was, now: head() };
 }
 
@@ -277,11 +298,11 @@ function installAgent(c, run, names) {
     throw new Error(`the LaunchAgent ${file} is not read (${error instanceof Error ? error.message : error}), so the environment a person gave it would be lost: nothing changed; move it aside, then run --install again`);
   }
   const { values, notes } = processValues(c, names, had);
-  const program = [dispatchSh(c.worktree), '--tick'];
   const env = { ...had, ...values, ...jobEnv({ home: c.home, platform: 'darwin' }), HOME: c.home };
+  const { words: program, said } = commandOf(c, { PATH: env.PATH, run });
   const text = renderAgent({ label, program, env, minutes: minutesOf(scheduleOf(c.deployment)), log: c.cronLog, abandonProcessGroup: true, processType: 'Interactive' });
   const lines = loadAgent({ home: c.home, label, text, run });
-  return [lines[0].startsWith('already there') ? `== the LaunchAgent is ${lines[0]}` : `== loaded the LaunchAgent ${label}:\n${lines.join('\n')}`, ...notes].join('\n');
+  return [...said, lines[0].startsWith('already there') ? `== the LaunchAgent is ${lines[0]}` : `== loaded the LaunchAgent ${label}:\n${lines.join('\n')}`, ...notes].join('\n');
 }
 
 /**
@@ -302,9 +323,9 @@ function processValues(c, names, had) {
 
 /**
  * #2127: the NAME=value text of the line --install writes: the line's own kept byte for byte, a shell's value written where it
- * differs, a missing one added at the end. @param {any} c @param {readonly string[]} names @param {string} before
+ * differs, a missing one added at the end. @param {any} c @param {readonly string[]} names @param {string} before @param {Run} run
  */
-function lineEnv(c, names, before) {
+function lineEnv(c, names, before, run) {
   const own = taggedLines(before, c.deployment ?? null).filter((l) => readScheduleLine(l));
   const line = own.find((l) => !('unread' in /** @type {object} */ (readScheduleLine(l)))) ?? own[0];
   const kept = line == null ? { env: '', assignments: [] } : keptEnv(line);
@@ -313,7 +334,9 @@ function lineEnv(c, names, before) {
   const words = kept.assignments.map((a) => (a.name in values && a.value !== values[a.name] ? assignment(a.name, values[a.name]) : a.raw));
   for (const [name, value] of Object.entries(values)) if (!kept.assignments.some((a) => a.name === name)) words.push(assignment(name, value));
   const same = words.length === kept.assignments.length && words.every((w, i) => w === kept.assignments[i].raw);
-  return { env: same ? kept.env : words.join(' '), notes };
+  const lines = linesOf(before);
+  const at = lines.findIndex((l) => ownLine(l, c.deployment ?? null));
+  return { env: same ? kept.env : words.join(' '), PATH: pathOf(lines, at < 0 ? lines.length : at, kept.assignments, { home: c.home, run }), notes };
 }
 
 const watchPath = (wt) => path.join(wt, systemPrefix(), 'train/watch/train-watch');
@@ -351,6 +374,19 @@ export function installRefusal(checkout, worktree = null) {
   return `no ${ENV_FILE} in ${checkout}${primary !== checkout ? ` nor in its primary checkout, ${primary}` : ''}: ${nothing}. Run the wizard first, from this checkout: node ${systemPrefix()}train/setup/wizard.mjs`;
 }
 
+/** The release a dispatcher's worktree just cut pins; where it cannot be laid the worktree goes again. @param {any} c @param {Run} run @param {string} wt @param {string[]} out */
+function layCut(c, run, wt, out) {
+  try {
+    layWorktree(wt, { home: c.home, env: c.env, log: (line) => out.push(`== ${line}`) });
+  } catch (error) {
+    gitIn(run, c.repo)(['worktree', 'remove', '--force', wt]);
+    throw new Error([...out, `== ${/** @type {Error} */ (error).message}`, nothingInstalled(wt)].join('\n'), { cause: error });
+  }
+}
+
+/** @param {string | null} removed the worktree this run had made */
+const nothingInstalled = (removed) => `== nothing installed${removed ? `, and ${removed} removed again` : ''}: the schedule is as it was`;
+
 /**
  * --install's worktree through the controller (#934), under this deployment's tick lock: the one there, or one made at the commit
  * `from` runs, then activated. Anything short of activated or current installs nothing, and a worktree it made goes again.
@@ -372,6 +408,7 @@ function activateWorktree(c, run, /** @type {{ wt: string, from: string, activat
       if (added.status !== 0) throw new Error(`the worktree ${wt} was not made (${firstLine(added)})`);
       out.push(`== made the dispatcher's worktree ${wt} at ${at.slice(0, 7)}, the release that runs now`);
     } else out.push(`== the dispatcher's worktree is there: ${wt}`);
+    if (made) layCut(c, run, wt, out);
     try {
       r = activate({ caller: 'install', inTick: true, env: { ...(c.env ?? process.env), DISPATCH_WORKTREE: wt }, home: c.home, deployment: c.deployment ?? null });
       out.push(...r.lines.map((l) => `   ${l}`));
@@ -381,7 +418,7 @@ function activateWorktree(c, run, /** @type {{ wt: string, from: string, activat
   } finally {
     fs.closeSync(fd);
   }
-  if (r.state !== 'activated' && r.state !== 'current') throw new Error([...out, `== nothing installed${made ? `, and ${wt} removed again` : ''}: the schedule is as it was`].join('\n'));
+  if (r.state !== 'activated' && r.state !== 'current') throw new Error([...out, nothingInstalled(made ? wt : null)].join('\n'));
   return out;
 }
 
@@ -440,6 +477,7 @@ export function install(c, run = runner, o = {}) {
     const added = git(['worktree', 'add', '--detach', wt, 'origin/main']);
     if (added.status !== 0) throw new Error(`the worktree ${wt} was not made (${firstLine(added)})`);
     out.push(`== made the dispatcher's worktree ${wt}, detached at origin/main`);
+    layCut(c, run, wt, out);
   } else out.push(`== ${whereNow(wt, moveWorktree(c, run))}`);
   if (!fs.existsSync(dispatchSh(wt))) throw new Error(`${wt} has no ${systemPrefix()}train/dispatch.sh: origin/main does not carry the dispatcher yet. Run --install again once it does: it moves this worktree to origin/main`);
   fs.mkdirSync(path.dirname(c.cronLog), { recursive: true });
@@ -447,8 +485,10 @@ export function install(c, run = runner, o = {}) {
   if (onMac()) out.push(installAgent(c, run, names));
   else {
     const before = readCrontab(c, run);
-    const { env, notes } = lineEnv(c, names, before);
-    const line = cronLine(c, env);
+    const { env, PATH, notes } = lineEnv(c, names, before, run);
+    const { words, said } = commandOf(c, { PATH, run });
+    out.push(...said);
+    const line = lineOf(c, words, env);
     const after = withCronLine(before, line, c.deployment ?? null);
     if (after === before) out.push(`== the crontab line is already there:\n${masked(line)}`);
     else {
@@ -498,7 +538,6 @@ export function uninstall(c, run = runner) {
   return out.join('\n');
 }
 
-/** Null when the line is current, or when there is no line or no worktree to tell. @param {object} c @param {string[]} tagged @returns {string | null} */
 /** #2260: a line still at the shared 4-59/20 runs until the update moves it; on macOS a schedule reads as its minutes. @param {string} s */
 const ticksOf = (s) => {
   try {
@@ -509,17 +548,21 @@ const ticksOf = (s) => {
 };
 const sameTicks = (/** @type {string} */ had, /** @type {string} */ want) => [ticksOf(want), ticksOf(SCHEDULE)].includes(ticksOf(had));
 
+/** A read line ticks `worktree`: the launcher's by its checkout, any other by the dispatch.sh --install writes. @param {import('./watch/schedule-line.mjs').Read} r @param {string} worktree */
+export const ticksIn = (r, worktree) => (r.launcher == null ? r.script === dispatchSh(worktree) : runsIn(r, worktree));
+
+/** Null when the line is current, or when there is no line or no worktree to tell. @param {any} c @param {string[]} tagged @returns {string | null} */
 export function staleLine(c, tagged) {
   if (!tagged.length) return null;
   let want;
   try {
-    want = /** @type {import('./watch/schedule-line.mjs').Read} */ (readScheduleLine(cronLine(c)));
+    want = /** @type {import('./watch/schedule-line.mjs').Read} */ (readScheduleLine(lineOf(c, [dispatchSh(c.worktree), '--tick'])));
   } catch {
     return null;
   }
   const read = tagged.map((l) => ({ line: l, r: readScheduleLine(l) }));
   // #2127: its NAME=value words and the shell's quoting are its own; what it runs, when, and where its output goes are not.
-  const runs = (/** @type {any} */ r) => r && !r.unread && sameTicks(r.schedule, want.schedule) && r.script === want.script && r.redirections.join('\n') === want.redirections.join('\n');
+  const runs = (/** @type {any} */ r) => r && !r.unread && sameTicks(r.schedule, want.schedule) && ticksIn(r, c.worktree) && r.redirections.join('\n') === want.redirections.join('\n');
   if (read.some(({ r }) => runs(r))) return null;
   const script = quote(dispatchSh(c.worktree));
   const [what, it] = onMac() ? ['the LaunchAgent', 'agent'] : ['the crontab line', 'line'];
@@ -530,10 +573,12 @@ export function staleLine(c, tagged) {
 }
 
 /**
- * #2127: the process-only settings this deployment's schedule was installed with, for a kicked tick: its line's NAME=value, its
- * LaunchAgent's environment; never the asking session's. @param {any} c @param {string[]} tagged
+ * #2127: the PATH and the process-only settings this deployment's schedule was installed with, for a kicked tick: its line's
+ * NAME=value and the PATH cron gives it, its LaunchAgent's environment; never the asking session's.
+ * @param {any} c @param {string[]} tagged @param {string[]} lines the whole schedule's @param {Run} [run] @returns {Record<string, string>}
  */
-export function installedSettings(c, tagged) {
+export function installedSettings(c, tagged, lines, run = runner) {
+  /** @type {Record<string, string | null | undefined>} */
   let had = {};
   if (onMac()) {
     try {
@@ -542,13 +587,13 @@ export function installedSettings(c, tagged) {
       // An agent not read gives the tick nothing; --status says why.
     }
   } else {
-    const read = tagged.map(readScheduleLine).find((r) => r && !('unread' in r));
-    const assignments = read && 'assignments' in read ? read.assignments : [];
+    const line = tagged.find((l) => 'assignments' in (readScheduleLine(l) ?? {}));
+    const assignments = (line && keptEnv(line)?.assignments) || [];
     const expands = assignments.filter((a) => a.value == null && PROCESS_ONLY.includes(a.name)).map((a) => a.name);
     if (expands.length) throw new Error(`the crontab line's ${expands.join(', ')} is a shell expansion a kicked tick cannot reproduce, so it would run without it: write its value into the line (export it, then dispatch.sh --install), or wait for cron's tick`);
-    had = Object.fromEntries(assignments.flatMap((a) => (a.value == null ? [] : [[a.name, a.value]])));
+    had = { ...Object.fromEntries(assignments.map((a) => [a.name, a.value])), PATH: pathOf(lines, line ? lines.indexOf(line) : 0, assignments, { home: c.home, run }) };
   }
-  return Object.fromEntries(PROCESS_ONLY.flatMap((name) => (typeof had[name] === 'string' && had[name] ? [[name, had[name]]] : [])));
+  return Object.fromEntries(['PATH', ...PROCESS_ONLY].flatMap((name) => (had[name] ? [[name, had[name]]] : [])));
 }
 
 /** @param {string} reached */

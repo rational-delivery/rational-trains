@@ -9,7 +9,6 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { kernelOf } from '../../lib/platform.mjs';
-import { dispatcherSystems } from '../../lib/skill-pointers.mjs';
 import { installOf } from '../../lib/files.mjs';
 import { DEPLOYMENTS_DIR, ENV_FILE, isDeployment, isMainModule, machinePath, primaryCheckout, REGISTRY, settingsHash, stateFolder, stateRoot } from '../../lib/settings.mjs';
 import { loadSqlite } from '../../lib/sqlite.mjs';
@@ -17,6 +16,7 @@ import { hubWhy, obsoleteOf } from '../../lib/deployment-obsolete.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
 import { runner } from '../command-result.mjs';
 import { linesOf, readSchedule, TAG } from '../dispatch-cron.mjs';
+import { INSTALL_LAUNCHER, missingOf, readScheduleLine } from '../watch/schedule-line.mjs';
 import { codeLabel, codeOf } from './code.mjs';
 import { redOf } from './core/model.mjs';
 import { fetcher, LOOK_MS } from './hub-fetch.mjs';
@@ -43,7 +43,8 @@ const CAUSE_HELD_MS = 10 * 60_000;
 const HELD_CAUSES = ['folder', 'broken', 'settings'];
 const ORDINAL = ['', 'first', 'second', 'third'];
 
-/** @typedef {{ id: string, deployment: string | null, checkout: string | null, from: string, system?: string | null }} Project  system: the folder its schedule line runs */
+/** @typedef {{ id: string, deployment: string | null, checkout: string | null, from: string, system?: string | null, runs?: Runs | null }} Project  system: the folder its schedule line runs; runs: what that line needs there */
+/** @typedef {import('../watch/schedule-line.mjs').Runs} Runs */
 /** @typedef {Project & { server: string | null, state: 'ready' | 'no-checkout' | 'no-worktree' | 'no-factory-center' | 'older' | 'obsolete', why: string | null }} Listed */
 
 /** DNS rebinding and cross-site POSTs (#1371): this machine's own names for the bound port, a POST only from the page. @param {http.IncomingMessage} req @param {number} port */
@@ -61,6 +62,15 @@ function checkoutOf(system, run) {
   const r = run('git', ['-C', system, 'rev-parse', '--show-toplevel'], { timeout: 20_000 });
   return r.status === 0 ? r.stdout.trim() : null;
 }
+
+/** What a schedule line runs, its environment left out: the hub's projects are printed. @param {string} line @returns {Runs | null} */
+function runsOf(line) {
+  const read = readScheduleLine(line);
+  return read && 'script' in read ? { launcher: read.launcher, checkout: read.checkout, system: read.system, script: read.script } : null;
+}
+
+/** The checkout git reads where a line runs: a launcher's folder may not be laid yet. @param {Runs | null} runs @param {typeof runner} run */
+const topOf = (runs, run) => runs && checkoutOf(runs.launcher === null ? runs.system : runs.checkout, run);
 
 /** @param {string} file */
 function hasTables(file) {
@@ -92,10 +102,10 @@ export function discover({ home, env, run = runner }) {
   /** @type {Map<string, Project>} */
   const found = new Map();
   const unread = [];
-  const add = (/** @type {string | null} */ deployment, /** @type {string | null} */ checkout, /** @type {string} */ from, /** @type {string | null} */ system = null) => {
+  const add = (/** @type {string | null} */ deployment, /** @type {string | null} */ checkout, /** @type {string} */ from, /** @type {Runs | null} */ runs = null) => {
     const id = deployment ?? FIRST;
     const had = found.get(id);
-    if (!had) found.set(id, { id, deployment, checkout, from, system });
+    if (!had) found.set(id, { id, deployment, checkout, from, system: runs?.system ?? null, runs });
     else if (!had.checkout && checkout) Object.assign(had, { checkout, from });
   };
   let schedule = '';
@@ -106,8 +116,8 @@ export function discover({ home, env, run = runner }) {
   }
   for (const line of linesOf(schedule).filter((l) => l.includes(TAG))) {
     const deployment = /^, deployment ([a-z0-9-]+)/.exec(line.slice(line.indexOf(TAG) + TAG.length))?.[1] ?? null;
-    const [system] = dispatcherSystems(line);
-    if (deployment === null || isDeployment(deployment)) add(deployment, system ? checkoutOf(system, run) : null, 'schedule', system ?? null);
+    const runs = runsOf(line);
+    if (deployment === null || isDeployment(deployment)) add(deployment, topOf(runs, run), 'schedule', runs);
   }
   const root = stateRoot(home);
   if (fs.existsSync(path.join(root, 'snapshot.json'))) add(null, null, 'state');
@@ -116,20 +126,32 @@ export function discover({ home, env, run = runner }) {
   return { projects: [...found.values()], unread };
 }
 
-/** #2092: the cure for a worktree removed under its schedule is its install, never --product. @param {string} system */
-const goneWhy = (system) => {
-  const prefix = path.basename(system) === SYSTEM_FOLDER ? `${SYSTEM_FOLDER}/` : '';
-  return `its dispatcher's worktree is not there: the schedule runs ${path.join(system, 'train', 'dispatch.sh')}, which is gone, so every tick fails. Run ${prefix}train/dispatch.sh --install from its primary checkout, in manual mode; this list finds it again within a minute`;
+/** #2092: the cure for a worktree removed under its schedule is its install, never --product. @param {Runs} runs @param {string} missing */
+const goneWhy = (runs, missing) => {
+  if (missing === runs.launcher) return `the launcher its schedule runs is not there: ${missing} is gone, so every tick fails. Install it again, in manual mode: ${INSTALL_LAUNCHER}`;
+  const prefix = path.basename(runs.system) === SYSTEM_FOLDER ? `${SYSTEM_FOLDER}/` : '';
+  return `its dispatcher's worktree is not there: the schedule runs ${missing === runs.checkout ? 'in ' : ''}${missing}, which is gone, so every tick fails. Run ${prefix}train/dispatch.sh --install from its primary checkout, in manual mode; this list finds it again within a minute`;
 };
+
+/** Why every tick of this project fails, or null; a script gone from a folder that is there, or that git reads, is not told here. @param {Project} p @returns {string | null} */
+function goneOf({ checkout, runs }) {
+  const missing = runs ? missingOf(runs, fs.existsSync) : null;
+  if (!runs || missing === null || (runs.launcher === null && (checkout || fs.existsSync(runs.system)))) return null;
+  return goneWhy(runs, missing);
+}
+
+/** @param {Project} p */
+const noCenterWhy = ({ runs }) => (runs?.launcher && !fs.existsSync(runs.system) ? `its release is not laid in ${runs.system} yet: the next tick lays it` : 'its copy has no Factory Center (train/ops/server.mjs): update its copy');
 
 /** @param {Project} p @param {string | null} [folder] its state folder, whose obsolete mark (#2420) starts no server @returns {Listed} */
 export function listed(p, folder = null) {
   const mark = folder ? obsoleteOf(folder) : null;
   if (mark) return { ...p, server: null, state: 'obsolete', why: hubWhy(/** @type {string} */ (folder), mark) };
-  if (!p.checkout && p.system && !fs.existsSync(p.system)) return { ...p, server: null, state: 'no-worktree', why: goneWhy(p.system) };
+  const gone = goneOf(p);
+  if (!p.checkout && gone) return { ...p, server: null, state: 'no-worktree', why: gone };
   if (!p.checkout) return { ...p, server: null, state: 'no-checkout', why: 'its checkout is not known (no dispatcher line names one git reads): start the hub with --product <its checkout>' };
   const server = [path.join(p.checkout, 'rational-trains', 'train', 'ops', 'server.mjs'), path.join(p.checkout, 'train', 'ops', 'server.mjs')].find((f) => fs.existsSync(f)) ?? null;
-  if (!server) return { ...p, server, state: 'no-factory-center', why: 'its copy has no Factory Center (train/ops/server.mjs): update its copy' };
+  if (!server) return { ...p, server, state: 'no-factory-center', why: gone ?? noCenterWhy(p) };
   let page = '';
   try {
     page = fs.readFileSync(path.join(path.dirname(server), 'index.html'), 'utf8');
@@ -137,7 +159,7 @@ export function listed(p, folder = null) {
     page = '';
   }
   if (!page || ABSOLUTE_URL.test(page)) return { ...p, server, state: 'older', why: 'its copy is older than the hub: its page asks for its files at the root, so it opens on its own server only' };
-  return { ...p, server, state: 'ready', why: null };
+  return { ...p, server, state: 'ready', why: gone };
 }
 
 const ageOf = (/** @type {unknown} */ at, /** @type {number} */ now) => now - Date.parse(String(at));

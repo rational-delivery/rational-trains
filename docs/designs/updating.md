@@ -424,7 +424,7 @@ where the last run stopped ([Run it again](#run-it-again-2673)). In order, it:
    notes, and the question `Merge PR #<n> now? [y/N]`.
 7. **Updates this machine** once the PR is merged, through the activation controller (#934,
    [The activation controller](machine-state.md#the-activation-controller-933)): it prepares the new `main` beside the
-   dispatcher's worktree, migrates it against staged copies of this machine's settings, checks and smokes it, then
+   dispatcher's worktree, lays the release there where `main` pins it ([A pinned product](machine-state.md#a-pinned-product-2762)), migrates it against staged copies of this machine's settings, checks and smokes it, then
    switches the worktree to it and has the new copy migrate this machine and reinstall the watchdog with its own
    installer ([What an update migrates](#what-an-update-migrates)), and records it, then runs the new release's
    **health check** (#948, [The health check after it](machine-state.md#the-activation-controller-933)): its smoke,
@@ -592,6 +592,11 @@ After the last one, whatever each ended in, the Factory Center's hub moves once,
 ([Where the hub runs from](machine-state.md#where-the-hub-runs-from-2676)). Its line is printed; a move that failed puts the hub
 back as it was and makes the command exit 1. Run the command again to retry it.
 
+**A pinned deployment beside an older one.** Each deployment's activation moves its own schedule line and no other's
+([The schedule follows what the worktree holds](train-dispatcher.md#the-schedule-follows-what-the-worktree-holds-2765)).
+The tools of a deployment still below 0.8.11 cannot read the pinned one's line, which runs `rt tick`, and say so. They
+remove nothing on the strength of it: what they would prune they keep, until that deployment is updated too.
+
 It ends with one line per deployment:
 
 | The line | What to do |
@@ -650,7 +655,7 @@ last commit, no file nobody committed.
 |---|---|
 | reading the trial and the update's log | writing outside the trial, the log and `~/.claude` among it |
 | changing the product's own files, `git add`, `git commit -m`, and `git push origin <the update's branch>` exactly | any other push, `gh`, `git merge`, the release queue, the updater itself, `--yes` |
-| the new copy's smoke and check, and one test file alone (`one-test-run.mjs`) | the owner's paths: `rational-trains.product.conf`, `rational-trains.env`, `rational-trains.copy`, `rational-trains/`, `.claude/`, `.github/`, the migrations folder, `RT_TRIPWIRE_PATHS` and `RT_CHECK_DECISIONS` |
+| the new copy's smoke and check, and one test file alone (`one-test-run.mjs`) | the owner's paths: `rational-trains.product.conf`, `rational-trains.env`, `rational-trains.copy`, `rational-trains.pin`, `rational-trains/`, `.gitignore`, `.claude/`, `.github/`, the migrations folder, `RT_TRIPWIRE_PATHS` and `RT_CHECK_DECISIONS` |
 | `rt upgrade --deployment <name> --to v<version>` exactly, which goes on with the update | a database, production, another checkout |
 
 The last three are read from `rational-trains.product.conf` on `origin/main`, fetched as the session starts and again when its repair is taken
@@ -804,7 +809,7 @@ version for each update adds nothing: the app has not changed, and its What's ne
 | value | the update's PR | into `main` |
 |---|---|---|
 | `version` (unset reads it) | the next manual version and both notes (step 5) | your queue takes the next free version, as for any release |
-| `none` (a new install's default, the wizard asks it) | the copy, its record, the refreshed templates, the synced skill copies and their plugin overrides, a migration's product file, the to-do pointer in `AGENTS.md` and `CLAUDE.md` (#1432), the session rules' pointer laid (#2139), the factory's allow rules in `.claude/settings.json` (#2156), the lowered baselines; no `VERSION`, no manifest, no notes | your queue merges it with no version, no notes and no tag |
+| `none` (a new install's default, the wizard asks it) | the copy and its record, or `rational-trains.pin` where the product is on a pin (#2758), the refreshed templates, the synced skill copies and their plugin overrides, a migration's product file, the to-do pointer in `AGENTS.md` and `CLAUDE.md` (#1432), the session rules' pointer laid (#2139), the factory's allow rules in `.claude/settings.json` (#2156), the lowered baselines; no `VERSION`, no manifest, no notes | your queue merges it with no version, no notes and no tag |
 
 Under `none` the queue holds a version-less PR into `main` to exactly a copy update. It refuses, naming the files,
 a PR that changes any other path, one whose `rational-trains/VERSION` does not move, and one on a `main` whose
@@ -825,11 +830,25 @@ yours in the settings or in either entry file, or a copy that differs from its s
 when the queue starts and again on the diff as it would merge. A PR that bumps the product's
 version is a release of yours, as ever.
 
+A product on a [pin](binary-install.md) is held to the same, by its pin (#2758). Git holds none of the release's
+files there, so the queue reads what it compares with, a skill's source or the settings' defaults, from the release
+installed on its machine, checked against the pin's digest. Where that release is not installed, or is not the one the
+digest names, the queue stops at its start, naming the release and the command that installs it.
+
+- An update from pin to pin changes the release `rational-trains.pin` names. `rational-trains/` and `.gitignore`
+  are outside it. A `rational-trains.copy` left from before may stay as it is, or go.
+- The move from a copy to a pin takes every file under `rational-trains/` out of git, and the record with them or
+  not, and adds the line `/rational-trains/` to `.gitignore`, nothing else there. One file left in the folder, edited
+  or not, refuses the PR. A rollback over the move is the same list in reverse. Either may keep the release it is on.
+- The pin's source is the one the product had, or the one the releases between the two moved it to: a PR that takes
+  the system from another repository is refused.
+
 After the merge the queue runs `rational-trains/quality/prod-verify.mjs --copy-update <the copy's version> --sha
 <the merge commit> --pr <n>`, never `--version`:
 
 - it reads the copy from git at that commit, checks every file against `rational-trains.copy` and the version
-  against `rational-trains/VERSION`;
+  against `rational-trains/VERSION`; of a pin it checks the release and the installed release's manifest against the
+  pin's digest, and says `PIN <release> at <the commit>` (#2758);
 - where you have a production and a Pages project (`RT_PRODUCTION_URL`, `RT_PREVIEW_PROJECT`), it waits for that
   project's successful deployment **of that commit**, then for your production page to answer: a build that has
   not deployed, or another project's, is no proof. A repository with one Pages project gets a check run named
@@ -1209,7 +1228,8 @@ From 0.7.15, nothing your product runs counts `rational-trains/`. Your static an
 ratchet leave it out, as if it were in `.gitignore`, and the copy holds no file a default `node --test`, Jest or
 Vitest glob takes for a test (`lib/test-names.mjs` alone, which passes with no test and prints nothing). The
 system's own numbers are kept and held in the system's own repository
-([the rule](static-analysis.md#a-product-never-measures-the-systems-copy-404)). So:
+([the rule](static-analysis.md#a-product-never-measures-the-systems-copy-404)). It holds for a committed copy and for a
+release laid from a [pin](binary-install.md#the-pin-replaces-the-committed-copy-step-3-2444) alike. So:
 
 - **An update never asks you to raise a baseline.** A change inside `rational-trains/` is not yours to count. The
   first run after the update to 0.7.15 may count less than before, since the copy's share is gone; your next
@@ -1220,6 +1240,21 @@ system's own numbers are kept and held in the system's own repository
 - **If your jscpd config scans your root**, add `rational-trains/**` to its `ignore`: a report that names a file of
   the copy reads "did not run", since a copy-paste count cannot be split afterwards.
 - A folder of the copy that your `.semgrep.yml` names is skipped; name your own folders there.
+
+**Two checks of your test run do read it**, in place of the system's own tests: whether it is the release it says it is
+(`copy-integrity`), and whether it starts (`system-smoke`). What each compares with depends on what your product holds
+(#2751); where both files are there, the pin decides:
+
+| | a committed copy, `rational-trains.copy` | a pinned release, `rational-trains.pin` |
+|---|---|---|
+| `copy-integrity` compares | the files git tracks or does not ignore, with the sha256 the record has of each | every file in the folder, with the release's own `manifest.json` there, whose sha256 must be the pin's; git is never asked |
+| it fails on | a file changed, added or missing | the same, a folder that is not laid, a manifest that is not the pin's, and a pin that does not read |
+| what puts it right | the edit moved to the system's repository, the copy's file restored | `rt lay`, which lays the release's files again |
+| `copy-integrity.mjs --write` and `copy-refresh.mjs` | write the record, and lay a newer release | refused, with nothing written: the pin is the record, and `rt upgrade` moves it |
+| `system-smoke`, with no `rational-trains/` | runs against a made-up copy: the system is not installed yet | fails: `rational-trains/ is not laid: rt lay` |
+
+The files the run itself adds under `rational-trains/ci/`, and `node_modules`, are left out of both. A product with neither
+file reads `absent`, which passes.
 
 ## A release's artifact (#942)
 
@@ -1583,6 +1618,8 @@ It is the update's own path, downward, and ends with the same summary, its head 
      `RT_LOCAL_RUNNER=image,host` is written `RT_LOCAL_RUNNER=image  # rollback bridge: image,host until the update
      back`; an environment that sets it stops the activation first. The update to 0.8.6 again writes `image,host` back
      on each line that still reads exactly so (its entry's `bridged`), and leaves a line the operator changed since;
+   - below 0.8.11 (#2765): a schedule that runs `rt tick` gets its worktree's `dispatch.sh --tick` back before the
+     older release's check, which cannot read the launcher's line, and has `rt tick` again where the activation fails;
    - then activates the previous release as any activation does: its staged migration, check, smoke, switch and its
      own machine step, or the whole rollback of all of it, the restored files and the ledger included;
    - records the ledger's `migrated` at the target, every entry newer than it unapplied, so the next update applies

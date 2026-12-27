@@ -98,8 +98,9 @@ the touches are checked against a fresh worktree of it, and the tools below
 run from there (`git worktree add ../<prefix>groom-<date> origin/main`,
 `<prefix>` the deployment's worktree prefix, #1644: `worktreePrefix()` in
 `rational-trains/quality/sessions.mjs` makes it, `<deployment>-wt-` for a
-deployment that names itself; no install is needed, the tools are plain Node, and no env file is
-copied: they read the primary checkout's `rational-trains.env`). Keep the draft in the
+deployment that names itself). In a product with `rational-trains.pin`, run
+`~/.local/bin/rt lay --root <the worktree>` next (`~/.local/bin/rational-trains` where `rt` is another program). No install is needed, the tools are plain Node, and no env file is
+copied: they read the primary checkout's `rational-trains.env`. Keep the draft in the
 session's scratchpad, never in the tree.
 
 ## 1. The cars: each one ready before it is a row

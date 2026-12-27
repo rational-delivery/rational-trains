@@ -32,6 +32,7 @@ const SIDES = Object.freeze([
   { glob: 'bin/rt-node', side: 'user', why: "what a host starts the plugin's server, the session hook and the watchdog with (#2671)" },
   { glob: 'lib/code-host/github/release-source.sh', side: 'user', why: 'part of install.sh (#2669)' },
   { glob: 'ci/test/fixtures/stub.sh', side: 'user', why: "the tests' stand-in tools, on a Mac too" },
+  { glob: 'ci/test/fixtures/rt-launcher-1.sh', side: 'user', why: 'bin/rt as 0.8.9 and 0.8.10 installed it, on a Mac too (#2750)' },
   { glob: 'ci/e2e-run.sh', side: 'image', why: 'runs in the Linux runner image' },
   { glob: 'ci/sweep-*.sh', side: 'image', why: 'runs in the Linux runner image' },
   { glob: 'cloud-reviewer/entrypoint.sh', side: 'image', why: 'runs in the Linux runner image' },

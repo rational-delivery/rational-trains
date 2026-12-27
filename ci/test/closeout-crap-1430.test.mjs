@@ -235,6 +235,7 @@ function product() {
   fs.copyFileSync(path.join(here, '../coverage-worktree.sh'), path.join(rt, 'ci/coverage-worktree.sh'));
   fs.writeFileSync(path.join(rt, 'ci/cloud-test.sh'), '#!/usr/bin/env bash\necho build >> "$SEEN"\nexit "${BUILD_EXIT:-0}"\n', { mode: 0o755 });
   fs.writeFileSync(path.join(rt, 'lib/config.mjs'), "process.stdout.write('on\\n');\n");
+  fs.writeFileSync(path.join(rt, 'lib/lay.mjs'), '');
   fs.writeFileSync(path.join(rt, 'train/queue-crap.mjs'), "import fs from 'node:fs';\nfs.appendFileSync(process.env.SEEN, `gate ${process.argv.slice(2).join(' ')} in ${process.cwd()}\\n`);\nprocess.exit(Number(process.env.GATE_EXIT ?? 0));\n");
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'add', '-A');

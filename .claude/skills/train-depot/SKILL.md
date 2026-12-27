@@ -49,7 +49,7 @@ git fetch -q origin
 W=<scratchpad>/wt-depot && git worktree add --detach -q "$W" origin/main
 ```
 
-Every later step runs in `$W`. Read the three instruction files above there.
+In a product with `rational-trains.pin`, run `~/.local/bin/rt lay --root <the worktree>` next (`~/.local/bin/rational-trains` where `rt` is another program). Every later step runs in `$W`. Read the three instruction files above there.
 
 ### 2. Finished close-outs close themselves
 

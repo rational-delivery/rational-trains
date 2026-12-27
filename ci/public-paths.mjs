@@ -13,8 +13,9 @@ import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { compareReleases, isRelease } from '../lib/release.mjs';
 import { rtVersion } from '../lib/version.mjs';
 import { WATCHDOG_FILES, WATCHDOG_NODE, WATCHDOG_READER } from '../train/machine.mjs';
+import { callerKind, CI_FOLDERS } from './pin-callers.mjs';
 
-/** @typedef {'bin' | 'command' | 'product' | 'spawn' | 'unit' | 'watchdog' | 'image'} Kind */
+/** @typedef {'bin' | 'ci' | 'command' | 'product' | 'spawn' | 'unit' | 'watchdog' | 'image'} Kind */
 /** @typedef {{ path: string, kind: Kind, caller: string }} Typed */
 /** @typedef {Map<string, { kinds: Set<Kind>, callers: Set<string> }>} Manifest */
 /** @typedef {{ kinds: Kind[], to: string, since: string, until: string }} Rename */
@@ -27,11 +28,11 @@ export const PREVIOUS = 'ci/public-paths-previous.json';
 const POLICY_FROM = '0.8.0';
 const TEXT_SOURCES = Object.freeze(['README.md', 'skills', '.claude/skills', '.github/ISSUE_TEMPLATE', 'instructions', 'docs', 'settings.defaults.conf', 'cloud-reviewer/entrypoint.sh']);
 const BUILD_DIRS = ['ci', 'cloud-reviewer', 'quality'];
-const BUILD_FILE = /^cloudbuild.*\.yaml$|-build\.(?:yaml|json)$/;
+const BUILD_FILE = /-build\.(?:yaml|json)$/;
 const SYSTEM_DIRS = 'bin|train|ci|cloud-reviewer|quality|lib|market|report|move';
 const COMMAND = new RegExp(String.raw`(?:(?<![\w.-])rational-trains\/|<[^>\n]*>\/|(?<![\w./-])(?:\.\/|\$\{?\w+\}?\/)?)((?:${SYSTEM_DIRS})\/[\w.-]+(?:\/[\w.-]+)*)`, 'g');
 const NODE_BEFORE = /\bnode(?:\s+--?[\w-]+(?:=\S+)?)*\s+(?:<[^>\n]*>\/|\S*\/)?$/;
-const KINDS = new Set(['bin', 'command', 'product', 'spawn', 'unit', 'watchdog', 'image']);
+const KINDS = new Set(['bin', 'ci', 'command', 'product', 'spawn', 'unit', 'watchdog', 'image']);
 const RUN_KINDS = new Set(['bin', 'command', 'spawn', 'unit', 'watchdog']);
 const LINKS = new Set(['ImportDeclaration', 'ExportAllDeclaration', 'ExportNamedDeclaration', 'ExportDefaultDeclaration', 'FunctionDeclaration', 'ClassDeclaration', 'VariableDeclaration']);
 
@@ -39,6 +40,8 @@ const LINKS = new Set(['ImportDeclaration', 'ExportAllDeclaration', 'ExportNamed
 const TYPED = Object.freeze([
   { path: 'ci/flag-context.mjs', kind: 'product', caller: "the product's flag tests, which its own type check compiles" },
   { path: 'lib/system-root.mjs', kind: 'product', caller: 'ci/flag-context.mjs, compiled with it by the product' },
+  { path: 'lib/pin.mjs', kind: 'product', caller: 'lib/system-root.mjs, compiled with it by the product' },
+  { path: 'lib/pin-line.mjs', kind: 'ci', caller: "a product's CI, whose lay step is its laySnippet() word for word (ci/pin-callers.mjs looks for it)" },
   { path: 'lib/files.mjs', kind: 'spawn', caller: 'train/watchdog.mjs (deploymentOf spawns it by path)' },
   { path: 'lib/settings.mjs', kind: 'spawn', caller: 'train/watchdog.mjs (notifyCommand) and train/notify.sh spawn it by path' },
   { path: 'lib/config.mjs', kind: 'spawn', caller: 'ci/flag-context.mjs (CONFIG_CLI spawns it by path)' },
@@ -96,9 +99,11 @@ export function manifest(root = ROOT, typed = TYPED) {
     const { name: own, bin = {} } = JSON.parse(fs.readFileSync(path.join(root, pkg), 'utf8'));
     for (const [name, to] of Object.entries(typeof bin === 'string' ? { [own]: bin } : bin)) add(m, path.posix.join(dir, String(to)), 'bin', `${pkg} bin ${name}`);
   }
-  const builds = BUILD_DIRS.flatMap((d) => filesUnder(root, d)).filter((f) => BUILD_FILE.test(path.basename(f)) && !/\/test\//.test(f));
-  for (const file of [...TEXT_SOURCES.flatMap((s) => filesUnder(root, s)), ...builds]) {
-    const text = fs.readFileSync(path.join(root, file), 'utf8');
+  const top = fs.readdirSync(root, { withFileTypes: true }).flatMap((e) => (e.isFile() ? [e.name] : []));
+  const callers = [...top, ...[...CI_FOLDERS, ...BUILD_DIRS].flatMap((d) => filesUnder(root, d))].filter((f) => (callerKind(f) || BUILD_FILE.test(f)) && !/\/test\//.test(f));
+  for (const file of new Set([...TEXT_SOURCES.flatMap((s) => filesUnder(root, s)), ...callers])) {
+    const read = fs.readFileSync(path.join(root, file), 'utf8');
+    const text = path.basename(file) === 'package.json' ? Object.values(JSON.parse(read).scripts ?? {}).join('\n') : read;
     const image = file === 'cloud-reviewer/entrypoint.sh' ? text.replaceAll('/opt/reviewer/', 'cloud-reviewer/').replaceAll('/opt/rational-trains/', '') : text;
     for (const rel of commandsIn(root, image)) add(m, rel, 'command', file);
   }

@@ -17,7 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { COPY_FILE, ignoredFiles } from '../ci/copy-integrity.mjs';
+import { ignoredFiles } from '../ci/copy-integrity.mjs';
 import { compareVersions } from '../ci/copy-refresh.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { identity, userOwner } from '../lib/code-host/github/owners.mjs';
@@ -26,7 +26,7 @@ import { DIRECTION_SINCE, DIRECTION_STRENGTHS_SINCE, directionFilesAt, placesAt,
 import { OLD_WORKTREE_PREFIX } from '../lib/product.mjs';
 import { isRelease, RELEASE_HEAD } from '../lib/release.mjs';
 import { ENV_FILE, isDeployment, isValid, localFilesOf, MACHINE_DIR, machinePath, NONE, OLD_MACHINE_NAMES, ownVersion, parseEnvFile, parseRemote, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../lib/settings.mjs';
-import { productRoot, SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
+import { productRoot, sourceOf, SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
 import { inRange, order, outsideLine, reinstallLine, supportedRange } from '../lib/version.mjs';
 import { due, inversesOf, keepLeft, keepMigrated, keepUpdate, LABEL_BRIDGE, labelOf, LEDGER, ledgerFile, ledgerRefused, machineLines, MIGRATIONS, migrateText, movedValues, moveSources, pinPlugin, projectNames, readLedger, readLeft, redactHistory, reopened, restoreOwned, sameLabel, SHARED_FILE, sourceMoves, UPDATE_ID, updateId, writeLedger } from '../lib/update-migrations.mjs';
 import { quote } from './command-result.mjs';
@@ -35,6 +35,7 @@ import { hubPlaces, hubStep, installWatchdog, refreshTw, stateStep } from './mac
 import { GRANT } from './plan-digest.mjs';
 import { ALLOW_SINCE, missingRules, withRules } from './setup/claude-settings.mjs';
 import { catalog, CLAUDE_SETTINGS, readClaudeSettings, writeClaudeSettings } from './setup/plugin-settings.mjs';
+import { lineRunsIn } from './watch/schedule-line.mjs';
 import { LOCAL_SETTINGS, runCommand, TIMEOUT_MS } from './update-trial.mjs';
 
 const USAGE = 'node rational-trains/train/update-migrate.mjs --settings --root <trial> --from <version> --to <version> | --prepare --stage <dir> --from <version> --to <version> | --machine [--from <version> --to <version>] [--held | --dry-run] | --restore --update <from>-<to> [--dry-run]';
@@ -219,7 +220,7 @@ function dispatcherLock({ home, deployment, env, run = runCommand, dry = false }
   } catch (error) {
     return `the dispatcher's worktree not locked: the schedule could not be read (${String(error instanceof Error ? error.message : error).split('\n')[0]}); dispatch.sh --install locks it`;
   }
-  if (!fs.existsSync(wt) || !tagged.some((l) => l.includes(`${wt}/`))) return `no scheduled dispatcher worktree at ${wt}: nothing locked`;
+  if (!fs.existsSync(wt) || !tagged.some((l) => lineRunsIn(l, wt))) return `no scheduled dispatcher worktree at ${wt}: nothing locked`;
   if (!dry) return lockDispatcher(run, repo, wt, deployment).replace(/^== /, '');
   return typeof lockOf(run, repo, wt) === 'string' ? `the dispatcher's worktree ${wt} is locked already: left as it is` : `would lock the dispatcher's worktree ${wt} against removal`;
 }
@@ -960,14 +961,13 @@ export function migrateOwnMachine({ env: given, root = systemRoot(), run = runCo
 
 /**
  * #1982: the target's own check, before any migration writes, so an older updater's trial and an older controller's activation
- * that hand it the range are refused too; its releases are its own CHANGELOG's, its source the copy's record. @param {{ from: string, to: string }} r @param {string} root
+ * that hand it the range are refused too; its releases are its own CHANGELOG's, its source the pin's, else the copy record's. @param {{ from: string, to: string }} r @param {string} root
  * @param {string} [changelog] @returns {string | null}
  */
 export function outsideRange({ from, to }, root, changelog = path.join(systemRoot(), 'CHANGELOG.md')) {
   const releases = [...(readIfThere(changelog) ?? '').matchAll(new RegExp(RELEASE_HEAD, 'gm'))].map((m) => m[1]);
   const range = order(from, to) < 0 ? supportedRange(to, releases) : null;
-  const source = /^source (\S+)$/m.exec(readIfThere(path.join(root, COPY_FILE)) ?? '')?.[1] ?? null;
-  return range && !inRange(from, range) ? `${outsideLine(from, to, range)}: ${reinstallLine({ to, root: primaryCheckout(root) ?? root, source })}` : null;
+  return range && !inRange(from, range) ? `${outsideLine(from, to, range)}: ${reinstallLine({ to, root: primaryCheckout(root) ?? root, source: sourceOf(root) })}` : null;
 }
 
 /** The machine step under the machine's activation lock, taken here unless `held` says the caller owns it (#933); a step that takes it is no activation's, and adopts its release (#935). @param {{ own: boolean, range: { from: string, to: string }, held: boolean }} o */

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // @ts-check
-// node <a checkout of the system>/train/uninstall.mjs --root <product> [--dry-run] [--remove-product] [--keep-journal]
+// node <a checkout of the system>/train/uninstall.mjs --root <product> [--dry-run] [--remove-product] [--keep-journal] [--drop-edits]
 // node <a checkout of the system>/train/uninstall.mjs --root <product> --obsolete <where it moved> [--dry-run]   in place of the removal (#2420)
 //   this machine's side of the product's deployment, then one commit on a branch removing the copy; exit 0 done,
 //   1 a step failed, 2 refused (nothing written), 3 something runs (nothing written), 64 usage
@@ -18,8 +18,8 @@ import { conductorSessions, socketFor } from './conductor-pane.mjs';
 import { closeFinished } from './dispatch.mjs';
 import { removePull } from './journal-pull-schedule.mjs';
 import { linesOf, lockOf, onMac, placesOf, readSchedule, TAG, taggedLines, uninstall as unschedule, withoutCronLine } from './dispatch-cron.mjs';
-import { HUB_UNIT, hubRecord, installHub, removeHub, twLinked, twPlaces, WATCHDOG_FILES, WATCHDOG_NODE, watchdogPlaces } from './machine.mjs';
-import { masked } from './watch/schedule-line.mjs';
+import { hubRecord, installHub, removeHub, twLinked, twPlaces, WATCHDOG_FILES, WATCHDOG_NODE, watchdogPlaces } from './machine.mjs';
+import { lineRunsIn, masked } from './watch/schedule-line.mjs';
 import { uninstall as guardOut } from './push-guard.mjs';
 import { sideLabel } from './setup/bootstrap.mjs';
 import { gateAccounts } from './setup/claude-accounts.mjs';
@@ -27,6 +27,7 @@ import { ANNOUNCE_TOOLS, factoryRules, withoutRules } from './setup/claude-setti
 import { catalog, CLAUDE_SETTINGS, changeLines, readClaudeSettings, ruledIn, skillsIn, withoutPlugin, writeClaudeSettings } from './setup/plugin-settings.mjs';
 import { classify, readManifest, TEMPLATE_DIR, TEMPLATES } from './setup/templates.mjs';
 import { defaultAccount } from './usage.mjs';
+import { DROP_EDITS, dropLaid, laidForHub, laidRefusal, nextSupplier, pinnedAt, pinnedLines, shippedSkills, skillsRefusal, unignored } from './uninstall-pin.mjs';
 import { guardOf, heldBack, lockHeld, SANDBOX, worktreesOf } from './worktree-reaper.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { markObsolete, movedWords, OBSOLETE_FILE, obsoleteOf, predating, SKIPPERS } from '../lib/deployment-obsolete.mjs';
@@ -44,7 +45,8 @@ import { applyHook, hookPlan, MARK } from '../lib/session-hook-install.mjs';
 import { ENV_FILE, inboxSpec, LOCAL_FILES, loadSettings, localFilesOf, MACHINE_DIR, MACHINE_NAMES, machinePath, OLD_MACHINE_NAMES, parseRemote, primaryCheckout, PRODUCT_FILE, readIfThere } from '../lib/settings.mjs';
 import { applyPointers, configFolders, dispatcherSystems, MARKER, pointerPlan, writePointers } from '../lib/skill-pointers.mjs';
 import { skillOf, SKILLS_HOST } from '../lib/skills.mjs';
-import { systemRoot } from '../lib/system-root.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
+import { sourceOf, systemRoot } from '../lib/system-root.mjs';
 import { nightlyScripts } from '../lib/test-executor/schedule.mjs';
 import { LOCK as JOURNAL_LOCK } from '../quality/journal-install.mjs';
 import { worktreePrefix } from '../quality/sessions.mjs';
@@ -70,7 +72,7 @@ const TW_LOOP = /\bwhile true; do RT_DEPLOYMENT=(\S*) .*\/train\/watch\/train-wa
 const TW_VIEW = /\/train\/watch\/train-watch$/;
 /** train/watch/tw's own tmux server. */
 const TW_SOCKET = 'watch';
-const USAGE = 'usage: node <a checkout of the system>/train/uninstall.mjs --root <product> [--dry-run] [--remove-product] [--keep-journal] | --root <product> --obsolete <where it moved> [--dry-run]';
+const USAGE = 'usage: node <a checkout of the system>/train/uninstall.mjs --root <product> [--dry-run] [--remove-product] [--keep-journal] [--drop-edits] | --root <product> --obsolete <where it moved> [--dry-run]';
 
 /** @typedef {typeof runner} Run */
 
@@ -80,8 +82,8 @@ function git(root, args) {
   return { ok: r.status === 0, out: (r.stdout ?? '').trim(), err: String(r.stderr ?? r.error ?? '').trim().split('\n')[0] };
 }
 
-/** @param {string} root @param {{ product?: boolean, home: string }} o @returns {string | null} why the uninstall cannot run */
-function repoRefusal(root, { product = false, home }) {
+/** @param {string} root @param {{ product?: boolean, dropEdits?: boolean, home: string }} o @returns {string | null} why the uninstall cannot run */
+function repoRefusal(root, { product = false, dropEdits = false, home }) {
   try {
     for (const p of [home, root]) refuseRealHome(p);
   } catch (error) {
@@ -91,15 +93,16 @@ function repoRefusal(root, { product = false, home }) {
   if (!top.ok || fs.realpathSync(top.out) !== fs.realpathSync(root)) return `${root} is not a git checkout's root`;
   if (fs.realpathSync(root) === systemRoot()) return "it is the system's own checkout: --root names the product's";
   if (git(root, ['status', '--porcelain', '--untracked-files=all', '--', '.', `:(exclude)${SANDBOXES}`]).out) return 'its tree has uncommitted changes or untracked files: commit, stash or move them first';
-  if (repoRemovals(root, { product }).length && git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${BRANCH}`]).ok) return `the branch ${BRANCH} is there already`;
-  return null;
+  const refusal = laidRefusal(root, dropEdits) ?? skillsRefusal(root, home);
+  if (refusal) return refusal;
+  return repoRemovals(root, { product, home }).length && git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${BRANCH}`]).ok ? `the branch ${BRANCH} is there already` : null;
 }
 
-/** What the commit removes: the product file only when asked. @param {string} root @param {{ product: boolean }} o @returns {string[]} */
-function repoRemovals(root, { product }) {
+/** What the commit removes: the product file only when asked. @param {string} root @param {{ product: boolean, home: string }} o @returns {string[]} */
+function repoRemovals(root, { product, home }) {
   const has = (/** @type {string} */ rel) => Boolean(fs.lstatSync(path.join(root, rel), { throwIfNoEntry: false }));
-  const skillsDir = path.join(root, SYSTEM_DIR, 'skills');
-  const skills = [...(fs.existsSync(skillsDir) ? fs.readdirSync(skillsDir) : []).map((name) => `${SKILLS_HOST}${name}`), ...obsoleteSkills(root).gone];
+  const shipped = shippedSkills(root, home);
+  const skills = [...shipped.map((name) => `${SKILLS_HOST}${name}`), ...obsoleteSkills(root, shipped).gone];
   const origin = parseRemote(git(root, ['remote', 'get-url', 'origin']).out);
   const label = sideLabel(root, origin?.name ?? 'product');
   const t = classify(root, label, readManifest(systemRoot()));
@@ -108,17 +111,16 @@ function repoRemovals(root, { product }) {
   const templates = TEMPLATES.map((name) => `${TEMPLATE_DIR}/${name}`).filter((rel) => !keep.includes(rel));
   const tracked = new Set(git(root, ['ls-files']).out.split('\n'));
   const isTracked = (/** @type {string} */ rel) => tracked.has(rel) || [...tracked].some((f) => f.startsWith(`${rel}/`));
-  return [SYSTEM_DIR, COPY_FILE, ENV_EXAMPLE, ...skills, ...templates, ...(product ? [PRODUCT_FILE] : [])].filter((rel) => has(rel) && isTracked(rel));
+  return [SYSTEM_DIR, COPY_FILE, PIN_FILE, ENV_EXAMPLE, ...skills, ...templates, ...(product ? [PRODUCT_FILE] : [])].filter((rel) => has(rel) && isTracked(rel));
 }
 
 /**
  * #1393: the host copies of skills HEAD's history once shipped and the copy no longer does. A file goes only where the copy's
  * source once held its exact bytes at its path; a folder goes whole only when every file of it does.
- * @param {string} root @returns {{ gone: string[], kept: string[] }}
+ * @param {string} root @param {string[]} shipped @returns {{ gone: string[], kept: string[] }}
  */
-function obsoleteSkills(root) {
+function obsoleteSkills(root, shipped) {
   const source = `${SYSTEM_DIR}/skills/`;
-  const shipped = fs.existsSync(path.join(root, source)) ? fs.readdirSync(path.join(root, source)) : [];
   const lines = (/** @type {string[]} */ args) => git(root, ['-c', 'core.quotePath=false', ...args]).out.split('\n');
   const once = new Set(lines(['log', 'HEAD', '--full-history', '--format=', '--raw', '--no-abbrev', '--no-renames', '--', source]).flatMap((l) => /^:\S+ \S+ \S+ (\S+) [^D]\S*\t(.+)$/.exec(l)?.slice(1).reverse().join('\0') ?? []));
   const names = new Set([...once].map((k) => k.slice(source.length).split('/')[0]).filter((n) => !shipped.includes(n)));
@@ -178,7 +180,7 @@ function machineSide({ own, root, home, env, run, dry, say, system = systemRoot(
   const trusted = [...new Set([conductorsDir(home, deployment), real(conductorsDir(home, deployment))])];
   const before = readSchedule(c, run);
   const tagged = taggedLines(before, deployment);
-  const kept = tagged.length > 0 && !tagged.some((l) => wts.some((/** @type {string} */ w) => l.includes(`${w}/`)));
+  const kept = tagged.length > 0 && !tagged.some((l) => wts.some((/** @type {string} */ w) => lineRunsIn(l, w)));
   if (kept) say(`kept: the schedule's line for this deployment runs another worktree (${masked(tagged[0])}); its worktrees, watchdog, state, telemetry and inbox kept too`);
   else if (dry) say(tagged.length ? "would remove the dispatcher's schedule line" : 'no dispatcher line in the schedule');
   else say(unschedule(c, run).split('\n')[0]);
@@ -267,7 +269,7 @@ export function hubSide({ kept = false, failed = false, deployment, home, schedu
   if (kept || !record || (!record.release && (record.deployment ?? null) !== deployment)) return failed;
   const others = linesOf(schedule).filter((l) => l.includes(TAG)).map((l) => ({ name: /^, deployment ([a-z0-9-]+)/.exec(l.slice(l.indexOf(TAG) + TAG.length))?.[1] ?? null, system: dispatcherSystems(l)[0] })).filter((d) => d.name !== deployment);
   if (record.release && others.length) return failed;
-  const next = others.find((d) => d.system && fs.existsSync(path.join(d.system, 'train', 'systemd', HUB_UNIT)));
+  const next = nextSupplier(others);
   if (!next) {
     for (const line of removeHub({ home, run: /** @type {any} */ (run), platform, dry })) say(line);
     return failed;
@@ -277,6 +279,7 @@ export function hubSide({ kept = false, failed = false, deployment, home, schedu
     say(`would move the Factory Center hub to ${to}'s dispatcher worktree (${next.system})`);
     return failed;
   }
+  laidForHub(next.system, home).forEach((line) => say(line));
   const r = installHub({ from: next.system, home, deployment: next.name, run: /** @type {any} */ (run), platform, keep: { port: record.port, products: record.products } });
   for (const line of r.lines) say(line);
   say(r.ok ? `moved the Factory Center hub to ${to}'s dispatcher worktree` : `FAILED: the Factory Center hub is not moved to ${to}'s dispatcher worktree, so it goes with this one's: node ${path.join(next.system, 'train', 'machine.mjs')} --hub, with RT_DEPLOYMENT=${next.name ?? ''}`);
@@ -782,12 +785,12 @@ export function pluginRemoval(root) {
   return lines.length ? { value: Object.keys(after).length ? after : null, lines } : null;
 }
 
-/** @param {string} root @param {string[]} removals @param {ReturnType<typeof pluginRemoval>} plugin @returns {string | null} the commit, or null when it failed (rolled back) */
-function commitRemoval(root, removals, say = console.log, plugin = null) {
+/** @param {string} root @param {ReturnType<typeof readsBefore>} r @param {(line: string) => void} say @returns {string | null} the commit, or null when it failed (rolled back) */
+function commitRemoval(root, { removals, plugin, pinned }, say) {
   const from = git(root, ['symbolic-ref', '-q', '--short', 'HEAD']);
   const start = git(root, ['rev-parse', 'HEAD']).out;
   const settings = plugin ? [plugin.value ? ['add', '--', CLAUDE_SETTINGS] : ['rm', '-q', '--', CLAUDE_SETTINGS]] : [];
-  const steps = [['switch', '-q', '-c', BRANCH], ...(removals.length ? [['rm', '-r', '-q', '--', ...removals.map((rel) => `:(literal)${rel}`)]] : []), ...settings, ['commit', '-q', '-m', 'Rational Trains: removed (uninstall)']];
+  const steps = [['switch', '-q', '-c', BRANCH], ...(removals.length ? [['rm', '-r', '-q', '--', ...removals.map((rel) => `:(literal)${rel}`)]] : []), ...unignored(root, pinned), ...settings, ['commit', '-q', '-m', 'Rational Trains: removed (uninstall)']];
   let made = false;
   for (const step of steps) {
     if (step === settings[0] && plugin?.value) writeClaudeSettings(root, plugin.value);
@@ -803,12 +806,12 @@ function commitRemoval(root, removals, say = console.log, plugin = null) {
     return null;
   }
   // What git ignores in the system's folder is the system's too, and bootstrap refuses while the folder is there.
-  fs.rmSync(refuseRealHome(path.join(root, SYSTEM_DIR)), { recursive: true, force: true });
+  if (!pinned || pinned.tracked) fs.rmSync(refuseRealHome(path.join(root, SYSTEM_DIR)), { recursive: true, force: true });
   return git(root, ['rev-parse', '--short', 'HEAD']).out;
 }
 
 /**
- * #671: the bootstrap of the system this command runs from, or, when that is the copy the commit removes, a clone of the copy's
+ * #671: the bootstrap of the system this command runs from, or, when that is the copy the removal takes, a clone of the copy's
  * source beside the product first; then, after an uninstall --keep-journal, the setup that keeps (#1982).
  * @param {string} root @param {string} system @param {string | null} source @param {string | null} [kept] @returns {string[]}
  */
@@ -906,11 +909,7 @@ const basicsOf = ({ env = process.env, home = env.HOME || os.homedir(), run = ru
 
 /** The arguments, none where they do not parse. @param {string[]} argv @param {Record<string, { type: 'string' | 'boolean' }>} options @returns {Record<string, any>} */
 function parsed(argv, options) {
-  try {
-    return parseArgs({ args: argv, options }).values;
-  } catch {
-    return {};
-  }
+  return tried(() => parseArgs({ args: argv, options }).values) ?? {};
 }
 
 /** @param {string} root @param {{ env: NodeJS.ProcessEnv, home: string }} o @returns {any} */
@@ -949,26 +948,26 @@ export function main(argv, o = {}) {
   return argv.some((x) => /^--obsolete(?:=|$)/.test(x)) ? moved(argv, o) : removal(argv, o);
 }
 
-/** @typedef {{ root: string, env: NodeJS.ProcessEnv, home: string, run: Run, say: (line: string) => void, system: string, list: import('../lib/plugin-version.mjs').List, dry: boolean, product: boolean, keepJournal: boolean | undefined }} Removal */
+/** @typedef {{ root: string, env: NodeJS.ProcessEnv, home: string, run: Run, say: (line: string) => void, system: string, list: import('../lib/plugin-version.mjs').List, dry: boolean, product: boolean, dropEdits: boolean, keepJournal: boolean | undefined }} Removal */
 
 /** @param {string[]} argv @param {Options} [o] @returns {number} */
 function removal(argv, o = {}) {
   const { env, home, run, say } = basicsOf(o);
   const { system = systemRoot(), list = listPlugins } = o;
-  const a = parsed(argv, { root: { type: 'string' }, 'dry-run': { type: 'boolean' }, 'remove-product': { type: 'boolean' }, 'keep-journal': { type: 'boolean' } });
+  const a = parsed(argv, { root: { type: 'string' }, 'dry-run': { type: 'boolean' }, 'remove-product': { type: 'boolean' }, 'keep-journal': { type: 'boolean' }, [DROP_EDITS]: { type: 'boolean' } });
   if (!a.root) return (say(USAGE), 64);
   /** @type {Removal} */
-  const x = { root: path.resolve(a.root), env, home, run, say, system, list, dry: Boolean(a['dry-run']), product: Boolean(a['remove-product']), keepJournal: a['keep-journal'] };
+  const x = { root: path.resolve(a.root), env, home, run, say, system, list, dry: Boolean(a['dry-run']), product: Boolean(a['remove-product']), dropEdits: Boolean(a[DROP_EDITS]), keepJournal: a['keep-journal'] };
   const own = removable(x);
   if (typeof own === 'number') return own;
   return busyHere(own, x) ?? removeIt(x, own);
 }
 
 /** The deployment this checkout is, or 2 with the refusal said. @param {Removal} x @returns {any} */
-function removable({ root, env, home, say, product }) {
+function removable({ root, env, home, say, product, dropEdits }) {
   const refuse = (/** @type {string} */ why) => (say(`uninstall: refused, nothing written: ${why}`), 2);
   if (!fs.existsSync(root)) return refuse(`${root} is not a git checkout's root`);
-  const why = repoRefusal(root, { product, home });
+  const why = repoRefusal(root, { product, dropEdits, home });
   if (why) return refuse(why);
   try {
     return ownDeployment({ root, env, home });
@@ -984,7 +983,7 @@ function removeIt(x, own) {
   const indented = (/** @type {string} */ line) => x.say(`  ${line}`);
   offerMark(own, x.dry, indented);
   const machineFailed = machineSideOf(x, own, indented);
-  sayKept(x.root, r.unread, x.say);
+  sayKept(r, x.say);
   const repoFailed = repositorySide(x, r);
   if (x.dry) return 0;
   sayNext(x, own, r);
@@ -993,10 +992,11 @@ function removeIt(x, own) {
 
 /** What the removal reads before it writes anything. @param {Removal} x */
 function readsBefore({ root, env, home, system, product }) {
-  const removals = repoRemovals(root, { product });
+  const removals = repoRemovals(root, { product, home });
+  const kept = obsoleteSkills(root, shippedSkills(root, home)).kept;
   const { plugin, unread } = pluginRead(root);
   // The accounts, before the machine side removes the deployment's own settings file, which may name them.
-  return { removals, plugin, unread, cat: catalogRead(root, system), accounts: accountsOf({ root, home, env }), source: copySource(root) };
+  return { removals, kept, plugin, unread, cat: catalogRead(root, system), accounts: accountsOf({ root, home, env }), source: tried(() => sourceOf(root)), pinned: pinnedAt(root) };
 }
 
 /** @param {string} root */
@@ -1017,9 +1017,6 @@ function catalogRead(root, system) {
   }
 }
 
-/** The copy's source repository, null with no copy file or no source line. @param {string} root */
-const copySource = (root) => (fs.existsSync(path.join(root, COPY_FILE)) ? (/^source (\S+)$/m.exec(fs.readFileSync(path.join(root, COPY_FILE), 'utf8'))?.[1] ?? null) : null);
-
 /** Whether the machine side failed. @param {Removal} x @param {any} own @param {(line: string) => void} indented */
 function machineSideOf({ root, env, home, run, dry, system, keepJournal }, own, indented) {
   if (!own.c) return (indented(`the machine: skipped, this checkout is not a deployment here (${own.away})`), false);
@@ -1031,24 +1028,26 @@ function machineSideOf({ root, env, home, run, dry, system, keepJournal }, own, 
   }
 }
 
-/** @param {string} root @param {string | null} unread @param {(line: string) => void} say */
-function sayKept(root, unread, say) {
+/** @param {ReturnType<typeof readsBefore>} r @param {(line: string) => void} say */
+function sayKept({ kept, unread }, say) {
   if (unread) say(`  kept: ${CLAUDE_SETTINGS}, with any plugin entries it holds (${unread})`);
-  obsoleteSkills(root).kept.forEach((rel) => say(`  kept on purpose: ${rel}, in the folder of a skill the copy once shipped and no longer does, yet no release of the copy held these bytes there: a change or a file of yours`));
+  kept.forEach((rel) => say(`  kept on purpose: ${rel}, in the folder of a skill the copy once shipped and no longer does, yet no release of the copy held these bytes there: a change or a file of yours`));
 }
 
 /** The repository's one commit, said; whether it failed. @param {Removal} x @param {ReturnType<typeof readsBefore>} r */
-function repositorySide({ root, dry, product, say }, { removals, plugin }) {
+function repositorySide({ root, dry, product, dropEdits, say }, r) {
+  const { removals, plugin, pinned } = r;
   if (!removals.length && !plugin) return (say('  the repository: no copy of the system to remove'), false);
   say(`  the repository: one commit on ${BRANCH}, from its HEAD; nothing is pushed`);
   for (const rel of removals) say(`    - ${rel}`);
+  pinnedLines(pinned).forEach((line) => say(line));
   sayPluginEntry(plugin, say);
-  say(keptLine(product));
-  return dry ? false : !committedOn(root, removals, say, plugin);
+  say(keptLine(product, pinned));
+  return dry ? false : !(saidMade(commitRemoval(root, r, say), say) && dropLaid(root, pinned, { dropEdits, say }));
 }
 
-/** @param {boolean} product */
-const keptLine = (product) => `    kept: ${product ? '' : `${PRODUCT_FILE}, `}${ENV_FILE}, .gitignore, .prettierignore and every file of the product, its version and changelog among them`;
+/** @param {boolean} product @param {ReturnType<typeof pinnedAt>} pinned */
+const keptLine = (product, pinned) => `    kept: ${product ? '' : `${PRODUCT_FILE}, `}${ENV_FILE}, ${pinned?.ignored ? 'the rest of ' : ''}.gitignore, .prettierignore and every file of the product, its version and changelog among them`;
 
 /** @param {NonNullable<ReturnType<typeof pluginRemoval>>} plugin */
 const pluginEntryLine = (plugin) => `    ${CLAUDE_SETTINGS}: ${plugin.value ? "the plugin's entries and the factory's allow rules out, every other key kept" : "removed: the plugin's entries and the factory's allow rules were all it held"}:`;
@@ -1058,9 +1057,6 @@ function sayPluginEntry(plugin, say) {
   if (plugin) say(pluginEntryLine(plugin));
   for (const line of plugin?.lines ?? []) say(`      ${line}`);
 }
-
-/** @param {string} root @param {string[]} removals @param {(line: string) => void} say @param {ReturnType<typeof pluginRemoval>} plugin */
-const committedOn = (root, removals, say, plugin) => saidMade(commitRemoval(root, removals, say, plugin), say);
 
 /** The commit, said where it was made. @param {string | null} made @param {(line: string) => void} say */
 const saidMade = (made, say) => (made ? (say(`  committed on ${BRANCH}: ${made}`), made) : made);

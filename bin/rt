@@ -8,7 +8,7 @@ set -eu
 
 main() {
   # This file's own number, raised by hand with each change of it.
-  launcher=1
+  launcher=4
   install='curl -fsSL https://github.com/rational-delivery/rational-trains/releases/latest/download/install.sh | sh'
   stop() {
     printf 'rt: %s\n' "$*" >&2
@@ -46,10 +46,18 @@ main() {
     tree=$1 outside=''
     version=$(cat "$1/VERSION" 2>/dev/null) || version='of no version'
   }
+  # The one key a shell needs; lib/pin.mjs reads the file whole. The ; keeps an empty second line from being dropped.
+  pinned() { # <file>
+    release=$(sed -n 's/^RT_PIN_RELEASE=\(.*\)$/\1;/p' "$1" 2>/dev/null) || release=''
+    release=${release%;}
+    is_version "${release#v}" && [ "$release" != "${release#v}" ] || stop "$1 names no release: it needs the line RT_PIN_RELEASE=v<release>, once"
+    laid "${release#v}"
+    pin=1
+  }
   absent() { [ -n "$outside" ] && [ ! -f "${tree%/*}/manifest.json" ]; }
   pick() { # <command>
-    machine=''
-    case $1 in setup | check | upgrade | prune) machine=1 ;; esac
+    machine='' pin=''
+    case $1 in setup | check | upgrade | prune | lay | tick) machine=1 ;; esac
     if [ -n "${RT_VERSION:-}" ]; then
       is_version "${RT_VERSION#v}" || stop "RT_VERSION takes a release, as 0.8.9: '$RT_VERSION' is none"
       laid "${RT_VERSION#v}"
@@ -57,6 +65,9 @@ main() {
     elif [ -z "$machine" ] && [ -n "$checkout" ] && is_system "$checkout"; then
       held "$checkout"
       rule="this is the system's own checkout"
+    elif [ -z "$machine" ] && [ -n "$checkout" ] && [ -e "$checkout/rational-trains.pin" ]; then
+      pinned "$checkout/rational-trains.pin"
+      rule="this checkout's pin"
     elif [ -z "$machine" ] && [ -n "$checkout" ] && is_system "$checkout/rational-trains"; then
       held "$checkout/rational-trains"
       rule="this checkout's copy"
@@ -113,7 +124,16 @@ main() {
     fetch=$data/versions/$newest/rational-trains/bin/install.sh
     [ -n "$newest" ] && [ -f "$fetch" ] || stop "release $version is not installed, and no installed release can fetch it. Install the newest first: $install"
     printf 'rt: release %s is not installed: fetching it\n' "$version" >&2
-    RT_VERSION=$version sh "$fetch" --release-only >&2 || stop "release $version was not laid, for the reason above. If another install is running, run this again once it ends"
+    if ! RT_VERSION=$version sh "$fetch" --release-only >&2; then
+      why="release $version was not laid, for the reason above. If another install is running, run this again once it ends"
+      [ -n "$pin" ] && [ "${1:-}" = doctor ] || stop "$why"
+      printf 'rt: %s. The doctor goes on, from release %s\n' "$why" "$newest" >&2
+      laid "$newest"
+      rule='the newest installed release'
+      # Named so, that release runs its doctor at once, and does not try the lay again.
+      RT_VERSION=$newest
+      export RT_VERSION
+    fi
   fi
   find_node || stop "release $version needs Node $floor or newer, and none is here ($lacks). Install it with the newest release: $install"
 

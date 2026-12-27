@@ -5,6 +5,7 @@ import path from 'node:path';
 import { CLAUDE_ANNOUNCE } from '../../lib/conductor-worktree.mjs';
 import { claudeCli } from '../../lib/config.mjs';
 import { interfaceOf } from '../../lib/plugin-interface.mjs';
+import { PIN_FILE } from '../../lib/pin.mjs';
 import { copyVersion, discover, pluginVersion } from '../../lib/plugin-version.mjs';
 import { compareReleases } from '../../lib/release.mjs';
 import { COPY_FILE, productRoot, SYSTEM_FOLDER, systemPrefix } from '../../lib/system-root.mjs';
@@ -40,13 +41,14 @@ function installCure(root, cat, tilde) {
   return source ? `${teammateSteps(cat, source).map((argv) => argv.join(' ')).join(' && ')} from this checkout` : `node ${systemPrefix()}train/setup/wizard.mjs --only plugin${rootWords(root, tilde)}`;
 }
 
-/** @param {string} root @param {{ root: string, scope: string }} at @param {import('../setup/plugin-settings.mjs').Catalog} cat @param {{ copied: boolean, account: string }} o  account: the refresh's words for the profile asked */
-function updateCure(root, at, { key, marketplace }, { copied, account }) {
+/** @param {string} root @param {{ root: string, scope: string }} at @param {import('../setup/plugin-settings.mjs').Catalog} cat @param {{ copied: boolean, pinned: boolean, account: string }} o  copied: a pin too; account: the refresh's words for the profile asked */
+function updateCure(root, at, { key, marketplace }, { copied, pinned, account }) {
   if (!copied) return `claude plugin marketplace update ${marketplace} && claude plugin update ${key} --scope ${at.scope}`;
   const [copy, plugin] = [copyVersion(root)?.version, pluginVersion(at.root).version];
   // --to: where the product pins no plugin, the refresh has nothing else to follow (#2417).
-  if (copy && plugin && compareReleases(plugin, copy) < 0) return `node ${SYSTEM_FOLDER}/lib/plugin-refresh.mjs --refresh --to ${copy}${account}`;
-  return `node ${SYSTEM_FOLDER}/train/update.mjs`;
+  // A pinned release may not be laid yet, and the refresh is one of its files.
+  if (copy && plugin && compareReleases(plugin, copy) < 0) return `${pinned ? 'rt lay && ' : ''}node ${SYSTEM_FOLDER}/lib/plugin-refresh.mjs --refresh --to ${copy}${account}`;
+  return pinned ? 'rt upgrade' : `node ${SYSTEM_FOLDER}/train/update.mjs`;
 }
 
 /** The installed plugin under this machine's own CLI, never the one package.json pins. @param {Asked} o @returns {Interface} */
@@ -76,7 +78,8 @@ function pluginInterface({ root, env, home, platform, run, list, exists, where, 
   const place = seen.file ? ` at ${seen.file}${seen.line ? `:${seen.line}` : ''}` : '';
   // The refresh visits only the accounts the settings name, never the shell's own profile.
   const account = env.CLAUDE_CONFIG_DIR?.trim() ? ' --config-dir "$CLAUDE_CONFIG_DIR"' : '';
-  const update = updateCure(root, at, cat, { copied: exists(path.join(root, COPY_FILE)), account });
+  const pinned = exists(path.join(root, PIN_FILE));
+  const update = updateCure(root, at, cat, { copied: pinned || exists(path.join(root, COPY_FILE)), pinned, account });
   return { state: 'refused', found: homeless(`Claude Code refuses ${key}${place}, so no session draws its status line, band or pane: ${seen.words}`), fix: `${update}, then start a new session; if the newest release is refused too, report this line to the factory` };
 }
 

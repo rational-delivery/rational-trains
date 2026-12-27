@@ -454,10 +454,10 @@ A car whose placed touches land on one side is that side's. One that lands on
 this boundary. One whose touches decide nothing (only shared or unplaced ones)
 keeps the label its planner gave it.
 
-**A product that holds the system as a copy has no system side** (#86).
-Where its tree holds `rational-trains.copy`, the record
-`ci/copy-integrity.mjs --write` makes of a committed copy, `rational-trains/`
-is that copy: the product's own, refreshed from the system's repository,
+**A product that holds the system as a [copy](../glossary.md#system) has no system side** (#86).
+Where its tree holds `rational-trains.copy`, which
+`ci/copy-integrity.mjs --write` writes, `rational-trains/`
+is the product's own, refreshed from the system's repository,
 where the system's changes are made and released. `sideOf` then places on
 the product's side every touch the lists above call the system's, so a car
 that refreshes the copy beside a change of its own is one car with the product's label, never
@@ -468,6 +468,35 @@ makes it a ❌. A car whose touches are inside the copy but leave
 which the cloud run's `copy-integrity` gate fails, while a refresh rewrites
 the record too. Nothing there makes a system release
 ([Release](/instructions/release.md)).
+
+**A pinned product is read as a copy** (#2761). Its
+[pin](../glossary.md#pin) says the
+same as the record does, and wins over a record left beside it: no system
+side, every car with the product's label, the pin itself the product's
+(`TOP`). What differs comes from the folder, which is [laid](../glossary.md#lay):
+
+- **A touch inside `rational-trains/` holds the car**, with a `!!` line from
+  the side check, whatever else the car touches: no commit carries such an
+  edit, so the change belongs in the system's repository. A bare name or a
+  path's tail holds it too where only laid files have it (#2802).
+- **The list of files adds the release's.** `treeFiles` of a checkout names
+  the files of the folder's own manifest, where that is the pin's, so a
+  finding on a bare `gate.sh` still goes to the system's side; a folder that
+  is not laid, or is another release, adds none. The plan check reads a commit, so it takes
+  them from the installed release the commit's pin names; where that release
+  is not installed the plan is not checked, and the line says what installs it.
+- **A changed pin trips the release queue's
+  [tripwire](train-dispatcher.md#the-tripwire-a-risky-change-waits-for-the-owner-1980)**
+  as the merge and review policy, since it replaces the queue, the tripwire
+  and the defaults at once with none of them in the diff. Under
+  `RT_AUTOPILOT=full` the queue compares the two releases'
+  `settings.defaults.conf`, the committed copy's where the car moves from one
+  or back: a guarded key that changes holds, and so does a side it cannot
+  read, a release that is not installed among them. The mode is the base's
+  own: its product file's line, then the defaults of the release its pin
+  names, and `soft` where they cannot be read.
+- **Its lines are the copy's**, in the hours' estimate, in `railgun_lines` and
+  `v_pr_size`, and in the weekly report: an update is no work of the product's.
 
 **The system's own repository is all the system's** (rt#308). Where the tree
 holds `lib/boundary.mjs` at its root and no `rational-trains/` folder
@@ -545,7 +574,7 @@ goes there.
   placed path is the system's; anything else (`product`, `both`, `none`) is
   the product's.
 - **The layout comes first** (#164, `layoutOf(files)`): `copy` where the tree
-  holds `rational-trains.copy`, `root` where the system is the repository
+  holds `rational-trains.copy` or `rational-trains.pin`, `root` where the system is the repository
   itself (`lib/boundary.mjs` at the top, no `rational-trains/` folder),
   `nested` otherwise. At the root a named path the tree holds, or one under a
   top folder of the tree the lists do not place (`train/new-tool.mjs`), is the
@@ -618,6 +647,7 @@ place, `lib/system-root.mjs`:
 | The star on the Factory Center | `train/ops/node/star-source.mjs` | public source |
 | A release's commit, its tag and its artifact, from the export (#1971) | `move/publish.mjs` | public source |
 | The addresses the Mac check answers from a local folder, as it installs its own release (#2680) | `ci/macos-check.mjs` `release` | public source |
+| The one source a pinned release that is not installed is fetched from (#2749) | `lib/lay.mjs` | public source |
 | The system's own issues, where a train's record and its references go | `train/deployment.mjs` `SYSTEM_ISSUES` | factory |
 | The rules' decisions, cited in a product's instructions | `lib/instructions.mjs` (#1294, #1578), `train/setup/templates.mjs` (#1100) | factory |
 | The system's own deployment, whose update releases itself | `train/update.mjs` `receiverDeploy` | factory |

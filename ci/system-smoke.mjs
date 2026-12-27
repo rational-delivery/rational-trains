@@ -2,8 +2,9 @@
 // @ts-check
 // node rational-trains/ci/system-smoke.mjs [--root DIR] [--out <file>]: whether the system starts in the product's runner
 // image, where a named deployment's run skips the system's lanes; exit 0 all passed, 1 one failed, 2 usage.
-// A root with no rational-trains/ is a product the system is brought to: blankSmoke runs there with only PATH; the system's
-// own root (the factory's checkout, an activation's candidate of it: #933) runs the checks in place.
+// A root with no rational-trains/ is a product the system is brought to: blankSmoke runs there with only PATH; with a
+// rational-trains.pin its release is not laid, which fails. The system's own root (the factory's checkout, an activation's
+// candidate of it: #933) runs the checks in place.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,6 +14,7 @@ import { pathToFileURL } from 'node:url';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { BLANK_LEAKS, blankValues, valuePattern } from '../lib/boundary.mjs';
 import { loadConfig } from '../lib/config.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
 import { FACT_KEYS } from '../lib/product.mjs';
 import { loadSettings, parseEnvLines, PRODUCT_FILE, REGISTRY, REPO_ROOT as ROOT } from '../lib/settings.mjs';
 import { FACTORY_REPO, OLD_PUBLIC_SOURCES, PUBLIC_SOURCE, SYSTEM_FOLDER, systemFolderOf, systemPrefix, systemRoot } from '../lib/system-root.mjs';
@@ -176,6 +178,16 @@ export function blankSmoke({ product, system = null, names = deploymentNames(), 
   }
 }
 
+/** @type {Result} */
+const NOT_LAID = Object.freeze({ name: 'the pinned release is laid', ok: false, detail: `${HELD} is not laid: rt lay` });
+
+/** The checks that fit what `root` holds; a pin counts by its presence alone, a malformed one too. @param {string} root @returns {{ results: Result[], questions?: Question[] }} */
+function smokeOf(root) {
+  if (systemFolderOf(root) === '') return { results: smoke({ root, checks: checksAt('') }) };
+  if (fs.existsSync(path.join(root, SYSTEM_FOLDER))) return { results: smoke({ root }) };
+  return fs.existsSync(path.join(root, PIN_FILE)) ? { results: [NOT_LAID] } : blankSmoke({ product: root });
+}
+
 /** @param {Result[]} results @returns {string[]} */
 const smokeLines = (results) => results.map((r) => (r.ok ? `ok      ${r.name}${r.note ? ` (${r.note})` : ''}` : `FAILED  ${r.name} (${r.detail})`));
 
@@ -201,13 +213,11 @@ if (isMain(import.meta.url)) {
     console.error(`${USAGE}\n${root}: no such folder`);
     process.exit(2);
   }
-  const own = systemFolderOf(root) === '';
-  const blank = own || fs.existsSync(path.join(root, SYSTEM_FOLDER)) ? null : blankSmoke({ product: root });
-  const results = blank ? blank.results : smoke({ root, checks: own ? checksAt('') : CHECKS });
+  const { results, questions } = smokeOf(root);
   for (const line of smokeLines(results)) console.log(line);
-  if (blank) for (const line of questionLines(blank.questions)) console.log(line);
+  if (questions) for (const line of questionLines(questions)) console.log(line);
   const failed = results.filter((r) => !r.ok).map((r) => r.name);
-  if (flags.out) fs.writeFileSync(flags.out, JSON.stringify({ checks: results.length, failed, ...(blank ? { questions: blank.questions } : {}) }));
+  if (flags.out) fs.writeFileSync(flags.out, JSON.stringify({ checks: results.length, failed, ...(questions ? { questions } : {}) }));
   console.log(failed.length ? `system smoke: FAILED, ${failed.length} of ${results.length} checks` : `system smoke: ok, ${results.length} checks`);
   process.exit(failed.length ? 1 : 0);
 }

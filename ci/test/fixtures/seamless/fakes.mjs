@@ -22,6 +22,9 @@ const git = (/** @type {string} */ repo, /** @type {string[]} */ ...args) => exe
 const json = (/** @type {string} */ file, /** @type {any} */ fallback) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : fallback);
 const write = (/** @type {string} */ file, /** @type {any} */ value) => fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
 
+/** The object, or the one value `--jq .<path>` names. @param {Record<string, any>} value */
+const answer = (value) => done(a.includes('--jq') ? `${opt('--jq').slice(1).split('.').reduce((v, k) => v?.[k], value) ?? ''}\n` : JSON.stringify(value));
+
 const API = /** @type {const} */ ([
   [/^repos\/(.+?)\/git\/matching-refs\/tags\/v$/, (/** @type {string[]} */ m) => git(m[1], 'for-each-ref', '--format=%(refname)', 'refs/tags/v*')],
   [/^repos\/(.+?)\/contents\/CHANGELOG\.md\?ref=(.+)$/, (/** @type {string[]} */ m) => git(m[1], 'show', `${m[2]}:CHANGELOG.md`)],
@@ -29,7 +32,7 @@ const API = /** @type {const} */ ([
   [/^repos\/.+?\/milestones\?/, () => '0\n'],
 ]);
 /** #1046: the signal reads an empty board, so the health check's dry run reads it; over REST (#2216). @param {string} url */
-const board = (url) => (url.startsWith('search/issues?') ? JSON.stringify(a.includes('--slurp') ? [{ total_count: 0, incomplete_results: false, items: [] }] : { total_count: 0, incomplete_results: false, items: [] }) : /^users\/[^/]+$/.test(url) ? JSON.stringify({ type: 'User' }) : /projectsV2\/\d+\/(fields|items)\?|labels=blocks-trains|\/sub_issues\?/.test(url) ? '[[]]' : null);
+const board = (url) => (url.startsWith('search/issues?') ? JSON.stringify(a.includes('--slurp') ? [{ total_count: 0, incomplete_results: false, items: [] }] : { total_count: 0, incomplete_results: false, items: [] }) : /^users\/[^/]+$/.test(url) ? JSON.stringify({ type: 'User' }) : /projectsV2\/\d+\/(fields|items)\?|labels=blocks-trains|\/sub_issues\?/.test(url) ? (a.includes('--jq') ? '[]' : '[[]]') : null);
 
 /** #2311: the title searches and the board's items, metadata alone, empty. */
 const EMPTY = [
@@ -56,17 +59,20 @@ function release() {
   done();
 }
 
-/** @param {{ repo: string, head: string, state: string }} pr @param {number} number @param {() => void} save */
+/** @param {{ repo: string, head: string, base: string, title: string, state: string, merge?: string }} pr @param {number} number */
+const shown = (pr, number) => ({ number, title: pr.title, state: pr.state, url: `https://github.com/${pr.repo}/pull/${number}`, headRefName: pr.head, baseRefName: pr.base, headRefOid: git(pr.repo, 'rev-parse', pr.head).trim(), mergeCommit: pr.merge ? { oid: pr.merge } : null, closingIssuesReferences: [] });
+
+/** @param {Parameters<typeof shown>[0]} pr @param {number} number @param {() => void} save */
 function pull(pr, number, save) {
-  if (a[1] === 'view' && a.includes('--jq')) done(`${pr.state}\n`);
-  if (a[1] === 'view') done(JSON.stringify({ number, state: pr.state, url: `https://github.com/${pr.repo}/pull/${number}`, headRefOid: git(pr.repo, 'rev-parse', pr.head).trim() }));
+  if (a[1] === 'view') answer(shown(pr, number));
   if (a[1] !== 'merge') return;
+  if (a.includes('--match-head-commit') && opt('--match-head-commit') !== shown(pr, number).headRefOid) fail('Head branch was modified. Review and try the merge again.');
   const at = fs.mkdtempSync(path.join(hub, 'merge-'));
-  execFileSync('git', ['clone', '-q', bare(pr.repo), at]);
+  execFileSync('git', ['clone', '-q', '-b', pr.base, bare(pr.repo), at]);
   execFileSync('git', ['-C', at, 'merge', '-q', '--no-ff', '-m', `Merge ${pr.head}`, `origin/${pr.head}`]);
-  execFileSync('git', ['-C', at, 'push', '-q', 'origin', 'main']);
+  execFileSync('git', ['-C', at, 'push', '-q', 'origin', pr.base]);
   fs.rmSync(at, { recursive: true, force: true });
-  pr.state = 'MERGED';
+  Object.assign(pr, { state: 'MERGED', merge: git(pr.repo, 'rev-parse', pr.base).trim() });
   save();
   done();
 }
@@ -78,13 +84,20 @@ function pullRequest() {
   const named = ['-R', '--repo'].find((n) => a.includes(n));
   const repo = named && opt(named);
   if (a[1] === 'create') {
-    list.push({ repo, head: opt('--head'), title: opt('--title'), state: 'OPEN' });
+    list.push({ repo, head: opt('--head'), base: a.includes('--base') ? opt('--base') : 'main', title: opt('--title'), state: 'OPEN' });
     write(pulls, list);
     done(`https://github.com/${repo}/pull/${list.length}\n`);
   }
   const at = list.findIndex((p, i) => (!repo || p.repo === repo) && (String(i + 1) === a[2] || p.head === a[2]));
   if (at >= 0) pull(list[at], at + 1, () => write(pulls, list));
   if (a[1] === 'view') fail(`no pull requests found for branch "${a[2]}"`);
+}
+
+/** The hub's issues.json: each number's body. */
+function issue() {
+  const body = json(path.join(hub, 'issues.json'), {})[String(a[2])];
+  if (a[1] === 'comment') done();
+  if (a[1] === 'view' && body != null) opt('--json') === 'body' ? answer({ body }) : done();
 }
 
 function gh() {
@@ -98,6 +111,7 @@ function gh() {
   if (a[0] === 'release') release();
   if (a[0] === 'label' && a[1] === 'list') done('[]\n');
   if (a[0] === 'pr') pullRequest();
+  if (a[0] === 'issue') issue();
   fail(`the fake gh has no ${a.join(' ')}`);
 }
 

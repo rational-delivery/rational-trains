@@ -292,14 +292,14 @@ test('[1855-90e562] --kick <train> reads a forming train from GitHub into the jo
     const waited = kick(c, { run, start: () => assert.fail('never in the background'), wait: true });
     assert.deepEqual([waited.ok, waited.kicked, waited.text], [true, true, "ticked: the dispatcher's tick ran now, as cron's does, and ended: 2026-11-29T13:59:40Z | - | idle | no ready train"]);
     assert.match(fs.readFileSync(c.cronLog, 'utf8'), /^activation: current\n2026-11-29T13:59:40Z \| - \| idle/, 'its output in the cron log, as a background tick leaves it');
-    const failed = waitedTick(script, { ...env, TICK_EXIT: '70' }, c, 'the crontab names another worktree');
+    const failed = waitedTick([script, '--tick'], { ...env, TICK_EXIT: '70' }, c, 'the crontab names another worktree');
     assert.deepEqual([failed.ok, failed.text], [false, "ticked: the dispatcher's tick ran now, as cron's does, and stopped (exit 70): 2026-11-29T13:59:40Z | - | idle | no ready train. But the crontab names another worktree"]);
     fs.rmSync(run1);
-    const unread = waitedTick(script, { ...env, NO_RUN: '1' }, c, null);
+    const unread = waitedTick([script, '--tick'], { ...env, NO_RUN: '1' }, c, null);
     assert.deepEqual([unread.ok, unread.text], [false, "ticked: the dispatcher's tick ran now, as cron's does, and ended with no configuration run saved, so its ingestion did not read the configuration (a skipped tick, or GitHub or the journal unread): 2026-11-29T13:59:40Z | - | idle | no ready train"]);
     fs.writeFileSync(run1, '{}');
     fs.utimesSync(run1, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
-    assert.equal(waitedTick(script, { ...env, NO_RUN: '1' }, c, null).ok, false, "a run saved before the wait is no proof this tick read the configuration");
+    assert.equal(waitedTick([script, '--tick'], { ...env, NO_RUN: '1' }, c, null).ok, false, "a run saved before the wait is no proof this tick read the configuration");
     fs.mkdirSync(path.dirname(filesOf(c).paused), { recursive: true });
     fs.writeFileSync(filesOf(c).paused, JSON.stringify({ at: '2026-11-29T13:00:00.000Z' }));
     const paused = kick(c, { run, wait: true });

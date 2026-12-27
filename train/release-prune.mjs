@@ -2,6 +2,7 @@
 // @ts-check
 // rt prune [--dry-run]: removes the installed releases and Nodes that nothing on this machine uses. rt upgrade runs it too (#2679).
 // 0 pruned, or nothing to remove; 1 stopped, or a folder not removed; 2 usage. What it keeps: docs/designs/binary-install.md
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,16 +10,19 @@ import path from 'node:path';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { holdActivation, holdLock, refuseRealHome, upgradeLock } from '../lib/files.mjs';
 import { letGo, markHeld } from '../lib/lock.mjs';
+import { readPin } from '../lib/pin.mjs';
 import { processPlaces } from '../lib/platform.mjs';
 import { processArgs, processesUnder } from '../lib/processes.mjs';
 import { compareReleases, isRelease } from '../lib/release.mjs';
 import { readIfThere } from '../lib/settings.mjs';
 import { releasesDir, systemRoot } from '../lib/system-root.mjs';
+import { firstLine } from './command-result.mjs';
 import { hubPlaces } from './machine.mjs';
 import { FIRST } from './ops/hub-address.mjs';
 import { liveCopies } from './release-fetch.mjs';
 import { startOf } from './status/mcp-sessions.mjs';
 import { readUpgrade } from './upgrade-record.mjs';
+import { worktreesOf } from './worktree-reaper.mjs';
 
 /**
  * @typedef {{ places: import('../lib/platform.mjs').ProcessPlace[], args: Map<number, import('../lib/processes.mjs').Argv> }} Live
@@ -32,6 +36,7 @@ import { readUpgrade } from './upgrade-record.mjs';
 const NODE = /^node-\d+\.\d+\.\d+$/;
 /** In `pruned/`, before the name of a folder whose deletion has begun: it may be half there, so it never goes back. */
 const HALF = 'half-';
+const GIT_MS = 30_000;
 /** What a release starts: a process of one of these that is closed to its user may be running from one. */
 const RUNS_A_RELEASE = /^(?:-?(?:ba|da|z|k)?sh|node|rt|rational-trains)?$/;
 
@@ -152,6 +157,24 @@ function before(version, e, releases) {
   return e?.from && e.to === version && compareReleases(e.from, version) < 0 ? [e.from, older.at(-1)] : older;
 }
 
+/**
+ * What a pin names in any worktree of the checkout that holds `system`: a train's may be on an older release than its deployment.
+ * @param {string} id the deployment @param {string} system @param {Keep} keep
+ */
+function holdPinned(id, system, keep) {
+  // A hook's own would answer for another repository, as in lib/pin.mjs.
+  const env = { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined };
+  const listed = spawnSync('git', ['-C', system, 'worktree', 'list', '--porcelain', '-z'], { env, encoding: 'utf8', timeout: GIT_MS });
+  if (listed.status !== 0) throw new Error(`which worktrees ${id} has is not known (git worktree list: ${firstLine(listed)})`);
+  for (const { path: worktree } of worktreesOf(listed.stdout)) {
+    try {
+      hold(keep, readPin(worktree)?.release, `${worktree} is pinned to it`);
+    } catch (error) {
+      throw new Error(`which release ${worktree} is pinned to is not known: ${messageOf(error)}`);
+    }
+  }
+}
+
 /** What each live deployment runs, what ran before it, and what an upgrade of it names. @param {Machine} m @param {string[]} releases oldest first @param {Keep} keep */
 function holdDeployments({ home, env }, releases, keep) {
   const { copies, unread } = liveCopies({ home, env });
@@ -164,6 +187,7 @@ function holdDeployments({ home, env }, releases, keep) {
     for (const v of before(version, record[id], releases)) hold(keep, v, `before ${id}'s ${version}`);
     const own = path.join(system, 'lib', 'node-release.json');
     if (lstat(own)) hold(keep, nodeOf(objectIn(own), own), `${id}'s copy names it`);
+    holdPinned(id, system, keep);
   }
   for (const [id, e] of Object.entries(record)) for (const v of [e.from, e.to]) hold(keep, v, `${id}'s last upgrade names it`);
 }

@@ -1,6 +1,8 @@
 // @ts-check
 // The system's tag on a main merge commit that moves its VERSION; release-queue.mjs alone calls it.
 import { execFileSync } from 'node:child_process';
+import { PIN_FILE } from '../lib/pin.mjs';
+import { releaseAt } from '../lib/system-at.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { COPY_FILE } from '../ci/copy-integrity.mjs';
 import { isCopy } from '../ci/static/ratchet.mjs';
@@ -13,16 +15,23 @@ export const tagName = (version, prefix = PREFIX) => `${prefix ? 'rt-' : ''}v${v
 
 /** @typedef {(cmd: string, args: string[]) => string} Sh */
 
-/** Null when the merge leaves the system's VERSION as it was. @param {{ sh: Sh, sha: string, prefix?: string }} o @returns {string | null} */
+/** @param {Sh} sh @returns {import('../lib/system-at.mjs').Show} */
+const shown = (sh) => (rev, file) => {
+  try {
+    return String(sh('git', ['show', `${rev}:${file}`]));
+  } catch {
+    return null;
+  }
+};
+
+/** Null when the merge leaves the system's release as it was, by VERSION at its own root, else by a product's pin or copy. @param {{ sh: Sh, sha: string, prefix?: string }} o @returns {string | null} */
 export function releasedSystemVersion({ sh, sha, prefix = PREFIX }) {
+  const show = shown(sh);
   /** @param {string} rev */
   const at = (rev) => {
-    try {
-      const v = String(sh('git', ['show', `${rev}:${prefix}VERSION`])).trim();
-      return isRelease(v) ? v : null;
-    } catch {
-      return null;
-    }
+    if (prefix) return releaseAt(show, rev);
+    const v = show(rev, 'VERSION')?.trim();
+    return isRelease(v) ? v : null;
   };
   const now = at(sha);
   return now && now !== at(`${sha}^1`) ? now : null;
@@ -39,7 +48,9 @@ const gitOnce = (args) => execFileSync('git', args, { encoding: 'utf8', stdio: [
 export function tagRelease({ sh, sha, log, git = gitOnce, exact = true, prefix = PREFIX, copy = isCopy() }) {
   if (copy) {
     const moved = exact ? releasedSystemVersion({ sh, sha, prefix }) : null;
-    if (moved) log(`== ${prefix}VERSION moves to ${moved} here, a refresh of the product's copy of the system (${COPY_FILE}): no tag, the system's releases are tagged in its own repository`);
+    if (!moved) return null;
+    const what = shown(sh)(sha, PIN_FILE) === null ? `${prefix}VERSION moves to ${moved} here, a refresh of the product's copy of the system (${COPY_FILE})` : `${PIN_FILE} moves to ${moved} here, the release the product runs`;
+    log(`== ${what}: no tag, the system's releases are tagged in its own repository`);
     return null;
   }
   if (!exact) {

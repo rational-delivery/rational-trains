@@ -14,6 +14,7 @@ import { runner } from '../../train/command-result.mjs';
 import { FIRST_RUN } from '../../train/conductor-start.mjs';
 import { config, filesOf, tick } from '../../train/dispatch.mjs';
 import { reap } from '../../train/worktree-reaper.mjs';
+import { installRelease, pinned, putAll, releaseIn, unlayable } from '../../ci/test/fixtures/laid-release.mjs';
 
 const NOW = new Date('2026-11-05T09:00:00Z');
 const GREEN = "#708 🟢 green: Cart 0.7.16 may start (the owner's go and all six conditions hold)\n";
@@ -74,6 +75,16 @@ function world({ trust = 'conductors', local = true, env = {} } = {}) {
       git(other, 'commit', '-qam', 'later');
       git(other, 'push', '-q', 'origin', 'main');
       return git(other, 'rev-parse', '--short', 'HEAD');
+    },
+    /** origin/main holding `files` alone, beside its CLAUDE.md. @param {Record<string, string>} files */
+    release: (files) => {
+      if (!fs.existsSync(other)) git(top, 'clone', '-q', origin, other);
+      git(other, 'rm', '-qr', '.');
+      putAll(other, { 'CLAUDE.md': 'the rules of main\n', ...files });
+      git(other, 'add', '-A');
+      git(other, 'commit', '-qm', 'a release');
+      git(other, 'push', '-q', 'origin', 'main');
+      return git(other, 'rev-parse', 'HEAD');
     },
     /** As a train that ran, stopped and was set back to ready: no session, no lock. */
     again: () => {
@@ -175,6 +186,83 @@ test('#432 a reused worktree with a changed file, an untracked CLAUDE.md, a bran
     } finally {
       w.done();
     }
+  }
+});
+
+/** The conductor's worktree: its commit, its release, what git sees changed in it. @param {ReturnType<typeof world>} w */
+const treeOf = (w) => [w.git(w.dir, 'rev-parse', 'HEAD'), releaseIn(w.dir), w.git(w.dir, 'status', '--porcelain')];
+
+// protects: a conductor started with no factory in its worktree, or on the release of an earlier start (integration)
+test("[2752-7a44f6] a conductor's worktree, new or moved to another pin, holds that pin's release before the conductor starts, and a failed lay starts nothing", () => {
+  const w = world();
+  const run = w.run;
+  /** @type {(string | null)[]} */
+  const started = [];
+  w.run = (cmd, args, opts) => {
+    if (args[2] === 'new-session') started.push(releaseIn(w.dir));
+    return run(cmd, args, opts);
+  };
+  const refused = (/** @type {string} */ line) => {
+    assert.match(line, /not started: its worktree \S+ was neither made nor moved to origin\/main, and nothing in it was changed \(.*release 0\.9\.7 is not laid in ~\/\S+ \(rt lay --root ~\/\S+ lays it\): release 0\.9\.7 is not installed on this machine, .*\); reported$/);
+    assert.deepEqual([w.started(), w.state, fs.existsSync(filesOf(w.c).lock)], [null, 'ready', false]);
+  };
+  try {
+    w.release(pinned(unlayable('0.9.7')));
+    refused(w.tick());
+    assert.ok(!fs.existsSync(w.dir), 'a worktree made for nothing is removed');
+
+    for (const version of ['0.9.0', '0.9.1']) {
+      const head = w.release(pinned(installRelease(w.home, version)));
+      w.again();
+      assert.match(w.tick(), /STARTED #708 /);
+      assert.deepEqual(treeOf(w), [head, version, '']);
+    }
+    assert.deepEqual(started, ['0.9.0', '0.9.1']);
+
+    const before = treeOf(w);
+    w.release(pinned(unlayable('0.9.7')));
+    w.again();
+    refused(w.tick());
+    assert.deepEqual(treeOf(w), before);
+  } finally {
+    w.done();
+  }
+});
+
+// protects: a rollback to a committed copy leaving the laid release's files as local changes, which refuse every later start (integration)
+test('[2752-7a4373] a reused worktree that goes back from a pin to an older committed copy keeps no laid file, is clean and moves again; a checkout that fails puts the release back', () => {
+  const w = world();
+  const run = w.run;
+  let fails = false;
+  w.run = (cmd, args, opts) => (fails && args.includes('checkout') ? { ...ok(), status: 128, stderr: 'fatal: Unable to create index.lock' } : run(cmd, args, opts));
+  const again = () => (w.again(), w.tick());
+  try {
+    const pin = pinned(installRelease(w.home, '0.9.0'));
+    w.release(pin);
+    w.tick();
+    const before = treeOf(w);
+    assert.equal(before[1], '0.9.0');
+
+    const copy = { 'rational-trains.copy': 'source x\n', 'rational-trains/VERSION': '0.8.9\n' };
+    const older = w.release(copy);
+    const installed = { 'rational-trains/node_modules/pkg/index.js': 'x\n' };
+    putAll(w.dir, installed);
+    fails = true;
+    assert.match(again(), /not started: .* did not move to origin\/main \(fatal: Unable to create index\.lock\)/);
+    assert.deepEqual(treeOf(w), before);
+    assert.ok(fs.existsSync(path.join(w.dir, Object.keys(installed)[0])), 'the packages installed there are kept');
+
+    fails = false;
+    assert.match(again(), /STARTED #708 /);
+    assert.deepEqual(treeOf(w), [older, '0.8.9', '']);
+    assert.deepEqual(fs.readdirSync(path.join(w.dir, 'rational-trains')), ['VERSION']);
+    assert.deepEqual(fs.readdirSync(w.folder), ['708'], 'nothing is left beside it');
+
+    const next = w.release(pin);
+    assert.match(again(), /STARTED #708 /);
+    assert.deepEqual(treeOf(w), [next, '0.9.0', '']);
+  } finally {
+    w.done();
   }
 });
 

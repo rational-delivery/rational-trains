@@ -7,8 +7,9 @@ import { parseArgs } from 'node:util';
 
 import { hotFiles, namedOverlap, parseCars, plannedTouches, rowsWithoutTouches, startCheck, unreadableCars } from './release-queue.mjs';
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
-import { carSide, copyEdits, holdsCopy, layoutOf, SIDE_LABELS, sideOfLabel, treeFiles } from '../lib/boundary.mjs';
+import { carSide, copyEdits, heldAs, layoutOf, recordIn, SIDE_LABELS, sideOfLabel, treeFiles } from '../lib/boundary.mjs';
 import { COPY_FILE } from '../ci/copy-integrity.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
 import { REPO_ROOT } from '../lib/product.mjs';
 import { ghText } from '../quality/gh.mjs';
 
@@ -31,6 +32,24 @@ export function trainSideProblem(labels) {
   return `labelled ${sides[0]}: it takes ${label}, ${why}, whatever its cars' sides`;
 }
 
+/** What the side check says of touches inside rational-trains/ that no refresh makes, a hold under a pin; null for none. @param {number} car @param {string[]} edits copyEdits's @param {string | null} record */
+function editLine(car, edits, record) {
+  if (!edits.length) return null;
+  const named = edits.map((t) => `\`${t}\``).join(', ');
+  if (record === PIN_FILE) return `!! #${car}: ${named} in the folder laid from the release \`${PIN_FILE}\` names: git ignores it, so no commit carries the change; it belongs in the system's repository, and a release brings it here`;
+  return `== #${car}: ${named} in the product's copy of the system without \`${COPY_FILE}\`: an edit in place, which the cloud run's copy-integrity gate fails; a refresh from the system's repository rewrites \`${COPY_FILE}\` too`;
+}
+
+/** Why the train is not formed yet, none where it may be. @param {{ held: number[], laid: number[], train: number | null, self: boolean }} o held: the cars off one side or one label; laid: those that touch the laid folder; train: the one labelled wrong */
+function holdsOf({ held, laid, train, self }) {
+  const cars = (/** @type {number[]} */ list) => list.map((c) => `#${c}`).join(', ');
+  const parts = [];
+  if (held.length) parts.push(`${cars(held)} ${held.length === 1 ? 'is' : 'are'} not on one side with one label that agrees; fix the car (${self ? 'its touches' : 'split it'}, or its label)`);
+  if (laid.length) parts.push(`${cars(laid)} ${laid.length === 1 ? 'touches' : 'touch'} the laid folder; take those touches out`);
+  if (train != null) parts.push(`train #${train} is not labelled ${trainLabel()} alone; fix the train issue's label`);
+  return parts;
+}
+
 /** @param {{ plan: string, files: string[], labelsOf?: ((car: number) => string[]) | null, train?: number | null }} input */
 export function sidesReport({ plan, files, labelsOf = null, train = null }) {
   const cars = plannedTouches(plan);
@@ -43,7 +62,7 @@ export function sidesReport({ plan, files, labelsOf = null, train = null }) {
   if (!numbers.length) return { code: EXIT.unreadable, lines: ['sides: unreadable: no plan table with a `touches` column and `| N | #issue` rows: nothing to check'] };
   const lines = [];
   const held = new Set();
-  const copy = holdsCopy(files);
+  const copy = recordIn(files);
   const self = layoutOf(files) === 'root';
   let undecided = 0;
   for (const car of numbers) {
@@ -60,8 +79,8 @@ export function sidesReport({ plan, files, labelsOf = null, train = null }) {
     }
     lines.push(`sides: #${car} ${side}${touches.length ? `: ${listed(touches)}` : ': names no touches'}${labels ? `; label ${labels.join(' + ') || 'none'}` : ''}`);
     for (const p of touches.filter((t) => !t.side)) lines.push(`== #${car}: \`${p.touch}\` is placed on no side (${p.why})`);
-    const edits = copyEdits(cars[car], files);
-    if (edits.length) lines.push(`== #${car}: ${edits.map((t) => `\`${t}\``).join(', ')} in the product's copy of the system without \`${COPY_FILE}\`: an edit in place, which the cloud run's copy-integrity gate fails; a refresh from the system's repository rewrites \`${COPY_FILE}\` too`);
+    const edited = editLine(car, copyEdits(cars[car], files), copy);
+    if (edited) lines.push(edited);
     const outside = self ? touches.filter((t) => t.side === 'product').map((t) => `\`${t.touch}\``) : [];
     if (outside.length) {
       const [they, are] = outside.length === 1 ? ['it', 'is'] : ['they', 'are'];
@@ -80,7 +99,7 @@ export function sidesReport({ plan, files, labelsOf = null, train = null }) {
       const rootLabel = `, ${SIDE_LABELS.system}: this repository is the system`;
       if (!labels.length) lines.push(`!! #${car}: no side label: it takes exactly one${self ? rootLabel : `, ${SIDE_LABELS.product}${copy ? '' : ` or ${SIDE_LABELS.system}`}${decided ? ` (its touches say ${SIDE_LABELS[side]})` : ''}`}`);
       else if (labels.length > 1) lines.push(`!! #${car}: both side labels: it takes exactly one${self ? rootLabel : decided ? `, ${SIDE_LABELS[side]} by its touches` : ''}`);
-      else if (noSystem) lines.push(`!! #${car}: labelled ${SIDE_LABELS.system}, and this product holds the system as a copy (${COPY_FILE}): there is no system side here, so it takes ${SIDE_LABELS.product}; the system's own changes are made in its repository`);
+      else if (noSystem) lines.push(`!! #${car}: labelled ${SIDE_LABELS.system}, and this product holds the system as ${heldAs(copy)}: there is no system side here, so it takes ${SIDE_LABELS.product}; the system's own changes are made in its repository`);
       else if (noProduct) lines.push(`!! #${car}: labelled ${SIDE_LABELS.product}, and this repository is the system: label it ${SIDE_LABELS.system} (the release queue takes no ${SIDE_LABELS.product} car here)`);
       else if (!agrees) lines.push(`!! #${car}: labelled ${labels[0]}, and its touches land on the ${side}'s side: ${SIDE_LABELS[side]}, or its touches are wrong`);
       if (!agrees) held.add(car);
@@ -101,10 +120,9 @@ export function sidesReport({ plan, files, labelsOf = null, train = null }) {
       trainHeld = true;
     }
   }
-  if (held.size || trainHeld) {
-    const parts = [];
-    if (held.size) parts.push(`${[...held].map((c) => `#${c}`).join(', ')} ${held.size === 1 ? 'is' : 'are'} not on one side with one label that agrees; fix the car (${self ? 'its touches' : 'split it'}, or its label)`);
-    if (trainHeld) parts.push(`train #${train} is not labelled ${trainLabel()} alone; fix the train issue's label`);
+  const laid = numbers.filter((car) => copy === PIN_FILE && copyEdits(cars[car], files).length);
+  const parts = holdsOf({ held: [...held], laid, train: trainHeld ? train : null, self });
+  if (parts.length) {
     lines.push(`sides: HOLD: ${parts.join('; and ')} before the train is formed`);
     return { code: EXIT.held, lines };
   }

@@ -20,7 +20,7 @@ import { compareVersions, copiedFiles, fetchTag, Refused, releaseRepo, SOURCE, T
 import { isCopy } from '../ci/static/ratchet.mjs';
 import { repoOf } from '../lib/config.mjs';
 import { REPO_ROOT } from '../lib/settings.mjs';
-import { SYSTEM_FOLDER } from '../lib/system-root.mjs';
+import { installationOf, SYSTEM_FOLDER } from '../lib/system-root.mjs';
 import { ghRun } from '../quality/gh.mjs';
 
 const USAGE = 'node rational-trains/train/release-artifact.mjs --build --tag v<version> --out DIR | --publish --tag v<version> | --verify --tag v<version> [--repo <owner/repo>] [--from <url|path>]';
@@ -327,9 +327,11 @@ export function verifyArtifact({ tag, repo, from = releaseRepo(repo), gh = ghOnc
   });
 }
 
-/** The system's own repository: a product's copy names it in its record, the system's own checkout is it. */
-export function systemRepository() {
-  const record = path.join(REPO_ROOT, COPY_FILE);
+/** The system's own repository: a product's pin names it, or its copy's record; the system's own checkout is it. */
+export function systemRepository(root = REPO_ROOT) {
+  const held = installationOf(root);
+  if (held?.kind === 'pin') return held.pin.source;
+  const record = path.join(root, COPY_FILE);
   return fs.existsSync(record) ? parseRecord(fs.readFileSync(record, 'utf8')).source : repoOf();
 }
 

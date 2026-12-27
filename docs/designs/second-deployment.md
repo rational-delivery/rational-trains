@@ -335,7 +335,8 @@ Two checks take their place, each a gate of the run (`system-smoke`, `copy-integ
   under `rational-trains/` (the files git tracks or does not ignore, as the upload has them; never `node_modules` or
   the four context files `cloud-test.sh` adds to the upload), sorted by path. The run's `--check` hashes the uploaded
   tree again and fails on any file changed, added or missing: an edit made inside the product. No
-  `rational-trains.copy` is `absent`, which fails nothing.
+  `rational-trains.copy` is `absent`, which fails nothing. A product with a `rational-trains.pin` is held to its release's
+  manifest instead ([what each check compares with](updating.md#your-checks-never-measure-the-copy), #2751).
 
   **A refresh is one tool, and only to a release** (#108): from the product's checkout,
 

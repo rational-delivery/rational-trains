@@ -10,7 +10,7 @@ import { dispatcherSystems } from '../../lib/skill-pointers.mjs';
 import { runner } from '../../train/command-result.mjs';
 import { cronLine, lockOf, lockReason, TAG } from '../../train/dispatch-cron.mjs';
 import { removeDispatcher } from '../../train/uninstall.mjs';
-import { LABEL_PREFIX as WATCHDOG_LABEL, SCHEDULE_TAG, scheduledScript } from '../../train/watchdog.mjs';
+import { LABEL_PREFIX as WATCHDOG_LABEL, SCHEDULE_TAG, scheduledLine } from '../../train/watchdog.mjs';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'rt-lock-2094-'));
 
@@ -62,17 +62,17 @@ test('[2092-112ca5] the watchdog reads the script of its own deployment\'s line 
     fs.writeFileSync(crontab, `#!/bin/sh\ncat <<'EOF'\n0 5 * * * echo unrelated\n${lines.join('\n')}\nEOF\n`, { mode: 0o755 });
     const [env, home] = [{ DISPATCH_CRONTAB: crontab }, path.join(dir, 'home')];
     const want = (/** @type {string} */ line) => path.join(dispatcherSystems(line)[0], 'train', 'dispatch.sh');
-    assert.equal(scheduledScript('shop', { home, env }), want(lines[0]));
-    assert.equal(scheduledScript(null, { home, env }), want(lines[1]));
-    assert.equal(scheduledScript('other', { home, env }), null, 'no line of its own');
+    assert.equal(scheduledLine('shop', { home, env })?.script, want(lines[0]));
+    assert.equal(scheduledLine(null, { home, env })?.script, want(lines[1]));
+    assert.equal(scheduledLine('other', { home, env }), null, 'no line of its own');
     fs.writeFileSync(crontab, '#!/bin/sh\necho "crontab: permission denied" >&2\nexit 1\n');
-    assert.throws(() => scheduledScript('shop', { home, env }), /crontab -l failed \(crontab: permission denied\)/);
+    assert.throws(() => scheduledLine('shop', { home, env }), /crontab -l failed \(crontab: permission denied\)/);
 
     const label = labelOf('dispatcher', 'shop');
     fs.mkdirSync(path.dirname(agentFile(home, label)), { recursive: true });
     const script = path.join(dir, 'R&D <x>', 'train', 'dispatch.sh');
     fs.writeFileSync(agentFile(home, label), renderAgent({ label, program: [script, '--tick'], minutes: [4, 24, 44], log: path.join(dir, 'cron.log') }));
-    assert.equal(scheduledScript('shop', { home, env }), script, 'its LaunchAgent, where there is one');
+    assert.equal(scheduledLine('shop', { home, env })?.script, script, 'its LaunchAgent, where there is one');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

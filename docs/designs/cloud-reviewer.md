@@ -1375,7 +1375,7 @@ such as an empty field shown as a payment of 0. So it is an
 | `review.mjs` | preflight → diff → prompt → Gemini → gate → one JSON line (also `result.json`). Retries once on an empty answer, and the cost counts both attempts. On a failed run, the tail of Gemini's stderr travels with the result |
 | `lib/comment.mjs` | the PR comment. The model's text is shown as code, so it cannot mention anyone, load an image, add a link or break the comment |
 | `Dockerfile`, `entrypoint.sh` | the Gemini job's image. Its build context is `rational-trains/` (#1444): it lays out the reviewer, the system's `lib/`, `prompts/` and `settings.defaults.conf` under `/opt/rational-trains` as in the repository, with `/opt/reviewer` the reviewer's folder as before. The entrypoint clones the repo at the brief's commit, prints a heartbeat each minute, can comment on the PR |
-| `cloudbuild.yaml`, `deploy.sh` | build in Cloud Build (never on a laptop) and deploy the Gemini job: `deploy.sh` (`deploy.sh deepseek` says the DeepSeek job is retired, #1049). It submits `rational-trains/` and refuses uncommitted changes in what the image holds (`cloud-reviewer/`, `lib/`, `prompts/`, `settings.defaults.conf`): the image is tagged by the commit |
+| `cloudbuild.yaml`, `deploy.sh` | build in Cloud Build (never on a laptop) and deploy the Gemini job: `deploy.sh` (`deploy.sh deepseek` says the DeepSeek job is retired, #1049). It submits `rational-trains/` and refuses uncommitted changes in what the image holds (`cloud-reviewer/`, `lib/`, `prompts/`, `settings.defaults.conf`): the image is tagged by the commit. In a pinned product it refuses a laid folder that is not the pin's release ([From a pinned release](#from-a-pinned-release-2754)) |
 
 ### Where the prompts live, and how a product adds its facts (#1444)
 
@@ -1583,7 +1583,7 @@ Every deployment of a project shares the one job, so:
   (`job-sync.mjs --inputs`, which reads the list from `deploy.sh` itself), less
   every entry `git archive` leaves out (`export-ignore`, the system's `test/`
   folders, which a copy never has, #1049): the same in the factory and in a
-  product's copy of one release.
+  product's copy of one release, and in a pinned product (below).
 - **An ownership record** in the locks bucket, `jobs/<region>/gemini-reviewer.json`:
   `installed` (`version`, `inputs`, `deployment`, `at`) and `pending`, the
   same with the operation and a deadline. Every write is conditional on the
@@ -1610,6 +1610,30 @@ Every deployment of a project shares the one job, so:
   hand, once every deployment that reviews through the job is ready for it.
   `--dry-run` reads and says what it would do, taking no lease and writing
   nothing. With `RT_GCP_PROJECT=none` it reads "no cloud job".
+
+#### From a pinned release (#2754)
+
+In a product with a `rational-trains.pin`, git ignores `rational-trains/`, so git can say nothing about the image's inputs. There
+they are read from the laid folder, and only once it passes
+[the check against the pin's manifest](binary-install.md#how-a-release-is-laid-2749).
+
+- **One release has one `rt-inputs`** in the system's repository, in a committed copy and in a pinned product: each laid file's git
+  blob id and mode are computed from the file and joined as `git ls-tree` prints them. So two deployments of one release never
+  redeploy the job over each other. The mode is the file's executable bit, which a lay sets and the check does not read.
+- **An empty list of inputs is an error** in every layout, and names the folder: it is never hashed.
+- **`deploy.sh` asks `job-sync.mjs --clean`** before its first `gcloud` call. Just before the upload it reads the answer and
+  the hash again, and stops where either moved, as by a commit made meanwhile. Each layout has its
+  own answer:
+
+  | The system is | The deploy stops on | The image gets `v<VERSION>` where |
+  |---|---|---|
+  | the repository itself | an uncommitted change in the inputs | the inputs are those of the tag `v<VERSION>` |
+  | a committed copy | the same | the inputs are those of the tag `rt-v<VERSION>` |
+  | a pinned release | a laid file that is edited, added or missing, anywhere in the folder, by its path; or an uncommitted change of the pin | always: its inputs are the release's |
+
+- **The tags stay as they were** (#943): the commit's tag is the product's own HEAD, and a version that is published already is
+  deployed by its digest, never built again.
+- **A stopped deploy is put right** with `rt lay`, which writes the release's files again.
 
 ### Safety
 
@@ -3148,8 +3172,9 @@ its import closure is full, and so is every file when that closure cannot be
 resolved. **So the setup imports only Node's modules and two of the system's**
 (#2609): `lib/env-names.mjs` (the variables' names, the env-file parser and its
 `ConfigError`), which imports nothing, and `lib/system-root.mjs` (the
-checkout's root), which imports only Node's. Never add an import of the core to
-it. `lib/settings.mjs` still exports what moved to the two, so no caller
+checkout's root), which reads the pin through `lib/pin.mjs`, and that a
+release's name through `lib/release.mjs` (#2747): five files with the setup
+itself. Never add an import of the core to any of them. `lib/settings.mjs` still exports what moved to the two, so no caller
 changed. Until then the setup imported the settings, the config, the board and
 gh, 26 modules in all, and every lane test loaded them before the setup had set
 the made-up names and the test's HOME. What it needs of the core it holds

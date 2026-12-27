@@ -1,13 +1,12 @@
 import '../../lib/test-names.mjs';
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { activationHolder, activationLock, holdActivation, readJson, stateDir, tickLock, trainLock, writePendingNames } from '../../lib/files.mjs';
+import { activationHolder, activationLock, holdActivation, readJson, tickLock, trainLock, writePendingNames } from '../../lib/files.mjs';
 import { probe, tryHold } from '../../lib/lock.mjs';
 import { COPIED, copyDir } from '../../lib/session-hook-install.mjs';
 import { PENDING_NAMES } from '../../lib/settings.mjs';
@@ -20,128 +19,10 @@ import { adoptInstalled, installMachine, TICK_READER } from '../../train/update-
 import { runCommand } from '../../train/update-trial.mjs';
 import { beginUpgrade } from '../../train/upgrade-record.mjs';
 import { formatLine, waitsOf } from '../../train/watch/rt-version.mjs';
-import { copySystem } from './fixtures/product.mjs';
+import { commit, deployed, dir, ENV_TEXT, failing, git, go, kept, layout, MIGRATED, NEW, NOW, OLD, read, edit, V0, V1 } from './fixtures/activation-world.mjs';
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'update-activation-'));
-after(() => fs.rmSync(dir, { recursive: true, force: true }));
-for (const k of ['GIT_AUTHOR', 'GIT_COMMITTER']) Object.assign(process.env, { [`${k}_NAME`]: 't', [`${k}_EMAIL`]: 't@t' });
-const BIN = path.join(dir, 'bin');
-const SYSTEMCTL_LOG = path.join(dir, 'systemctl.log');
-fs.mkdirSync(BIN);
-fs.writeFileSync(path.join(BIN, 'systemctl'), `#!/bin/sh\necho "$@" >> '${SYSTEMCTL_LOG}'\n`, { mode: 0o755 });
-fs.writeFileSync(path.join(BIN, 'crontab'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-process.env.PATH = `${BIN}${path.delimiter}${process.env.PATH}`;
-
-const BLANK = fileURLToPath(new URL('fixtures/blank-product', import.meta.url));
-const [V0, V1] = ['0.9.0', '0.9.1'];
-const [OLD, NEW, GONE] = ['RT_CODEX_PLAN_USD', 'RT_CODEX_PLAN_DOLLARS', 'POSTHOG_HOST'];
-const ENV_TEXT = `# this machine runs this deployment\n${OLD}=100\n${GONE}=https://eu.posthog.com\n`;
-const MIGRATED = `# this machine runs this deployment\n${NEW}=100\n`;
-const SMOKE_OK = { status: 0, stdout: 'system smoke: ok, 7 checks\n', stderr: '' };
-const HEALTH_OK = { status: 0, stdout: `health: passed after v0.9.1\n${JSON.stringify({ verdict: 'health_passed', line: 'health: passed after v0.9.1', paused: null })}\n`, stderr: '' };
-const NOW = () => new Date('2026-11-11T10:00:00Z');
-
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
-const edit = (file, change) => fs.writeFileSync(file, change(fs.readFileSync(file, 'utf8')));
-const commit = (repo, message) => {
-  git(repo, 'add', '-A');
-  git(repo, 'commit', '-qm', message);
-};
-const SYSTEM = copySystem(path.join(dir, 'system'), { tests: false });
-
-/** V0, V1 with a migration, then V1 with only the product's file changed; `sys` is rational-trains or '' (the factory's root). */
-function layout(name, sys) {
-  const repo = path.join(dir, name);
-  fs.cpSync(sys ? BLANK : SYSTEM, repo, { recursive: true });
-  if (sys) fs.cpSync(SYSTEM, path.join(repo, sys), { recursive: true });
-  else fs.writeFileSync(path.join(repo, 'rational-trains.product.conf'), 'RT_APP_DIR=.\nRT_QA_DIR=none\nRT_FLAG_REGISTRY=none\n');
-  const at = (/** @type {string} */ f) => path.join(repo, sys, f);
-  const migrations = (/** @type {object[]} */ list) => edit(at('lib/update-migrations.mjs'), (t) => t.replace(/^export const MIGRATIONS = .*$/m, `export const MIGRATIONS = Object.freeze(${JSON.stringify(list)});`));
-  git(dir, 'init', '-q', '-b', 'main', repo);
-  migrations([]);
-  fs.writeFileSync(at('VERSION'), `${V0}\n`);
-  commit(repo, V0);
-  migrations([{ version: V1, settings: { renamed: [[OLD, NEW]], removed: [GONE] }, machine: [] }]);
-  edit(at('lib/settings.mjs'), (t) => t.replace(`variable: '${OLD}',`, `variable: '${NEW}', was: '${OLD}',`).split('\n').filter((l) => !l.includes(`variable: '${GONE}'`)).join('\n'));
-  fs.appendFileSync(at('train/watchdog.sh'), `# ${V1}\n`);
-  fs.writeFileSync(at('VERSION'), `${V1}\n`);
-  commit(repo, V1);
-  fs.appendFileSync(path.join(repo, 'rational-trains.product.conf'), '# a product setting, the system unchanged\n');
-  commit(repo, `${V1}, the product's file`);
-  const [c0, c1, c2] = ['HEAD~2', 'HEAD~1', 'HEAD'].map((r) => git(repo, 'rev-parse', r));
-  return { repo, sys, c0, c1, c2 };
-}
 const PRODUCT = layout('product', 'rational-trains');
 const FACTORY = layout('factory', '');
-
-let cases = 0;
-function deployed(l, { at = l.c1, installed = l.c0, name = null, home = null, envText = ENV_TEXT, migrated = V0, applied = {} } = {}) {
-  const base = path.join(dir, `case-${++cases}`);
-  const [origin, primary, wt] = ['origin.git', 'primary', 'rt-dispatcher'].map((n) => path.join(base, n));
-  git(dir, 'clone', '-q', '--bare', l.repo, origin);
-  git(origin, 'update-ref', 'refs/heads/main', at);
-  git(dir, 'clone', '-q', origin, primary);
-  fs.writeFileSync(path.join(primary, 'rational-trains.env'), envText);
-  fs.appendFileSync(path.join(primary, '.git', 'info', 'exclude'), 'rational-trains.env\n');
-  git(primary, 'worktree', 'add', '-q', '--detach', wt, installed);
-  const h = home ?? path.join(base, 'home');
-  fs.mkdirSync(path.join(h, '.config', 'rt-train'), { recursive: true });
-  fs.writeFileSync(path.join(h, '.config', 'rt-train', name ? `dispatch-${name}.env` : 'dispatch.env'), "# the machine's own\n");
-  if (migrated) writeLedger(ledgerFile(h, name), (x) => Object.assign(x, { migrated, applied }));
-  const env = { ...process.env, HOME: h, DISPATCH_CHECKOUT: primary, DISPATCH_WORKTREE: wt, DISPATCH_CRONTAB: path.join(BIN, 'crontab') };
-  for (const k of ['DISPATCH_STATE_DIR', 'RT_DEPLOYMENT']) delete env[k];
-  return { ...l, installed, primary, wt, home: h, name, env, envFile: path.join(primary, 'rational-trains.env'), state: stateDir(h, name), head: () => git(wt, 'rev-parse', 'HEAD') };
-}
-
-/**
- * The deployment check stood in by each checkout's own loader, `red` one more ❌ on the candidate.
- * @param {ReturnType<typeof deployed>} m
- * @param {{ caller?: 'tick' | 'update' | 'install' | 'check', inTick?: boolean, red?: string, smoke?: object | null, during?: () => void, intercept?: (cmd: string, args: string[], o: any) => any, keepNames?: boolean, tag?: string }} [o]
- */
-function go(m, { caller = 'check', inTick = false, red, smoke = SMOKE_OK, during, intercept, keepNames, tag } = {}) {
-  const seen = [];
-  /** @type {[string, string | null][]} */
-  const checked = [];
-  /** @type {{ machine: boolean, tick: boolean }[]} free at the health check */
-  const locks = [];
-  const run = (cmd, args, options = {}) => {
-    const tool = String(args[0] ?? '');
-    if (tool.endsWith('train/deployment.mjs')) {
-      const root = String(args.at(-1));
-      if (root !== m.wt) during?.();
-      const loads = runCommand(process.execPath, [path.join(root, m.sys, 'lib/settings.mjs'), '--show'], options);
-      seen.push({ root, view: options.env?.RT_LOCAL_SETTINGS_DIR ?? null, loads: loads.status === 0 });
-      const marks = [loads.status === 0 ? '  ✅ the settings load' : `  ❌ the settings load: ${loads.stderr.trim().split('\n')[0]}`, ...(red && root !== m.wt ? [`  ❌ ${red}`] : [])];
-      return { status: marks.some((l) => l.includes('❌')) ? 1 : 0, stdout: `${marks.join('\n')}\n`, stderr: '' };
-    }
-    if (smoke && tool.endsWith('ci/system-smoke.mjs')) return smoke;
-    if (tool.endsWith('train/update-health.mjs')) {
-      locks.push({ machine: probe(activationLock(m.home)), tick: probe(tickLock(m.state)) });
-      return (checked.push([String(args[2]), options.env?.RT_PRODUCT_ROOT ?? null]), HEALTH_OK);
-    }
-    return intercept?.(cmd, args, options) ?? runCommand(cmd, args, options);
-  };
-  const r = activate({ caller, inTick, run, env: m.env, home: m.home, deployment: m.name, now: NOW, keepNames, ...(tag ? { tag } : {}) });
-  return { ...r, text: r.lines.join('\n'), seen, checked, locks };
-}
-
-/** @param {ReturnType<typeof deployed>} m @param {ReturnType<typeof go>} r @param {string} step @param {string} [envText] */
-function kept(m, r, step, envText = ENV_TEXT) {
-  assert.equal(r.code, 1, r.text);
-  assert.equal(r.step, step, r.text);
-  assert.equal(m.head(), m.installed, 'the installed worktree never moves on a failure');
-  assert.deepEqual(readActivation(m.home, m.name), { version: V0, sha: m.installed, at: NOW().toISOString(), caller: 'check', failed: { version: V1, sha: m.c1, step, why: r.why, at: NOW().toISOString() } });
-  assert.deepEqual([read(m.envFile), readLedger(ledgerFile(m.home, m.name)).migrated, fs.existsSync(path.join(m.state, PENDING_NAMES))], [envText, V0, false]);
-  assert.equal(fs.existsSync(path.join(m.state, 'candidate')), false, 'the candidate goes either way');
-  assert.equal(git(m.primary, 'worktree', 'list').split('\n').length, 2, 'the primary and the dispatcher worktree only');
-}
-
-const failing = (why) => (cmd, args, options) => {
-  if (!args.includes('--machine')) return null;
-  const real = runCommand(cmd, args, options);
-  return { status: 1, stdout: `${real.stdout}${JSON.stringify({ ok: false, why })}\n`, stderr: '' };
-};
 
 // protects: an activation whose own check reads the tick minute, its machine step never told, the minute never moved
 test('#2537 the activation tells the machine step it starts that its check reads the tick minute', () => {
@@ -188,7 +69,7 @@ test("#2676 an activation moves the machine's hub to its installed release once 
   assert.match(loggedOut.left[0], /^the hub: not moved \(.*is not read: .*No medium found/);
 });
 
-// protects: a release switched to before its migration and check passed, or a candidate checkout left behind
+// protects: [2762-2eaa28] a committed copy's release switched to before its migration and check passed, or a candidate checkout left behind
 test('#933 a good candidate: staged, checked against its migrated view, switched, installed and recorded, its checkout gone', () => {
   const m = deployed(PRODUCT);
   const r = go(m, { smoke: null });
@@ -543,7 +424,7 @@ test('#2210 a current tick ends a failure the head already runs past, its rollba
   assert.equal(fs.readFileSync(activationFile(m.home, null), 'utf8'), before, 'a good record is not rewritten');
 });
 
-// protects: the factory validated as a blank product with a nested copy, or its tools looked for under rational-trains/
+// protects: [2762-2eaa28] the factory validated as a blank product with a nested copy, or its tools looked for under rational-trains/
 test("#933 the factory's own root: activated with its smoke run in place, and a red check keeps it", () => {
   const m = deployed(FACTORY, { name: 'sys' });
   const r = go(m, { smoke: null });

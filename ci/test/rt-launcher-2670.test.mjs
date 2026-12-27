@@ -91,7 +91,7 @@ test('[2670-7a4f6f] rt version names the release, its rule and the Node in each 
     assert.deepEqual([r.status, r.err], [0, '']);
     return r.out.trimEnd().split('\n');
   };
-  assert.deepEqual(lines(bare), ['launcher  1', `release   none is installed: ${INSTALL}`]);
+  assert.deepEqual(lines(bare), ['launcher  4', `release   none is installed: ${INSTALL}`]);
   for (const v of ['0.9.2', '0.9.10', '0.9.9']) m.install(v, { runtimeLaid: false });
   const none = `node      none that is 24 or newer (no Node on the PATH): ${INSTALL}`;
   const at = (v) => path.join(m.versions, v, 'rational-trains');
@@ -102,9 +102,9 @@ test('[2670-7a4f6f] rt version names the release, its rule and the Node in each 
     [bare, {}, `release   0.9.10 (the newest installed release)  ${at('0.9.10')}`],
     [m.home, {}, `release   0.9.10 (the newest installed release)  ${at('0.9.10')}`],
   ];
-  for (const [cwd, env, release] of cases) assert.deepEqual(lines(cwd, env), ['launcher  1', release, none]);
+  for (const [cwd, env, release] of cases) assert.deepEqual(lines(cwd, env), ['launcher  4', release, none]);
   m.runtime(NODE);
-  for (const [cwd, env, release] of cases) assert.deepEqual(lines(cwd, env), ['launcher  1', release, `node      ${NODE}  ${path.join(m.versions, `../runtimes/node-${NODE}/bin/node`).replace('versions/../', '')}`]);
+  for (const [cwd, env, release] of cases) assert.deepEqual(lines(cwd, env), ['launcher  4', release, `node      ${NODE}  ${path.join(m.versions, `../runtimes/node-${NODE}/bin/node`).replace('versions/../', '')}`]);
   assert.match(lines(bare, { RT_VERSION: '0.9.11' })[1], /^release {3}0\.9\.11 \(RT_VERSION names it\), not installed/);
   assert.ok(!fs.existsSync(path.join(m.versions, '0.9.11')));
 });
@@ -115,7 +115,7 @@ test("[2670-9b8662] the machine's commands run the newest installed release and 
   m.install('0.9.1');
   const newest = m.install('0.9.2');
   const product = checkout('rational-trains', '0.8.8', { legacy: true });
-  for (const command of ['setup', 'check', 'upgrade', 'prune']) {
+  for (const command of ['setup', 'check', 'upgrade', 'prune', 'lay', 'tick']) {
     assert.deepEqual(m.ran(product, [command, '--all', 'a b']), { file: `${newest}/train/rt.mjs`, args: [`--checkout=${product}`, command, '--all', 'a b'], node: NODE, bare: `v${NODE}` });
   }
   assert.deepEqual(m.ran(product, ['doctor', '--json']), { file: `${product}/rational-trains/train/doctor.mjs`, args: ['--json'], node: NODE, bare: `v${NODE}` });
@@ -238,7 +238,7 @@ test('[2670-bbcfca] the doctor names another rt that comes first on the PATH, an
 // protects: the release's side dropping the checkout, the person's arguments or the exit (process)
 test('train/rt.mjs gives the doctor the checkout and its exit back, and lists its commands for one it does not know', () => {
   const root = scratch('release');
-  for (const rel of ['train/rt.mjs', 'cloud-reviewer/lib/main.mjs']) write(path.join(root, rel), fs.readFileSync(own(rel), 'utf8'));
+  write(path.join(root, 'train/rt.mjs'), fs.readFileSync(own('train/rt.mjs'), 'utf8'));
   write(path.join(root, 'train/doctor.mjs'), 'console.log(process.argv.slice(2).join("|")); process.exitCode = 3;\n');
   const rt = (...args) => {
     const r = spawnSync(process.execPath, [path.join(root, 'train/rt.mjs'), ...args], { encoding: 'utf8', timeout: 60_000 });

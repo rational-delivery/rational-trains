@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // @ts-check
 // node train/status/mcp-server.mjs [--product <dir>] [--deployment <name>] [--http]   the status source over MCP, read-only (#834) but for say_to_conductor, the owner's message with a person's confirmation (#1941)
-// Only node: builtins at the top: the product and its deployment are settled before any setting or journal module loads.
+// Only node: builtins and copy-place.mjs, which has no others, at the top: the product and its deployment are settled before any setting or journal module loads.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { copyIn, real, servedLine } from './copy-place.mjs';
 
 export const MODERN = Object.freeze(['2026-07-28']);
 export const LEGACY = Object.freeze(['2025-11-25', '2025-06-18']);
@@ -16,7 +18,6 @@ export const CAPABILITIES_KEY = 'io.modelcontextprotocol/clientCapabilities';
 export const UNSUPPORTED_VERSION = -32022;
 const SELF = fileURLToPath(import.meta.url);
 const SYSTEM = path.resolve(path.dirname(SELF), '..', '..');
-const COPY = path.join('train', 'status', 'mcp-server.mjs');
 const SERVER = Object.freeze({ name: 'rational-trains-status', version: (() => { try { return fs.readFileSync(path.join(SYSTEM, 'VERSION'), 'utf8').trim(); } catch { return 'unknown'; } })() });
 const NO_CACHE = Object.freeze({ ttlMs: 0, cacheScope: 'private' });
 /** The metadata lib/instructions.mjs --tokens reads with TOOLS, the server unstarted: #2159 */
@@ -83,15 +84,6 @@ export const TOOLS = Object.freeze([
 const SAY_MS = 10 * 60_000;
 const CODE = /^[0-9a-f]{12}$/;
 
-/** @param {string} file */
-const real = (file) => {
-  try {
-    return fs.realpathSync(file);
-  } catch {
-    return path.resolve(file);
-  }
-};
-
 /** @param {string | null} list */
 function callOf(list) {
   if (list === null) return null;
@@ -118,29 +110,6 @@ async function launchOf({ argv = process.argv.slice(2), env = process.env, cwd =
   if (!fs.existsSync(path.join(root, '.git'))) root = start;
   return { root: real(root), deployment: flags['--deployment'], ...(await copyIn(real(root))), http, call };
 }
-
-/** @param {string} root */
-const copyOf = (root) => [path.join(root, 'rational-trains', COPY), path.join(root, COPY)].find((f) => fs.existsSync(f)) ?? null;
-
-/**
- * #2103: the root's own copy, else its primary checkout's for a linked worktree; `from` is the checkout it serves. This
- * server's settings module loads lazily, only here: loading it settles the product root.
- * @param {string} root @returns {Promise<{ copy: string | null, from: string, primary: string | null }>}
- */
-async function copyIn(root) {
-  const own = copyOf(root);
-  if (own) return { copy: own, from: root, primary: null };
-  const found = await import(pathToFileURL(path.join(SYSTEM, 'lib', 'settings.mjs')).href).then((s) => s.primaryCheckout?.(root) ?? null, () => null);
-  const primary = found && real(found) !== root ? real(found) : null;
-  const theirs = primary ? copyOf(primary) : null;
-  return { copy: theirs, from: theirs && primary ? primary : root, primary };
-}
-
-/** @param {string} root @param {string | null} primary */
-const noCopy = (root, primary) => (primary ? `neither ${root} nor its primary checkout ${primary} holds a copy of Rational Trains (rational-trains/${COPY}): /rational-trains:rt-setup lays it; from a checkout that has one, \`node rational-trains/train/say.mjs --train <N> "<text>"\` sends a message` : `${root} holds no copy of Rational Trains yet (rational-trains/${COPY}): /rational-trains:rt-setup lays it, and this server reads it at the next call, no restart needed`);
-
-/** @param {string} from @param {string} root */
-const servedLine = (from, root) => `${from} (this worktree, ${root}, holds no copy)`;
 
 /** Every answer names the checkout it was served from, once (#2103); `behind` its code behind its copy (#2212). @param {Row} answer @param {string | null} line */
 const naming = (answer, line, key = 'served_from') => (line && answer && typeof answer === 'object' && !Array.isArray(answer) && answer.resultType !== 'input_required' ? { ...answer, [key]: line } : answer);
@@ -849,12 +818,12 @@ const handOver = ({ root, deployment, call }) => ['--product', root, ...(deploym
 
 /** What a server older than #2212 answers once its settings moved; the Factory Center's client still restarts on it. */
 export const SETTINGS_MOVED = 'the settings changed after this session read them: open a new session here';
-/** mcp-sessions.mjs's FACTORY_CLIENT: the plugin's cache may hold this file alone, so nothing beside it is imported at the top. */
+/** mcp-sessions.mjs's FACTORY_CLIENT: the plugin's cache may hold this file and copy-place.mjs alone, so nothing else beside it is imported at the top. */
 const FACTORY_CLIENT = 'rt-factory-center';
 /** #2212: no request for this long after the answer that said so, and a server the Factory Center's client starts exits. */
 const QUIET_MS = 1_000;
 
-/** The generation module beside the copy, never beside this file: the plugin's cache may hold this file alone. @param {string} copy @returns {Promise<typeof import('./mcp-generation.mjs')>} */
+/** The generation module beside the copy, never beside this file: the plugin's cache may hold no such module. @param {string} copy @returns {Promise<typeof import('./mcp-generation.mjs')>} */
 async function generationsOf(copy) {
   const own = await import(new URL('./mcp-generation.mjs', pathToFileURL(copy)).href).catch(() => null);
   if (typeof own?.generationOf !== 'function') throw new Refusal(`${copy} is older than this status server: update the product's copy`);
@@ -863,10 +832,11 @@ async function generationsOf(copy) {
 
 /**
  * #1853: a product with no copy at launch is looked at again on each call, and the copy rt-setup lays mid-session serves from then on.
- * Once a settings file moves (#1951), the product file too (#2158), the next call answers from a new generation (#2212).
- * @param {string} root @param {NodeJS.ProcessEnv} env @param {() => boolean} leaves @returns {Tools & { close: () => void, behind: () => boolean }}
+ * Once a settings file moves (#1951), the product file too (#2158), or a pinned release (#2755), the next call answers from a new generation (#2212).
+ * `root` is the checkout it was started for, `primary` the one that serves it once `root` is gone (#2802).
+ * @param {string} root @param {string} primary @param {NodeJS.ProcessEnv} env @param {() => boolean} leaves @returns {Tools & { close: () => void, behind: () => boolean }}
  */
-function lateTools(root, env, leaves) {
+function lateTools(root, primary, env, leaves) {
   /** @type {import('./mcp-generation.mjs').Generation | null} */
   let gen = null;
   /** @type {readonly Tool[] | null} */
@@ -879,12 +849,12 @@ function lateTools(root, env, leaves) {
     behind: () => late,
     close: () => gen?.retire(),
     call: async (name, args, asking) => {
-      const { copy, from, primary } = await copyIn(root);
-      if (!copy) throw new Refusal(noCopy(root, primary));
+      const { copy, from, why, laid } = await copyIn(fs.existsSync(root) ? root : primary);
+      if (!copy) throw new Refusal(why);
       // #2103: a primary checkout's copy laid after the launch serves with the primary as its product, as at the launch.
       env.RT_PRODUCT_ROOT = from;
       const own = await generationsOf(copy);
-      const key = `${copy}\n${await own.settingsStamp(from)}`;
+      const key = `${copy}\n${laid}\n${await own.settingsStamp(from)}`;
       if (gen?.key !== key || gen.ended()) {
         gen?.retire();
         gen = own.generationOf(copy, env, key);
@@ -911,10 +881,10 @@ function lateTools(root, env, leaves) {
   };
 }
 
-/** @param {{ root: string, copy: string | null }} launch @param {NodeJS.ProcessEnv} env @param {() => boolean} leaves */
-function toolsOf({ root, copy }, env, leaves) {
+/** @param {{ root: string, from: string, copy: string | null }} launch @param {NodeJS.ProcessEnv} env @param {() => boolean} leaves */
+function toolsOf({ root, from, copy }, env, leaves) {
   if (copy && real(copy) !== real(SELF)) return { ...unavailable(`${copy} is older than this status server: update the product's copy`), close: () => {}, behind: () => false };
-  return lateTools(root, env, leaves);
+  return lateTools(root, from, env, leaves);
 }
 
 /** The fallback without a registered server (#1346): each tool's answer, or its refusal as `error`, under its name. @param {Tools} tools @param {string[]} names @param {NodeJS.WritableStream} output */
@@ -933,11 +903,12 @@ async function callOnce(tools, names, output) {
 }
 
 /**
- * The product's own copy serves, never the plugin cache's; `servedFrom` is the handing server's word that a worktree's primary checkout serves (#2103).
- * @param {{ argv?: string[], env?: NodeJS.ProcessEnv, cwd?: string, input?: NodeJS.ReadableStream, output?: NodeJS.WritableStream, warn?: (line: string) => void, servedFrom?: string | null }} [o]
+ * The product's own copy serves, never the plugin cache's; `servedFrom` is the handing server's word that a worktree's primary
+ * checkout serves (#2103), `worktree` that worktree, whose own pin or copy serves once it is there (#2802): one with no `worktree` is older.
+ * @param {{ argv?: string[], env?: NodeJS.ProcessEnv, cwd?: string, input?: NodeJS.ReadableStream, output?: NodeJS.WritableStream, warn?: (line: string) => void, servedFrom?: string | null, worktree?: string | null }} [o]
  * @returns {Promise<number>}
  */
-export async function main({ argv = process.argv.slice(2), env = process.env, cwd = process.cwd(), input = process.stdin, output = process.stdout, warn = (line) => process.stderr.write(`${line}\n`), servedFrom } = {}) {
+export async function main({ argv = process.argv.slice(2), env = process.env, cwd = process.cwd(), input = process.stdin, output = process.stdout, warn = (line) => process.stderr.write(`${line}\n`), servedFrom, worktree } = {}) {
   let launch;
   try {
     launch = await launchOf({ argv, env, cwd });
@@ -949,19 +920,19 @@ export async function main({ argv = process.argv.slice(2), env = process.env, cw
     warn('the HTTP adapter is not deployed: auth and hosting come with the first pilot (docs/designs/status-source.md); stdio is the transport today');
     return 2;
   }
-  const served = servedOf(launch, servedFrom);
   const product = { ...launch, root: launch.from };
+  const asked = worktree ?? launch.root;
   if (launch.copy && real(launch.copy) !== real(SELF)) {
     const theirs = await import(pathToFileURL(launch.copy).href);
-    if (typeof theirs.main === 'function') return theirs.main({ argv: handOver(product), env, cwd, input, output, warn, servedFrom: served });
+    if (typeof theirs.main === 'function') return theirs.main({ argv: handOver(product), env, cwd, input, output, warn, servedFrom: servedOf(launch, servedFrom), worktree: asked });
   }
   env.RT_PRODUCT_ROOT = product.root;
   if (launch.deployment) env.RT_DEPLOYMENT = launch.deployment;
   /** @type {string | null} */
   let client = null;
   const leaves = () => client === FACTORY_CLIENT;
-  const late = toolsOf(product, env, leaves);
-  const tools = named(late, served);
+  const late = toolsOf({ ...launch, root: asked }, env, leaves);
+  const tools = named(late, worktree ? null : (servedFrom ?? null));
   try {
     if (launch.call) return await callOnce(tools, launch.call, output);
     const session = launch.copy ? await import('./mcp-sessions.mjs').then((m) => m.sessionRecorder(SERVER.version === 'unknown' ? null : SERVER.version), () => null) : null;

@@ -10,6 +10,7 @@ import { append, query } from '../../quality/journal.mjs';
 import { record } from '../../quality/record.mjs';
 import { flagTest, main, writeTest } from '../../train/locked-tests.mjs';
 import { lockedRevisions, lockedTestRefusal } from '../../train/queue-locked-tests.mjs';
+import { installRelease, pinned } from './fixtures/laid-release.mjs';
 
 process.env.RT_GCP_PROJECT = 'none';
 delete process.env.RT_QUALITY_OFF;
@@ -323,6 +324,21 @@ test('[2000-684d66] a locked test\'s written, flagged and kept events name their
     assert.equal((await c.flag('it asserts one sum only', { pr: 77 })).code, 0);
     const rows = await query(`SELECT stage, car_issue FROM \`{{project}}.{{dataset}}.car_events\` WHERE branch = 'fix/${car}-the-sum' ORDER BY recorded_at`, { token: 'sqlite', from: 'write' });
     assert.deepEqual(rows.map((r) => [r.stage, Number(r.car_issue)]), [['test_written', car], ['test_flagged', car], ['test_kept', car]]);
+  } finally {
+    fs.rmSync(c.dir, { recursive: true, force: true });
+  }
+});
+
+// protects: a locked test's revision judged in a tree with no factory, or on another commit's release (integration)
+test("[2752-af77f7] the author's tree holds the release the car's base pins, which no commit of it carries", async () => {
+  const car = 9858;
+  const c = await lockedCar(car, { codex: [{ answer: 'locked', files: { [`ci/test/bug-${car}.test.mjs`]: SUM(car, 1, 1, 2) } }], author: [{ answer: 'keep', why: 'it shows the bug' }] }, pinned(installRelease(os.homedir(), '0.9.0')));
+  try {
+    fs.writeFileSync(path.join(c.worktree, 'rational-trains.pin'), fs.readFileSync(path.join(c.worktree, 'rational-trains.pin'), 'utf8').replace('v0.9.0', 'v0.9.1'));
+    git(c.worktree, 'commit', '-q', '-am', 'the car pins another');
+    const { code, result } = await c.flag('one sum is too few');
+    assert.deepEqual([code, result.state], [0, 'kept'], JSON.stringify(result));
+    assert.equal(c.log().at(-1).tree['rational-trains/VERSION'], '0.9.0\n');
   } finally {
     fs.rmSync(c.dir, { recursive: true, force: true });
   }

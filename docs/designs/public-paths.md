@@ -22,7 +22,10 @@ them, so they are listed once, in `ci/public-paths.json`, and held by `ci/test/p
   line and LaunchAgent name `train/dispatch.sh` in the dispatcher's worktree; the reviewer image copies selected
   files only, and its `entrypoint.sh` runs `review.mjs` and imports `lib/comment.mjs`.
 - **A module a product compiles.** The first product's type check takes `ci/flag-context.mjs` in through its flag tests, and
-  `lib/system-root.mjs` with it.
+  `lib/system-root.mjs` with it, whose own imports, `lib/pin.mjs` and `lib/release.mjs` (#2747), it takes in too.
+
+A product holds these paths in `rational-trains/`, committed as a copy or [laid](../glossary.md#lay) as its [pin](../glossary.md#pin) says. How each
+caller finds the folder laid is [one table](binary-install.md#who-calls-the-folder-from-outside-2759).
 
 ## Where the manifest comes from
 
@@ -33,11 +36,15 @@ Discovery reads, and never guesses from a mention:
   `settings.defaults.conf`, `cloud-reviewer/entrypoint.sh` (its `/opt/reviewer/` is `cloud-reviewer/`) and the
   Cloud Build files (`cloudbuild*.yaml`, `*-build.json`). A command is a `.mjs` file after `node` and its flags,
   any `.sh` file, or an executable file with no extension, under one of the system's folders, with or without
-  `rational-trains/` or a `<placeholder>/` before it; a path under a `test/` or `fixtures/` folder is not one.
+  `rational-trains/` or a `<placeholder>/` before it; a path under a `test/` or `fixtures/` folder is not one;
+- the same in the files a product's callers are looked for in, one list in `ci/pin-callers.mjs` (#2759): the CI files, the
+  Dockerfiles and the `scripts` of a `package.json`.
 
 `TYPED` in `ci/public-paths.mjs` names, each with its caller, what no text shows:
 
-- the product-compiled modules, `ci/flag-context.mjs` and `lib/system-root.mjs`;
+- `lib/pin-line.mjs`, of the kind `ci` (#2759): a product's CI runs no file by that path, it holds the lay step the file writes,
+  word for word, and `ci/pin-callers.mjs` looks for exactly that text;
+- the product-compiled modules, `ci/flag-context.mjs`, `lib/system-root.mjs` and `lib/pin.mjs`;
 - the four path-built spawn targets: `lib/files.mjs` and `lib/settings.mjs` (spawned by `train/watchdog.mjs`'s
   `deploymentOf` and `notifyCommand`, and `notify.sh`: a missing file silently costs the watchdog its push channel),
   `lib/config.mjs` and `lib/product.mjs` (spawned by `ci/flag-context.mjs`);
@@ -51,7 +58,7 @@ Discovery reads, and never guesses from a mention:
 ## The baseline only grows
 
 `ci/public-paths.json` is the manifest as of the last release, committed: each path with its kinds (`bin`,
-`command`, `product`, `spawn`, `unit`, `watchdog`, `image`). `--write` adds the paths and the kinds discovery
+`ci`, `command`, `product`, `spawn`, `unit`, `watchdog`, `image`). `--write` adds the paths and the kinds discovery
 finds and drops none. The rules below read a path's kinds from discovery and from the baseline together, so a
 path kept only in the baseline is held to the rules of the kinds it was recorded with (#383): an entry point
 whose code and every in-repository caller moved, left behind as an `export * from` facade, still fails as one
@@ -109,7 +116,7 @@ It fails, naming the path and its caller, when:
 2. an entry point runs nothing: its top level only imports, exports and declares (a shim that only re-exports);
 3. a watchdog file imports anything but a `node:` builtin;
 4. discovery finds a path `ci/public-paths.json` lacks ("run --write"), or the baseline holds a path that no longer
-   exists, one with no kind, or one with a kind that is none of the seven (a misspelt one, named with its path;
+   exists, one with no kind, or one with a kind that is none of the eight (a misspelt one, named with its path;
    never carried as a recorded kind, #378);
 5. a file in a product-compiled module's static import closure is not `.mjs`, carries `// @ts-check`, or imports
    anything but a `node:` builtin or another relative `.mjs` (an unchanged `.mjs` facade over a `.ts` fails here),

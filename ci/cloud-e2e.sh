@@ -6,6 +6,21 @@ set -euo pipefail
 
 export PYTHONWARNINGS=ignore::SyntaxWarning
 
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+# A pinned product starts this again from the release its pin names, which the installed rt lays and checks: nothing is read before
+# that, as the folder here may be stale or edited. Once: an exec keeps $$, so a marker from another process is none (#2753).
+if [ "${LAID_FOR:-}" = $$ ]; then
+  unset LAID_FOR
+elif [ -e rational-trains.pin ]; then
+  for launcher in ~/.local/bin/rt ~/.local/bin/rational-trains ''; do
+    if grep -qxF '# @rt-launcher@' "$launcher" 2> /dev/null; then break; fi
+  done
+  [ -n "$launcher" ] || { echo "!! rt, which lays the release rational-trains.pin names, is not in ~/.local/bin: install it with sh rational-trains/bin/install.sh" >&2; exit 1; }
+  "$launcher" lay --root "$PWD" >&2 || { echo "!! the release rational-trains.pin names is not laid, for the reason above: nothing goes up" >&2; exit 1; }
+  exec env LAID_FOR=$$ bash rational-trains/ci/cloud-e2e.sh "$@"
+fi
+
 flows=""; url=""; label=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -17,8 +32,6 @@ while [ $# -gt 0 ]; do
 done
 
 wall_start=$(date +%s)
-root=$(git rev-parse --show-toplevel)
-cd "$root"
 # The project, bucket and dev Supabase are this deployment's (config.mjs): without them nothing goes up.
 PROJECT=$(node rational-trains/lib/config.mjs project)
 REGION=$(node rational-trains/lib/config.mjs region)

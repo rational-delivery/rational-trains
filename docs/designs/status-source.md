@@ -85,7 +85,9 @@ rewrote each other's snapshot whole, and the Factory Center flipped its name, us
   `step`, `at`, the reason `why` whole, its `lines` (each ❌ item) and `commands` (each one it names, once), `key` (the
   incident: the same failure tick after tick is one), and `train`, the one it holds back (the running one, else the next
   ready one) or null, never a number made up. Absent once an activation succeeds or a tick finds nothing to activate,
-  or when the dispatcher already runs that commit or is not behind main; no train is no reason to drop it. The version
+  or when the dispatcher already runs that commit or is not behind main; no train is no reason to drop it. One whose way
+  back failed too has `unfinished: true`, a line that says so and the way back in `commands`, and stays at main's own
+  commit as well, until an activation ends (#2800). The version
   finding, the Factory Center's strip, the status line, the band and the pane say it, and the tick's notice tells it
   once per incident (`train/copy-offer.mjs`), under the health check's hold too.
 - `status.deployment.upgrade` (#2213): what a release waiting on main means for the trains (`upgradeWindowOf()`,
@@ -514,7 +516,8 @@ null and its reason when the source could not be read: a signal not read is neve
   `catchUp()` (`train/watch/rt-version.mjs`) says a tick can still catch it up, amber with its words; once a tick could
   have and did not, red, since main moved; one incident per dispatcher HEAD, so main moving on while a train holds the
   dispatcher is no new one (#1377). A failed activation adds its reason word for word, each item and each command on a
-  line of its own (`status.deployment.activation`, #2210).
+  line of its own (`status.deployment.activation`, #2210). An unfinished one is red whatever the lag, since main's own
+  commit is no proof that its machine step ended (#2800).
 - `upgrade_window` (#2213): info while a train runs or waits ready behind a release on main, its words
   `status.deployment.upgrade`'s (worked out from the versions for a snapshot written before it): the running train's
   release, the target and the gap it needs; no train running or ready is a pass, versions not read are null, never a
@@ -740,7 +743,14 @@ The host's names stay in that file, the seam. Before it loads any setting or jou
 3. finds the product's own copy of the server, `rational-trains/train/status/mcp-server.mjs`, or
    `train/status/mcp-server.mjs` in the system's own repository. When that copy is not the file the plugin ran, the
    plugin's copy hands over to it, so the settings, the state folder and the journal are the product's own and never
-   the plugin cache's.
+   the plugin cache's. Which checkout's copy that is, `train/status/copy-place.mjs` says.
+
+**A pinned checkout is served from its own laid release alone** (#2755): where `rational-trains.pin` is, the copy is the
+one in its `rational-trains/`, and only while the `manifest.json` there has the digest the pin names, the one file
+hashed at each call. With nothing laid, with another release there, or with a pin that is not read, each tool's refusal
+names the checkout and says to run `rt lay` there; the next call after it is served, and one after the pin and the
+folder moved to another release is answered by that release's own tools. It never serves a primary checkout's release in
+that one's place, and it lays nothing itself.
 
 A product with no copy, or one from before #834, still connects; each tool says what is missing. **A copy laid after
 the launch serves at the next call** (#1853): rt-setup's bootstrap lays the copy in a session whose server is already
@@ -772,7 +782,7 @@ worktree with no copy serves from its primary checkout's** (#2103): where the pr
 is a linked worktree whose primary checkout holds one, that copy serves, with `--product` the primary, so the snapshot,
 journal, to-do and inbox are the deployment's, as `say.mjs` run there would use, and every answer names it once,
 `served_from: "<primary> (this worktree, <worktree>, holds no copy)"`, `say_to_conductor`'s preview included. With no
-copy in either, the refusal names both folders and `node rational-trains/train/say.mjs --train <N> "<text>"`; a folder
+copy in either, and no pin, the refusal names both folders and `node rational-trains/train/say.mjs --train <N> "<text>"`; a folder
 that is no linked worktree refuses as #1853 says. Two products on one
 machine, with distinct deployments and overlapping issue numbers, each read their own snapshot and journal. The test
 launches both from a separate plugin-cache folder.

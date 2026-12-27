@@ -17,6 +17,7 @@ import { COPY_FILE, SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { systemFolderOf } from '../ci/system-smoke.mjs';
 import { deploymentOf, dispatcherWorktree } from '../lib/files.mjs';
 import { googleCloudOff, loadSettings, ownVersion, parseRemote, primaryCheckout, PRODUCT_FILE } from '../lib/settings.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
 import { noProduct, productGiven, productRoot } from '../lib/system-root.mjs';
 import { due, ledgerFile, movedSource, readLedger, sourceMoves } from '../lib/update-migrations.mjs';
 import { ghText } from '../quality/gh.mjs';
@@ -39,7 +40,7 @@ export const ROLLBACK_FLOOR = '0.7.24';
 /** @typedef {{ copy: Copy | Own, source: string, from: string, to: string, latest: string | null, current: boolean, down: boolean, changes: Changes, releases: string[], waiting?: import('./copy-offer.mjs').Waiting[] }} Stand  down: a rollback (#953); releases: the source's, oldest first; waiting: #2344 */
 
 /** The system at the root, in no product's folder: the factory's own checkout, or a fixture of it (#949). @param {string} root */
-export const ownRepository = (root) => systemFolderOf(root) === '' && ![COPY_FILE, PRODUCT_FILE].some((f) => fs.existsSync(path.join(path.dirname(path.resolve(root)), f)));
+export const ownRepository = (root) => systemFolderOf(root) === '' && ![PIN_FILE, COPY_FILE, PRODUCT_FILE].some((f) => fs.existsSync(path.join(path.dirname(path.resolve(root)), f)));
 
 /** The product this code serves; refused where an installed release is given none (#2668). */
 const ownProduct = () => {
@@ -112,7 +113,7 @@ function backAcross(source, { copy, to, back, given }) {
  */
 export function whereItStands({ root, gh, to, from: given, back = true, source, systemRepo, home, deployment, env = process.env }) {
   const found = installedCopy(root);
-  if (found.state === 'absent') throw new Refused(`no ${COPY_FILE} under ${root}: nothing is installed to update (a first copy is copy-refresh.mjs --to v<version> --source <owner/repo>)`);
+  if (found.state === 'absent') throw new Refused(`no ${PIN_FILE} and no ${COPY_FILE} under ${root}: nothing is installed to update (a first copy is copy-refresh.mjs --to v<version> --source <owner/repo>)`);
   const copy = found.state === 'own' ? ownInstalled({ root, home: home ?? (env.HOME || os.homedir()), deployment: deployment === undefined ? deploymentOf(env, root) : deployment, env }) : found;
   const src = copy.state === 'own' ? (source ?? originOf(root)) : backAcross(releaseSource({ copy, given: source, ...(systemRepo ? { systemRepo } : {}) }), { copy, to, back, given: source });
   if (!src) throw new Refused(`${root}'s origin names no GitHub repository, whose release tags it moves to: give --source <owner/repo>`);
@@ -182,11 +183,14 @@ const rollbackLine = (s) => `A rollback to ${s.to}, the release before ${s.from}
 /** @param {string[]} lines @param {string} none */
 const orNone = (lines, none) => (lines.length ? lines : [none]);
 
+/** @param {Copy | Own} copy */
+const standing = (copy) => (copy.state === 'own' ? 'this deployment is' : copy.state === 'copy' && copy.pinned ? 'the pin is' : 'the copy is');
+
 /** @param {Stand} stand @param {{ all?: boolean, ctx?: HopContext }} [o] @returns {string[]} */
 export function standLines(stand, { all = false, ctx } = {}) {
   const { rest, releases } = stand.changes;
   const waiting = (stand.waiting ?? []).map((w) => `Not published yet where the copy would read it: v${w.version} (${w.why}); ${publishLine(w.version)}`);
-  if (stand.current) return [headOf(stand), `Nothing to update: ${stand.copy.state === 'own' ? 'this deployment is' : 'the copy is'} on ${stand.to} or later${waiting.length ? ' of the releases it can take' : ''}`, ...waiting];
+  if (stand.current) return [headOf(stand), `Nothing to update: ${standing(stand.copy)} on ${stand.to} or later${waiting.length ? ' of the releases it can take' : ''}`, ...waiting];
   if (stand.down) return [headOf(stand), rollbackLine(stand)];
   const restLines = all
     ? rest.map((c) => `  ${c.version} ${c.line}`)
@@ -268,6 +272,7 @@ export const NEW_CAP = 15;
  */
 export const HOP_HANDLERS = Object.freeze({
   update: (c) => ['node', `${c.system}train/update.mjs`, '--to', `v${c.to}`, ...(c.source ? ['--source', c.source] : [])],
+  upgrade: (c) => ['rt', 'upgrade', '--to', `v${c.to}`],
   'journal-tables': (c) => ['bash', `${c.system}quality/setup.sh`, '--tables'],
   'journal-views': (c) => ['bash', `${c.system}quality/setup.sh`, '--views'],
 });
@@ -471,6 +476,7 @@ function firstNews(news, cap) {
 export function hopOf(stand, ctx, { notes = HOP_NOTES, cap = NEW_CAP } = {}) {
   const { from, to, source, latest, current } = stand;
   const own = stand.copy.state === 'own';
+  const pinned = stand.copy.state === 'copy' && stand.copy.pinned;
   const head = { source, from, to, latest, current, releases: stand.releases.filter((v) => compareVersions(v, from) > 0 && compareVersions(v, to) <= 0), unpublished: stand.changes.releases.filter((v) => !stand.releases.includes(v)).length, changelog: `https://github.com/${source}/blob/v${to}/CHANGELOG.md` };
   if (current || stand.down) return { ...head, you: [], system: [], new: [], more: 0 };
   // One it runs already is past, not a plan: rt upgrade reads its steps after the activation, a newer release out or not (#2675).
@@ -478,13 +484,15 @@ export function hopOf(stand, ctx, { notes = HOP_NOTES, cap = NEW_CAP } = {}) {
   const activation = own ? `The dispatcher's next tick with no train on its way activates origin/main, v${to}, then runs the steps below` : `Once the update's pull request is merged, the dispatcher's next tick with no train on its way activates v${to} and runs the steps below`;
   /** @type {Fact[]} */
   const facts = [
-    ...(own ? [] : [/** @type {Fact} */ ({ id: 'update', version: to, kind: 'you', text: `Update the copy to v${to}: run this first; it opens one pull request, which your queue releases`, breaking: true, handler: 'update' })]),
+    ...(own ? [] : [/** @type {Fact} */ ({ id: 'update', version: to, kind: 'you', text: `${pinned ? 'Move the pin' : 'Update the copy'} to v${to}: run this first; it opens one pull request, which your queue releases`, breaking: true, handler: pinned ? 'upgrade' : 'update' })]),
     { id: 'activation', version: to, kind: 'system', text: activation, breaking: false },
   ];
   const kept = factsOf(stand, ctx, notes, facts);
   const steps = kept.filter((f) => f.kind === 'you').map((f) => {
     const argv = argvOf(f, ctx, to);
-    return { id: f.id, text: f.text, command: argv && copyText(argv), button: Boolean(argv), ...(argv ? { argv } : {}) };
+    // The Factory Center's button runs node and bash alone, so rt's command is one to copy.
+    const button = argv !== null && argv[0] !== 'rt';
+    return { id: f.id, text: f.text, command: argv && copyText(argv), button, ...(button ? { argv } : {}) };
   });
   const news = kept.filter((f) => f.kind === 'new').sort((a, b) => Number(b.breaking) - Number(a.breaking));
   const shown = firstNews(news, cap);

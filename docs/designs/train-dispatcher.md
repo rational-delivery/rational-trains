@@ -878,6 +878,7 @@ the car for the owner when it:
   file, `rational-trains.product.conf`, at the product's root in either
   layout: the queue reads `RT_TRIPWIRE_PATHS`, `RT_MIGRATIONS_DIR` and
   `RT_OWNERS` from the car's own copy of it (#2060);
+- changes `rational-trains.pin` at the product's root, which replaces the whole policy at once: under `RT_AUTOPILOT=full` both releases' `settings.defaults.conf` are compared, and a side that cannot be read holds ([a pinned product](rational-trains-boundary.md), #2761);
 - changes the owner's [check decisions](../glossary.md#check-decision), the
   file `RT_CHECK_DECISIONS` names in the product file at the car's base, so a
   car that points the key elsewhere still trips on the key (#2602);
@@ -2301,7 +2302,12 @@ The rules sentence names the conductor's instruction files, from the list
 `rational-trains/lib/instructions.mjs` keeps (`SETS.conductor`), because
 `CLAUDE.md` loads none of the system's rules (#1443), and sends the conductor
 to `origin/main` for them: it starts in the primary checkout, which is stale
-on purpose and may predate a file. The last sentence is
+on purpose and may predate a file. Where `origin/main` pins its release, git
+holds none of those files (#2760), so the sentence names the installed
+release's own folder instead,
+`~/.local/share/rational-trains/versions/<release>/rational-trains/instructions/`,
+as an absolute path. Each file is read there first, and a release that is not
+installed, or is damaged, starts no conductor, and the owner is told what installs it. The last sentence is
 there only when the plan check read `main` (next section); a check that could
 not run leaves it out, and the conductor cuts the branch from `origin/main` as
 the template says.
@@ -3228,8 +3234,10 @@ safety net it should be.
   `rt-dispatcher` worktree moved to `origin/main`, the tick lock, the log
   line. Never a second dispatcher, never the code of the checkout that asked.
 - **In the background and in cron's environment** (`HOME`, `LOGNAME`,
-  `SHELL=/bin/sh`, `PATH=/usr/bin:/bin`, on macOS the LaunchAgent's `PATH`
-  from `jobEnv`, the node folder first after `~/.local/bin`, #332; `dispatch.sh` sets the rest and the
+  `SHELL=/bin/sh`, and the `PATH` the installed schedule runs with
+  ([below](#the-schedule-follows-what-the-worktree-holds-2765), #2801): the
+  crontab's, else `/usr/bin:/bin`; on macOS the LaunchAgent's, else `jobEnv`'s,
+  the node folder first after `~/.local/bin`, #332; `dispatch.sh` sets the rest and the
   tick reads `dispatch.env` through the settings loader, as under cron). The conductor does not wait for it, and its
   own session's variables (`CLAUDECODE`, `TMUX`) do not reach a tmux server the
   tick starts, and through it the next conductor. Only the `DISPATCH_*` values
@@ -3246,6 +3254,14 @@ safety net it should be.
 - **Paused, it runs nothing**; not installed (no crontab line), or with no
   `rt-dispatcher` worktree, it says so and runs nothing. A kick needs no
   permission a tick does not already have, and installs nothing.
+- **In a pinned product it starts `rt tick --checkout <worktree>`** (#2763), so a
+  missing `rational-trains/` no longer refuses the kick: that command lays it
+  ([What `rt tick` does](#what-rt-tick-does-2763)). It takes the launcher under
+  either of its names, `rt` or `rational-trains`, and never another program
+  named `rt`. With no launcher, or one that finds no Node on the kick's `PATH`
+  (#2801, the check the schedule makes), it starts the worktree's `dispatch.sh`
+  where that is there, and otherwise says what the launcher lacks and its cure. A
+  product with a committed copy starts `dispatch.sh`, as before.
 - **A forming train's go is read first** (#1855): `--kick <train>` for a
   train the journal's trains hold as draft or ready runs the go's refresh
   before the tick ([the go just given](#a-go-just-given-is-read-into-the-journal-first-1855))
@@ -4838,12 +4854,22 @@ installs nothing: a worktree it made is removed again, and the schedule stays
 as it was. A worktree whose commit has no controller (a release before 0.7.24,
 or a `main` before the dispatcher) is made or moved as before.
 
+**In a product that pins its release** (#2752) the worktree that `--install`
+makes gets that release laid in its `rational-trains/` before anything in it is
+read. Where that fails, the worktree is removed again and the schedule stays as
+it was. A conductor's worktree is laid the same way, new or moved, before the
+conductor starts; a release that cannot be laid starts nothing, and the next
+tick tries again
+([Train lanes](/docs/designs/train-lanes.md#a-cut-tree-holds-the-release-its-commit-pins-2752)).
+
 ```
 4-59/20 * * * * <rt-dispatcher>/rational-trains/train/dispatch.sh --tick >> <home>/.claude/logs/dispatcher.cron.log 2>&1  # #706 train dispatcher
 ```
 
 Every other line, the reaper's among them, stays as it was. A second run
-changes nothing; an older tagged line is replaced where it stands.
+changes nothing; an older tagged line is replaced where it stands. In a worktree
+that pins its release the line runs the launcher instead
+([The schedule follows what the worktree holds](#the-schedule-follows-what-the-worktree-holds-2765)).
 
 **A named deployment ticks at its own minute** (#2260): `scheduleOf` takes
 it from the deployment's name, still every 20 minutes; the first deployment
@@ -4885,6 +4911,117 @@ read is one `!!` line on stderr from `tw` and `train-watch -l`, the doctor's
 naming the line masked and `--install`. `ci/test/schedule-line-parity.test.mjs`
 holds every reader to it, and fails a regex of the line's shape anywhere else.
 
+**The line may run the launcher instead** (#2748): `~/.local/bin/rt tick
+--checkout <worktree>` in place of `…/train/dispatch.sh --tick`, the time
+fields, the `NAME=value`, the log and the tag as before; on macOS the agent's
+program is those four words. The launcher's other name, `rational-trains`, is
+read too. Every reader takes both forms. A read line names its `checkout`, its `system` folder (the launcher's: `<worktree>/rational-trains`,
+where its release is laid), its `script` and its `launcher`, null for the older
+form. What reads a line asks these of it, all in the same file:
+- `missingOf`: what the line needs and does not find. For the older form that is
+  its script; for the launcher's, the launcher or the worktree, and never the
+  laid folder, which the next tick lays;
+- `runsIn` and `lineRunsIn`: whether the line is this worktree's. The worktree's
+  lock and the uninstall ask it; `--status` and the deployment check call a line
+  of either form current when it ticks this worktree;
+- `readProgram`: a LaunchAgent's words as the line cron would run. The
+  dispatcher, `tw` (`schedule-line.mjs --agent`, fed by `plutil`) and the
+  watchdog's copy all read an agent through it, and one of neither form is unread.
+
+The 0.8.11 update lays `tw` and its reader again where this system linked them
+(`tw-refresh`); the watchdog's copies come with every machine step.
+
+#### The schedule follows what the worktree holds (#2765)
+
+A path inside `rational-trains/` is no safe thing to schedule once git ignores
+that folder. So the command of a deployment's schedule follows its dispatcher's
+worktree: a worktree that pins its release gets `rt tick`, any other its own
+`dispatch.sh --tick`. `train/schedule-command.mjs` decides which, and
+`followKind` in `train/schedule-move.mjs` moves a line that has the other form.
+
+**Who asks.** Every activation, once its record is written, one that finds the
+release current too: so the first pin commit's activation moves the line, and a
+move that could not be made is tried again at the next tick. `--install` writes
+the same form. It is no migration, since a migration runs once for a release and
+a product gets its pin later.
+
+**What changes is the command's words alone.** The time fields, each
+`NAME=value`, the redirections and the tag stay byte for byte; on macOS so do the
+agent's minutes, environment, log and other keys. A line that has the right form,
+runs another worktree or does not read is left, and none is ever added: a stopped
+schedule stays stopped. An agent that is not loaded, or is disabled, is left with
+a line that says so.
+
+**Before the launcher's form is written** three things have to hold:
+- the launcher is in `~/.local/bin` (its `# @rt-launcher@` line tells it from
+  another `rt`);
+- the newest installed release is 0.8.11 or later;
+- the launcher finds a Node on the schedule's own `PATH`: the agent's, or the one
+  cron gives the line, which is the line's own, else the last `PATH=` line above
+  it, else `/usr/bin:/bin` (#2801). A shell expansion in the line's own is made by
+  `sh` in cron's environment, as cron makes it. `rt version` is asked. `dispatch.sh`
+  looks in `/usr/local/bin` and `~/.local/bin` too, and the launcher does not, so
+  a machine whose release came without a Node (musl) could tick by the one and not
+  by the other.
+
+Where one fails, the script's line stays, which works while the release is laid,
+and the activation passes with the cure under what is left. A worktree that pins a release
+older than 0.8.11 keeps the script too, since that release's own tools cannot read
+the new line.
+
+**A rollback below 0.8.11** writes the script's line back before the older
+release's check reads it. Where that activation then fails, the launcher's line is
+put back with everything else.
+
+**On macOS an agent cannot be loaded again from inside its own tick**: launchd
+would end the tick with it. So where `XPC_SERVICE_NAME` is the agent's own label
+the activation starts `node <the newest installed
+release>/rational-trains/train/schedule-move.mjs --after-tick` in a session of its
+own. It waits for the tick's lock and then for the agent's job to end, an hour at
+most, loads the agent, and holds the lock meanwhile, so no tick starts under it.
+Its result is one line in `dispatcher.cron.log`:
+
+```
+2026-12-26T11:24:31Z the schedule: moved the LaunchAgent software.omicron.rational-trains.dispatcher.shop to /Users/<you>/.local/bin/rt tick --checkout /Users/<you>/code/rt-dispatcher-shop
+```
+
+It is not in `dispatcher.log`, whose newest line is read as the last tick. A load
+that fails puts the old agent back, and the next activation tries again.
+
+#### What `rt tick` does (#2763)
+
+`~/.local/bin/rt tick --checkout <worktree>` runs the newest installed release's
+`train/rt-tick.mjs`, whatever folder it is called in. A deployment marked obsolete is skipped before
+anything else, with nothing laid. Otherwise that file takes these steps:
+
+1. **It reads what the worktree holds.** The system's own checkout and a
+   committed copy are ticked as they are, with nothing laid. A pinned worktree
+   whose `rational-trains/` matches its pin is ticked too, with no lock taken.
+2. **A pinned folder that is missing or differs is laid under the tick's lock**
+   (`dispatch-tick.lock`), so it never changes under a running tick. Where
+   another tick holds the lock, it logs `skipped: the previous tick still runs`
+   and exits 0; a kicked one first waits `DISPATCH_TICK_WAIT` seconds, as
+   `dispatch.sh` does.
+3. **It lets the lock go, then runs `bash <worktree>/rational-trains/train/dispatch.sh --tick`**
+   in the environment it was called with, and passes its output and its exit on.
+   So the tick's logic is always the pinned release's.
+4. **It lays the primary checkout's folder**, where that one holds a pin and
+   differs. A failure there is one line in `dispatcher.cron.log` and changes no
+   exit. It is not in `dispatcher.log`, whose newest line is read as the last tick.
+
+**What stops it before `dispatch.sh` starts** is exit 1 and one line in the
+deployment's `dispatcher.log`, where the health view and the watchdog look:
+
+```
+2026-12-26T11:24:00Z | - | - | - | FAILED: rt tick: release 0.8.11 is not laid in /home/<you>/code/rt-dispatcher-shop (…): …
+```
+
+It is a release that cannot be laid, a pin that does not read, or a `--checkout`
+that is no git checkout. The next tick tries again. Where the worktree is gone,
+its settings cannot name the deployment, so the folder's own name does:
+`rt-dispatcher-shop` is `shop`'s. With no `--checkout` it prints its usage and
+exits 2.
+
 **It refuses a checkout with no `rational-trains.env`** the tick reads (#756):
 the primary checkout's, or the dispatcher's worktree's own. The schedule would
 run an unnamed first deployment nobody set up. It installs nothing and names the
@@ -4896,7 +5033,7 @@ never reads it (#827). A first deployment whose file has no `RT_DEPLOYMENT` inst
 **On macOS the same command loads a LaunchAgent** (#191; launchd over cron,
 #189): `~/Library/LaunchAgents/software.omicron.rational-trains.dispatcher.plist`
 (a named deployment's label ends in `.<deployment>`), which runs the
-worktree's `dispatch.sh --tick` at minutes 4, 24 and 44 into the same cron log,
+worktree's `dispatch.sh --tick` (a pinned one's `rt tick`, #2765) at minutes 4, 24 and 44 into the same cron log,
 with the keys "Cron's environment" names. Every reader of the crontab line
 (`--status`, `--kick`, an update's step, `train-watch -l`, `rt-version.mjs`,
 the snapshot, `files.mjs --move-state`) reads the agent as the line cron would
@@ -4958,18 +5095,21 @@ reading the schedule only. A lock does not stop a plain `rm -rf`, so two
 alarms catch the rest:
 - the `health` tool's `dispatcher_schedule` signal is red when this
   deployment's line runs a `dispatch.sh` that is not there, naming the path and
-  `<primary>/rational-trains/train/dispatch.sh --install`, in manual mode; no
+  `<primary>/rational-trains/train/dispatch.sh --install`, in manual mode. For a
+  line that runs the launcher (#2748) it is red when the worktree is gone, with
+  the same cure, or the launcher is, with the install command; no
   line is quiet here (the deployment check says that), and an unreadable
   schedule is unknown, with why;
 - the watchdog (`train/watchdog.mjs`, its installed copy) reads the same line
   on each run (`crontab -l`, or the LaunchAgent on macOS) and pushes once at
   severity `action`, with no train issue to comment on; it pushes again only
-  after the script came back or the line names another, as
+  after what was gone came back, or something else is, as
   `dispatcher-schedule.json` in the deployment's state folder keeps it. The
   watchdog's change is live once its `install` lines run again.
 
 The Factory Center hub lists such a project as `no-worktree`, with the same
-cure, and restarts its server once the worktree is back
+cure, and restarts its server once the worktree is back; a project whose launcher
+alone is gone still opens, its row naming the launcher and the install command
 ([Operations center](operations-center.md#every-project-at-one-address-the-hub-1416)).
 - **After the files moved (#950):** a line installed before #950 runs
   `…/rt-dispatcher/tools/train/dispatch.sh`. Once the dispatcher's worktree
@@ -5171,6 +5311,9 @@ the session waits at a prompt Claude shows at start, attach to it
 | `rational-trains/ci/test/update-177.test.mjs` | #182, a scratch product two releases behind with a bare origin, a local system with three tags, a stub `gh` and `systemctl`, a scratch HOME: `--check` changes nothing; `--yes` ends on the latest release, the dispatcher moved, the watchdog new, one summary; a held train lock is exit 3; a red setting and a failing smoke are exit 1 with nothing pushed; an era record updated with its changes; no terminal leaves the PR open, and `--machine` waits for its merge |
 | `rational-trains/cloud-reviewer/test/copy-offer-109.test.mjs` | #109: one push per new version, none for a product on it, none twice, one read a day; a source that cannot be read is a quiet line in a tick that still ends; a dry run writes nothing; no copy, no read; the two skills run the command |
 | `rational-trains/train/conductor-start.mjs` | a fifth part of `dispatch.mjs`, which re-exports its `trainRoles` (#1778): what a conductor starts with, the train's roles (#989) and its Claude account: `choiceOf` before the signal (the signed-in accounts, `usage.mjs --best`), `accountOf` at the start (the train's `**Claude account:**` line, its gate), `accountSaid` (the words), `gateFor` (the dispatcher's own gate, the nudge's too); `lineAccount`, the account the signal gates a train on, and `configDirOf`/`envWords`, `CLAUDE_CONFIG_DIR` set, or unset for the home's `~/.claude` (#1848); `startAfterLock`, a train offered by the tick that freed the lock left to the tick it kicks, whose activation runs first, and `onRelease`, the release a start's log line names (#1781); `resumeTrain`, `--resume-train`'s resume of a dead conductor from its lock's record, and `resumeHint`, the stale lock's and `--start`'s words naming it (#2376) |
+| `rational-trains/train/rt-tick.mjs` | `rt tick --checkout <worktree>` (#2763): the pinned release laid under the tick's lock, that release's own `dispatch.sh --tick`, then the primary checkout's folder |
+| `rational-trains/train/schedule-command.mjs` | the command a deployment's schedule runs by what its worktree holds, and why a pinned one keeps its script (#2765) |
+| `rational-trains/train/schedule-move.mjs` | `followKind`: an installed line or agent moved to that command; `--after-tick`, the same once a tick that launchd runs has ended (#2765) |
 | `rational-trains/train/dispatch-kick.mjs` | a part of `dispatch.mjs`, which re-exports it (#2337): the dispatcher's settings and files (`config`, `filesOf`) and the tick asked for now (`kick`, `kickEnv`). No import of it leads to `dispatch.mjs` or `snapshot.mjs`, so `say.mjs` kicks through it and the status server imports `say.mjs` by name with no import cycle |
 | `rational-trains/train/conductor-nudge.mjs` | a part of `dispatch.mjs` (#2712): the nudge of a stalled conductor (`nudgeStalled`, #799, #839) and the window's WAIT it remembers (`windowWait`). It imports nothing from `dispatch.mjs` |
 | `rational-trains/train/dispatch-cron.mjs`, `conductor-pane.mjs`, `command-result.mjs` | three parts of `dispatch.mjs`, which re-exports them (#1247): the crontab line, `--install` and `--uninstall` (`cronLine`, `install`, `staleLine`); what a conductor's tmux session shows (`sessionAlive`, `silenceOf`, `loopsOf`, `promptOf`, `promptAt`, and `permissionIn`: whether a question is a permission prompt, its No's key and the command's plain words, #1534; `doorbellOf`, whether a conductor's doorbell is armed, #1565; `refusalAt`, the last call auto mode's classifier refused and whether it states a reason, #1733); how a command is run (`runner`, `quote`) |
@@ -5180,7 +5323,7 @@ the session waits at a prompt Claude shows at start, attach to it
 | `rational-trains/cloud-reviewer/test/dispatch-deployment-1636.test.mjs` | #1636: every name unset as before, byte for byte, and set carrying the deployment; a refused name never the first deployment's; the crontab with both deployments' lines, each install leaving the other's; two dispatchers' ticks on one machine with equal train numbers, neither reading the other's lock, session or beat; each watchdog reading its own beats; the units; a second deployment end to end under cron beside the first product's installed line and live conductor; #1778: with main under its weekly reserve and family above it, a ready train started on family through the real `usage.mjs --best` and its gate reading family's windows; one account exactly as before; a train's `**Claude account:**` line winning and gated for its own account; an unknown name, an account with no credentials and a refused value starting nothing, said once; the heartbeat's account; #1848: `main` red and `family` green, a train naming `family` with its weekly window ignored green through the real signal and gate and started on `family`; an inherited `CLAUDE_CONFIG_DIR` removed from the signal and unset for the conductor on the home account |
 | `rational-trains/cloud-reviewer/test/board-id-1669.test.mjs` | #1669, #470: every deployment's board is its own, looked up once by its number and checked, the first's too; with two boards the vehicles, `--set-state` and its field (in process, and `signal.mjs --set-state` run with a stand-in `gh`) go to the named board only; `GH_REPO` on the start line for both deployments and in the tick's process; #1689: a board item of another repository never replaces this repository's train, and `boardOf` reads the item on the resolved board id only |
 | `rational-trains/train/question-wait.mjs` | the conductor's question as the snapshot's wait (#1857): `questionWait`, the `prompt` that `watchPrompt` kept with `waits` (or said) for the lock's own run, and `questionIn`, read from the dispatcher's folder (`STATE_FILE`, `dispatch-state.json`, so the snapshot imports no dispatcher); `forgetQuestion`, the stale lock's; `QUESTION`, the kind the decision push leaves to the dispatcher's own push |
-| `rational-trains/lib/conductor-worktree.mjs` | where a conductor starts (#432): `conductorPlace`, its worktree made or moved on `origin/main` when its account trusts the conductors' folder, else the primary checkout; `trusts`, read where the starting Claude reads it (#1098); `trustFolder`, the worktree's own `hasTrustDialogAccepted` written before the start, every other field of the profile kept, under Claude Code's own lock on it (`underProfileLock`, #1857) |
+| `rational-trains/lib/conductor-worktree.mjs` | where a conductor starts (#432): `conductorPlace`, its worktree made or moved on `origin/main`, with the release that commit pins (#2752), when its account trusts the conductors' folder, else the primary checkout; `trusts`, read where the starting Claude reads it (#1098); `trustFolder`, the worktree's own `hasTrustDialogAccepted` written before the start, every other field of the profile kept, under Claude Code's own lock on it (`underProfileLock`, #1857) |
 | `rational-trains/train/doorbell.mjs` | the conductor's doorbell, a fourth part of `dispatch.mjs`, which uses it and does not re-export it (#1565): the command a conductor arms it with (`doorbellCommand`), the ring a No writes and what is said of it (`ringDoorbell`, `doorbellFile`, `ringAndSay`, `bellSaid`), the rings taken once and by run (`takeRings`), and the wait and the words it ends with (`doorbell`, `doorbellText`, `prompts/conductor/blocked.txt`); the tick's ring for the retry of a refusal with no reason, its comment, its count and its push (`ringForRetry`, `RETRY`, `prompts/conductor/retry.txt`, #1733); the owner's message, its third ring: the ring the station writes (`ownerRing`, `OWNER`, `bellOf`), every write and take under one lock per train and an owner's id rung once (`underLock`, `doorbell-<N>.read.json`), its words (`prompts/conductor/owner-message.txt`) and its read receipts (`putReceipts`) (#1939) |
 | `rational-trains/train/say.mjs` | the owner's message to a running train's conductor, put in the inbox (`say`, the one way a message is sent, its refusals `refusalOf`), the operator's id from its profile and the GitHub login beside it (`operatorOf`, `profileId`, `githubLogin`), `--status`, each message sent, rung, read and answered (`messagesOf`, `statusLine`) (#1939), and `--reply`, the conductor's answer as a comment and a reply row (`reply`, #2271) |
 | `.github/ISSUE_TEMPLATE/autopilot-train.md`, `ambulance-train.md` | the **Models** section and its go box: the roles by name and never by value (#1264), what `Lanes: 1` means, `effort` on every developer's Agent call, "Don't show again" (#832) |

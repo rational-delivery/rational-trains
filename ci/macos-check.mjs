@@ -13,10 +13,16 @@ import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { serviceOf, signedIn } from '../lib/claude-login.mjs';
 import { OBSOLETE_FILE } from '../lib/deployment-obsolete.mjs';
 import { stateDir } from '../lib/files.mjs';
+import { contentsOf, sha256 } from '../lib/laid.mjs';
 import { agentFile, agentState, guiDomain, LABEL_PREFIX, labelOf, loadAgent, readAgent, renderAgent, unloadAgent } from '../lib/launchd.mjs';
+import { moveLaid } from '../lib/lay-worktree.mjs';
+import { IGNORE_LINE, PIN_FILE, pinText } from '../lib/pin.mjs';
 import { jobEnv, kernelOf, REFUSED } from '../lib/platform.mjs';
 import { isMainModule, MACHINE_NAMES, OLD_MACHINE_NAMES } from '../lib/settings.mjs';
-import { PUBLIC_SOURCE, SYSTEM_FOLDER } from '../lib/system-root.mjs';
+import { PUBLIC_SOURCE, releasesDir, SYSTEM_FOLDER } from '../lib/system-root.mjs';
+import { runner } from '../train/command-result.mjs';
+import { asLaunchd } from '../train/dispatch-cron.mjs';
+import { afterTick } from '../train/schedule-move.mjs';
 import { accountsOf, defaultAccount } from '../train/usage.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -122,11 +128,14 @@ async function must(what, ran) {
   return r;
 }
 
-/** What `file` gained past `from` bytes within `ms`. @param {Ctx} ctx @param {string} file */
-async function grown(ctx, file, from, ms) {
-  for (const end = Date.now() + ms; Date.now() < end && !ctx.stopped; await sleep(1000)) {
-    const size = fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
-    if (size > from) return fs.readFileSync(file).subarray(from).toString('utf8');
+/** @param {string} file */
+const sizeOf = (file) => fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+
+/** What `file` gained past `from` bytes within a minute, once it holds `wanted`. @param {Ctx} ctx @param {string} file @param {number} from */
+async function grown(ctx, file, from, wanted = /[^]/) {
+  for (const end = Date.now() + 60_000; Date.now() < end && !ctx.stopped; await sleep(1000)) {
+    const text = sizeOf(file) > from ? fs.readFileSync(file).subarray(from).toString('utf8') : '';
+    if (wanted.test(text)) return text;
   }
   return '';
 }
@@ -188,7 +197,7 @@ async function login(ctx) {
   const agentEnv = { ...jobEnv({ home: ctx.home, platform: 'darwin' }), HOME: ctx.home, RT_GCP_PROJECT: 'none', GATE_USAGE_CACHE: path.join(ctx.scratch, 'agent-cache.json'), GATE_USAGE_ROWS_FILE: env.GATE_USAGE_ROWS_FILE };
   loadAgent({ home: ctx.scratch, label, text: renderAgent({ label, program: [process.execPath, usage], env: agentEnv, interval: 86400, log }) });
   await run(ctx, 'launchctl', ['kickstart', `${guiDomain()}/${label}`]);
-  const agent = windowLine(await grown(ctx, log, 0, 60_000));
+  const agent = windowLine(await grown(ctx, log, 0));
   const reply = await run(ctx, 'claude', ['-p', 'Reply with the word ok', '--max-turns', '1'], { env: childEnv('sonnet', ctx.env), clean: true, timeoutMs: 180_000 });
   const said = reply.status === 0 && /\bok\b/i.test(reply.out);
   const text = `default ${mark(def)} · named: ${named} · usage: terminal ${mark(terminal)}${asked}, agent ${mark(agent)} · claude -p ${mark(said)}`;
@@ -256,8 +265,66 @@ async function install(ctx) {
   return (wizard === 0 || wizard === 1) && local && productFile ? pass(text) : fail(text);
 }
 
-/** #191's two LaunchAgents for the scratch deployment, under a scratch HOME: loaded, one tick, unloaded. @param {Ctx} ctx */
-async function agents(ctx) {
+/** A tick's own line, past what the lay and the launcher say. */
+const STAMPED = /^\S+Z \| .*$/m;
+/** The lines that say no tick ran: rt tick's failure, dispatch.sh's refusal, either's skip. */
+const NO_TICK = /\| (?:FAILED: rt tick|refused|skipped|tick: skipped)[:,]/;
+/** No release has it, so the launcher runs the scratch product's own system. */
+const MADE_UP = '999.0.0';
+
+/** The product's system as an installed release, and its next commit, which pins that. @param {Ctx} ctx @param {string} product */
+async function pinProduct(ctx, product) {
+  const git = (/** @type {string[]} */ ...args) => must(`git ${args[0]}`, run(ctx, 'git', ['-C', product, ...args], { env: { HOME: ctx.scratchHome } }));
+  const at = path.join(releasesDir(ctx.scratchHome), MADE_UP);
+  fs.cpSync(path.join(product, SYSTEM_FOLDER), path.join(at, SYSTEM_FOLDER), { recursive: true });
+  fs.writeFileSync(path.join(at, SYSTEM_FOLDER, 'VERSION'), `${MADE_UP}\n`);
+  const manifest = `${JSON.stringify({ version: MADE_UP, commit: 'rtcheck', files: Object.fromEntries(contentsOf(at)) })}\n`;
+  fs.writeFileSync(path.join(at, 'manifest.json'), manifest);
+  await git('rm', '-r', '-q', '--cached', SYSTEM_FOLDER);
+  fs.writeFileSync(path.join(product, PIN_FILE), pinText({ release: MADE_UP, manifest: sha256(manifest), source: PUBLIC_SOURCE }));
+  fs.appendFileSync(path.join(product, '.gitignore'), `\n${IGNORE_LINE}\n`);
+  await git('add', PIN_FILE, '.gitignore');
+  await git('commit', '-qm', 'rtcheck: the pin');
+  return (await git('rev-parse', 'HEAD')).out.trim();
+}
+
+/** #2765: the installed agent moved to the launcher's program once its tick has ended, kicked once: whether it moved, and the tick's line. @param {Ctx} ctx @param {string} product */
+export async function pinnedAgent(ctx, product) {
+  const [home, label] = [ctx.scratchHome, labelOf('dispatcher', ctx.dep)];
+  const env = { ...ctx.env, HOME: home, RT_DEPLOYMENT: ctx.dep };
+  const asked = (/** @type {string} */ command, /** @type {string[]} */ args, /** @type {{ env?: Record<string, string> }} */ o = {}) => runner(command, args, { ...o, env: /** @type {Record<string, string>} */ ({ ...env, ...o.env }) });
+  const agent = () => readAgent(fs.readFileSync(agentFile(home, label), 'utf8'));
+  const had = agent();
+  if (!had?.log) throw new Error(`${label} is not read as --install writes it`);
+  const worktree = path.resolve(had.program[0], '../../..');
+  const rt = path.join(home, '.local/bin/rt');
+  fs.mkdirSync(path.dirname(rt), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'bin/rt'), rt);
+  fs.chmodSync(rt, 0o755);
+  moveLaid(worktree, await pinProduct(ctx, product), (args) => asked('git', ['-C', worktree, ...args]), { home, env, log: () => {} });
+
+  const settled = () => afterTick({ home, deployment: ctx.dep, worktree, env, run: asked, waitMs: 60_000 });
+  const said = settled();
+  const now = agent();
+  const kept = JSON.stringify({ ...now, program: had.program }) === JSON.stringify(had);
+  const moved = kept && now?.program.join('\n') === [rt, 'tick', '--checkout', worktree].join('\n') && agentState({ label, run: asLaunchd(asked) }).loaded;
+  if (!moved) return { moved, tick: '', why: typeof said === 'string' ? said : (said?.left ?? 'nothing to move') };
+  const from = sizeOf(had.log);
+  await run(ctx, 'launchctl', ['kickstart', `${guiDomain()}/${label}`]);
+  const tick = (await grown(ctx, had.log, from, STAMPED)).match(STAMPED)?.[0] ?? '';
+  // The job lays the primary checkout after its tick, which the uninstall runs from.
+  settled();
+  return { moved, tick, why: '' };
+}
+
+/** The rung's verdict on it. @param {Awaited<ReturnType<typeof pinnedAgent>>} r */
+export function pinnedSaid({ moved, tick, why }) {
+  const ok = moved && tick !== '' && !NO_TICK.test(tick);
+  return { ok, text: `pinned: rt tick ${mark(moved)}, ${ok ? 'one tick logged' : 'no tick'} (${(tick || why || 'none in 60 s').slice(0, 200)})` };
+}
+
+/** #191's two LaunchAgents for the scratch deployment, under a scratch HOME: loaded, one tick, one more by the launcher, unloaded. @param {Ctx} ctx @param {{ pinned?: typeof pinnedAgent }} [o] */
+async function agents(ctx, { pinned: step = pinnedAgent } = {}) {
   const [product, origin, env] = [productOf(ctx), path.join(ctx.scratch, 'origin.git'), { HOME: ctx.scratchHome, RT_DEPLOYMENT: ctx.dep }];
   await must('the scratch origin', run(ctx, 'git', ['clone', '-q', '--bare', product, origin], { env }));
   await must('the scratch origin', run(ctx, 'git', ['-C', product, 'remote', 'set-url', 'origin', origin], { env }));
@@ -270,17 +337,18 @@ async function agents(ctx) {
   const lint = (await run(ctx, 'plutil', ['-lint', plist])).status === 0;
   const state = agentState({ label });
   const log = String(readAgent(fs.readFileSync(plist, 'utf8'))?.log);
-  const before = fs.statSync(log, { throwIfNoEntry: false })?.size ?? 0;
+  const before = sizeOf(log);
   await run(ctx, 'launchctl', ['kickstart', `${guiDomain()}/${label}`]);
-  const tick = firstLine(await grown(ctx, log, before, 60_000));
+  const tick = firstLine(await grown(ctx, log, before));
   await must('machine.mjs --watchdog', run(ctx, process.execPath, [path.join(sys, 'train/machine.mjs'), '--watchdog'], { env, cwd: product }));
   const watched = agentState({ label: watchdog }).loaded;
   const listed = (await run(ctx, process.execPath, [path.join(sys, 'train/dispatch.mjs'), '--schedule'], { env, cwd: product })).out.includes(`deployment ${ctx.dep}`);
+  const pinned = pinnedSaid(await step(ctx, product));
   await must('dispatch.sh --uninstall', dispatch('--uninstall'));
   unloadAgent({ home: ctx.scratchHome, label: watchdog });
   const gone = !agentState({ label }).loaded && !agentState({ label: watchdog }).loaded;
-  const ok = named && lint && state.loaded && !state.disabled && Boolean(tick) && watched && listed && gone;
-  const text = `dispatcher ${mark(named && lint && state.loaded && !state.disabled)} loaded, ${tick ? `one tick logged ("${tick.slice(0, 120)}")` : 'no tick in 60 s'} · watchdog ${mark(watched)} loaded · schedule ${mark(listed)} · both unloaded ${mark(gone)}`;
+  const ok = named && lint && state.loaded && !state.disabled && Boolean(tick) && watched && listed && pinned.ok && gone;
+  const text = `dispatcher ${mark(named && lint && state.loaded && !state.disabled)} loaded, ${tick ? `one tick logged ("${tick.slice(0, 120)}")` : 'no tick in 60 s'} · watchdog ${mark(watched)} loaded · schedule ${mark(listed)} · ${pinned.text} · both unloaded ${mark(gone)}`;
   return ok ? pass(text) : fail(text);
 }
 

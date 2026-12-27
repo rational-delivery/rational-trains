@@ -7,11 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { contextOf, loginEnv, main, noOneCommit, onMain, release, STAGES } from '../macos-check.mjs';
+import { contextOf, loginEnv, main, noOneCommit, onMain, pinnedAgent, pinnedSaid, release, STAGES } from '../macos-check.mjs';
 import { boundaryProblems } from '../../lib/boundary.mjs';
-import { LABEL_PREFIX, labelOf } from '../../lib/launchd.mjs';
+import { agentFile, LABEL_PREFIX, labelOf, minutesOf, renderAgent } from '../../lib/launchd.mjs';
+import { systemRoot } from '../../lib/system-root.mjs';
 import { usageUrl } from '../../train/usage.mjs';
 import { nameNode, nodeArchive, toolsWithoutNode } from './fixtures/node-archive.mjs';
+import { putAll } from './fixtures/laid-release.mjs';
 import { copySystem } from './fixtures/product.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../macos-check.mjs', import.meta.url));
@@ -242,6 +244,71 @@ test('#2680 the release stage builds this tree\'s release, installs it into a ho
     assert.deepEqual([bad.code, /the tick ✗, the MCP server ✗$/m.test(bad.report)], [1, true], bad.report);
     assert.deepEqual(STAGES.find((x) => x.name === 'release')?.needs, ['machine']);
   } finally {
+    fs.rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+/** launchd's part of one loaded agent: its state, and a kick that runs the program with the agent's own environment and log. @param {string} dir @param {string} file the agent's plist */
+const launchdOf = (dir, file) => `#!${process.execPath}
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import { readAgent } from '${systemRoot()}/lib/launchd.mjs';
+const [loaded, pid] = ['${dir}/loaded', '${dir}/pid'];
+const verb = process.argv[2];
+fs.appendFileSync('${dir}/calls', process.argv.slice(2).join(' ') + '\\n');
+const running = () => { try { return process.kill(Number(fs.readFileSync(pid, 'utf8')), 0); } catch { return false; } };
+if (verb === 'print' && !fs.existsSync(loaded)) { console.error('Could not find service'); process.exitCode = 113; }
+if (verb === 'print' && fs.existsSync(loaded)) console.log('\\tstate = ' + (running() ? 'running' : 'not running'));
+if (verb === 'bootout') fs.rmSync(loaded, { force: true });
+if (verb === 'bootstrap') fs.writeFileSync(loaded, '');
+if (verb === 'kickstart') {
+  const agent = readAgent(fs.readFileSync('${file}', 'utf8'));
+  const log = fs.openSync(agent.log, 'a');
+  const child = spawn(agent.program[0], agent.program.slice(1), { detached: true, stdio: ['ignore', log, log], env: agent.env, cwd: '/' });
+  fs.writeFileSync(pid, String(child.pid));
+  child.unref();
+}
+`;
+
+// protects: a Mac acceptance run that says PASS where the launcher's agent never ticks, or lost its minutes or environment (process)
+test("the agents stage's pinned step moves the scratch agent to the launcher, kicks it once and reads one tick back; a tick that fails is no tick", async () => {
+  const s = standIns();
+  const was = process.env.RT_PLATFORM_STANDIN;
+  try {
+    const ctx = contextOf({ env: s.env, home: s.home, pid: PID, tmp: s.tmp });
+    const [product, wt] = [path.join(ctx.scratch, 'product'), path.join(ctx.scratch, 'rt-dispatcher')];
+    copySystem(path.join(product, 'rational-trains'), { tests: false });
+    const tick = `#!/bin/sh\necho 'a line of the tick'\necho "2026-12-26T00:00:00Z | - | - | - | ticked in \$(cat "\${0%/train/dispatch.sh}/VERSION")"\n`;
+    putAll(product, { 'rational-trains/train/dispatch.sh': tick, 'rational-trains.product.conf': 'RT_APP_DIR=.\nRT_QA_DIR=none\nRT_FLAG_REGISTRY=none\nRT_PRODUCT_LABEL=rtcheck\n', '.gitignore': 'rational-trains.env' });
+    git(product, 'init', '-q', '-b', 'main');
+    git(product, 'add', '-A');
+    git(product, 'commit', '-qm', 'install');
+    git(product, 'worktree', 'add', '-q', '--detach', wt);
+
+    const label = labelOf('dispatcher', ctx.dep);
+    const file = agentFile(ctx.scratchHome, label);
+    const agent = { label, program: [path.join(wt, 'rational-trains/train/dispatch.sh'), '--tick'], env: { HOME: ctx.scratchHome, PATH: `${s.bin}:${process.env.PATH}`, RT_OWNERS: 'a & b' }, minutes: minutesOf('4-59/20 * * * *'), log: path.join(ctx.scratch, 'cron.log'), abandonProcessGroup: true, processType: 'Interactive' };
+    putAll(path.dirname(file), { [path.basename(file)]: renderAgent(agent) });
+    putAll(s.dir, { loaded: '', 'bin/launchctl': launchdOf(s.dir, file) });
+    fs.chmodSync(path.join(s.bin, 'launchctl'), 0o755);
+    process.env.RT_PLATFORM_STANDIN = 'darwin';
+
+    const good = await pinnedAgent(ctx, product);
+    assert.deepEqual([good.moved, good.tick], [true, '2026-12-26T00:00:00Z | - | - | - | ticked in 999.0.0'], `${JSON.stringify(good)}\n${fs.readFileSync(agent.log, 'utf8')}`);
+    const calls = fs.readFileSync(path.join(s.dir, 'calls'), 'utf8').split('\n');
+    assert.equal(calls.filter((c) => c.startsWith('kickstart ')).length, 1);
+    assert.equal(fs.readFileSync(path.join(product, 'rational-trains/VERSION'), 'utf8'), '999.0.0\n', 'its job had ended: the primary checkout is laid');
+
+    const none = ['FAILED: rt tick: release 999.0.0 is not laid', "refused: --tick runs only from the dispatcher's own worktree", 'skipped: the previous tick still runs', 'tick: skipped, this deployment is obsolete'].map((said) => `2026-12-26T00:00:00Z | - | - | - | ${said}`);
+    assert.deepEqual([good, ...none.map((tick) => ({ moved: true, tick, why: '' })), { moved: true, tick: '', why: '' }, { moved: false, tick: '', why: 'the launcher is not here' }].map(pinnedSaid), [
+      { ok: true, text: 'pinned: rt tick ✓, one tick logged (2026-12-26T00:00:00Z | - | - | - | ticked in 999.0.0)' },
+      ...none.map((tick) => ({ ok: false, text: `pinned: rt tick ✓, no tick (${tick})` })),
+      { ok: false, text: 'pinned: rt tick ✓, no tick (none in 60 s)' },
+      { ok: false, text: 'pinned: rt tick ✗, no tick (the launcher is not here)' },
+    ]);
+  } finally {
+    if (was === undefined) delete process.env.RT_PLATFORM_STANDIN;
+    else process.env.RT_PLATFORM_STANDIN = was;
     fs.rmSync(s.dir, { recursive: true, force: true });
   }
 });

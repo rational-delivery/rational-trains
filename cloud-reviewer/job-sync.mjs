@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // @ts-check
-//   node rational-trains/cloud-reviewer/job-sync.mjs [--dry-run] [--downgrade --to v<version>] | --inputs
+//   node rational-trains/cloud-reviewer/job-sync.mjs [--dry-run] [--downgrade --to v<version>] | --inputs | --clean
 // The project's one gemini-reviewer job to this copy's release (#951), run by update.mjs alone: the newest version owns it.
 // 0 deployed, current or skipped, 1 a step failed, 2 usage or refused. Its last line is one JSON line.
+// --clean prints the release's tag, a tab, and v<version> where the inputs are that release's; 1 where they are not the commit's or the pin's.
 import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -10,15 +11,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { check, integrityLines } from '../ci/copy-integrity.mjs';
 import { compareVersions, TAG } from '../ci/copy-refresh.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { deploymentOf } from '../lib/files.mjs';
+import { laidCheck } from '../lib/laid.mjs';
+import { PIN_FILE, readPin } from '../lib/pin.mjs';
 import { googleCloudOff, loadSettings } from '../lib/settings.mjs';
-import { productRoot, systemRoot } from '../lib/system-root.mjs';
+import { productRoot, SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
 import { claimObject, releaseObject, renewObject, storeOf } from '../train/lease.mjs';
 import { isMain } from './lib/main.mjs';
 
-const USAGE = 'node rational-trains/cloud-reviewer/job-sync.mjs [--dry-run] [--downgrade --to v<version>] | --inputs';
+const USAGE = 'node rational-trains/cloud-reviewer/job-sync.mjs [--dry-run] [--downgrade --to v<version>] | --inputs | --clean';
 const JOB = 'gemini-reviewer';
 const LEASE_MS = 10 * 60_000;
 const RENEW_MS = 2 * 60_000;
@@ -59,22 +63,74 @@ function imagePaths(rt) {
 /** @param {string} file the file and every folder above it, as git names them */
 const selfAndAbove = (file) => file.split('/').map((_, i, parts) => parts.slice(0, i + 1).join('/'));
 
-/**
- * The image's inputs as committed, less what `git archive` leaves out of a copy (export-ignore, the system's test/ folders):
- * hashed alike in the factory and in a product's copy (#1049).
- * @param {string} rt @param {typeof execFileSync} [exec]
- */
-export function inputsOf(rt, exec = execFileSync) {
-  /** @param {string[]} args @param {string} [input] */
-  const git = (args, input) => String(exec('git', ['-C', rt, ...args], { encoding: 'utf8', input, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] }));
+/** @param {string} dir @param {typeof execFileSync} exec @returns {(args: string[], input?: string) => string} */
+const gitIn = (dir, exec) => (args, input) => String(exec('git', ['-C', dir, ...args], { encoding: 'utf8', input, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] }));
+
+/** The product `rt` is laid in, and its pin; null for the system's own tree and a committed copy. @param {string} rt */
+function pinnedAt(rt) {
+  const root = path.dirname(rt);
+  const pin = path.basename(rt) === SYSTEM_FOLDER ? readPin(root) : null;
+  return pin && { root, pin };
+}
+
+/** The laid release's files by their path in it, every one held to the manifest the pin names; else a throw that names what differs. @param {NonNullable<ReturnType<typeof pinnedAt>>} pinned */
+function laidFiles({ root, pin }) {
+  const { state, manifest } = laidCheck(root, pin);
+  if (state !== 'ok' || !manifest) throw new Error(`${root}: ${integrityLines(check(root)).map((l) => l.trim()).join('; ')}`);
+  return Object.keys(manifest.files).map((rel) => rel.slice(SYSTEM_FOLDER.length + 1));
+}
+
+/** The laid inputs as `git ls-tree -r` prints them where they are committed: git ignores the laid folder (#2754). @param {string} rt @param {NonNullable<ReturnType<typeof pinnedAt>>} pinned */
+function laidEntries(rt, pinned) {
+  const files = laidFiles(pinned);
+  const paths = imagePaths(rt);
+  return files
+    .filter((rel) => paths.some((p) => rel === p || rel.startsWith(`${p}/`)))
+    .sort()
+    .map((rel) => {
+      const bytes = fs.readFileSync(path.join(rt, rel));
+      const mode = fs.statSync(path.join(rt, rel)).mode & 0o100 ? '100755' : '100644';
+      return `${mode} blob ${crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')}\t${rel}`;
+    });
+}
+
+/** The inputs as committed, less what `git archive` leaves out of a copy: export-ignore, the system's test/ folders. @param {string} rt @param {typeof execFileSync} exec */
+function committedEntries(rt, exec) {
+  const git = gitIn(rt, exec);
   const entries = git(['ls-tree', '-r', '-z', 'HEAD', '--', ...imagePaths(rt)]).split('\0').filter(Boolean);
   const files = entries.map((e) => e.slice(e.indexOf('\t') + 1));
   const asked = [...new Set(files.flatMap(selfAndAbove))];
   const said = asked.length ? git(['check-attr', '-z', '--stdin', 'export-ignore'], asked.join('\0')).split('\0') : [];
   const ignored = new Set();
   for (let i = 0; i + 2 < said.length; i += 3) if (said[i + 2] === 'set') ignored.add(said[i]);
-  const shipped = entries.filter((_, i) => !selfAndAbove(files[i]).some((p) => ignored.has(p)));
+  return entries.filter((_, i) => !selfAndAbove(files[i]).some((p) => ignored.has(p)));
+}
+
+/** One release's inputs hash alike in the factory, in a committed copy (#1049) and in a pinned product. @param {string} rt @param {typeof execFileSync} [exec] */
+export function inputsOf(rt, exec = execFileSync) {
+  const pinned = pinnedAt(rt);
+  const shipped = pinned ? laidEntries(rt, pinned) : committedEntries(rt, exec);
+  if (!shipped.length) throw new Error(`none of the image's inputs is in ${rt}: there is nothing to hash`);
   return crypto.createHash('sha256').update(shipped.join('\0')).digest('hex').slice(0, 16);
+}
+
+/**
+ * The tag that names this release's source here, and `v<version>` where the inputs are that release's own, else null (#943). A throw
+ * for inputs that are not the commit's, whose tag the image takes. @param {string} rt @param {typeof execFileSync} [exec]
+ */
+export function cleanRelease(rt, exec = execFileSync) {
+  const pinned = pinnedAt(rt);
+  if (pinned) laidFiles(pinned);
+  const dir = pinned?.root ?? rt;
+  const git = gitIn(dir, exec);
+  const guarded = pinned ? [PIN_FILE] : imagePaths(rt);
+  if (git(['status', '--porcelain', '--', ...guarded])) throw new Error(`${guarded.join(' ')}: uncommitted changes there in ${dir}: commit them first, the image is tagged by its commit`);
+  const release = `v${fs.readFileSync(path.join(rt, 'VERSION'), 'utf8').trim()}`;
+  if (pinned) return { tag: release, release };
+  const tag = git(['rev-parse', '--show-prefix']).trim() ? `rt-${release}` : release;
+  const at = (/** @type {string} */ ref) => git(['ls-tree', '-r', '-z', ref, '--', ...guarded]);
+  const tagged = git(['tag', '--list', tag]).trim() ? at(`refs/tags/${tag}`) : '';
+  return { tag, release: tagged && tagged === at('HEAD') ? release : null };
 }
 
 /** @param {unknown} error */
@@ -281,11 +337,18 @@ export async function sync(o = {}) {
   }
 }
 
+/** What --clean and --inputs print. @param {boolean} clean */
+function answer(clean) {
+  if (!clean) return inputsOf(systemRoot());
+  const { tag, release } = cleanRelease(systemRoot());
+  return `${tag}\t${release ?? ''}`;
+}
+
 if (isMain(import.meta.url)) {
-  /** @type {{ 'dry-run'?: boolean, downgrade?: boolean, to?: string, inputs?: boolean } | null} */
+  /** @type {{ 'dry-run'?: boolean, downgrade?: boolean, to?: string, inputs?: boolean, clean?: boolean } | null} */
   let a;
   try {
-    ({ values: a } = parseArgs({ options: { 'dry-run': { type: 'boolean' }, downgrade: { type: 'boolean' }, to: { type: 'string' }, inputs: { type: 'boolean' } } }));
+    ({ values: a } = parseArgs({ options: { 'dry-run': { type: 'boolean' }, downgrade: { type: 'boolean' }, to: { type: 'string' }, inputs: { type: 'boolean' }, clean: { type: 'boolean' } } }));
   } catch {
     a = null;
   }
@@ -293,8 +356,14 @@ if (isMain(import.meta.url)) {
     console.error(USAGE);
     process.exit(2);
   }
-  if (a.inputs) console.log(inputsOf(systemRoot()));
-  else {
+  if (a.inputs || a.clean) {
+    try {
+      console.log(answer(Boolean(a.clean)));
+    } catch (error) {
+      console.error(`job-sync: ${firstLine(error)}`);
+      process.exitCode = 1;
+    }
+  } else {
     /** @type {Synced} */
     let r;
     try {

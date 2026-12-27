@@ -14,6 +14,18 @@ rt=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 rt=${rt#"$(pwd -P)"}; rt=${rt#/}; rt=${rt:-.}
+# A pinned product starts this again from the release its pin names, which the installed rt lays and checks: nothing is read before
+# that, as the folder here may be stale or edited. Once: an exec keeps $$, so a marker from another process is none (#2753).
+if [ "${LAID_FOR:-}" = $$ ]; then
+  unset LAID_FOR
+elif [ "$rt" != . ] && [ -e rational-trains.pin ]; then
+  for launcher in ~/.local/bin/rt ~/.local/bin/rational-trains ''; do
+    if grep -qxF '# @rt-launcher@' "$launcher" 2> /dev/null; then break; fi
+  done
+  [ -n "$launcher" ] || { echo "!! rt, which lays the release rational-trains.pin names, is not in ~/.local/bin: install it with sh $rt/bin/install.sh" >&2; exit 1; }
+  "$launcher" lay --root "$PWD" >&2 || { echo "!! the release rational-trains.pin names is not laid, for the reason above: nothing goes up" >&2; exit 1; }
+  exec env LAID_FOR=$$ bash $rt/ci/cloud-test.sh "$@"
+fi
 cloud=$(node $rt/lib/config.mjs cloud)
 # #1474: a none from this run's environment alone never sends the recorders' rows into the pull's copy.
 journal=(node)

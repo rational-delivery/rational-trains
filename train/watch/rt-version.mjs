@@ -12,7 +12,8 @@ import { parseArgs } from 'node:util';
 import { ownLine, placesOf, readSchedule } from '../dispatch-cron.mjs';
 import { readScheduleLine } from './schedule-line.mjs';
 import { deploymentOf, tailOf } from '../../lib/files.mjs';
-import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
+import { releaseAt, systemAt } from '../../lib/system-at.mjs';
+import { installedRelease, productGiven, productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { isMain } from '../../cloud-reviewer/lib/main.mjs';
 import { minutesOf } from '../../lib/launchd.mjs';
 import { KIND_MARKS } from '../../quality/train-options.mjs';
@@ -105,8 +106,14 @@ export function runningTrain(reading) {
   return running[0] ?? null;
 }
 
-/** Null outside a git checkout. @param {string} [dir] @returns {{ root: string, prefix: string } | null} */
-export function systemCheckout(dir = systemRoot()) {
+/** Null outside a git checkout; an installed release's is the product it is given. @param {string} [dir] @returns {{ root: string, prefix: string } | null} */
+export function systemCheckout(dir) {
+  if (dir === undefined && installedRelease()) return productGiven() ? { root: productRoot(), prefix: systemPrefix() } : null;
+  return checkoutAt(dir ?? systemRoot());
+}
+
+/** @param {string} dir */
+function checkoutAt(dir) {
   const root = git(dir, ['rev-parse', '--show-toplevel']);
   const prefix = root ? git(dir, ['rev-parse', '--show-prefix']) : null;
   return root && prefix != null ? { root, prefix } : null;
@@ -125,7 +132,7 @@ export function productVersionFile(load = releaseFiles) {
  * @param {{ root: string, system?: { root: string, prefix: string } | null, versionFile?: string | null, crontabText: string, deployment: string | null, reading: any }} o
  */
 export function readVersions({ root, system = systemCheckout(), versionFile = productVersionFile(), crontabText, deployment, reading }) {
-  const rt = system ? git(system.root, ['show', `origin/main:${system.prefix}VERSION`]) : null;
+  const rt = system ? releaseAt(showIn(system.root), 'origin/main') : null;
   const mainSha = git(root, ['rev-parse', 'origin/main']);
   /** @param {string} dir @param {string} ref */
   const versionAt = (dir, ref) => (versionFile ? git(dir, ['show', `${ref}:${versionFile}`]) : null);
@@ -147,7 +154,7 @@ export function readVersions({ root, system = systemCheckout(), versionFile = pr
   }
   const t = runningTrain(reading);
   const train = t ? { number: t.train, version: t.version ?? null, mark: KIND_MARKS[/** @type {keyof KIND_MARKS} */ (t.kind)] ?? KIND_MARKS.standard } : null;
-  return { rt: rt || null, main, dispatcher, train };
+  return { rt, main, dispatcher, train };
 }
 
 /** @typedef {import('../ops/core/components.mjs').Reading} Reading */
@@ -181,15 +188,28 @@ function hubReadings(hub, id) {
   return [server, hubReading(hub)];
 }
 
+/** @param {string} root @returns {import('../../lib/system-at.mjs').Show} */
+const showIn = (root) => (rev, file) => git(root, ['show', `${rev}:${file}`]);
+
+/** The watchdog's files as main's release has them; a `why` where they are not read. @param {string | undefined} root @param {string[]} names @returns {{ files: (string | null)[], why: string }} */
+function watchdogOnMain(root, names) {
+  try {
+    const main = root ? systemAt(showIn(root), 'origin/main') : null;
+    return { files: names.map((name) => main?.text(`train/${name}`)?.trim() ?? null), why: 'the copy on main not read' };
+  } catch (error) {
+    return { files: [null], why: `the release on main not read: ${/** @type {Error} */ (error).message}` };
+  }
+}
+
 /** The installed watchdog is a copy of the system's files: main's bytes, or another copy. @param {{ home: string, deployment: string | null, system: { root: string, prefix: string } | null, rt: string | null }} o @returns {Promise<Reading>} */
 async function watchdogReading({ home, deployment, system, rt }) {
   const { WATCHDOG_FILES, watchdogPlaces } = await import('../machine.mjs');
   const label = 'the watchdog';
   const dir = watchdogPlaces({ home, deployment }).dir;
   if (!WATCHDOG_FILES.some((f) => fs.existsSync(path.join(dir, f.name)))) return { name: 'watchdog', label, version: null, applies: false, why: 'not installed' };
-  const pairs = WATCHDOG_FILES.map((f) => [versionIn(path.join(dir, f.name)), system ? git(system.root, ['show', `origin/main:${system.prefix}train/${f.name}`]) : null]);
-  if (pairs.some(([, main]) => main == null)) return { name: 'watchdog', label, version: null, applies: true, why: 'the copy on main not read' };
-  return pairs.every(([mine, main]) => mine === main) ? { name: 'watchdog', label, version: rt, applies: true } : { name: 'watchdog', label, version: null, applies: true, differs: true, why: 'its files differ from the copy on main' };
+  const main = watchdogOnMain(system?.root, WATCHDOG_FILES.map((f) => f.name));
+  if (main.files.includes(null)) return { name: 'watchdog', label, version: null, applies: true, why: main.why };
+  return WATCHDOG_FILES.every((f, i) => versionIn(path.join(dir, f.name)) === main.files[i]) ? { name: 'watchdog', label, version: rt, applies: true } : { name: 'watchdog', label, version: null, applies: true, differs: true, why: 'its files differ from the copy on main' };
 }
 
 /** One reading per version the open sessions' status servers of this state folder run (train/status/mcp-sessions.mjs). @param {string | null} dir @param {string} home @returns {Promise<Reading[]>} */

@@ -21,6 +21,8 @@ const OTHER = `${NAMES_ENV.RT_REPO_OWNER}/${OTHER_NAME}`;
 const HEAD = 'b'.repeat(40);
 const BASE = 'a'.repeat(40);
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+/** What the stand-in git lists as the image's inputs. */
+const LISTED = `100644 blob ${'0'.repeat(40)}\tVERSION`;
 const script = (dir, name, body) => fs.writeFileSync(path.join(dir, name), body, { mode: 0o755 });
 const isolated = (home, extra = {}) => ({ PATH: `${home}:${process.env.PATH}`, HOME: home, XDG_CACHE_HOME: path.join(home, 'cache'), TMPDIR: home, RT_QUALITY_OFF: '1', [TEST_CHECKOUT]: process.env[TEST_CHECKOUT], ...NAMES_ENV, ...extra });
 
@@ -119,7 +121,7 @@ function deploy(dir, { job = null, env = {} } = {}) {
   const log = path.join(bin, 'gcloud.log');
   const jobFile = path.join(bin, 'job.json');
   if (job) fs.writeFileSync(jobFile, JSON.stringify(job));
-  script(bin, 'git', '#!/usr/bin/env bash\ncase "$1" in rev-parse) echo abc1234 ;; esac\nexit 0\n');
+  script(bin, 'git', `#!/usr/bin/env bash\n[ "$1" = -C ] && shift 2\ncase "$1" in rev-parse) echo abc1234 ;; check-attr) cat > /dev/null ;; ls-tree) printf '${LISTED.replace('\t', '\\t')}\\0' ;; esac\nexit 0\n`);
   script(bin, 'gcloud', `#!/usr/bin/env bash
 echo "$*" >> ${JSON.stringify(log)}
 job=${JSON.stringify(jobFile)}
@@ -182,7 +184,7 @@ test("deploy.sh labels the job with its version tag and job-sync.mjs's hash of t
     assert.equal(r.status, 0, r.out);
     const rt = path.join(dir, 'rational-trains');
     const labels = r.calls.find((c) => c.startsWith('run jobs deploy'))?.match(/--labels (\S+)/)?.[1];
-    assert.equal(labels, `rt-version=${versionLabel(fs.readFileSync(path.join(rt, 'VERSION'), 'utf8').trim())},rt-inputs=${inputsOf(rt, () => '')}`, "the stand-in git lists nothing: the hash of that listing");
+    assert.equal(labels, `rt-version=${versionLabel(fs.readFileSync(path.join(rt, 'VERSION'), 'utf8').trim())},rt-inputs=${inputsOf(rt, (_, args) => (args.includes('ls-tree') ? `${LISTED}\0` : ''))}`, 'the hash of what the stand-in git lists');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

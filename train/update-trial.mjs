@@ -16,6 +16,7 @@ import { FAILED_MARK, systemFolderOf } from '../ci/system-smoke.mjs';
 import { deploymentOf, named } from '../lib/files.mjs';
 import { globRe } from '../lib/glob.mjs';
 import { labelOf } from '../lib/launchd.mjs';
+import { layWorktree } from '../lib/lay-worktree.mjs';
 import { compareReleases } from '../lib/release.mjs';
 import { runtimeVerdict } from '../lib/runtime.mjs';
 import { entriesByRtNode } from '../lib/session-hook-install.mjs';
@@ -155,7 +156,7 @@ export function releaseRuntime({ tag, source, from, gh }) {
 }
 
 /**
- * A fresh worktree of origin/main, or of the release tag `at` (#949), on its own branch; an earlier run's folder or branch is
+ * A fresh worktree of origin/main, or of the release tag `at` (#949), on its own branch, with the release it pins; an earlier run's folder or branch is
  * refused, never removed here. A local tag that differs from origin's fails the fetch, never moved.
  * @param {{ repo: string, version: string, deployment?: string | null, run?: Run, at?: string }} o
  */
@@ -173,6 +174,12 @@ export function trialWorktree({ repo, version, deployment = null, run = runComma
   for (const args of [['fetch', '-q', 'origin', ref], ['worktree', 'add', '-q', '-b', place.branch, place.worktree, base]]) {
     const r = git(run, repo, args);
     if (r.status !== 0) throw new Error(`git ${args.slice(0, 2).join(' ')} failed: ${firstLine(r.stderr)}`);
+  }
+  try {
+    layWorktree(place.worktree);
+  } catch (error) {
+    discard({ repo, worktree: place.worktree, branch: place.branch, run });
+    throw error;
   }
   return place;
 }
@@ -199,8 +206,8 @@ const labelKey = (label) => label.replace(/ \((?:[\w.-]+\/[\w.-]+)?#\d+\)|, (?:[
 /** @param {Mark} m */
 export const markLine = (m) => `${FAILED_MARK} ${m.label}${m.note ? `: ${m.note}` : ''}`;
 
-/** skewLine's words in lib/plugin-version.mjs */
-const SKEW = /^the plugin is (\d+(?:\.\d+){2,3}) and this product's copy (\d+(?:\.\d+){2,3}):/;
+/** skewLine's words in lib/plugin-version.mjs, of a committed copy or a pin */
+const SKEW = /^the plugin is (\d+(?:\.\d+){2,3}) and this product's (?:copy|pin) (\d+(?:\.\d+){2,3}):/;
 
 /** hookVerdict's label in train/deployment.mjs and its words in lib/session-hook-install.mjs, the older copy its one lack (#2410: the gaps its machine step lays follow the command) */
 const HOOK_ITEM = 'the session hook (the primary checkout follows main)';

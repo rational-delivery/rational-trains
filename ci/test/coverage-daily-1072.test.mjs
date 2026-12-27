@@ -282,7 +282,7 @@ test('#1071 no tests, in the cloud: the coverage job is the journal collection a
     assert.equal(r.status, 0, r.err);
     assert.deepEqual(r.writes.map((c) => c.split(' ')[4]), ['rt-coverage-daily']);
     const body = r.saved['rt-coverage-daily'];
-    assert.deepEqual(body.steps.map((x) => x.id), ['clone', 'journal', 'journal-verdict']);
+    assert.deepEqual(body.steps.map((x) => x.id), ['clone', 'lay', 'journal', 'journal-verdict']);
     assert.deepEqual(body.availableSecrets.secretManager.map((x) => x.env), ['DEPLOY_KEY']);
     assert.equal(body.options.machineType, undefined);
     assert.match(r.out, /collects the journal alone, with no test build/);
@@ -292,7 +292,7 @@ test('#1071 no tests, in the cloud: the coverage job is the journal collection a
   assert.equal(train.status, 1);
   assert.deepEqual(train.calls, []);
   const sent = JSON.parse(sentBody(env).sent);
-  assert.deepEqual(sent.steps.map((x) => x.id), ['clone', 'journal', 'journal-verdict']);
+  assert.deepEqual(sent.steps.map((x) => x.id), ['clone', 'lay', 'journal', 'journal-verdict']);
 });
 
 // protects: a release declared delivered while the deployment's saved Scheduler body still runs no collector (#1071)
@@ -460,7 +460,7 @@ test('#1071 the rendered build collects from the full clone with no credential, 
   fs.symlinkSync(path.resolve(path.dirname(script), '..'), path.join(repo.shallow, 'rational-trains'));
   try {
     const { build, journal: step, verdict } = journalSteps(repo.shallow);
-    assert.deepEqual(build.steps.map((s) => s.id), ['clone', 'journal', 'runner', 'tests', 'journal-verdict']);
+    assert.deepEqual(build.steps.map((s) => s.id), ['clone', 'lay', 'journal', 'runner', 'tests', 'journal-verdict']);
     assert.doesNotMatch(build.steps[0].args[1], /--depth/, 'the clone holds the whole history');
     assert.equal(step.step.secretEnv, undefined, 'no secret: the metadata server is its credential');
     assert.match(step.step.args[1], /^node rational-trains\/quality\/backfill-railgun\.mjs --main --build \|\|/);

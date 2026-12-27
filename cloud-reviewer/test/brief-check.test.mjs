@@ -145,7 +145,7 @@ test('#1734 the generated brief carries the sandbox routes and the comment rule,
   const brief = briefText({ car: '1734', title: 'A title', branch: 'feat/1734-x', version: '0.5.36.2', body: 'THE BODY\n', primary, appDir: 'app', manager: 'pnpm', ...LANE });
   for (const line of [
     'You are the developer of car #1734 ("A title"). Read the issue first, in full (gh issue view 1734)',
-    'two commands, each run on its own from your sandbox exactly as written, with no cd before it:\ngit fetch -q origin\n',
+    'each command run on its own from your sandbox exactly as written, with no cd before it:\ngit fetch -q origin\n',
     `\ngit worktree add -b feat/1734-x ${wt} origin/train/0.5.36.2\n`,
     `Then work only in ${wt}. Never run any other mutating git command in the sandbox.`,
     `- every git command as git -C ${wt} <command>, never after a cd;`,

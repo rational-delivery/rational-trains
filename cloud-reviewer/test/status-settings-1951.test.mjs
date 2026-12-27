@@ -51,7 +51,7 @@ function journals() {
 function pluginServer() {
   const cache = tmp('plugin');
   fs.mkdirSync(path.join(cache, 'train', 'status'), { recursive: true });
-  fs.copyFileSync(path.join(ROOT, 'train', 'status', 'mcp-server.mjs'), path.join(cache, 'train', 'status', 'mcp-server.mjs'));
+  for (const file of ['mcp-server.mjs', 'copy-place.mjs']) fs.copyFileSync(path.join(ROOT, 'train', 'status', file), path.join(cache, 'train', 'status', file));
   return path.join(cache, 'train', 'status', 'mcp-server.mjs');
 }
 

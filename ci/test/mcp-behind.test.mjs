@@ -111,7 +111,7 @@ test('[2212-7817f5] once a generation\'s worker dies, the next call answers from
   fs.mkdirSync(path.join(dir, '.git'));
   const cache = tmp('plugin');
   fs.mkdirSync(path.join(cache, 'train', 'status'), { recursive: true });
-  fs.copyFileSync(path.join(ROOT, 'train', 'status', 'mcp-server.mjs'), path.join(cache, 'train', 'status', 'mcp-server.mjs'));
+  for (const file of ['mcp-server.mjs', 'copy-place.mjs']) fs.copyFileSync(path.join(ROOT, 'train', 'status', file), path.join(cache, 'train', 'status', file));
   const child = spawn(process.execPath, [path.join(cache, 'train', 'status', 'mcp-server.mjs'), '--product', dir], { env: { ...process.env, RT_GCP_PROJECT: 'none' }, stdio: ['pipe', 'pipe', 'ignore'] });
   t.after(() => (child.exitCode === null ? (child.stdin.end(), new Promise((done) => child.once('close', done))) : undefined));
   /** @type {Map<number, (reply: any) => void>} */

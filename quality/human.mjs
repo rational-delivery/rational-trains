@@ -2,6 +2,7 @@
 // A deletion counts half; a moved line (an added line paired with a deleted one of the same content) a tenth.
 import { execFileSync } from 'node:child_process';
 import { REPO_ROOT } from '../lib/product.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
 import { COPY_FILE, SYSTEM_FOLDER } from '../lib/system-root.mjs';
 import { migrationsDir } from './migration-ledger.mjs';
 
@@ -11,8 +12,8 @@ const RATES = { code: 20, tests: 35, docs: 50, perPr: 1, perRound: 1.5, perMigra
 export const GENERATED_FILES = /(^|\/)(npm-shrinkwrap\.json|bun\.lockb|[^/]*[-.]lock(\.json|\.yaml|\.yml)?)$|\.generated\.[^/]+$|(^|\/)dist\//;
 
 const literal = (/** @type {string} */ name) => name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-/** Anchored at the root: where the system is the root, no path is the copy. rt#407 */
-export const COPY_PATHS = new RegExp(`^${literal(SYSTEM_FOLDER)}/|^${literal(COPY_FILE)}$`); // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp -- two constants of system-root.mjs, escaped by literal()
+/** The folder and the record or the pin it stands by, anchored at the root: where the system is the root, no path is the copy. rt#407 */
+export const COPY_PATHS = new RegExp(`^${literal(SYSTEM_FOLDER)}/|^${literal(COPY_FILE)}$|^${literal(PIN_FILE)}$`); // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp -- constants of system-root.mjs and pin.mjs, escaped by literal()
 
 /** @param {string | null} migrations */
 export const kindsWith = (migrations) => (file) => {

@@ -6,7 +6,6 @@ import path from 'node:path';
 import { config } from '../../lib/config.mjs';
 import { activationFile, deploymentOf, readJson, stateDir as ownStateDir, tailOf } from '../../lib/files.mjs';
 import { googleCloudOff, loadSettings, primaryCheckout } from '../../lib/settings.mjs';
-import { dispatcherSystems } from '../../lib/skill-pointers.mjs';
 import { productRoot, SYSTEM_FOLDER } from '../../lib/system-root.mjs';
 import { bqIso } from '../../lib/time.mjs';
 import { ofRepo, staleMs, syncedAt } from '../../quality/journal.mjs';
@@ -19,6 +18,7 @@ import { logOf, readRecord } from '../journal-pull-schedule.mjs';
 import { MARK, REVISION as RIDE_REVISION, WAIT } from '../ride-rungs.mjs';
 import { silence } from '../watchdog.mjs';
 import { BUSY, catchUp, readVersions, waitsOf } from '../watch/rt-version.mjs';
+import { INSTALL_LAUNCHER, missingOf, readScheduleLine } from '../watch/schedule-line.mjs';
 
 /** @typedef {Record<string, any>} Row */
 /** @typedef {{ id: string, signal: string, severity: 'red' | 'amber' | 'info', what: string, since: string | null, link: string | null, source: string, vulnerability?: Vulnerability }} Finding */
@@ -103,6 +103,13 @@ function waitingFor(v, log, lastTick) {
 /** #2210: the failed activation's reason word for word, each ❌ item and each command it names on a line of its own. @param {Row | null | undefined} a */
 const failedOf = (a) => (a ? `\nits activation of ${a.version ?? 'the new release'} failed at its step ${a.step ?? 'unknown'}:\n${a.lines.join('\n')}${a.commands.length ? `\nrun:\n${a.commands.join('\n')}` : ''}` : '');
 
+/** Red whatever the lag: main's own commit is no proof that its machine step ended. @param {Row} v @param {Row} activation @param {string} source @returns {Signal} */
+function unfinishedAt(v, activation, source) {
+  const d = v.dispatcher;
+  const lag = d.behind ? `, ${d.behind} behind ${mainOf(v)}` : '';
+  return broken('version', [{ id: `version:${d.sha ?? v.main?.sha}:unfinished`, severity: 'red', what: `the dispatcher runs ${d.version ?? '?'}${lag}, and its activation is unfinished${failedOf(activation)}`, since: activation.at ?? null, link: null, source }]);
+}
+
 /** @param {{ versions: Read, log: Read, lastTick: Row | null, now: Date, activation?: Row | null }} o @returns {Signal} */
 function versionBehind({ versions, log, lastTick, now, activation }) {
   const S = 'version';
@@ -111,6 +118,7 @@ function versionBehind({ versions, log, lastTick, now, activation }) {
   if (!v) return unread(S, 'the snapshot carries no versions: they could not be read where it was written');
   const d = v.dispatcher;
   if (!d?.installed) return unread(S, 'no dispatcher is installed here: no cron line names its checkout');
+  if (activation?.unfinished) return unfinishedAt(v, activation, versions.from);
   if (d.behind === 0) return quiet(S, `the dispatcher runs ${mainOf(v)}`);
   if (d.behind == null) return unread(S, `the dispatcher's lag behind ${mainOf(v)} could not be counted`);
   const wait = catchUp(v, lastTick?.at ?? null, now.getTime());
@@ -497,8 +505,8 @@ export const pauseKind = (there, json) => (!there ? null : json?.owner === 'heal
 /** @param {number | null} running @param {boolean} starting @param {Row | null} stop @returns {'held' | 'failed' | 'next_tick' | 'starting'} */
 const windowKind = (running, starting, stop) => (running ? 'held' : starting ? 'starting' : stop ? 'failed' : 'next_tick');
 
-/** A stop of the commit the dispatcher already runs is stale. @param {Row | null | undefined} stop @param {string | null | undefined} sha */
-const liveStop = (stop, sha) => (stop && !(sha && String(stop.sha ?? '').startsWith(sha)) ? stop : null);
+/** A stop of the commit the dispatcher already runs is stale, an unfinished one never. @param {Row | null | undefined} stop @param {string | null | undefined} sha */
+const liveStop = (stop, sha) => (stop && (stop.unfinished || !(sha && String(stop.sha ?? '').startsWith(sha))) ? stop : null);
 
 /** @typedef {{ from: string, to: string, running: number | null, next: string, stop: Row | null }} WindowFacts */
 /** @type {ReadonlyMap<unknown, (w: WindowFacts) => string>} */
@@ -669,17 +677,20 @@ function journalPull({ pull, now }) {
   return broken(S, [{ id, severity: 'amber', what: n >= PULL_STREAK ? `${failing}${stale ? `; ${copy}` : ''}` : unmoved, since, link: pull.from, source: pull.from }]);
 }
 
-/** #2094: a schedule line whose dispatch.sh is gone fails every tick, and says so nowhere else. @param {{ schedule?: Read }} o @returns {Signal} */
+/** @typedef {{ file: string, there: boolean, kind?: 'launcher' | 'worktree' }} Scheduled  what a line runs, or what it needs and does not find; kind: a launcher's line's */
+
+/** #2094: a schedule line whose dispatch.sh, launcher or worktree is gone fails every tick, and says so nowhere else. @param {{ schedule?: Read }} o @returns {Signal} */
 function dispatcherSchedule({ schedule }) {
   const S = 'dispatcher_schedule';
   if (!schedule) return unread(S, 'the schedule was not read');
   if (schedule.why) return unread(S, schedule.why);
   const { scripts, primary } = schedule.value;
   if (!scripts.length) return quiet(S, `no dispatcher line of this deployment in ${schedule.from}: the deployment check says so`);
-  const gone = scripts.filter((/** @type {{ file: string, there: boolean }} */ s) => !s.there);
+  const gone = scripts.filter((/** @type {Scheduled} */ s) => !s.there);
   if (!gone.length) return quiet(S, `the schedule runs ${scripts.map((/** @type {{ file: string }} */ s) => s.file).join(', ')}, which is there`);
-  const cure = (/** @type {string} */ file) => path.join(primary, path.basename(path.resolve(file, '..', '..')) === SYSTEM_FOLDER ? SYSTEM_FOLDER : '', 'train', 'dispatch.sh');
-  return broken(S, gone.map((/** @type {{ file: string }} */ s) => ({ id: `${S}:${s.file}`, severity: 'red', what: `the dispatcher's schedule runs ${s.file}, which is not there: every tick fails. Run ${cure(s.file)} --install, in manual mode`, since: null, link: null, source: schedule.from })));
+  const inFolder = (/** @type {Scheduled} */ s) => s.kind === 'worktree' || path.basename(path.resolve(s.file, '..', '..')) === SYSTEM_FOLDER;
+  const cure = (/** @type {Scheduled} */ s) => (s.kind === 'launcher' ? `Install the launcher again, in manual mode: ${INSTALL_LAUNCHER}` : `Run ${path.join(primary, inFolder(s) ? SYSTEM_FOLDER : '', 'train', 'dispatch.sh')} --install, in manual mode`);
+  return broken(S, gone.map((/** @type {Scheduled} */ s) => ({ id: `${S}:${s.file}`, severity: 'red', what: `the dispatcher's schedule runs ${s.kind === 'worktree' ? 'in ' : ''}${s.file}, which is not there: every tick fails. ${cure(s)}`, since: null, link: null, source: schedule.from })));
 }
 
 /** #2288: each limit standing on a host's resource; run.mjs clears one once that resource answers, a spent budget ends at its reset. @param {{ limits?: Read, now: Date }} o @returns {Signal} */
@@ -816,14 +827,21 @@ function pullRead({ stateDir, home, local, limit }) {
   return { from: log.from, value: { record, installedAt: at, text: String(log.value ?? ''), synced, limit }, why: null };
 }
 
-/** #2094: the dispatch.sh each of this deployment's schedule lines runs, and whether it is there. @param {string} home @param {() => string | null} deployment @returns {Read} */
+/** @param {import('../watch/schedule-line.mjs').Read} r @returns {Scheduled} */
+function scheduled(r) {
+  const missing = missingOf(r, fs.existsSync);
+  const file = missing ?? r.launcher ?? r.script;
+  return { file, there: missing === null, ...(r.launcher === null ? {} : { kind: file === r.checkout ? 'worktree' : 'launcher' }) };
+}
+
+/** #2094: what each of this deployment's schedule lines runs, and whether all it needs is there. @param {string} home @param {() => string | null} deployment @returns {Read} */
 function scheduleRead(home, deployment) {
   const from = onMac() ? 'the LaunchAgents' : 'the crontab';
   try {
-    const own = taggedLines(readSchedule({ home, crontab: process.env.DISPATCH_CRONTAB || 'crontab' }), deployment()).filter((l) => !/^\s*#/.test(l));
-    const scripts = dispatcherSystems(own.join('\n')).map((system) => path.join(system, 'train', 'dispatch.sh'));
+    const own = taggedLines(readSchedule({ home, crontab: process.env.DISPATCH_CRONTAB || 'crontab' }), deployment()).map(readScheduleLine);
+    const scripts = own.flatMap((r) => (r && 'script' in r ? [scheduled(r)] : []));
     const root = productRoot();
-    return { from, value: { scripts: scripts.map((file) => ({ file, there: fs.existsSync(file) })), primary: primaryCheckout(root) ?? root }, why: null };
+    return { from, value: { scripts: [...new Map(scripts.map((s) => [s.file, s])).values()], primary: primaryCheckout(root) ?? root }, why: null };
   } catch (error) {
     return { from, why: `${from} cannot be read: ${whyOf(error)}` };
   }

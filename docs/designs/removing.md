@@ -3,7 +3,8 @@
 > **Status:** built · **Issue:** #436
 
 For a person whose repository holds a copy of Rational Trains (a `rational-trains/` folder and a
-`rational-trains.copy` file at its root) and who wants it gone, or wants a fresh copy over one too old to update.
+`rational-trains.copy` file at its root), or pins a release (a `rational-trains.pin` file there), and who wants it gone,
+or wants a fresh copy over one too old to update.
 One command does both halves, this machine's and the repository's (#436).
 
 ## When to use it
@@ -18,10 +19,10 @@ A copy older than 0.7.9 has no `uninstall.mjs` either. So the command runs **fro
 
 ```bash
 node <system>/train/uninstall.mjs --root <product> --dry-run
-node <system>/train/uninstall.mjs --root <product> [--remove-product] [--keep-journal]
+node <system>/train/uninstall.mjs --root <product> [--remove-product] [--keep-journal] [--drop-edits]
 ```
 
-`<system>` is a checkout of the system, as for `bootstrap.mjs` ([The setup wizard](setup-wizard.md)). `--dry-run` prints what it would remove and writes nothing. Start with it. `--keep-journal` is for a reinstall that carries this installation's records on ([A reinstall under the same name starts clean](#a-reinstall-under-the-same-name-starts-clean-674)).
+`<system>` is a checkout of the system, as for `bootstrap.mjs` ([The setup wizard](setup-wizard.md)). `--dry-run` prints what it would remove and writes nothing. Start with it. `--keep-journal` is for a reinstall that carries this installation's records on ([A reinstall under the same name starts clean](#a-reinstall-under-the-same-name-starts-clean-674)). `--drop-edits` is for a pinned product ([A pinned product](#a-pinned-product-2756)).
 
 ## Before you start
 
@@ -30,6 +31,8 @@ node <system>/train/uninstall.mjs --root <product> [--remove-product] [--keep-jo
 - Your product's tree is clean, and it has no branch named `rational-trains/uninstall` yet. Otherwise it refuses, with
   nothing written (exit 2). A lane's sandbox in `.claude/worktrees/` is not counted as an untracked file: step 3
   judges it (#680).
+- In a pinned product, the laid `rational-trains/` is as its release has it, or you add `--drop-edits`
+  ([A pinned product](#a-pinned-product-2756)).
 
 ## What it removes
 
@@ -150,6 +153,35 @@ update added (#2156), a rule of yours beside them kept. Every other key stays, a
 filled goes; a file they alone filled is removed. A settings file that does not parse is kept as it is, its plugin entries with it,
 on a `kept:` line that says why: the uninstall never writes over it.
 
+### A pinned product (#2756)
+
+A product with a `rational-trains.pin` holds its release in a laid `rational-trains/` that git ignores
+([How a release is laid](binary-install.md#how-a-release-is-laid-2749)). There the removal takes these too, each
+named by the dry run:
+
+- `rational-trains.pin`, in the commit.
+- The line `/rational-trains/` of `.gitignore`, in the commit. Every other line stays, byte for byte.
+- The laid folder, a `node_modules` in it included, deleted from this checkout once the commit is made, with the lay's lock, `rt-lay.lock` in the
+  checkout's git folder.
+
+**An edit in the laid folder is never lost without your word**, since git holds no copy of it. The folder is compared with
+the manifest the pin names. Where a file is changed, added or missing, the command refuses (exit 2, nothing written) and
+names the files, ten at most. It also refuses where the folder holds another release or the pin cannot be read. Copy out
+what you want to keep, then run it again with `--drop-edits`, which deletes the folder as it is; `rt lay` puts the
+release's own files back instead. The folder is compared once more just before it is deleted. If it was edited meanwhile,
+or a lay holds it, it is kept and named with the command that deletes it, and the run exits 1.
+
+**With nothing laid**, as in a fresh clone, the names of the system's skills, whose copies in `.claude/skills/` the commit
+takes, come from the installed release the pin names. Where that release is not installed either, the command refuses, since
+it cannot tell those skills from yours: run `rt lay` there first.
+
+The installed releases in `~/.local/share/rational-trains/versions/` stay: `rt prune` removes them. A laid folder in another
+clone, or in another worktree the steps above kept, stays too. Once the removal merges there, git shows it as untracked:
+delete it by hand.
+
+The Factory Center hub moves to a surviving deployment first ([Operations center](operations-center.md)). Where none ships
+the hub's unit but one is pinned and not laid yet, its release is laid now, so the hub is not removed with this deployment.
+
 ## What it keeps
 
 The dry run and the run both end the machine's side with a `kept on purpose:` line naming these paths, each only
@@ -160,7 +192,8 @@ when it is there (#759).
 - The state folder's `reports/`, the local test runs' reports.
 - **`rational-trains.product.conf`**, unless you add `--remove-product`. A reinstall reads it as it was, but for an
   unset or empty `RT_SYSTEM_REPO`, which the bootstrap sets to `none`, so the product's items stay in the product (#2061).
-- `rational-trains.env`, `VERSION`, `CHANGELOG.md`, the lines bootstrap added to `.gitignore` and `.prettierignore`,
+- `rational-trains.env`, `VERSION`, `CHANGELOG.md`, the lines bootstrap added to `.gitignore` and `.prettierignore`
+  (a pinned product's `/rational-trains/` line goes),
   and every file of your product.
 - The logs, each named where it is (#668): the dispatcher's log in `~/.claude/logs/` and its cron log beside it, the
   watchdog's log there on macOS, the session hook's `primary-after-move.log` in the state folder, and the plugin
@@ -248,7 +281,7 @@ It lays the release's copy on a branch of its own, keeping your product file. Th
 machine's side again ([The setup wizard](setup-wizard.md)).
 
 Run from the copy in your product (`node rational-trains/train/uninstall.mjs --root .`), the command has just
-removed that copy, so it prints a clone of the copy's source (the `source` line of `rational-trains.copy`) beside
+removed that copy, so it prints a clone of the copy's source (the pin's `RT_PIN_SOURCE`, else the `source` line of `rational-trains.copy`) beside
 your product first, then that clone's bootstrap (#671).
 
 To update an old copy in place instead, with no removal:

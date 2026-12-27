@@ -7,7 +7,9 @@ import fs from 'node:fs';
 import { githubActions } from '../ci/policy/github-actions.mjs';
 import { ciRisks, riskText } from '../ci/policy/port.mjs';
 import { compareFile, espreeAt, messageOnly, yamlCommentsOnly } from '../ci/static/comment-only.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
 import { GATE_NAMES, NONE, parseEnvLines, PRODUCT_FILE, SYSTEM_FILE } from '../lib/settings.mjs';
+import { systemAt } from '../lib/system-at.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { gcloudToken, manualStepRow } from '../quality/journal.mjs';
 import { qualityOff, record } from '../quality/record.mjs';
@@ -220,18 +222,25 @@ export function presentAt(sh, rev, file) {
   return listed.trim() ? sh('git', ['show', `${rev}:${file}`]) : null;
 }
 
+/** The system as `rev` holds it, by its pin, its copy or its own tree. @param {Sh} sh @param {string} rev */
+const systemOf = (sh, rev) => systemAt((r, file) => presentAt(sh, r, file), rev);
+
 /** #2373: a settings file's RT_AUTOPILOT, undefined where the file is absent or its line is missing or empty, as the settings read it; throws where it cannot be parsed. @param {string | null} text */
 const modeIn = (text) => (text == null ? undefined : new Map(parseEnvLines(text, PRODUCT_FILE).map((l) => [l.name, l.value])).get('RT_AUTOPILOT') || undefined);
 
 /**
- * #2193: RT_AUTOPILOT as the car's base holds it, its product file's over the system's defaults (this copy's where the
- * base has none), so no car changes its own mode; soft where it is unset or not a mode. #2373: a base, a file or this
+ * #2193: RT_AUTOPILOT as the car's base holds it, its product file's over the system's defaults (its pinned release's, else
+ * its tree's, else this copy's), so no car changes its own mode; soft where it is unset or not a mode. #2373: a base, a file or this
  * copy's defaults that cannot be read, or a settings file that cannot be parsed, is soft too, never this copy's full.
  * @param {{ base: string, sh: Sh, prefix?: string, systemFile?: string }} o @returns {'soft' | 'full'}
  */
 export function autopilotAt({ base, sh, prefix = systemPrefix(), systemFile = SYSTEM_FILE }) {
   try {
-    const value = modeIn(presentAt(sh, base, PRODUCT_FILE)) ?? modeIn(presentAt(sh, base, `${prefix}${DEFAULTS}`) ?? fs.readFileSync(systemFile, 'utf8'));
+    const defaults = () => {
+      const system = systemOf(sh, base);
+      return system?.pin ? system.text(DEFAULTS) : (presentAt(sh, base, `${prefix}${DEFAULTS}`) ?? fs.readFileSync(systemFile, 'utf8'));
+    };
+    const value = modeIn(presentAt(sh, base, PRODUCT_FILE)) ?? modeIn(defaults());
     return value === 'full' ? 'full' : 'soft';
   } catch {
     return 'soft';
@@ -241,22 +250,37 @@ export function autopilotAt({ base, sh, prefix = systemPrefix(), systemFile = SY
 /** #2602: the owner's check decisions, as the car's base names their file, so no car moves them out of the way first. @param {Sh} sh @param {string} base */
 const decisionsAt = (sh, base) => decisionRecord(valuesOf(shownAt(sh, base, PRODUCT_FILE))?.get('RT_CHECK_DECISIONS') ?? null);
 
+/** #2761: what a changed pin, or the move to or from one, changes in the system's defaults: git holds no file of a pinned release. @param {Sh} sh @param {string} base @param {string} head */
+function pinRisks(sh, base, head) {
+  const read = (/** @type {string} */ rev) => {
+    const text = systemOf(sh, rev)?.text(DEFAULTS);
+    if (text == null) throw new Error(`${rev.slice(0, 12)} names no release that has one`);
+    return text;
+  };
+  try {
+    return settingsRisks(read(base), read(head), `the release's ${DEFAULTS}`);
+  } catch (error) {
+    return [`${PIN_FILE} changes the release, and its ${DEFAULTS} cannot be read on both sides (${/** @type {Error} */ (error).message})`];
+  }
+}
+
 /** #2193: what still holds a trip under RT_AUTOPILOT=full, in words. @param {{ trips: Trip[], base: string, head: string, sh: Sh, ciPolicy: import('../ci/policy/port.mjs').CiPolicy, prefix?: string }} o */
 function securityOf({ trips, base, head, sh, ciPolicy, prefix = systemPrefix() }) {
   const files = [...new Set(trips.map((t) => t.path))];
   const read = (/** @type {'base' | 'head'} */ side, /** @type {string} */ file) => shownAt(sh, side === 'base' ? base : head, file);
-  const settings = [PRODUCT_FILE, `${prefix}${DEFAULTS}`].filter((f) => files.includes(f)).flatMap((f) => settingsRisks(read('base', f), read('head', f), f));
+  const pinned = files.includes(PIN_FILE);
+  const settings = [PRODUCT_FILE, ...(pinned ? [] : [`${prefix}${DEFAULTS}`])].filter((f) => files.includes(f)).flatMap((f) => settingsRisks(read('base', f), read('head', f), f));
   const decisions = files.filter((f) => f === decisionsAt(sh, base)).map((f) => `${f} holds the owner's check decisions (RT_CHECK_DECISIONS)`);
-  return [...settings, ...decisions, ...ciRisks({ policy: ciPolicy, files, read }).map(riskText)];
+  return [...settings, ...(pinned ? pinRisks(sh, base, head) : []), ...decisions, ...ciRisks({ policy: ciPolicy, files, read }).map(riskText)];
 }
 
 /**
  * #2193: the trip's reasons and whether it is routine: under RT_AUTOPILOT=full with no security change.
- * @param {{ trips: Trip[], base: string, head: string, sh: Sh, autopilot?: 'soft' | 'full' | null, ciPolicy?: import('../ci/policy/port.mjs').CiPolicy }} o
+ * @param {{ trips: Trip[], base: string, head: string, sh: Sh, autopilot?: 'soft' | 'full' | null, ciPolicy?: import('../ci/policy/port.mjs').CiPolicy, prefix?: string }} o
  */
-function modeOf({ trips, base, head, sh, autopilot, ciPolicy = githubActions }) {
-  const full = (autopilot ?? autopilotAt({ base, sh })) === 'full';
-  const security = full ? securityOf({ trips, base, head, sh, ciPolicy }) : [];
+function modeOf({ trips, base, head, sh, autopilot, ciPolicy = githubActions, prefix }) {
+  const full = (autopilot ?? autopilotAt({ base, sh, prefix })) === 'full';
+  const security = full ? securityOf({ trips, base, head, sh, ciPolicy, prefix }) : [];
   return { routine: full && !security.length, reasons: `${reasonsOf(trips)}${security.length ? `; under RT_AUTOPILOT=full, a security change: ${security.join('; ')}` : ''}` };
 }
 
@@ -334,13 +358,13 @@ function newStep({ train, car, pr, key, trips, all, expected, owners, now }) {
  * @param {{ car: number, train: number, pr: number, base: string, head: string, files: string[], sh: Sh, log: (line: string) => void, dryRun?: boolean,
  *   env?: NodeJS.ProcessEnv, owners?: string[] | null, kindOf?: (file: string) => Trip['kind'] | null, steps?: (train: number) => Promise<Step[]>,
  *   inputs?: (train: number) => Promise<Map<string, string>>, write?: (rows: Record<string, any>[]) => Promise<{ ok: boolean, error?: string }>, now?: string,
- *   autopilot?: 'soft' | 'full' | null, ciPolicy?: import('../ci/policy/port.mjs').CiPolicy, parser?: Parser }} o
+ *   autopilot?: 'soft' | 'full' | null, ciPolicy?: import('../ci/policy/port.mjs').CiPolicy, parser?: Parser, prefix?: string }} o
  */
-export async function checkTripwire({ car, train, pr, base, head, files, sh, log, dryRun = false, env = process.env, owners = ownersNow(), kindOf = pathTrips(), steps = journalSteps, inputs = trainInputs, write = writeSteps, now = new Date().toISOString(), autopilot, ciPolicy, parser }) {
+export async function checkTripwire({ car, train, pr, base, head, files, sh, log, dryRun = false, env = process.env, owners = ownersNow(), kindOf = pathTrips(), steps = journalSteps, inputs = trainInputs, write = writeSteps, now = new Date().toISOString(), autopilot, ciPolicy, parser, prefix }) {
   const decisions = decisionsAt(sh, base);
   const trips = tripsOf({ files, kindOf: (f) => (f === decisions ? 'policy' : kindOf(f)), base, head, sh, parser });
   if (!trips.length) return log('== tripwire: nothing in the diff trips it');
-  const { routine, reasons } = modeOf({ trips, base, head, sh, autopilot, ciPolicy });
+  const { routine, reasons } = modeOf({ trips, base, head, sh, autopilot, ciPolicy, prefix });
   /** @type {Hold} */
   const hold = (route, owner = true) => {
     throw Object.assign(new Error(`the tripwire holds PR #${pr} of #${car} for the owner (${whoOf(owners)}): it changes ${reasons}. ${route}`), { step: 'start', tripwire: owner });

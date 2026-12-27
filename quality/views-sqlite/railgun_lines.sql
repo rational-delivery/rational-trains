@@ -1,10 +1,10 @@
--- twin of quality/views/railgun_lines.sql 82dbfe9f89c0
+-- twin of quality/views/railgun_lines.sql b2bde235c70e
 -- bool: format_commit
 CREATE VIEW railgun_lines AS
 SELECT
   *,
   CASE
-    WHEN regexp_contains(path, '^rational-trains/|^rational-trains\.copy$') THEN 'copy'
+    WHEN regexp_contains(path, '^rational-trains/|^rational-trains\.copy$|^rational-trains\.pin$') THEN 'copy'
     WHEN regexp_contains(path, '(^|/)changelog\.d/|(^|/)({{release_files}}|npm-shrinkwrap\.json|bun\.lockb|[^/]*[-.]lock(\.json|\.yaml|\.yml)?)$') THEN 'release'
     WHEN regexp_contains(path, '^(docs|\.github)/|\.md$') THEN 'docs'
     WHEN regexp_contains(path, '(^|/)(test|tests|__tests__)/|\.(test|spec)\.[^/]+$') THEN 'tests'

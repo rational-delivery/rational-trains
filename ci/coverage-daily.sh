@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The nightly builds: main's coverage, and the running train branch's full suite, at RT_NIGHTLY_CRON: in Cloud Build where it
 # is the test executor, else through the selected executor from this machine's crontab, with the mutation run (#2237).
-#   rational-trains/ci/coverage-daily.sh run | run-train | schedule | schedule-coverage   (the last: the coverage night alone, its Cloud Scheduler job or a crontab line of --run coverage)
+#   rational-trains/ci/coverage-daily.sh run | run-train | schedule | schedule-coverage | schedule-train   (the last two: that night alone, its Cloud Scheduler job or a crontab line of --run coverage or --run train)
 # The builds are templates filled in here: a change to them or to rational-trains.env reaches the schedule only on `schedule`.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -10,7 +10,8 @@ config="$here/../lib/config.mjs"
 journal_only=
 if ! nightly=$(node "$here/../lib/product.mjs" --nightly 2>&1); then
   case "$nightly" in "product: no tests:"*) journal_only=1 ;; *) printf '%s\n' "$nightly" >&2; exit 1 ;; esac
-  case "${1:-}" in run-train | schedule | schedule-coverage) [ "$1" != run-train ] && [ "$(node "$config" cloud)" = on ] || { printf '%s\n' "$nightly" >&2; exit 1; } ;; esac
+  case "${1:-}" in run-train | schedule | schedule-coverage | schedule-train) [ "$1" != run-train ] && [ "$(node "$config" cloud)" = on ] || { printf '%s\n' "$nightly" >&2; exit 1; } ;; esac
+  if [ "${1:-}" = schedule-train ]; then echo "== no tests: the train's nightly job has nothing to run, and stays as it is"; exit 0; fi
 fi
 # #2237: anywhere but on Cloud Build, the runs go through the selected executor from this machine's crontab (schedule.mjs).
 schedule="$here/../lib/test-executor/schedule.mjs"
@@ -21,7 +22,8 @@ if [ "$where" = machine ]; then
     run-train) exec node "$schedule" --run train ;;
     schedule) exec node "$schedule" --install ;;
     schedule-coverage) exec node "$schedule" --install --run coverage ;;
-    *) echo "usage: rational-trains/ci/coverage-daily.sh run|run-train|schedule|schedule-coverage" >&2; exit 2 ;;
+    schedule-train) exec node "$schedule" --install --run train ;;
+    *) echo "usage: rational-trains/ci/coverage-daily.sh run|run-train|schedule|schedule-coverage|schedule-train" >&2; exit 2 ;;
   esac
 fi
 PROJECT=$(node "$config" project)
@@ -67,9 +69,9 @@ if (secret === "none") {
 fs.writeFileSync(file, JSON.stringify(b));
 ' "$file" "$deployment" "$app_env_secret"; done
 fi
-# The journal-only body: the clone and its collector, with no runner, no tests and no secret but the deploy key.
+# The journal-only body: the clone, its release and its collector, with no runner, no tests and no secret but the deploy key, so its lay step pushes nothing.
 if [ -n "$journal_only" ]; then
-  node -e 'const fs = require("fs"); const file = process.argv[1]; const b = JSON.parse(fs.readFileSync(file, "utf8")); b.steps = b.steps.filter((s) => ["clone", "journal", "journal-verdict"].includes(s.id)); b.availableSecrets.secretManager = b.availableSecrets.secretManager.filter((s) => s.env === "DEPLOY_KEY"); delete b.options.machineType; b.tags = ["journal-only"]; fs.writeFileSync(file, JSON.stringify(b))' "$body"
+  node -e 'const fs = require("fs"); const file = process.argv[1]; const b = JSON.parse(fs.readFileSync(file, "utf8")); b.steps = b.steps.filter((s) => ["clone", "lay", "journal", "journal-verdict"].includes(s.id)); b.availableSecrets.secretManager = b.availableSecrets.secretManager.filter((s) => s.env === "DEPLOY_KEY"); delete b.steps.find((s) => s.id === "lay").secretEnv; delete b.options.machineType; b.tags = ["journal-only"]; fs.writeFileSync(file, JSON.stringify(b))' "$body"
   echo "== no tests: the nightly coverage job collects the journal alone, with no test build"
 fi
 # The coverage build's scripts where the system lives: rational-trains/ in a product, the root in its own repository (#741).
@@ -93,7 +95,7 @@ case "${1:-}" in
     curl -sS -X POST "$url" -H @<(printf 'Authorization: Bearer %s\n' "$token") -H "Content-Type: application/json" --data-binary @"$body" |
       node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s);if(r.error){console.error(`== not started: ${r.error.message}`);process.exit(1)}const id=r.metadata?.build?.id;console.log(`== ${process.argv[2]} build started: ${id}`);console.log(`   https://console.cloud.google.com/cloud-build/builds;region=${process.argv[3]}/${id}?project=${process.argv[1]}`)})' "$PROJECT" "$what" "$REGION"
     ;;
-  schedule | schedule-coverage)
+  schedule | schedule-coverage | schedule-train)
     cron=$(node "$here/../lib/settings.mjs" RT_NIGHTLY_CRON)
     zone=$(node "$here/../lib/settings.mjs" RT_TIME_ZONE)
     mark=$(node "$config" jobMark)
@@ -114,24 +116,31 @@ case "${1:-}" in
         --description "$description $mark" --quiet
       echo "== $job: ${verb}d ($cron $zone)"
     }
-    put coverageJob "$body" "Daily coverage build of main (#487): rational-trains/ci/coverage-daily-build.json"
-    # The nightly writer is delivered only once the job's saved body, read back, runs the collector (#1071).
-    job=$(node "$config" coverageJob)
-    gcloud scheduler jobs describe "$job" --location "$REGION" --project "$PROJECT" --format 'value(httpTarget.body)' |
-      node -e 'let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => { let ok = false; try { ok = JSON.parse(Buffer.from(s.trim(), "base64").toString("utf8")).steps.some((x) => x.id === "journal"); } catch {} if (!ok) { console.error(`!! ${process.argv[1]}: its saved body has no journal step: main_commits is not collected by it`); process.exit(1); } console.log(`== ${process.argv[1]}: its saved body collects main_commits`); })' "$job"
-    jobs=$job
-    if [ "$1" = schedule ] && [ -z "$journal_only" ]; then put trainJob "$train" "Nightly full run of the running train's branch (#1828): rational-trains/ci/nightly-train-build.json"; jobs="$jobs $(node "$config" trainJob)"; fi
-    # #2237: this machine's line, where it ran the nights, hands them over; one turned off leaves the jobs paused.
-    released=$(node "$schedule" --release) || exit 1
-    if [ "$released" = off ]; then
-      for job in $jobs; do
-        gcloud scheduler jobs pause "$job" --location "$REGION" --project "$PROJECT" --quiet
-        echo "== $job: paused, as the crontab line it replaces was"
-      done
+    night=night jobs=
+    case "$1" in schedule-coverage) night=coverage ;; schedule-train) night=train ;; esac
+    if [ "$night" != train ]; then
+      put coverageJob "$body" "Daily coverage build of main (#487): rational-trains/ci/coverage-daily-build.json"
+      # The nightly writer is delivered only once the job's saved body, read back, runs the collector (#1071).
+      jobs=$(node "$config" coverageJob)
+      gcloud scheduler jobs describe "$jobs" --location "$REGION" --project "$PROJECT" --format 'value(httpTarget.body)' |
+        node -e 'let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => { let ok = false; try { ok = JSON.parse(Buffer.from(s.trim(), "base64").toString("utf8")).steps.some((x) => x.id === "journal"); } catch {} if (!ok) { console.error(`!! ${process.argv[1]}: its saved body has no journal step: main_commits is not collected by it`); process.exit(1); } console.log(`== ${process.argv[1]}: its saved body collects main_commits`); })' "$jobs"
     fi
+    if [ "$night" != coverage ] && [ -z "$journal_only" ]; then put trainJob "$train" "Nightly full run of the running train's branch (#1828): rational-trains/ci/nightly-train-build.json"; jobs="$jobs $(node "$config" trainJob)"; fi
+    # #2237: this machine's line, where it ran the nights, hands them over; one turned off leaves the jobs paused.
+    released=$(node "$schedule" --release --run "$night") || exit 1
+    case "$released" in
+      off) ;;
+      off-coverage) jobs=$(node "$config" coverageJob) ;;
+      off-train) jobs=$(node "$config" trainJob) ;;
+      *) jobs= ;;
+    esac
+    for job in $jobs; do
+      gcloud scheduler jobs pause "$job" --location "$REGION" --project "$PROJECT" --quiet
+      echo "== $job: paused, as the crontab line it replaces was"
+    done
     ;;
   *)
-    echo "usage: rational-trains/ci/coverage-daily.sh run|run-train|schedule|schedule-coverage" >&2
+    echo "usage: rational-trains/ci/coverage-daily.sh run|run-train|schedule|schedule-coverage|schedule-train" >&2
     exit 2
     ;;
 esac

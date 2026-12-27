@@ -272,7 +272,9 @@ when asked".
   first act, from the sandbox with no `cd`: `git fetch -q origin && git
   worktree add -b <branch> <absolute path>/<prefix><car> origin/train/<Version>`
   (`<prefix>` the deployment's worktree prefix, above; relative `../`
-  resolves inside the checkout). A command auto mode or the
+  resolves inside the checkout). In a product with `rational-trains.pin`, run
+  `~/.local/bin/rt lay --root <the worktree>` next
+  (`~/.local/bin/rational-trains` where `rt` is another program). A command auto mode or the
   harness refuses is **not retried in another shape**: the lane reports it to
   the conductor, which re-routes or blocks the car, never asks the owner. A
   permission prompt that still reaches a train's pane is answered **No** by

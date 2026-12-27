@@ -41,6 +41,7 @@ const SIDES = {
   'train/deployment.mjs': 'factory',
   'train/update.mjs': 'factory',
   'train/setup/templates.mjs': 'factory',
+  'lib/lay.mjs': 'public',
   'lib/product.mjs': 'public',
   'train/reproduce.mjs': 'public',
   'train/setup/bootstrap.mjs': 'public',

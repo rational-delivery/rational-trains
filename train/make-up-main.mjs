@@ -9,6 +9,7 @@ import path from 'node:path';
 import { autopilotState } from './autopilot.mjs';
 import { settingsNamed } from './one-test-run.mjs';
 import { githubApprovals } from '../lib/code-host/github/owners.mjs';
+import { layWorktree } from '../lib/lay-worktree.mjs';
 import { checksHere, decidedSaid, heldSaid } from '../lib/seams/check-decisions.mjs';
 import { loadSettings, REPO_ROOT, SYSTEM_FILE } from '../lib/settings.mjs';
 import { manifestsIn } from '../lib/stack.mjs';
@@ -37,6 +38,7 @@ async function atCommit(root, head, use) {
   const tree = path.join(dir, 'tree');
   try {
     git(root, 'worktree', 'add', '--quiet', '--detach', tree, head);
+    layWorktree(tree);
     return await use(tree);
   } finally {
     spawnSync('git', ['-C', root, 'worktree', 'remove', '--force', tree], { stdio: 'ignore', timeout: 60_000 });

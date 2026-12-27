@@ -1,26 +1,26 @@
 #!/usr/bin/env node
 // @ts-check
 //   node rational-trains/ci/copy-integrity.mjs --write --source <owner/repo> --commit <sha> [--root DIR]
-//   node rational-trains/ci/copy-integrity.mjs --check [--root DIR] [--out <file>]: 0 as recorded or absent, 1 differs, 2 usage
-// rational-trains.copy records where a product's copy of the system came from and a sha256 of every file under it.
+//   node rational-trains/ci/copy-integrity.mjs --check [--root DIR] [--out <file>]: 0 as recorded, as pinned or absent, 1 differs, 2 usage
+// rational-trains.copy records where a product's copy of the system came from and a sha256 of every file under it. A product with a
+// rational-trains.pin is held to that release's manifest instead, and --write is refused there (exit 1): its record is the pin.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
 import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { copiedAdapters, counted, LAID_MANIFEST, LAUNCHER_FILES, laidCheck } from '../lib/laid.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
 import { REPO_ROOT as ROOT } from '../lib/settings.mjs';
-import { COPY_FILE } from '../lib/system-root.mjs';
+import { COPY_FILE, installationOf } from '../lib/system-root.mjs';
 
-export { COPY_FILE };
+export { COPY_FILE, LAUNCHER_FILES };
 export const SYSTEM_DIR = 'rational-trains';
 const USAGE = 'node rational-trains/ci/copy-integrity.mjs --write --source <owner/repo> --commit <sha> [--root DIR] | --check [--root DIR] [--out <file>]';
 const MAX_NAMED = 20;
-
-/** What cloud-test.sh adds to the upload under rational-trains/, which no copy carries. */
-export const LAUNCHER_FILES = Object.freeze(['flag-context.json', 'static-context.json', 'typing-context.json', 'gitleaks-commits.json', 'changed-lines.json', 'test-selection.json', 'test-durations.json', 'public-paths-previous.json', 'static-adapters.json'].map((f) => `${SYSTEM_DIR}/ci/${f}`));
-/** The product's static adapters as the merge base has them, which cloud-test.sh copies beside its record (#461). */
-const LAUNCHER_DIR = `${SYSTEM_DIR}/ci/static-adapters/`;
+/** What puts a laid folder right (lib/lay.mjs). */
+const CURE = 'rt lay';
 
 /** The terms a release ships in its copy, which `--write` lays as rational-trains/LICENSE: the copy's tarball leaves out the root's (#2059). */
 export const LICENCE = 'lib/licenses/LICENSE';
@@ -33,22 +33,9 @@ function layLicence(root) {
   return `${SYSTEM_DIR}/LICENSE`;
 }
 
-/** @param {string} rel */
-const counted = (rel) => !rel.split('/').includes('node_modules') && !LAUNCHER_FILES.includes(rel);
-
-/** In a cloud run's tree, the files the record of the static adapters' copy names: a file a branch put beside them counts. @param {string} root @returns {Set<string>} */
-function copiedAdapters(root) {
-  try {
-    const files = JSON.parse(fs.readFileSync(path.join(root, `${SYSTEM_DIR}/ci/static-adapters.json`), 'utf8')).files;
-    return new Set(Array.isArray(files) ? files.map((f) => `${LAUNCHER_DIR}${f}`) : []);
-  } catch {
-    return new Set();
-  }
-}
-
 /**
- * The files under rational-trains/, sorted: git's tracked and unignored files where `root` is a checkout (the set
- * cloud-test.sh uploads), otherwise every file found (the cloud run's tree, which has no .git).
+ * A committed copy's files under rational-trains/, sorted: git's tracked and unignored files where `root` is a checkout (the set
+ * cloud-test.sh uploads), otherwise every file found (the cloud run's tree, which has no .git). Never a laid folder's, which git ignores.
  * @param {string} root @returns {string[]}
  */
 export function systemFiles(root) {
@@ -96,11 +83,31 @@ export function parseRecord(text) {
 }
 
 /**
- * @typedef {{ state: 'ok' | 'absent' | 'failed', source?: string, commit?: string, files?: number, changed?: string[], added?: string[], missing?: string[], reason?: string }} Integrity
+ * @typedef {{ state: 'ok' | 'absent' | 'failed', pinned?: true, release?: string, source?: string, commit?: string, files?: number, changed?: string[], added?: string[], missing?: string[], reason?: string }} Integrity
  */
+
+/** `root`'s pin, or why it does not read; null where the product has none. @param {string} root @returns {{ pin: import('../lib/pin.mjs').Pin } | { why: string } | null} */
+function pinOf(root) {
+  try {
+    const here = installationOf(root);
+    return here?.kind === 'pin' ? { pin: here.pin } : null;
+  } catch (error) {
+    return { why: /** @type {Error} */ (error).message };
+  }
+}
+
+/** The laid folder against its pin, from the folder alone: a cloud run has no git and no installed release. @param {string} root @param {import('../lib/pin.mjs').Pin} pin @returns {Integrity} */
+function checkLaid(root, pin) {
+  const { state, manifest, ...differs } = laidCheck(root, pin);
+  const of = { pinned: /** @type {const} */ (true), release: pin.release, source: pin.source };
+  if (!manifest) return { state: 'failed', ...of, reason: state === 'missing' ? `${SYSTEM_DIR}/ is not laid: ${CURE}` : `${LAID_MANIFEST} is not the one ${PIN_FILE} names, or is not there: ${CURE}` };
+  return { state: state === 'ok' ? 'ok' : 'failed', ...of, commit: manifest.commit, files: Object.keys(manifest.files).length, ...differs };
+}
 
 /** @param {string} [root] @returns {Integrity} */
 export function check(root = ROOT) {
+  const pinned = pinOf(root);
+  if (pinned) return 'pin' in pinned ? checkLaid(root, pinned.pin) : { state: 'failed', pinned: true, reason: `${pinned.why}: put it right, then ${CURE}` };
   const file = path.join(root, COPY_FILE);
   if (!fs.existsSync(file)) return { state: 'absent' };
   let record;
@@ -121,10 +128,10 @@ export function check(root = ROOT) {
 export function integrityLines(r) {
   if (r.state === 'absent') return [`copy integrity: absent (no ${COPY_FILE}: the system is not a copy here)`];
   if (r.reason) return [`copy integrity: FAILED, ${r.reason}`];
-  const from = `${r.files} files from ${r.source} at ${r.commit}`;
+  const from = r.pinned ? `${r.files} files of ${r.release} from ${r.source}, as ${PIN_FILE} names` : `${r.files} files from ${r.source} at ${r.commit}`;
   if (r.state === 'ok') return [`copy integrity: ok, ${from}`];
   const named = (what, list = []) => list.slice(0, MAX_NAMED).map((f) => `   ${what} ${f}`).concat(list.length > MAX_NAMED ? [`   … and ${list.length - MAX_NAMED} more ${what}`] : []);
-  return [`copy integrity: FAILED, rational-trains/ differs from its record (${from}): ${r.changed?.length} changed, ${r.added?.length} added, ${r.missing?.length} missing`, ...named('changed', r.changed), ...named('added', r.added), ...named('missing', r.missing)];
+  return [`copy integrity: FAILED, rational-trains/ differs from its ${r.pinned ? 'pin' : 'record'} (${from}): ${r.changed?.length} changed, ${r.added?.length} added, ${r.missing?.length} missing`, ...named('changed', r.changed), ...named('added', r.added), ...named('missing', r.missing), ...(r.pinned ? [`   to put them right: ${CURE}`] : [])];
 }
 
 if (isMain(import.meta.url)) {
@@ -142,6 +149,10 @@ if (isMain(import.meta.url)) {
   if (flags.bad || flags.write === flags.check || (flags.write && !writing)) {
     console.error(USAGE);
     process.exit(2);
+  }
+  if (writing && pinOf(root)) {
+    console.error(`${PIN_FILE} is this product's record, so no ${COPY_FILE} is written: rt upgrade moves the pin, and ${CURE} lays the release it names`);
+    process.exit(1);
   }
   if (writing) {
     const laid = layLicence(root);

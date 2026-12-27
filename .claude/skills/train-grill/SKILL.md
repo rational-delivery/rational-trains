@@ -55,6 +55,8 @@ git fetch -q origin
 git worktree add --detach ../<prefix>grill-<N> origin/main
 ```
 
+In a product with `rational-trains.pin`, run `~/.local/bin/rt lay --root <the worktree>` next (`~/.local/bin/rational-trains` where `rt` is another program).
+
 ### 2. The brief and the grill
 
 ```bash

@@ -7,9 +7,11 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-import { gitRunner, RECORD } from '../../lib/session-hook.mjs';
+import { installRelease, pinned, putAll, releaseIn, unlayable } from './fixtures/laid-release.mjs';
+import { lay } from '../../lib/lay.mjs';
+import { AFTER_LOG, gitRunner, RECORD } from '../../lib/session-hook.mjs';
 import { stateRoot } from '../../lib/settings.mjs';
-import { systemRoot } from '../../lib/system-root.mjs';
+import { releasesDir, systemRoot } from '../../lib/system-root.mjs';
 import { argsOf, catchUp, NOT_ON_MAIN, RECONNECT } from '../../train/catch-up.mjs';
 import { components, MOVES, partsBehind, stripOf } from '../../train/ops/core/components.mjs';
 import { ACTIONS, offLine } from '../../train/ops/core/messages.mjs';
@@ -266,6 +268,71 @@ test('[2211-2b02cc] --dry-run fetches, moves, restarts and removes nothing, and 
   assert.equal(headOf(primary), head);
   assert.deepEqual([argsOf(['--dry-run', '--repo', '/x']), argsOf(['--force'])], [{ dryRun: true, inPage: false, repo: '/x', to: null }, null]);
   assert.equal(spawnSync(NODE, [path.join(systemRoot(), 'train', 'catch-up.mjs'), '--force'], { encoding: 'utf8', env: w.env }).status, 2);
+});
+
+// protects: the Factory Center restarted, or the plugin refreshed, on a checkout whose pinned release is not there yet
+test('a pinned checkout has its release laid by the move, or where it is gone; a release not laid yet stops the steps after it, and --dry-run says it and lays nothing', async () => {
+  const w = world();
+  const primary = w.make('p', `RT_PRIMARY_AFTER_MOVE_COMMAND=${w.bin('after')}\n`);
+  putAll(w.home, { '.local/bin/rt': '#!/bin/sh\n# @rt-launcher@\n' });
+  /** @param {import('../../lib/pin.mjs').Pin} pin */
+  const pinMain = (pin) => {
+    const up = path.join(w.dir, 'up');
+    fs.rmSync(path.join(up, 'rational-trains'), { recursive: true, force: true });
+    putAll(up, pinned(pin));
+    git(up, 'add', '-A');
+    git(up, 'commit', '-q', '-m', 'a pin');
+    git(up, 'push', '-q', 'origin', 'HEAD:main');
+    record(stateRoot(w.home), { sha: w.head() });
+    git(primary, 'fetch', '-q', 'origin');
+  };
+  const real = gitRunner(w.env);
+  /** @type {string[]} */
+  const did = [];
+  /** @type {import('../../lib/session-hook.mjs').Run} */
+  const laying = (file, args, o) => {
+    if (file !== 'sh') return real(file, args, o);
+    /** @type {string[]} */
+    const lines = [];
+    try {
+      lay(args[3], undefined, { home: w.home, fetch: !args.includes('--no-fetch'), log: (line) => lines.push(line) });
+      return { status: 0, stdout: lines.join('\n'), stderr: '' };
+    } catch (error) {
+      return { status: /** @type {any} */ (error).notInstalled ? 3 : 1, stdout: '', stderr: String(error) };
+    }
+  };
+  const step = async (/** @type {object} */ o = {}) => {
+    did.length = 0;
+    const stand = hubStandIn();
+    const r = await run(w, primary, { ...stand, run: laying, start: () => did.push(`after on ${releaseIn(primary)}`), follow: () => did.push('background'), plugin: () => ({ ok: true, line: 'refreshed' }), ...o });
+    return { code: r.code, first: r.lines[0].replace(`the primary checkout ${primary}: `, ''), second: r.lines[1], posts: stand.posts.length };
+  };
+  const later = `; not started, for you to run once it is laid: ${w.bin('after')}, then node rational-trains/lib/plugin-refresh.mjs --refresh`;
+
+  pinMain(installRelease(w.home, '0.9.1'));
+  const would = await step({ dryRun: true });
+  assert.deepEqual([would.code, would.first], [0, `would move to origin/main as last fetched: 1 commit(s), 1.0.0 → 1.0.0; release 0.9.1 would be laid in its rational-trains/; then ${w.bin('after')} would run in the background`]);
+  assert.deepEqual([releaseIn(primary), did], ['0.8.4', []]);
+  const moved = await step();
+  assert.deepEqual([moved.code, moved.posts, did], [0, 1, ['after on 0.9.1']], moved.first);
+  assert.match(moved.first, /; release 0\.9\.1 was laid in its rational-trains\/; /);
+  assert.equal((await step({ dryRun: true })).first, 'holds origin/main already');
+
+  fs.rmSync(path.join(primary, 'rational-trains'), { recursive: true });
+  assert.equal((await step({ dryRun: true })).first, 'holds origin/main already; release 0.9.1 would be laid in its rational-trains/');
+  assert.equal(releaseIn(primary), null);
+  assert.deepEqual([await step(), releaseIn(primary)], [{ ...moved, first: 'holds origin/main already; release 0.9.1 was laid in its rational-trains/' }, '0.9.1']);
+
+  fs.rmSync(path.join(releasesDir(w.home), '0.9.1'), { recursive: true });
+  assert.deepEqual(await step(), { ...moved, first: 'holds origin/main already' }, 'a release laid here needs no installed one');
+
+  pinMain(unlayable('0.9.7'));
+  const dry = await step({ dryRun: true });
+  assert.deepEqual([dry.code, dry.first, dry.posts, did], [0, `would move to origin/main as last fetched: 1 commit(s), 1.0.0 → 1.0.0; release 0.9.7 would be laid in its rational-trains/ in the background, as it is not installed on this machine${later}; the run itself would stop here until that release is laid`, 0, []]);
+  const log = path.join(stateRoot(w.home), AFTER_LOG);
+  const waits = `release 0.9.7 is not installed on this machine, so its rational-trains/ follows in the background, its log ${log}`;
+  assert.deepEqual([await step(), did], [{ code: 1, first: `moved to origin/main: 1 commit(s), 1.0.0 → 1.0.0; ${waits}${later}`, second: 'nothing else ran: run this again once that release is laid', posts: 0 }, ['background']]);
+  assert.deepEqual([(await step()).first, did], [`holds origin/main already; ${waits}`, ['background']]);
 });
 
 const PAGE = fs.readFileSync(path.join(systemRoot(), 'train', 'ops', 'index.html'), 'utf8');

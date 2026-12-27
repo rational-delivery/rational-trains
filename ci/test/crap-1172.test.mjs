@@ -165,18 +165,21 @@ test('#1172 the install stage', async () => {
   }
 });
 
-// protects: the agents stage: the dispatcher loaded and ticking, the watchdog loaded, the schedule naming the deployment, both unloaded
+// protects: the agents stage: the dispatcher loaded and ticking, the watchdog loaded, the schedule naming the deployment, the pinned step's verdict, both unloaded
 test('#1172 the agents stage', async () => {
   const m = mac();
   try {
     const product = path.join(m.ctx.scratch, 'product');
     productFiles(product, process.execPath);
-    const r = await stage('agents')(m.ctx);
-    assert.deepEqual(r, { mark: 'PASS', text: 'dispatcher ✓ loaded, one tick logged ("a tick at the stand-in") · watchdog ✓ loaded · schedule ✓ · both unloaded ✓' });
+    const pinned = (tick, why = '') => ({ pinned: async () => ({ moved: tick !== '', tick, why }) });
+    const r = await stage('agents')(m.ctx, pinned('a pinned tick'));
+    assert.deepEqual(r, { mark: 'PASS', text: 'dispatcher ✓ loaded, one tick logged ("a tick at the stand-in") · watchdog ✓ loaded · schedule ✓ · pinned: rt tick ✓, one tick logged (a pinned tick) · both unloaded ✓' });
+    const still = await stage('agents')(m.ctx, pinned('', 'the tick still runs'));
+    assert.deepEqual([still.mark, still.text.includes('schedule ✓ · pinned: rt tick ✗, no tick (the tick still runs) · both unloaded ✓')], ['FAIL', true], still.text);
     assert.deepEqual([...m.ctx.labels].sort(), [labelOf('dispatcher', `rtcheck-${PID}`), labelOf('watchdog', `rtcheck-${PID}`)].sort());
 
     m.put('booted', `${labelOf('watchdog', `rtcheck-${PID}`)}\n`);
-    assert.match((await stage('agents')(m.ctx)).text, /watchdog ✗ loaded/);
+    assert.match((await stage('agents')(m.ctx, pinned('a pinned tick'))).text, /watchdog ✗ loaded/);
   } finally {
     m.done();
   }

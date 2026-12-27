@@ -11,6 +11,8 @@ import { noVersionFile, OLD_RELEASE_FILES, releaseFiles, shortName } from './rel
 import { compare, full, next, parse } from './versions.mjs';
 import { ghRun } from '../quality/gh.mjs';
 import { TICK_WAITS } from './gh-bounded.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
+import { installedManifest, systemAt } from '../lib/system-at.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 
 const RT = systemPrefix();
@@ -451,12 +453,19 @@ export function gitRepo({ git, ref = MAIN, fetch = false, fetchFailed = null, ve
     const r = git(['fetch', '-q', 'origin', 'main']);
     repo.fetched = r.status === 0 ? 'yes' : `the fetch failed (${String(r.error || r.stderr || `exit ${r.status}`).trim().split('\n')[0].slice(0, 120)}), so the local ${ref}`;
   }
+  /** A pinned commit's files with those of the release it names, which git does not hold. */
+  const treeAt = (sha) => {
+    const tree = ok(['ls-tree', '-r', '-z', '--name-only', sha], `the tree of ${short(sha)} could not be read`).split('\0').filter(Boolean);
+    if (!tree.includes(PIN_FILE)) return tree;
+    const { pin } = systemAt((rev, file) => (tree.includes(file) ? ok(['show', `${rev}:${file}`], `${file} at ${short(rev)} could not be read`) : null), sha);
+    return [...new Set([...tree, ...Object.keys(installedManifest(pin).files)])];
+  };
   const trees = new Map();
   const diffs = new Map();
   Object.assign(repo, {
     head: () => ok(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], `${ref} could not be read`).trim(),
     files: (sha) => {
-      if (!trees.has(sha)) trees.set(sha, ok(['ls-tree', '-r', '-z', '--name-only', sha], `the tree of ${short(sha)} could not be read`).split('\0').filter(Boolean));
+      if (!trees.has(sha)) trees.set(sha, treeAt(sha));
       return trees.get(sha);
     },
     // An abbreviation git cannot place reads as none.

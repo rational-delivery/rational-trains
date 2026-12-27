@@ -171,6 +171,9 @@ test("#909 the update's own plugin skew never blocks the trial; any other newly 
   const step = (/** @type {string} */ note, before = new Map()) => settingsStep(before, new Map([[VERSIONS_ITEM, note]]));
   assert.deepEqual([step(skewLine('0.7.9', '0.7.10')).ok, step(skewLine('0.7.9', '0.7.10'), null).ok], [true, true], 'numbers, never text; an unknown before too');
   assert.equal(step(skewLine('0.7.23', '0.7.22')).ok, false, 'the plugin ahead of the new copy');
+  const pin = (/** @type {string} */ plugin, /** @type {string} */ release) => `the plugin is ${plugin} and this product's pin ${release}: update the plugin to the pin`;
+  assert.deepEqual([step(pin('0.7.9', '0.7.10')).ok, step(pin('0.7.23', '0.7.22')).ok], [true, false], "a pinned product's words, the same rule");
+  assert.equal(settingsStep(new Map(), new Map([[VERSIONS_ITEM, pin('0.7.23', '0.7.22')]]), { down: true }).ok, true, "and a rollback's own skew");
   assert.equal(step("the plugin's version is not read (x is missing): reinstall the plugin (`/plugin`)").ok, false, 'a version not read');
   assert.equal(settingsStep(new Map(), new Map([['gh logged in', skewLine('0.1.0', '0.2.0')]])).ok, false, 'the same words under another item');
 });
@@ -354,7 +357,8 @@ test('#252 a single-branch clone, whose fetch refspec leaves out main, still sta
 test("#252 the trial's check and smoke run with RT_PRODUCT_ROOT on the trial copy, not on the product's checkout", (t) => {
   const root = path.join(dir, 'inherited-root');
   const prefixed = `import { systemPrefix } from '../lib/system-root.mjs';\nsystemPrefix();\nconsole.log('system smoke: ok, 1 check');\n`;
-  for (const [rel, text] of [['lib/system-root.mjs', fs.readFileSync(path.join(systemRoot(), 'lib/system-root.mjs'), 'utf8')], ['train/deployment.mjs', prefixed], ['ci/system-smoke.mjs', prefixed]]) {
+  const own = ['lib/release.mjs', 'lib/pin.mjs', 'lib/system-root.mjs'].map((rel) => [rel, fs.readFileSync(path.join(systemRoot(), rel), 'utf8')]);
+  for (const [rel, text] of [...own, ['train/deployment.mjs', prefixed], ['ci/system-smoke.mjs', prefixed]]) {
     fs.mkdirSync(path.dirname(path.join(root, SYSTEM_FOLDER, rel)), { recursive: true });
     fs.writeFileSync(path.join(root, SYSTEM_FOLDER, rel), text);
   }

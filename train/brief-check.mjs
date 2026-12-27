@@ -5,6 +5,7 @@
 // 4 no text under `## Authority` or `## Rules`. --write makes work/ beside the brief and keeps a clean one in the state folder.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -14,8 +15,10 @@ import { loadProduct, NONE, productFact } from '../lib/product.mjs';
 import { selfMatchingWait } from '../lib/self-matching.mjs';
 import { fillPrompt, promptText } from '../lib/prompts.mjs';
 import { isMainModule, loadSettings, primaryCheckout, REPO_ROOT } from '../lib/settings.mjs';
+import { launcherOf } from './dispatch-kick.mjs';
 import { autopilotAt, presentAt } from './tripwire.mjs';
 import { worktreePrefix } from '../quality/sessions.mjs';
+import { systemAt } from '../lib/system-at.mjs';
 import { productRoot, systemPrefix } from '../lib/system-root.mjs';
 import { managerOf } from '../ci/runner-tag.mjs';
 import { declared, installsAt, JS, selection } from '../lib/seams/product-adapter.mjs';
@@ -152,20 +155,32 @@ const gitHere = (cmd, args) => execFileSync(cmd, args, { cwd: REPO_ROOT, encodin
 const TEMPLATE = 'lane/brief';
 
 /**
- * #1571: the template as the train's branch holds it, fetched first: the conductor's checkout is stale on purpose. This copy's
- * own (`own`) only where the branch's tree has none; throws where the branch cannot be fetched or read.
- * @param {string} version @param {Sh} [sh] @returns {{ text: string, own: boolean }}
+ * #1571: the template as the train's branch holds it, or the release its pin names, fetched first: the conductor's checkout is stale
+ * on purpose. This copy's own (`own`) only where the branch has none; throws where the branch, or that release, cannot be read.
+ * pinned: the lane's worktree, cut from that branch, holds no factory until its release is laid.
+ * @param {string} version @param {Sh} [sh] @returns {{ text: string, own: boolean, pinned: boolean }}
  */
 function laneTemplate(version, sh = gitHere) {
   const base = `origin/train/${version}`;
   let text;
+  let pinned;
   try {
     sh('git', ['fetch', '-q', 'origin']);
-    text = presentAt(sh, base, `${systemPrefix()}prompts/${TEMPLATE}.txt`);
+    const show = (/** @type {string} */ rev, /** @type {string} */ file) => presentAt(sh, rev, file);
+    const at = systemAt(show, base);
+    pinned = at?.kind === 'pin';
+    text = pinned ? at?.text(`prompts/${TEMPLATE}.txt`) : show(base, `${systemPrefix()}prompts/${TEMPLATE}.txt`);
   } catch (error) {
     throw new Error(`${base} cannot be fetched and read (${/** @type {Error} */ (error).message.split('\n')[0]}), and this checkout's own template may be stale`);
   }
-  return text == null ? { text: promptText(TEMPLATE), own: true } : { text: text.replace(/\n$/, ''), own: false };
+  return text == null ? { text: promptText(TEMPLATE), own: true, pinned } : { text: text.replace(/\n$/, ''), own: false, pinned };
+}
+
+/** A pin's value goes in even where the template has no slot for it, so filled() refuses the brief; a copy's fits an older template. @param {string} template @param {boolean} pinned @param {string} worktree @returns {{ lay?: string }} */
+function layWords(template, pinned, worktree) {
+  // With no launcher here the name is the one no other program has, so the lane stops at its lay.
+  if (pinned) return { lay: `${launcherOf(os.homedir()) ?? path.join(os.homedir(), '.local', 'bin', 'rational-trains')} lay --root ${worktree}` };
+  return template.includes('{{lay}}') ? { lay: '' } : {};
 }
 
 /** @param {string} template @param {Record<string, string>} values @param {string} version */
@@ -177,15 +192,16 @@ function filled(template, values, version) {
   }
 }
 
-/** @param {{ car: string, title: string, branch: string, version: string, body: string, work: string, template?: string, primary?: string, appDir?: string, installCommand?: string | null, prepareCommand?: string | null, prepareOutputs?: string | null, manager?: string | null, testSource?: string | null, sh?: Sh, autopilot?: string }} o */
-export function briefText({ car, title, branch, version, body, work, primary = primaryCheckout(REPO_ROOT) ?? REPO_ROOT, appDir = loadProduct().appDir, installCommand = productFact('installCommand'), prepareCommand = productFact('prepareCommand'), prepareOutputs = productFact('prepareOutputs'), manager, testSource = loadSettings().get('testSource'), sh, template = laneTemplate(version, sh).text, autopilot = autopilotAt({ base: `origin/train/${version}`, sh: sh ?? gitHere }) }) {
+/** @param {{ car: string, title: string, branch: string, version: string, body: string, work: string, template?: string, pinned?: boolean, primary?: string, appDir?: string, installCommand?: string | null, prepareCommand?: string | null, prepareOutputs?: string | null, manager?: string | null, testSource?: string | null, sh?: Sh, autopilot?: string }} o */
+export function briefText({ car, title, branch, version, body, work, primary = primaryCheckout(REPO_ROOT) ?? REPO_ROOT, appDir = loadProduct().appDir, installCommand = productFact('installCommand'), prepareCommand = productFact('prepareCommand'), prepareOutputs = productFact('prepareOutputs'), manager, testSource = loadSettings().get('testSource'), sh, template, pinned = false, autopilot = autopilotAt({ base: `origin/train/${version}`, sh: sh ?? gitHere }) }) {
+  const lane = template == null ? laneTemplate(version, sh) : { text: template, pinned };
   const worktree = path.join(path.dirname(primary), `${worktreePrefix()}${car}`);
   const prepare = prepareCommand == null || prepareCommand === NONE ? null : prepareCommand;
   const install = installWords(worktree, { installCommand, manager, prepare });
   const made = prepareOutputs == null || prepareOutputs === NONE ? '' : `, which makes ${prepareOutputs.split(' ').join(', ')}`;
   const preparation = prepare == null ? '' : `- the preparation after the install as ${prepare} (run in ${worktree})${made}, before any test;`;
-  const values = { car, title, branch, version, worktree, install, preparation, ...testWords(testSource, systemPrefix()), rt: systemPrefix(), envFrom: path.join(primary, appDir, '.env'), envTo: path.join(worktree, appDir, '.env'), autopilot, work, body: body.replace(/\n+$/, '') };
-  return `${filled(template, values, version)}\n`;
+  const values = { car, title, branch, version, worktree, ...layWords(lane.text, lane.pinned, worktree), install, preparation, ...testWords(testSource, systemPrefix()), rt: systemPrefix(), envFrom: path.join(primary, appDir, '.env'), envTo: path.join(worktree, appDir, '.env'), autopilot, work, body: body.replace(/\n+$/, '') };
+  return `${filled(lane.text, values, version)}\n`;
 }
 
 const OPTIONS = /** @type {const} */ ({ write: { type: 'string' }, body: { type: 'string' }, car: { type: 'string' }, title: { type: 'string' }, branch: { type: 'string' }, version: { type: 'string' } });
@@ -196,8 +212,8 @@ const USAGE = 'usage: brief-check.mjs <brief> | --write <brief> --body <file> --
 /** The brief of the train's template, and the lane's own scratch folder beside it, kept when it is there. @param {Asked} o @param {string} body @returns {string[]} what to say of it */
 function writeBrief({ write, car, title, branch, version }, body) {
   const work = path.join(path.dirname(path.resolve(write)), 'work');
-  const { text: template, own } = laneTemplate(version);
-  const text = briefText({ car, title, branch, version, body, work, template });
+  const { text: template, own, pinned } = laneTemplate(version);
+  const text = briefText({ car, title, branch, version, body, work, template, pinned });
   fs.mkdirSync(work, { recursive: true });
   fs.writeFileSync(write, text);
   return own ? [`brief: origin/train/${version} holds no lane template: this tool's own copy is used`] : [];

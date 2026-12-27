@@ -7,6 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { systemRoot } from '../../lib/system-root.mjs';
+import { installRelease, pinned, putAll, unlayable } from './fixtures/laid-release.mjs';
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ENTRY = path.join(here, '../coverage-worktree.sh');
 const made = [];
@@ -37,6 +40,7 @@ function product() {
   fs.copyFileSync(ENTRY, path.join(rt, 'ci/coverage-worktree.sh'));
   fs.writeFileSync(path.join(rt, 'ci/cloud-test.sh'), STAND_IN, { mode: 0o755 });
   fs.writeFileSync(path.join(rt, 'lib/config.mjs'), "process.stdout.write('on\\n');\n");
+  fs.writeFileSync(path.join(rt, 'lib/lay.mjs'), '');
   fs.mkdirSync(path.join(rt, 'train'), { recursive: true });
   fs.writeFileSync(path.join(rt, 'train/queue-crap.mjs'), 'process.exit(3);\n');
   fs.writeFileSync(path.join(dir, 'VERSION'), '0.1.0\n');
@@ -110,6 +114,33 @@ test("#1188 a ref only the origin holds resolves to origin's commit, and no bran
   assert.equal(r.seen.head, train);
   assert.equal(r.seen.branch, 'detached');
   assert.deepEqual(state(dir), before);
+});
+
+// protects: a train's coverage read on main's release, or a build started on a tree that holds none (process)
+test("[2752-af77f7] the coverage worktree runs the release its commit pins, and none where that cannot be laid", () => {
+  const files = { 'ci/cloud-test.sh': `${STAND_IN.replace('{ echo "args', '{ echo "release=$(cat rational-trains/VERSION)"; echo "args')}`, 'lib/config.mjs': "process.stdout.write('on\\n');\n", 'train/queue-crap.mjs': 'process.exit(3);\n' };
+  const [old, next] = ['0.9.0', '0.9.1'].map((v) => installRelease(os.homedir(), v, files));
+  const dir = path.join(tmp(), 'product');
+  const at = (branch, pin) => {
+    putAll(dir, pinned(pin));
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '-m', branch);
+    git(dir, 'branch', '-q', '-f', branch);
+  };
+  fs.mkdirSync(dir);
+  git(dir, 'init', '-q', '-b', 'work');
+  for (const [branch, pin] of [['main', old], ['train/0.1.1', next], ['train/0.1.2', unlayable('0.9.7')]]) at(branch, pin);
+  putAll(dir, { 'rational-trains/ci/coverage-worktree.sh': fs.readFileSync(ENTRY, 'utf8'), 'rational-trains/lib/lay.mjs': `import { spawnSync } from 'node:child_process';\nprocess.exitCode = spawnSync(process.execPath, [${JSON.stringify(path.join(systemRoot(), 'lib/lay.mjs'))}, ...process.argv.slice(2)], { stdio: 'inherit' }).status ?? 1;\n` });
+
+  for (const [ref, version] of [['main', '0.9.0'], ['train/0.1.1', '0.9.1']]) {
+    const r = run(dir, ref);
+    assert.deepEqual([r.status, r.seen?.release], [0, version], r.stderr);
+  }
+  fs.rmSync(path.join(path.dirname(dir), 'seen.txt'));
+  const refused = run(dir, 'train/0.1.2');
+  assert.deepEqual([refused.status, refused.seen], [1, null]);
+  assert.match(refused.stderr, /^lay: release 0\.9\.7 is not installed on this machine/m);
+  assert.equal(git(dir, 'worktree', 'list').split('\n').length, 1);
 });
 
 // protects: #1217 a train ref's detached run is recorded as the train's branch against main; any other ref's keeps its own

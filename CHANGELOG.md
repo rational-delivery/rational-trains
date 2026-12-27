@@ -13,6 +13,132 @@ entry here in the same commit.
 
 <!-- new entries go directly below this line -->
 
+## 0.8.11 — 2026-12-27
+
+- **The system knows `rational-trains.pin`** (PR #2768, #2747): a small file at a product's root that names the release it runs, by its version, its manifest's digest and its source. `lib/pin.mjs` reads and checks it, in a checkout or at a commit, and refuses a malformed one by its key.
+- A product with a pin is told as one that holds a release of the system, as a committed copy is: its tools measure none of `rational-trains/`, and its release asks for no system note and makes no system tag (PR #2768, #2747).
+- **No product moves to a pin in this release** (PR #2768, #2747): one with a committed copy runs exactly as before.
+- The session hook's installed copy carries `lib/pin.mjs` too; a copy without it is written again (PR #2768, #2747).
+- **Every reader of the dispatcher's schedule takes a line that runs the launcher** (#2748): `~/.local/bin/rt tick --checkout <worktree>` is read beside `…/train/dispatch.sh --tick`, from the crontab and from a LaunchAgent, by `tw`, the watchdog, the health tool, the Factory Center hub, `rt upgrade`, `rt prune`, the skill pointers, the worktree's lock and the uninstall. Nothing writes the new line yet.
+- **A missing laid folder is no alarm** (#2748): with a launcher's line, the watchdog, the health tool and the hub name a missing worktree or a missing launcher, each with its cure; a `rational-trains/` folder not laid yet is the next tick's work.
+- **`tw` reads the whole program of a LaunchAgent** (#2748): an agent that runs neither form is said on stderr, never listed under a guessed path. The 0.8.11 update lays `tw` and its reader again.
+- **A release a product pins can be laid into its `rational-trains/`** (#2749): `node rational-trains/lib/lay.mjs --root <checkout>` copies it from the installed release, fetches one that is not installed, and checks every file against the manifest the pin names.
+- A laid folder with an edited, missing or extra file is put right, and each such file is named; one that is right is not written. Two calls at once lay once, and a lay that was killed is finished by the next (#2749).
+- It writes nothing over a committed copy, into a folder git does not ignore, or through a symbolic link, nor from an installed release that is damaged or not the pin's (#2749).
+- **No product moves to a pin in this release** (#2749): one with a committed copy runs exactly as before.
+- **`rt` runs the release a checkout's `rational-trains.pin` names** (#2750): it fetches that release where it is not installed, lays it into the checkout's `rational-trains/` and checks it, then starts the command from there. An edited file in that folder is put right before the command starts, and is named.
+- **`rt lay [--root <dir>] [--no-fetch]`** lays the pinned release and does nothing else (#2750).
+- When laying fails, the command does not run and the reason is printed; `rt doctor` still answers (#2750).
+- `rt version` says `this checkout's pin` and `launcher  2` (#2750). A launcher from before it still ends on the pinned release.
+- **No product moves to a pin in this release** (#2750): one with a committed copy runs exactly as before.
+- **The integrity check knows a pinned release** (#2751): with a `rational-trains.pin`, `copy-integrity` holds the laid `rational-trains/` to the manifest the pin names, in a checkout and in a cloud run, and fails on an edited, added or missing file, or a folder that is not laid. The pin wins over a `rational-trains.copy` left beside it.
+- `copy-integrity.mjs --write` and `copy-refresh.mjs` are refused in a pinned product, with nothing written: `rt upgrade` moves the pin (#2751).
+- The system smoke of a pinned product with nothing laid fails, in place of passing over a made-up copy (#2751).
+- A product with a committed copy is checked, recorded and refreshed exactly as before (#2751).
+- **A pinned product's test bundles carry the release its pin names** (#2753): `cloud-test.sh`, `cloud-e2e.sh` and `cloud-sweep.sh`, on this machine and in the cloud, have the installed `rt` lay and check that release, start again from it, and pack its files beside the product's.
+- An edit in the laid `rational-trains/` never reaches a test run: the release's file is laid over it, and the run names it (#2753).
+- With no installed `rt`, a digest that is not the pin's, or a release that cannot be fetched, the run stops with the reason before anything goes up (#2753).
+- **No product moves to a pin in this release** (#2753): one with a committed copy packs the same files as before.
+- **The shared reviewer job follows the release of a pinned product** (#2754): `job-sync.mjs` reads the image's inputs from the laid folder, checked against the pin's manifest, and gives them the hash the system's repository and a committed copy give for that release.
+- `deploy.sh` stops before its first `gcloud` call on a laid file that is not the release's, naming it, or on an uncommitted change of the pin, and asks again just before the upload; the question is `job-sync.mjs --clean` in every layout (#2754).
+- From a pinned product the image gets its release's version tag, and a version already published is deployed by its digest (#2754).
+- An empty list of the image's inputs is an error that names the folder, in place of the hash of nothing (#2754). **A committed copy is hashed, tagged and deployed as before.**
+- **A worktree of a product that pins its release holds that release before any of its code runs** (#2752): the dispatcher's, a conductor's, a lane's, the night's, the coverage build's, the update's trial, the grooming's reading of `main` and the tree a locked test is revised in. Each takes the pin of its own commit, so a train's worktree holds the train's release.
+- A release that cannot be laid stops that tool, and the error names the folder, the release and the command. A worktree that moves is then back at the commit and the release it had (#2752).
+- The release queue lays a pin that its merge moved, then reads the merged settings; when it stops, the car's own release is back with its branch (#2752).
+- The night is red, and runs nothing, where a tree cannot say its install command; before, it read that as no install (#2752).
+- The update's trial takes a pinned product's own version skew as expected, as it does a copy's (#2752).
+- **A product with a committed copy runs as before** (#2752).
+- **A product pinned by `rational-trains.pin` is read by its pin** (#2755): the release offer, the update's reading, the deployment check, the gate's plugin check, the doctor and the status server take its release and source from the pin, laid or not, and the pin wins over a record or a folder beside it.
+- A pinned product's offer and cures name `rt upgrade`, and its words say "pin"; a train admitted on one pin does not go on once the pin's bytes change (#2755).
+- The status server serves a pinned checkout from its own laid release alone, and says to run `rt lay` there while that release is not laid; it never answers from the primary checkout's instead (#2755).
+- `rt prune` keeps each release a pin names in any worktree of a deployment's checkout, and removes nothing where a pin or the list of worktrees cannot be read (#2755).
+- `copy-offer.mjs` names both files, the pin and the copy's record, where a checkout holds neither (#2755). **A product with a committed copy reads and says what it did before.**
+- **Removing Rational Trains knows a pinned product** (#2756): `uninstall.mjs` takes out `rational-trains.pin`, the laid `rational-trains/` and the `/rational-trains/` line of `.gitignore`, and names each in its dry run. Every other `.gitignore` line and the installed releases stay.
+- **A laid folder with an edit is not deleted without your word** (#2756): the removal refuses and names the files; `--drop-edits` deletes the folder as it is.
+- The reinstall commands name the pin's source, and an update that moves an old public source moves it in the pin too (#2756).
+- A session's repair of a stopped update that changes the pin or `.gitignore` is refused, as one that changes `rational-trains.copy` is (#2756).
+- An uninstall moves the Factory Center hub to a surviving pinned deployment whose release is not laid yet, and lays it first; before, it removed the hub (#2756).
+- **No product moves to a pin in this release** (#2756): one with a committed copy is removed exactly as before.
+- **The two nightly builds in Google Cloud lay a pinned product's release themselves** (#2757): a `lay` step after the clone installs the release `rational-trains.pin` names and lays it, checked against the pin's digest, before anything runs from `rational-trains/`. The journal-only build does the same.
+- A release that cannot be laid, or whose digest is not the pin's, fails the build at that step, by the release's name (#2757).
+- **The update into 0.8.11 writes the saved Cloud Scheduler jobs again** with that step (#2757). On a machine whose tests do not run on Cloud Build the jobs stay as they are, and the update prints the command that writes them again in place.
+- **A product with a committed copy runs its nights as before** (#2757).
+- **What reads the system at a commit reads the release that commit's pin names** (#2758): the catch-up, the upgrade screen, Train Watch and the updater read a pinned `origin/main`, and the updater says "already on" it in place of making the update again.
+- Under `RT_COPY_UPDATE_RELEASE=none` the release queue takes an update of `rational-trains.pin`, the move from a committed copy to a pin, and a rollback over it, each held to exactly that: a file left under `rational-trains/`, another `.gitignore` line or another source is refused by name (#2758).
+- `prod-verify.mjs --copy-update` verifies a pinned merge by the installed release's manifest: `PIN <release> at <sha>` (#2758).
+- The queue's note of a moved pin names no tag, and a lane's brief takes its template from the release the train's branch pins (#2758).
+- Where a text of a pinned release is needed and that release is not installed, the message names it and the command that installs it (#2758). **A product with a committed copy is read and checked as before.**
+- **An activation takes a product to the release its pin names** (#2762): that release is laid and checked beside the installed one first, and the dispatcher's worktree then moves with it, from a committed copy, from another pin, or back to a copy.
+- A release that cannot be laid, one that is not the pin's, and a pin commit that does not ignore `rational-trains/` stop before anything live has changed. A commit that holds the pin beside a committed copy is refused, with both named (#2762).
+- A failure after the switch leaves the previous release laid, git clean, and the next tick able to run (#2762).
+- A laid folder in the dispatcher's worktree that was edited or deleted is laid again by the next activation, which names the files (#2762).
+- A worktree moved off a commit that holds both a pin and a copy keeps its `rational-trains/`; before, the folder was removed (#2762).
+- Where a failed activation cannot bring the worktree back, the new release's installers no longer write over the restored files; the printed lines give the commands that finish it (#2762).
+- `dispatch.sh --install` and an update move a pinned worktree through the activation controller (#2762). **A product with a committed copy activates as before.**
+- **`rt tick --checkout <the dispatcher's worktree>` runs the dispatcher's tick of a pinned product** (#2763): where the worktree's `rational-trains/` is missing or differs from its pin, it is laid first, under the tick's lock; then that release's own `dispatch.sh --tick` runs, its output and exit passed on. No schedule calls it yet.
+- A release that cannot be laid, or a worktree that is gone, is one `FAILED: rt tick: …` line in that deployment's `dispatcher.log` and exit 1, and the next tick tries again (#2763).
+- After the tick the primary checkout's folder is brought to its own pin too; a failure there is one line in `dispatcher.cron.log` and fails nothing (#2763).
+- **A kick in a pinned product starts the launcher** (#2763), so a deleted `rational-trains/` no longer refuses it; with no launcher it starts the script where that is there.
+- `rt version` says `launcher  3` (#2763).
+- **No product moves to a pin in this release** (#2763): one with a committed copy is ticked and kicked exactly as before.
+- **A pinned product has no system side, as a product with a copy has none**: every car takes the product's label, and the side check holds a car that touches `rational-trains/`, since the folder is laid from the release and no commit carries an edit of it.
+- **A changed `rational-trains.pin` trips the release queue's tripwire** as the merge and review policy. Under `RT_AUTOPILOT=full` the queue compares the two releases' `settings.defaults.conf` and holds the car where a guarded key changes, or where a release cannot be read.
+- **A car's mode comes from the release its base pins**, never from the release that runs the queue; `soft` where it cannot be read.
+- **A finding that names a system file alone goes to the system's side in a pinned product too**, and the plan check finds a system file in the release the pin names.
+- **The pin's lines count as the copy's**, never as the product's work, in the size and Railgun views and in the weekly report.
+- **In a product with a `rational-trains.pin`, a lane lays its release right after it cuts its worktree** (#2760): the brief has the `rt lay` command there, and says that its failure is a block. A brief whose template has no place for the command is refused, with what to run instead.
+- **A pinned product's conductor is told the folder its rules are in** (#2760): the installed release that `origin/main` pins, checked before the start. Where that release is not installed or is damaged, no conductor starts, and the owner is told why.
+- The session rules, the train rules, the skills `train-groom`, `train-grill`, `train-depot` and `train-polish`, and both train templates say the same for a worktree cut by hand (#2760).
+- **A product with a committed copy keeps its commands as they were** (#2760).
+- **The schedule of a product that pins its release runs the launcher** (#2765): the activation of the first pin commit moves the dispatcher's crontab line, or its LaunchAgent, from a path inside `rational-trains/` to `rt tick`. Its environment, minutes, log and tag stay as they were, and so does every other line.
+- Where the launcher is not installed, no installed release is 0.8.11 or later, or the launcher finds no Node on the schedule's `PATH`, the old line stays and works, the activation passes, and what is left names the cure; the next activation tries again (#2765).
+- A rollback below 0.8.11 puts the older line back before that release's check reads it, and one that fails has the launcher's line again (#2765).
+- On macOS the move waits for the running tick to end, since loading an agent from inside its own tick would end that tick; its result is one line in `dispatcher.cron.log` (#2765).
+- `dispatch.sh --install` writes the same form (#2765).
+- `tw` keeps the tab of a pinned deployment whose `rational-trains/` is not laid yet; before, the tab closed with no message (#2765).
+- **A product with a committed copy keeps its line exactly as it is** (#2765).
+- **The session hook follows a pin** (#2764): it reads the release from the `rational-trains.pin` of `origin/main`, and leaves the primary checkout where it is until this deployment has activated that commit.
+- After a move it has `rt lay` lay the pinned release before the after-move command and the plugin's refresh start (#2764).
+- It also lays the release in the primary checkout and in the worktree a session starts in, where the folder is missing or differs, with one line; a folder that is right adds nothing (#2764).
+- **A download never holds a session's start** (#2764): a release that is not installed is laid in the background, and the line names the commands that were not started. With no `rt` installed, the line gives the command that installs it.
+- `catch-up.mjs` lays the release too, stops before its other steps while it is not there, and says under `--dry-run` what it would lay (#2764).
+- **No product moves to a pin in this release** (#2764): with a committed copy the hook does and says what it did before.
+- **A product sees which of its CI calls need the lay step before it moves to a pin** (#2759): `node rational-trains/ci/pin-callers.mjs` reads its GitHub Actions, GitLab CI, CircleCI and Cloud Build files, names each call by file and line, and prints the step to add. Exit 1 while a call is not proven to find the folder laid.
+- The step does nothing beside a committed copy, so a product can merge it today (#2759).
+- A call in a `package.json` script or a Dockerfile is a notice: it runs where the folder is laid already (#2759).
+- `rt doctor` warns of these calls while the product holds a committed copy (#2759).
+- `ci/public-paths.json` also reads this repository's own CI files, and has a new kind, `ci` (#2759).
+- **The design page lists every caller from outside with its route to the laid folder** (#2759), and the glossary defines the pin and the lay.
+- **No product moves to a pin in this release** (#2759): one with a committed copy runs as before.
+- **One test walks a pinned product end to end** (#2766): from its committed copy to the pin commit, ticks by the schedule's own line, a car through the gate and the release queue, the next release, one whose smoke fails, and back to the copy, with the real installer, launcher, dispatcher and lay over local releases.
+- After each stage it checks the integrity check, `git status`, the laid files against the pin's manifest and every file of the installed releases, and that a second product with a committed copy in the same home is byte for byte what it was (#2766).
+- No product's behaviour changes (#2766).
+- **The `rt tick` test passes in a coverage build** (#2794): Node adds `NODE_V8_COVERAGE` to every child it starts there, and the test's comparison of the tick's environment with cron's now leaves out that one name. Any other variable the tick was not meant to get still fails it. `rt tick` itself is unchanged.
+- The same test passes in the release's run too, whose test trace added four variables of its own to the tick (#2794).
+- **A lay that waited looks at the checkout again before it writes** (#2800): where the pin changed, git tracks `rational-trains/` or no longer ignores it, it writes nothing and says what changed and what to run. A checkout moved or a product uninstalled meanwhile keeps what it has.
+- **The dispatcher's worktree and the primary checkout never move under a lay** (#2800): where a side of the move has a pin, the move takes the lay's lock. The session hook leaves the primary where it is while another process holds it, and the next session tries again.
+- A pin with one release's number and another's digest reads as different, and laying it is refused with both releases named (#2800).
+- **`rt doctor` answers where the pinned release cannot be fetched** (#2800), from the newest installed one. Every other command still stops. `rt version` says `launcher  4`.
+- **An activation whose way back failed too is never read as current** (#2800): the next one runs the migrations and the machine step again, whatever failed in between, and the Factory Center, the health tool and the message show the failure with the way back until an activation ends.
+- A checkout with a committed copy on both sides of a move takes no lock and moves exactly as before (#2800).
+- **The update no longer creates a second coverage night** (#2801). This one reaches every deployment, with a pin or without: where Cloud Scheduler held the train's nightly job alone, because another machine runs the coverage night from its crontab, an update on a machine that uses Cloud Build also created the coverage job, and main's coverage ran twice a night. It now writes only the jobs that are there. A deployment with both jobs, the coverage job alone, or none, updates as before. If an earlier update already made the second job, delete the coverage job in Cloud Scheduler by hand.
+- `ci/coverage-daily.sh schedule-train` is new: it writes the train's nightly job, or this machine's crontab line for it, and never ends the coverage night: a crontab line that runs both keeps that one, or the command says what to run instead (#2801). The update names it where it applies.
+- **A nightly build in Google Cloud that cannot lay the pinned release now pushes one line to the phone**, by the release's name, and still ends red (#2801). Before, it stopped in silence.
+- A trailing slash in `DISPATCH_WORKTREE` no longer makes a right schedule read as another worktree's in `--status`, the uninstall and the worktree's lock (#2801).
+- **`dispatch.sh --kick` in a pinned product starts the launcher only where it finds a Node**, and the worktree's own script otherwise; before, it said "kicked" and no tick ran (#2801).
+- A kicked tick runs with the `PATH` the schedule runs with, a `PATH=` line in the crontab included, with a pin or without (#2801).
+- The check before a schedule moves to `rt tick` reads a `PATH=` line above the job too, as cron does (#2801).
+- **The check of a product's CI before the move to a pin reads what a GitLab job inherits** (#2802): a `before_script` from the top level, from `default:` or through `extends` counts, `inherit:` can leave it out, and a job whose own cannot be told is a blocker that says to give it one.
+- That check also sees a checkout written on one line in braces after the lay step, and finds a call that names `rational-trains` without a trailing slash, as in `npm ci --prefix rational-trains` (#2802).
+- In a pinned product, a plan's touch by a bare name or a path's tail holds the car when only the laid folder has such a file, as the full path does (#2802).
+- The uninstall takes the system's skills out of `.claude/skills/` where no release is laid, by the installed release the pin names; where that is not here either it refuses and names `rt lay` (#2802).
+- A machine-wide skill pointer for a pinned product reads the skill from the installed release its `origin/main` names (#2802).
+- The update screen's first step for a pinned product moves the pin with `rt upgrade --to v<version>`, a command to copy; the update of a copy reads as before (#2802).
+- A status server started in a worktree and served from the primary checkout serves the worktree's own pin or copy once it is there (#2802).
+- **The test of an update that keeps its committed copy passes in every release** (#2806): it updates between two releases of one line, which the update rule always takes. It went from 0.8.10 to 0.9.0, refused in any tree whose last 0.8 release is newer, so 0.8.11's own release stopped on it.
+- The test of a crontab that refuses a write no longer fails by a race (#2806): its stand-in reads all it is given before it refuses.
+
 ## 0.8.10 — 2026-12-25
 
 - **A release no longer closes a known-issues list a car carries** (#2333): `(with #N)` in a car's plan row closes an ordinary issue as before, and a known-issues list stays open until its lines are decided, with a line that says so.

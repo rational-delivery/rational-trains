@@ -24,8 +24,7 @@ import { upsertComment } from './signal-post.mjs';
 import { compare, full, next, NO_LINE, parse, SYSTEM_LINE, trainLine } from './versions.mjs';
 import { trainLabel, trainSideProblem } from './touches.mjs';
 import { carMaxCodeLines, carSplitCodeLines } from '../quality/pr-size.mjs';
-import { carSide, holdsCopy, SIDE_LABELS, sideOfLabel } from '../lib/boundary.mjs';
-import { COPY_FILE } from '../ci/copy-integrity.mjs';
+import { carSide, heldAs, recordIn, SIDE_LABELS, sideOfLabel } from '../lib/boundary.mjs';
 import { REPO_ROOT } from '../lib/product.mjs';
 import { config } from '../lib/config.mjs';
 import { promptText } from '../lib/prompts.mjs';
@@ -580,7 +579,7 @@ function carProblems(f, c, files, enforced, board, cap, split) {
   warnings.push(...names.missed);
   // The label is the rule (exactly one); where its touches land is only a warning here: touches.mjs --sides holds it.
   if (sides.length !== 1) problems.push(sides.length ? `both side labels (${sides.join(', ')})` : `no side label (\`${SIDE_LABELS.product}\` or \`${SIDE_LABELS.system}\`)`);
-  else if (sides[0] === SIDE_LABELS.system && holdsCopy(files)) problems.push(`labelled \`${sides[0]}\`, and this product holds the system as a copy (\`${COPY_FILE}\`): no system side here, it takes \`${SIDE_LABELS.product}\``);
+  else if (sides[0] === SIDE_LABELS.system && recordIn(files)) problems.push(`labelled \`${sides[0]}\`, and this product holds the system as ${heldAs(recordIn(files), (r) => `\`${r}\``)}: no system side here, it takes \`${SIDE_LABELS.product}\``);
   else {
     facts.push(sides[0]);
     if (placed === 'both') warnings.push('its touches land on both sides (`touches.mjs --sides`): it may want splitting');

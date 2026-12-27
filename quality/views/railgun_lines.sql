@@ -6,7 +6,7 @@ CREATE OR REPLACE VIEW `{{project}}.{{dataset}}.railgun_lines` AS
 SELECT
   *,
   CASE
-    WHEN REGEXP_CONTAINS(path, r'^rational-trains/|^rational-trains\.copy$') THEN 'copy'
+    WHEN REGEXP_CONTAINS(path, r'^rational-trains/|^rational-trains\.copy$|^rational-trains\.pin$') THEN 'copy'
     WHEN REGEXP_CONTAINS(path, r'(^|/)changelog\.d/|(^|/)({{release_files}}|npm-shrinkwrap\.json|bun\.lockb|[^/]*[-.]lock(\.json|\.yaml|\.yml)?)$') THEN 'release'
     WHEN REGEXP_CONTAINS(path, r'^(docs|\.github)/|\.md$') THEN 'docs'
     WHEN REGEXP_CONTAINS(path, r'(^|/)(test|tests|__tests__)/|\.(test|spec)\.[^/]+$') THEN 'tests'

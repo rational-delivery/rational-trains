@@ -9,7 +9,9 @@ import { agentFile, agentState, readAgent } from '../lib/launchd.mjs';
 import { isWsl, jobEnv, PlatformError, platformOf, standIn } from '../lib/platform.mjs';
 import { ENV_FILE, MACHINE_DIR } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
+import { ticksIn } from './dispatch-cron.mjs';
 import { bad, notMine, ok } from './verdict.mjs';
+import { readProgram } from './watch/schedule-line.mjs';
 
 /** @typedef {import('./deployment.mjs').Io} Io */
 /** @typedef {import('./verdict.mjs').Verdict} Verdict */
@@ -107,16 +109,23 @@ export function sleepVerdict(text) {
   return notMine('nights run only while it is awake (System Settings → Battery → Options → Prevent automatic sleeping on power adapter when the display is off)');
 }
 
+/** The agent runs this worktree's dispatch.sh, in a shell of a person's too, or the launcher on it. @param {string[] | undefined} program @param {string} worktree */
+function agentTicks(program, worktree) {
+  if (program?.includes(path.join(worktree, `${systemPrefix()}train/dispatch.sh`))) return true;
+  const read = readProgram(program);
+  return read !== null && ticksIn(read, worktree);
+}
+
 /**
  * Login Items' switch first: a switched-off agent reads as not loaded too.
- * @param {Io} io @param {string} label @param {string} fix @param {string} [script] the one its program must run
+ * @param {Io} io @param {string} label @param {string} fix @param {string} [worktree] the one its program must tick
  * @returns {Verdict}
  */
-export function agentVerdict(io, label, fix, script) {
+export function agentVerdict(io, label, fix, worktree) {
   const state = agentState({ label, run: runOf(io) });
   if (state.disabled) return bad('switched off in System Settings → General → Login Items ("Allow in the Background"): switch it on');
   if (!state.loaded) return bad(`not loaded: ${fix}`);
-  if (script && !readAgent(readText(agentFile(io.home, label)) ?? '')?.program.includes(script)) return bad(`its program is not this deployment's ${systemPrefix()}train/dispatch.sh: ${fix}`);
+  if (worktree && !agentTicks(readAgent(readText(agentFile(io.home, label)) ?? '')?.program, worktree)) return bad(`its program is not this deployment's ${systemPrefix()}train/dispatch.sh: ${fix}`);
   return ok(undefined);
 }
 

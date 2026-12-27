@@ -21,16 +21,16 @@ T() { tmux -u -L "$SOCKET" "$@"; }
 TAG='# #706 train dispatcher'
 LABEL=software.omicron.rational-trains.dispatcher
 
-# <deployment, - for the first> TAB <system folder>: the crontab through the schedule's one reader, as train-watch -l reads it (#111, #2127).
+# <deployment, - for the first> TAB <system folder>: the crontab or each LaunchAgent through the schedule's one reader, as train-watch -l reads it (#111, #2127).
 schedule() {
-  local platform=${RT_PLATFORM_STANDIN:-$(uname -s)} f d sh
+  local platform=${RT_PLATFORM_STANDIN:-$(uname -s)} f d
   if [ "$platform" = darwin ] || [ "$platform" = Darwin ]; then
     for f in "$HOME/Library/LaunchAgents/$LABEL.plist" "$HOME/Library/LaunchAgents/$LABEL".*.plist; do
       [ -f "$f" ] || continue
       d=${f##*/}; d=${d%.plist}; d=${d#"$LABEL"}; d=${d#.}
       [ -z "$d" ] || [[ "$d" =~ ^[a-z][a-z0-9-]{0,39}$ ]] || continue
-      sh=$(plutil -extract ProgramArguments.0 raw -o - "$f" 2>/dev/null) || { echo "!! the LaunchAgent $f is not read: run dispatch.sh --install from its checkout" >&2; continue; }
-      printf '%s\t%s\n' "${d:--}" "$(dirname "$(dirname "$sh")")"
+      plutil -extract ProgramArguments json -o - "$f" 2>/dev/null | node "$READER" --agent "${d:--}" 2>/dev/null ||
+        echo "!! the LaunchAgent $f is not read: run dispatch.sh --install from its checkout" >&2
     done
     return
   fi
@@ -60,7 +60,8 @@ views() {
   while IFS=$'\t' read -r d sys; do
     [[ "$seen" == *" $d "* ]] && continue
     w=$sys/train/watch/train-watch
-    [ -x "$w" ] || { echo "tw: ${d/#-/the first deployment}'s $w is not there to run: its tab is left out" >&2; continue; }
+    # A pinned worktree's folder is laid again by its next tick: the tab stays, and says why it is empty.
+    [ -x "$w" ] || [ -f "${sys%/rational-trains}/rational-trains.pin" ] || { echo "tw: ${d/#-/the first deployment}'s $w is not there to run: its tab is left out" >&2; continue; }
     seen+="$d "
     printf '%s\t%s\t%s\n' "$(name_of "$d" "$sys" | tr '\t\n' '  ')" "$d" "$w"
   done < <(schedule)

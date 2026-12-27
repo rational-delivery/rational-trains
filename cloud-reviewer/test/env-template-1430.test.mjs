@@ -58,6 +58,9 @@ const NOT_SETTINGS = {
   RT_TEST_REACH_OWNER: 'the trace hands each process it follows the lane test that started it (#1511): never configured',
   RT_TEST_REACH_ALIAS: 'the trace hands each process it follows the copies of the system its test made (#1511): never configured',
   RT_TEST_REACH_QUIET: "the trace hands a fixture's quiet copy's processes their silence (#1511): never configured",
+  RT_PIN_RELEASE: "a key of rational-trains.pin, a file of its own that lib/pin.mjs alone reads (#2747): never in rational-trains.env",
+  RT_PIN_MANIFEST: "a key of rational-trains.pin, a file of its own that lib/pin.mjs alone reads (#2747): never in rational-trains.env",
+  RT_PIN_SOURCE: "a key of rational-trains.pin, a file of its own that lib/pin.mjs alone reads (#2747): never in rational-trains.env",
   RT_RUNNER_MACOS_ARM64: "the forge's repository variable naming macos-smoke's runner, set with gh variable set (#2169, #2476): the settings page names it, never in rational-trains.env",
 };
 const ENV_ONLY = ['RT_CHROMIUM', 'RT_PRODUCT_ROOT', 'RT_TEST_REAL_TOOLS'];
@@ -243,7 +246,7 @@ test('the CLI: config.mjs --check prints the groups, never a value', () => {
   const dir = tmp('rt-check-cli-');
   try {
     fs.mkdirSync(path.join(dir, '.git'));
-    for (const rel of ['rational-trains/lib/release.mjs', 'rational-trains/lib/settings.mjs', 'rational-trains/lib/env-names.mjs', 'rational-trains/lib/config.mjs', 'rational-trains/lib/system-root.mjs', 'rational-trains/settings.defaults.conf', 'rational-trains.product.conf']) write(path.join(dir, rel), fs.readFileSync(checkoutFile(rel), 'utf8'));
+    for (const rel of ['rational-trains/lib/release.mjs', 'rational-trains/lib/settings.mjs', 'rational-trains/lib/env-names.mjs', 'rational-trains/lib/pin.mjs', 'rational-trains/lib/config.mjs', 'rational-trains/lib/system-root.mjs', 'rational-trains/settings.defaults.conf', 'rational-trains.product.conf']) write(path.join(dir, rel), fs.readFileSync(checkoutFile(rel), 'utf8'));
     write(path.join(dir, ENV_FILE), `RT_REPO_OWNER=example-owner\nRT_REPO_NAME=example-repo\nCLOUDFLARE_API_TOKEN=${SECRET}\n`, 0o600);
     const bin = path.join(dir, 'bin');
     write(path.join(bin, 'claude'), '#!/bin/sh\necho \'{"loggedIn":true,"authMethod":"claude.ai","email":"someone@example.com"}\'\n', 0o755);

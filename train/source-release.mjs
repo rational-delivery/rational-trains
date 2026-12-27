@@ -2,14 +2,12 @@
 // The deployment check's items for the releases a copy and its plugin name (#2344): each held by the repository it names, the
 // copy's with its artifact, as the machine step and `marketplace add` read them. Never red on a read that did not answer, and
 // the marketplace's item only warns: an account's registration is no product file a trial or an activation could put right.
-import fs from 'node:fs';
-import path from 'node:path';
-
-import { COPY_FILE, parseRecord, SYSTEM_DIR } from '../ci/copy-integrity.mjs';
-import { compareVersions, FIRST_ARTIFACT, versionAt } from '../ci/copy-refresh.mjs';
+import { COPY_FILE } from '../ci/copy-integrity.mjs';
+import { compareVersions, FIRST_ARTIFACT } from '../ci/copy-refresh.mjs';
 import { releaseArtifact, releaseTags } from '../lib/code-host/github/releases.mjs';
 import { sourceIn } from '../lib/plugin-refresh.mjs';
 import { RELEASE_TAG } from '../lib/release.mjs';
+import { copyOf } from './copy-offer.mjs';
 import { catalog } from './setup/plugin-settings.mjs';
 
 /** @typedef {{ ok: boolean | null, note?: string, warn?: boolean }} Verdict */
@@ -38,15 +36,13 @@ function heldBy(gh, repo, version, artifact) {
 
 const PUBLISH = 'the factory publishes it there (node move/publish.mjs --tag v<x.y.z>), or the pin moves to a release it holds';
 
-/** The copy's record and version: the release it names in its source. @param {string | null} root @param {Gh} gh @returns {Verdict} */
+/** The pin, or the copy's record and version: the release it names in its source. @param {string | null} root @param {Gh} gh @returns {Verdict} */
 function copyReleaseVerdict(root, gh) {
-  const record = root && path.join(root, COPY_FILE);
-  if (!record || !fs.existsSync(record)) return { ok: true, note: `not applicable: no ${COPY_FILE}, the system's own checkout` };
-  const { source } = parseRecord(fs.readFileSync(record, 'utf8'));
-  const version = versionAt(path.join(root, SYSTEM_DIR, 'VERSION'));
-  if (!version) return { ok: true, note: "not applicable: a copy from before the system's releases names none" };
-  const r = heldBy(gh, source, version, true);
-  return r.held === true ? { ok: true, note: r.why } : r.held === null ? { ok: null, note: r.why } : { ok: false, note: `${r.why}, the release the copy names: ${PUBLISH}` };
+  const copy = root === null ? null : copyOf(root);
+  if (!copy) return { ok: true, note: `not applicable: no ${COPY_FILE}, the system's own checkout` };
+  if (copy.state !== 'copy') return { ok: true, note: "not applicable: a copy from before the system's releases names none" };
+  const r = heldBy(gh, copy.source, copy.version, true);
+  return r.held === true ? { ok: true, note: r.why } : r.held === null ? { ok: null, note: r.why } : { ok: false, note: `${r.why}, the release the ${copy.pinned ? 'pin' : 'copy'} names: ${PUBLISH}` };
 }
 
 /** Each account's marketplace of the plugin, at the release its repository holds. @param {string[]} accounts the check's, by its own settings @param {Gh} gh @returns {Verdict} */

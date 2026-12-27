@@ -10,11 +10,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+import { callersOf } from '../ci/pin-callers.mjs';
 import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { CHECKS as GITHUB } from '../lib/code-host/github/doctor.mjs';
 import { checkSettings, defaultLogins } from '../lib/config.mjs';
 import { isWsl, PlatformError, platformOf, standIn } from '../lib/platform.mjs';
 import { checkoutRoot, ConfigError, isMainModule, loadSettings } from '../lib/settings.mjs';
+import { installationOf, SYSTEM_FOLDER } from '../lib/system-root.mjs';
 import { CORE } from './doctor/core.mjs';
 import { productChecks } from './doctor/product.mjs';
 import { TRAPS, trapCheck } from './doctor/traps.mjs';
@@ -32,8 +34,25 @@ const WORD = Object.freeze({ ok: 'ok', warn: 'warn', fail: 'FAIL' });
 const CODE_HOSTS = Object.freeze({ github: GITHUB });
 const CODE_HOST = 'github';
 
-/** The core list, then this platform's traps, then the code host's checks; the product's follow them at run time (#1506). @type {readonly Check[]} */
-export const CHECKS = Object.freeze([...CORE, ...TRAPS.map(trapCheck), ...CODE_HOSTS[CODE_HOST].map((c) => ({ ...c, source: /** @type {const} */ ('code-host') }))]);
+const NAMED = 5;
+
+/** Said while the product still holds a committed copy, the time to add the step; nothing beside a pin, or in the system's own checkout (#2759). @type {Check} */
+const CI_LAYS = {
+  id: 'pin.ci-lays',
+  label: `the product's CI lays ${SYSTEM_FOLDER}/ before it calls it`,
+  required: false,
+  platforms: ['any'],
+  run: ({ root }) => {
+    if (!root || installationOf(root)?.kind !== 'copy') return null;
+    const { blockers, ready } = callersOf(root);
+    if (!blockers.length) return ready.length ? { level: 'ok', found: `${ready.length} calls` } : null;
+    const more = blockers.length > NAMED ? ` and ${blockers.length - NAMED} more` : '';
+    return { level: 'warn', found: `not proven for ${blockers.slice(0, NAMED).map((b) => `${b.file}:${b.line}`).join(', ')}${more}; nothing breaks while the copy is committed`, fix: `node ${SYSTEM_FOLDER}/ci/pin-callers.mjs says why for each and prints the step to add, before the product moves to a pin` };
+  },
+};
+
+/** The core list, then this platform's traps, the product's CI and the code host's checks; the product's follow them at run time (#1506). @type {readonly Check[]} */
+export const CHECKS = Object.freeze([...CORE, ...TRAPS.map(trapCheck), CI_LAYS, ...CODE_HOSTS[CODE_HOST].map((c) => ({ ...c, source: /** @type {const} */ ('code-host') }))]);
 
 /** The three sources in order: the core list and the traps, the code host's adapter, the product's declared checks. @param {Io} io */
 export const checksOf = (io) => [...CHECKS, ...productChecks(io)];

@@ -27,7 +27,9 @@ the principles, `docs/principles.md`; a conflict is one question to the owner.
 - **The Factory Center**: a local page with the trains, their cars, what
   waits for a person, the to-do list and the quality figures.
 - **Setup and the update**: the wizard (`rt-setup`) installs the system into
-  a product's repository as a copy; the update moves that copy to a release.
+  a product's repository as a [copy](glossary.md#system), and the update moves it
+  to a newer release. Every tool also runs from a [pin](glossary.md#pin), which
+  no product has yet.
 - **Three deployments** on one machine: this repository, the system's own;
   the first product, which the system built and runs; and Rational
   Delivery, the system's site.
@@ -39,7 +41,7 @@ the principles, `docs/principles.md`; a conflict is one question to the owner.
   second deployment runs beside the first on one machine.
 - **One command to install and update.** The system installs on the machine
   from its release, with no administrator rights, on Linux and macOS; the
-  product's repository records only which release it runs, and the update is
+  product's repository holds only its [pin](glossary.md#pin), and the update is
   one button or one command for every deployment of the machine
   ([Install and update from the release](designs/binary-install.md), #2441).
 - **Any executor.** A Claude Code plugin today, with Codex as a car's developer

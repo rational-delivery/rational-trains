@@ -294,7 +294,7 @@ test('#1013 --kick: the dispatcher’s own tick, now, as cron runs it', () => {
     let crontab = null;
     const run = (cmd, args) => (cmd === 'CRONTAB' && args[0] === '-l' ? (crontab == null ? { status: 1, stdout: '', stderr: 'no crontab for andrei\n' } : { status: 0, stdout: crontab, stderr: '' }) : assert.fail(`unexpected ${cmd}`));
     const starts = [];
-    const start = (script, env, log) => (starts.push({ script, env, log }), 4242);
+    const start = (words, env, log) => (starts.push({ words, env, log }), 4242);
 
     assert.match(kick(c, { run, start, train: 972 }).text, /^no tick kicked: the dispatcher is not installed/);
     crontab = `4-59/20 * * * * ${wt}/${systemPrefix()}train/dispatch.sh --tick >> ${home}/.claude/logs/dispatcher.cron.log 2>&1  # #706 train dispatcher\n`;
@@ -316,7 +316,7 @@ test('#1013 --kick: the dispatcher’s own tick, now, as cron runs it', () => {
     assert.deepEqual([kicked.ok, kicked.kicked], [true, true]);
     assert.match(kicked.text, /^kicked: the dispatcher's tick runs now in the background \(pid 4242\), as cron's does, for #972; it waits up to 15 min/);
     assert.equal(starts.length, 1);
-    assert.equal(starts[0].script, path.join(wt, `${systemPrefix()}train/dispatch.sh`), "the dispatcher's own worktree, never the checkout that asked");
+    assert.deepEqual(starts[0].words, [path.join(wt, `${systemPrefix()}train/dispatch.sh`), '--tick'], "the dispatcher's own worktree, never the checkout that asked");
     assert.equal(starts[0].log, path.join(home, '.claude/logs/dispatcher.cron.log'));
     assert.deepEqual(starts[0].env, { HOME: home, USER: 'andrei', LOGNAME: 'andrei', SHELL: '/bin/sh', PATH: '/usr/bin:/bin', DISPATCH_CHECKOUT: path.join(home, 'solution', 'primary'), DISPATCH_CRONTAB: 'CRONTAB', DISPATCH_TICK_WAIT: String(KICK_WAIT_SECONDS), DISPATCH_KICK: "kicked by #972's conductor after its retrospective (#1013)" });
     assert.equal(kickEnv(config({ HOME: home, DISPATCH_TICK_LOCKED: '1' })).DISPATCH_TICK_LOCKED, undefined, 'never a lock held by someone else');

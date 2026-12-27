@@ -149,11 +149,13 @@ file of the doctor's own (`train/doctor.mjs`, `train/doctor/`) names `gh`
   validate`, read by `lib/plugin-interface.mjs`). `claude plugin list` shows a
   refused plugin as enabled, and no session draws its status line, band or
   pane: a refusal is a `FAIL` naming the file, the line and the cure. Where the
-  product holds a copy newer than the plugin, that is the plugin's refresh to
-  the copy's release (`lib/plugin-refresh.mjs --refresh --to <release>`, with
-  `--config-dir` where `CLAUDE_CONFIG_DIR` names the account asked), and beside
-  any other copy the copy's update (`train/update.mjs`); with no copy, the
-  marketplace's and the plugin's own update. With no plugin here, no CLI or no
+  product holds a copy or a pin (`rational-trains.pin`, laid or not) newer than
+  the plugin, that is the plugin's refresh to its release
+  (`lib/plugin-refresh.mjs --refresh --to <release>`, with `--config-dir` where
+  `CLAUDE_CONFIG_DIR` names the account asked), after `rt lay` for a pin, whose
+  release holds that file; beside any other copy it is the
+  copy's update (`train/update.mjs`), and beside any other pin `rt upgrade`
+  (#2755); with neither, the marketplace's and the plugin's own update. With no plugin here, no CLI or no
   verdict the row is a `warn`, "not read", never an `ok`. An absent plugin's
   cure is a teammate's two commands, the marketplace at the product's pin and
   the install at the project's scope, where `.claude/settings.json` registers
@@ -190,7 +192,15 @@ file of the doctor's own (`train/doctor.mjs`, `train/doctor/`) names `gh`
   no checkout;
 - **on macOS, the checkout's folder** (not under `~/Documents`, `~/Desktop`
   or `~/Downloads`) and **sleep on AC** (a `warn`), the deployment check's
-  own `folderVerdict` and `sleepVerdict`.
+  own `folderVerdict` and `sleepVerdict`;
+- **the product's CI lays the folder before it calls it** (`pin.ci-lays`,
+  #2759): while the product holds a committed copy, the CI calls
+  `ci/pin-callers.mjs` finds no lay step proven before are a `warn` naming
+  each file and line, five at most, its fix the command that says why and
+  prints the step to add; `ok` with the number of calls where each is proven.
+  No row where the CI calls nothing of the folder, beside a pin, or in the
+  system's own repository
+  ([Who calls the folder](binary-install.md#who-calls-the-folder-from-outside-2759)).
 
 ## The traps: one row each
 

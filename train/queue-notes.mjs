@@ -1,5 +1,10 @@
-import { SIDE_LABELS } from '../lib/boundary.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { heldAs, SIDE_LABELS } from '../lib/boundary.mjs';
 import { githubHost } from '../lib/code-host/github/pr.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
+import { REPO_ROOT } from '../lib/product.mjs';
 import { SYSTEM_FOLDER, systemPrefix } from '../lib/system-root.mjs';
 import { COPY_FILE } from '../ci/copy-integrity.mjs';
 import { isCopy } from '../ci/static/ratchet.mjs';
@@ -89,15 +94,20 @@ export function sideOfLabels(labels) {
   return sides.length === 1 ? /** @type {Side} */ (sides[0]) : null;
 }
 
-/** Where the product holds a copy every car is its own, whatever its label, and its root note alone decides (#118); where the system is the root (`prefix` ''), every car is the system's: rt#308. @param {{ target: string, issue: number | null, side: Side | null, brought: string[], textOf: (file: string) => string, copy?: boolean, prefix?: string }} o @returns {string | null} */
-export function noteRefusal({ target, issue, side, brought, textOf, copy = false, prefix = systemPrefix() }) {
+/** The record this checkout holds the system by, where `copy` says it does. */
+const recordHere = () => (fs.existsSync(path.join(REPO_ROOT, PIN_FILE)) ? PIN_FILE : COPY_FILE);
+const folderHere = (record = recordHere()) => (record === PIN_FILE ? `the folder laid from the release ${PIN_FILE} names` : `the product's copy of the system (${COPY_FILE})`);
+const heldHere = (record = recordHere()) => heldAs(record);
+
+/** Where the product holds a copy or a pin every car is its own, whatever its label, and its root note alone decides (#118); where the system is the root (`prefix` ''), every car is the system's: rt#308. @param {{ target: string, issue: number | null, side: Side | null, brought: string[], textOf: (file: string) => string, copy?: boolean, record?: string, prefix?: string }} o @returns {string | null} */
+export function noteRefusal({ target, issue, side, brought, textOf, copy = false, record, prefix = systemPrefix() }) {
   if (issue == null) return `a car into ${target} whose issue could not be resolved: its note is never checked without it, nor named (#752)`;
   const mine = brought.filter((f) => Number(FRAGMENT.exec(f)?.[1]) === issue);
   if (copy) {
     const inCopy = mine.find((f) => f.startsWith(`${SYSTEM_FOLDER}/`));
     if (mine.some((f) => !f.startsWith(`${SYSTEM_FOLDER}/`))) return null;
-    if (inCopy) return `${inCopy} is in the product's copy of the system (${COPY_FILE}), which makes no system release here: a car's note is the product's, ${notePath('product', issue)}, with no \`**Change:**\` line`;
-    return `a car into ${target} brings its note as ${notePath('product', issue)}, and this one does not (#605); this product holds the system as a copy (${COPY_FILE}), so every car's note is the product's`;
+    if (inCopy) return `${inCopy} is in ${folderHere(record)}, which makes no system release here: a car's note is the product's, ${notePath('product', issue)}, with no \`**Change:**\` line`;
+    return `a car into ${target} brings its note as ${notePath('product', issue)}, and this one does not (#605); this product holds the system as ${heldHere(record)}, so every car's note is the product's`;
   }
   const dirs = dirsOf(prefix);
   const at = (/** @type {Side} */ s) => notePath(s, issue, dirs);

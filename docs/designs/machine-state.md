@@ -184,27 +184,30 @@ release it recorded (#935).
 **Its steps**, each the name a failure records:
 
 1. `fetch`: the worktree detached and clean (as a tick requires), `origin/main` fetched, and the system's version at it:
-   `rational-trains/VERSION` in a product's copy, `VERSION` at the factory's root. The installed commit is `current`. A
+   the release `rational-trains.pin` names, `rational-trains/VERSION` in a product's copy, `VERSION` at the factory's root. The installed commit is `current`. A
    new commit with the same version (a product's settings change) goes through every step, with an empty range, so no
    migration runs twice. The range starts where an update left it open, else at the ledger's last migrated release, else
    at the installed one; never at the target.
 2. `candidate`: `git worktree add --detach <state folder>/candidate <commit>`, an earlier one of its own removed first.
-3. `names`: the candidate's `lib/settings.mjs --names` recorded as pending, as `update.mjs` records them (#560); a
+3. `lay`: where that commit pins its release, the release laid in the candidate and checked, fetched first where it is not
+   installed ([below](#a-pinned-product-2762)). Nothing live has changed yet: a rollback's settings are put back after it.
+4. `names`: the candidate's `lib/settings.mjs --names` recorded as pending, as `update.mjs` records them (#560); a
    pending file an open update wrote for a newer release stays as it is (#998).
-4. `runtime`: the candidate's Node floor and SQLite check.
-5. `prepare`: the candidate's `update-migrate.mjs --prepare --stage <dir>` applies the due settings migrations to copies
+5. `runtime`: the candidate's Node floor and SQLite check.
+6. `prepare`: the candidate's `update-migrate.mjs --prepare --stage <dir>` applies the due settings migrations to copies
    (the env file's in the candidate, whose loader reads it there; the machine files' in `<dir>/local`, its
    `RT_LOCAL_SETTINGS_DIR`) and records them in a private copy of the ledger. It writes no live file, unit, hook or
    pointer, and refuses a machine step its copy does not have. Each staged file it names carries `was`, the sha256 of
    the live bytes its one read copied (null for a ledger not there), #998.
-6. `check`: the candidate's deployment check on that view against the installed one's on the live files; an item red now
+7. `check`: the candidate's deployment check on that view against the installed one's on the live files; an item red now
    and not before blocks (`settingsStep`).
-7. `smoke`: the candidate's `ci/system-smoke.mjs` on that view.
-8. `switch`: every staged file's live one held to its `was`, a file changed since the staging read it stopping the
+8. `smoke`: the candidate's `ci/system-smoke.mjs` on that view.
+9. `switch`: every staged file's live one held to its `was`, a file changed since the staging read it stopping the
    switch (its staged copy would undo the change, #998); then a snapshot of every live file the install may change
    (the staged files as the staging read them, the ledger, the pending names, the watchdog's copies and units, the
-   session hook's copy and each Claude folder's `settings.json`), then `git checkout --detach <commit>`.
-9. `install`: the staged files and ledger made live, then the release's own `update-migrate.mjs --machine --held`: its
+   session hook's copy and each Claude folder's `settings.json`), then the worktree moved to the commit, with the release
+   it pins.
+10. `install`: the staged files and ledger made live, then the release's own `update-migrate.mjs --machine --held`: its
    machine steps (the staged settings are already in the ledger), the journal's tables and views, the watchdog, the
    state, the skill pointers and the hook, then **the review rounds' import and activation** (#1745,
    `cloud-reviewer/car-report.mjs --machine-rounds`): this host's rounds files imported while no import of them is
@@ -220,7 +223,12 @@ release it recorded (#935).
    tries it again.
    Then the ledger's migrated release, and the pending names cleared, unless they name a newer release; an updater's
    activation leaves them to the updater, which clears them once its own reads of the settings are done (#1041).
-10. `record`: `<state folder>/activation.json`, `{ version, sha, at, caller }`, by rename.
+11. `record`: `<state folder>/activation.json`, `{ version, sha, at, caller }`, by rename.
+
+**The schedule moves with it** (#2765): the activation that brings a [pin](../glossary.md#pin) moves the schedule's line to `rt tick`, and a
+rollback below 0.8.11 writes the script's line back. Where `~/.local/bin` holds no launcher, or another program of its name, or the
+launcher finds no Node on the schedule's own `PATH`, the script's line stays and the activation names the step
+([The schedule follows what the worktree holds](train-dispatcher.md#the-schedule-follows-what-the-worktree-holds-2765)).
 
 **A failure at any step** keeps the installed release: the worktree back at its commit, every snapshot file as it was (one
 the new release added removed), and, once the install began, the installed release's own `machine.mjs --watchdog`,
@@ -230,6 +238,56 @@ that changed in it, else `NOT put back` names it and it stays as it is (#998). T
 gains `failed: { version, sha, step, why, at }`. With no good record yet, the installed release is adopted as one only
 where the ledger says its machine step passed, never the fetched target. The journal's additive changes stay (D2), and
 so does what a migration's own machine step moved (a folder renamed). The candidate is removed either way.
+
+**An unfinished activation** (#2800) is one whose way back failed too: the worktree stands at the new commit, with the old release's files.
+That commit being `main`'s proves nothing, so the record keeps `unfinished: { version, sha, step, why, at, from, migrated, commands }` beside
+`failed`: `from` is the release the way back led to, `migrated` the ledger's release at that moment, `commands` the way back by hand.
+
+- **The next activation runs it again**, from `from` to what `main` holds then, whoever calls it, and never answers `current`. If it fails and the
+  way back is free now, the worktree is back at `from` and its installers run.
+- **A worktree already back at `from`** (the release there could not be laid, or a person ran the first command alone) has that way back tried again first,
+  its installers too. Where it still does not end, the mark stays, and `main` being at that commit is no `current` either.
+- **An attempt that fails before the switch keeps the mark**, and prints the commands again. One that could not read its target (a failed
+  fetch) keeps `failed` as well.
+- **The mark goes** with an activation that ends, with a way back that ends, or once the ledger says that a machine step run by hand passed for that
+  release. A record from an earlier release has no mark; there, `failed` naming the worktree's commit is read as one, `from` being the last good
+  release, or with none on record the commit the worktree's reflog has before this one.
+
+### A pinned product (#2762)
+
+In a product on a [pin](../glossary.md#pin) the release is [laid](../glossary.md#lay) in each checkout, and git ignores the folder. So git alone
+cannot move the dispatcher's worktree. It deletes the folder on
+the way from a copy to a pin, changes nothing in it between two pins, and leaves the laid files behind on the way back to a copy.
+
+**Each move takes the folder with the commit** (`moveLaid()` in `lib/lay-worktree.mjs`; the activation's side is `train/activate-lay.mjs`):
+
+| From → to | What happens |
+|---|---|
+| a copy → a pin | the checkout, which takes the copy out, then the release is laid |
+| a pin → another pin | the checkout, then the files that differ are laid |
+| a pin → a copy | the laid folder is set aside, then the checkout, which brings the copy; the folder set aside is removed |
+| a copy → a copy | the checkout alone, as ever |
+
+- **A move that fails**, at the checkout or at the lay, puts back the commit and the release the worktree had.
+- **A later failure**, in the machine step or at the record, moves the worktree back the same way, then restores the files and runs the
+  previous release's own installers. Where that release cannot be laid again, the worktree stays on the new one, whole, so a tick
+  still has code to run, and the activation is unfinished (above). The line `the dispatcher's worktree is NOT back at …` says why and gives the commands: a local
+  change is set aside with `git stash`, never discarded. The files are restored all the same, and no installer runs over them: the worktree's are the new release's,
+  so the line `NOT laid again` gives the previous ones to run once it is back.
+- **A release that cannot be laid stops at the candidate**: one that is not installed and cannot be fetched, one whose
+  `manifest.json` is not the pin's, or a commit whose `.gitignore` lacks the line `/rational-trains/`. None of its code has run and
+  the installed release stays.
+- **A commit that holds the pin and still tracks `rational-trains/`** is refused at `fetch`, with both named: take one of them out on `main`.
+  A machine already on such a commit (a controller from before #2762 activated it) moves on from it, and a failure goes back to it by git
+  alone, since no release is laid over a tracked folder.
+- **A laid folder that was edited or deleted heals.** Each activation first holds the installed release's folder to its pin and lays
+  it again where it differs, naming the files. Where the release is current and that fails, the activation has failed at `lay`. Where a newer
+  commit waits, it is a line, and the activation goes on to that commit.
+
+**The first move to a pin needs 0.8.11 on the machine.** The controller that is installed activates the next commit, so only one of 0.8.11 or
+later can take a product from its copy to a pin. An older one finds no system in that commit, fails at `reading origin/main` on every tick
+and keeps its release until a person runs `rt upgrade` on that machine. No update makes that move yet. The one that will is to refuse
+while this machine's dispatcher is older than 0.8.11.
 
 **The health check after it** (#948). Once the record is written and the candidate removed, the controller runs the
 activated release's own `train/update-health.mjs --worktree <dispatcher's worktree>` (none in a release from before it:
@@ -273,14 +331,15 @@ as the release activated last; a different commit stays, whatever its version, w
 - not activated yet: `origin/main brings Rational Trains <version> at <commit>, not activated on this machine yet: the
   dispatcher's next tick activates it`;
 - its activation failed: the same, naming the step the record's `failed` names, and the command that runs the controller
-  again (`node rational-trains/train/update.mjs --machine` in a product, `node train/activate.mjs --check` in the
-  factory's own checkout);
+  again (`node rational-trains/train/update.mjs --machine` in a product with a committed copy, `rt upgrade` in a pinned one,
+  `node train/activate.mjs --check` in the factory's own checkout);
 - the record missing, unreadable or not the controller's: no move, that command named, and exit 0 with one JSON line.
 
 The record gates only a commit that carries the controller (`train/activate.mjs` in its system folder, as
 `controlled()` in `train/dispatch-cron.mjs` reads `HEAD`): the machine has one hook copy, the newest deployment's, and a
 deployment still on a release before 0.7.24 writes no record, so its primary moves as it did before 0.7.24 (#998). A
-git that does not answer whether the commit carries it counts as one that does.
+git that does not answer whether the commit carries it counts as one that does, and so does a commit with a `rational-trains.pin`,
+whether or not that file reads: every release a pin can name has the controller.
 
 The hook's copy keeps its files: it reads the record with `fs` and `JSON.parse`, never the controller. **The bootstrap's
 baseline:** a machine step run outside any activation (`update-migrate.mjs --machine` without `--held`, as 0.7.23's
@@ -291,6 +350,39 @@ activation's own machine step is `--held` and records nothing: only the controll
 0.7.24 itself arrives the old way, by 0.7.23's code (D3 of #961); from it on, the tick, `update.mjs --machine` and
 `dispatch.sh --install` move the worktree only through the controller (#934:
 [Which code a tick runs](train-dispatcher.md#which-code-a-tick-runs)), so it guards every update from 0.7.25 on.
+
+### The release SessionStart lays (#2764)
+
+Git ignores a pinned product's `rational-trains/`, so a move of the primary checkout deletes the committed copy, or leaves the release
+of the pin before, and a new worktree has no such folder. The session hook has the release laid, as `sh ~/.local/bin/rt lay --root <checkout>`:
+
+- **After a move**, in the primary, before the after-move command and the plugin's refresh start, since both may run its tools.
+- **With no move**, in the primary.
+- **In the worktree the session starts in**, each time.
+
+It lays only where the repository says `RT_PRIMARY_FOLLOWS_MAIN=yes`, as it moves only there; elsewhere `rt tick` and any `rt` command
+lay it. A folder that is right adds nothing to the line; one that was laid is named with its release, and an edit it replaced by its file.
+
+| What it finds | What it does |
+|---|---|
+| the folder is right | nothing, whether or not the release is still installed |
+| it is missing or differs, and the release is installed | lays it with `--no-fetch`, within what is left of the hook's 60 seconds, 20 at most |
+| the release is not installed, or the time ran out | starts the command detached, now with the download, its output in `primary-after-move.log`, and says that the folder follows in the background |
+| no launcher in `~/.local/bin` | says so, with the command that installs it |
+| the lay fails | says why, in `rt lay`'s own words |
+
+In the last three rows, after a move, the after-move command and the plugin's refresh are not started, and the line gives both commands
+to run once the release is laid. The hook exits 0 in every row.
+
+**Back to a committed copy.** A rollback on `main` is a new commit, so the hook takes it as any other. It sets the laid folder aside in
+`.git/rt-laid-aside` before the merge, removes it once the merge is done, and puts it back where the merge refuses.
+
+**The merge waits for no lay** (#2800). Where the primary or `origin/main` has a pin, the hook takes the lay's lock for the merge and gives it back
+before its own lay. Where another process holds it, the primary stays, the line names the lock, and the next session tries again.
+
+`train/catch-up.mjs` makes the same move and the same lay. Where the release is not laid yet it stops there, exit 1, before it restarts
+the Factory Center or refreshes the plugin; run it again once the release is laid. With `--dry-run` it says what it would lay,
+and where the run itself would stop.
 
 ## Where the hub runs from (#2676)
 

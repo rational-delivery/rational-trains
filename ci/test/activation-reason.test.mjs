@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { linksView, trainPane } from '../../hooks/train-pane.mjs';
 import { hubView } from '../../hooks/ui-kit.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
+import { offerStep } from '../../train/copy-offer.mjs';
 import { activationStop, stripOf } from '../../train/ops/core/components.mjs';
 import { allViews } from '../../train/ops/core/model.mjs';
 import { build } from '../../train/snapshot.mjs';
@@ -61,6 +62,45 @@ test("[2210-1b1586] a failed activation's why reaches health's version finding w
   assert.deepEqual(activationStop({ failed: { why: worded } })?.commands, ['node rational-trains/train/setup/wizard.mjs --only machine-install', 'node rational-trains/lib/skills.mjs --sync'], "a flag that takes a word keeps it; prose after another flag stays out");
   const current = snapshotOf({ v: { ...versions(), dispatcher: { ...versions().dispatcher, behind: 0 } } });
   assert.equal(current.status.deployment.activation, undefined, 'nothing left to activate: the dispatcher is on main');
+});
+
+// protects: [2800-7e1e5b] a machine left between two releases hidden once its commit is main's, or told as the release before it installed (unit)
+test('[2800-7e1e5b] an unfinished activation stays in the snapshot, health, the strip and the message at its own commit and with no lag, until it ends', (t) => {
+  const folder = checkout();
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const back = `git -C /srv/rt-dispatcher checkout --detach ${'a'.repeat(40)}`;
+  const failed = { version: '0.8.1', sha: FAILED_SHA, step: 'install', why: WHY, at: AT };
+  const open = { ...record(failed), unfinished: { ...failed, from: { version: '0.7.47', sha: 'a'.repeat(40) }, migrated: '0.7.47', commands: [back] } };
+  const line = 'The way back to 0.7.47 failed too, after 0.8.1 (bbbbbbbb) failed at its step install: this machine is between the two until an activation ends.';
+  for (const behind of [0, 4]) {
+    const v = { ...versions('bbbbbbbb'), dispatcher: { ...versions('bbbbbbbb').dispatcher, version: '0.8.1', behind } };
+    const snap = snapshotOf({ activation: open, v });
+    const stop = snap.status.deployment.activation;
+    assert.deepEqual([stop.unfinished, stop.why, stop.lines, stop.commands], [true, WHY, [TABLES, VIEWS, line], [...COMMANDS, back]]);
+    const found = versionFinding(snap);
+    assert.equal(found.severity, 'red');
+    assert.match(found.what, behind ? /^the dispatcher runs 0\.8\.1, 4 behind main's 0\.8\.1 @bbbbbbbb, and its activation is unfinished/ : /^the dispatcher runs 0\.8\.1, and its activation is unfinished/);
+    for (const said of [TABLES, VIEWS, line, ...COMMANDS, back]) assert.ok(found.what.split('\n').includes(said), said);
+
+    assert.equal(snap.status.deployment.upgrade?.kind, behind ? 'failed' : undefined, "the upgrade's window says it too");
+
+    for (const ended of [record(null), { ...record(null), version: '0.8.1', sha: FAILED_SHA }]) {
+      const after = snapshotOf({ activation: ended, v });
+      assert.equal(after.status.deployment.activation, undefined, 'an activation that ended clears it');
+      assert.doesNotMatch(versionFinding(after)?.what ?? '', /activation/);
+    }
+  }
+  assert.notEqual(activationStop(open).key, activationStop(record(failed)).key, 'its own incident');
+  const strip = (activation) => stripOf({ gap: null, since: null, now: 0, hub: true, list: [], reference: null, seen: () => false, activation: activationStop(activation), dir: '/srv/p' }).text;
+  const message = (activation) => {
+    const pushed = [];
+    offerStep({ root: '/srv/p', gh: null, notify: (text) => (pushed.push(text), true), state: path.join(folder, 'state.json'), now: NOW, dry: false, offer: false, activation });
+    return pushed.join('\n');
+  };
+  for (const say of [strip, message]) {
+    assert.match(say(open), /this machine is between two releases/);
+    assert.match(say(record(failed)), /the release before it stays installed/);
+  }
 });
 
 /** A checkout whose env file names the snapshot's product, so the band reads it as this folder's. */

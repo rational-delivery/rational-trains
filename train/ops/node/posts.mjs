@@ -7,9 +7,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { readJson, stateDir as stateDirOf, tailOf as fileTail } from '../../../lib/files.mjs';
+import { readPin } from '../../../lib/pin.mjs';
 import { compareReleases, isRelease } from '../../../lib/release.mjs';
 import { isNewer, ownVersion, primaryCheckout } from '../../../lib/settings.mjs';
-import { releasesDir, SYSTEM_FOLDER, systemPrefix } from '../../../lib/system-root.mjs';
+import { releaseAt } from '../../../lib/system-at.mjs';
+import { releasesDir, SYSTEM_FOLDER } from '../../../lib/system-root.mjs';
 import { isBehind, isLaid, readRecord } from '../../fetched-release.mjs';
 import { LAY_MS, liveCopies, noLogin } from '../../release-fetch.mjs';
 import { actOnFinding } from '../../say.mjs';
@@ -113,16 +115,17 @@ const fromRelease = (activated, own) => (isRelease(activated) && own && isNewer(
 /** #2399: a run its server stopped under is never read as running. @param {Record<string, any> | null} runs */
 const restored = (runs) => Object.fromEntries(Object.entries(runs ?? {}).map(([id, r]) => [id, r?.state === 'running' ? { ...r, state: 'refused', why: STOPPED } : r]));
 
-/** The release on origin/main, the plugin's target where the product pins none; null where it is not read. @param {string} dir @param {string} prefix */
-function mainRelease(dir, prefix) {
-  const r = spawnSync('git', ['-C', dir, 'show', `origin/main:${prefix}VERSION`], { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] });
-  const v = r.status === 0 ? String(r.stdout).trim() : '';
-  return isRelease(v) ? v : null;
+/** The release on origin/main, the plugin's target where the product pins none; null where it is not read. @param {string} dir */
+function mainRelease(dir) {
+  return releaseAt((rev, file) => {
+    const r = spawnSync('git', ['-C', dir, 'show', `${rev}:${file}`], { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] });
+    return r.status === 0 ? r.stdout : null;
+  }, 'origin/main');
 }
 
 /**
  * @typedef {{ read: { hop: any, unread: string | null } | null, at: number, reading: Promise<{ hop: any, unread: string | null }> | null, runs: Record<string, any>, running: string | null, partsAt: number, owed: { key: string | null, steps: any[] }, offers: Map<string, { key: string, at: number, ok: boolean }> }} Up  partsAt: the end of the last run after which the snapshot was written again; owed: the last run's hop, by its two releases; offers: by deployment, whether a session can take its failure up
- * @typedef {{ product: string, stateDir: () => string, hub: number | null, log: (line: string) => void, run: Ran, prefix: () => string, now: () => number, release: typeof mainRelease, home: string, launch: typeof startUpgrade, up: Up }} Ctx
+ * @typedef {{ product: string, stateDir: () => string, hub: number | null, log: (line: string) => void, run: Ran, now: () => number, release: typeof mainRelease, home: string, launch: typeof startUpgrade, up: Up }} Ctx
  */
 
 /** @param {Ctx} c */
@@ -162,16 +165,26 @@ const catchUpOf = (c, hop) => catchUpStep(copyText(['node', ...catchUpWords(hop?
 async function partCommands(c) {
   const dir = where(c);
   const plugin = await import('../../../lib/plugin-refresh.mjs')
-    .then(({ refreshPlan }) => refreshPlan({ root: dir, to: c.release(dir, c.prefix()), system: SYSTEM }).argv)
+    .then(({ refreshPlan }) => refreshPlan({ root: dir, to: c.release(dir), system: SYSTEM }).argv)
     .then((argv) => argv && copyText(['node', ...argv]))
     .catch(() => null);
   return { checkout: copyText(['git', '-C', dir, 'pull', '--ff-only']), plugin };
 }
 
-/** The copy's update is no step once the primary checkout holds the target: merged, and pulled there. @param {Ctx} c @param {any} hop */
+/** The release the primary checkout holds: its copy's, by the update's own words, or the one its pin names; null where neither is read. @param {string} dir @param {any} update */
+function heldIn(dir, update) {
+  if (Array.isArray(update.argv)) return versionIn(dir, String(update.argv[1] ?? ''));
+  try {
+    return readPin(dir)?.release ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The copy's update, or the pin's move, is no step once the primary checkout holds the target: merged, and pulled there. @param {Ctx} c @param {any} hop */
 function withoutMerged(c, hop) {
-  const update = hop?.you?.find((/** @type {any} */ s) => s.id === 'update' && Array.isArray(s.argv));
-  const held = update && versionIn(where(c), String(update.argv[1] ?? ''));
+  const update = hop?.you?.find((/** @type {any} */ s) => s.id === 'update');
+  const held = update && heldIn(where(c), update);
   return held && !isNewer(hop.to, held) ? { ...hop, you: hop.you.filter((/** @type {any} */ s) => s !== update) } : hop;
 }
 
@@ -263,7 +276,7 @@ async function owedOf(c, m) {
 /** #2677: the sessions behind, as the catch-up lists them, which is loaded here for the reason partCommands gives; null where they are not read. @param {Ctx} c */
 async function sessionsOf(c) {
   const dir = where(c);
-  const copy = c.release(dir, c.prefix());
+  const copy = c.release(dir);
   return copy && import('../../catch-up.mjs')
     .then(({ RECONNECT, sessionsLeft }) => sessionsLeft({ home: c.home, env: process.env, state: c.stateDir(), copy, primary: dir }).map((s) => ({ ...s, reconnect: s.needs === RECONNECT })))
     .catch(() => null);
@@ -457,11 +470,11 @@ const unreadPress = (why) => ({ status: 409, body: { refused: `${why}: nothing w
 /**
  * #2209: the upgrade screen's hop, read again at most every HOP_MS (it asks GitHub), and each step a button ran, by id, for
  * the hop's target, kept in the state folder so the restart a step causes keeps it (#2399).
- * @param {{ product: string, stateDir: () => string, hub: number | null, log: (line: string) => void, run?: Ran, prefix?: () => string, now?: () => number, release?: typeof mainRelease, home?: string, launch?: typeof startUpgrade }} o
+ * @param {{ product: string, stateDir: () => string, hub: number | null, log: (line: string) => void, run?: Ran, now?: () => number, release?: typeof mainRelease, home?: string, launch?: typeof startUpgrade }} o
  */
-export function upgradeRuns({ product, stateDir, hub, log, run = runChild, prefix = systemPrefix, now = Date.now, release = mainRelease, home = os.homedir(), launch = startUpgrade }) {
+export function upgradeRuns({ product, stateDir, hub, log, run = runChild, now = Date.now, release = mainRelease, home = os.homedir(), launch = startUpgrade }) {
   /** @type {Ctx} */
-  const c = { product, stateDir, hub, log, run, prefix, now, release, home, launch, up: { read: null, at: 0, reading: null, runs: {}, running: null, partsAt: 0, owed: { key: null, steps: [] }, offers: new Map() } };
+  const c = { product, stateDir, hub, log, run, now, release, home, launch, up: { read: null, at: 0, reading: null, runs: {}, running: null, partsAt: 0, owed: { key: null, steps: [] }, offers: new Map() } };
   c.up.runs = restored(readJson(runsFile(c), null));
   return { up: c.up, view: (/** @type {boolean} */ fresh) => orUnread(view(c, fresh), (why) => unreadView(c, why)), start: (/** @type {string} */ id) => orUnread(start(c, id), unreadPress), asked: (/** @type {any} */ body) => orUnread(asked(c, body), unreadPress) };
 }

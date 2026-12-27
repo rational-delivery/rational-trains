@@ -68,7 +68,7 @@ test('a path discovery finds and the baseline lacks fails until --write, which a
 // protects: [1818-931dec] a misspelt kind in the baseline carried as a lost kind and passing the check
 test('[1818-931dec] a kind in the baseline that is no known kind fails, naming the path and the kind', () => {
   const root = tree({ ...named('node train/run.mjs'), 'train/run.mjs': RUNS, 'train/impl.mjs': IMPL });
-  assert.deepEqual(problems(root, { typed: [], baseline: { 'train/run.mjs': ['command', 'comand'] } }), ['train/run.mjs is in ci/public-paths.json with the kind "comand", which is none of bin, command, product, spawn, unit, watchdog, image']);
+  assert.deepEqual(problems(root, { typed: [], baseline: { 'train/run.mjs': ['command', 'comand'] } }), ['train/run.mjs is in ci/public-paths.json with the kind "comand", which is none of bin, ci, command, product, spawn, unit, watchdog, image']);
   assert.deepEqual(problems(root, { typed: [], baseline: { 'train/run.mjs': ['command'] } }), []);
 });
 

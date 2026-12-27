@@ -33,6 +33,7 @@ import { identity } from '../lib/code-host/github/owners.mjs';
 import { config } from '../lib/config.mjs';
 import { authorsOf, executionOf, recordAuthor, testAuthors } from '../lib/execution-identity.mjs';
 import { fenceFor } from '../lib/issue-guard.mjs';
+import { layWorktree } from '../lib/lay-worktree.mjs';
 import { prompt } from '../lib/prompts.mjs';
 import { isModelName, loadSettings } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
@@ -466,6 +467,7 @@ function authorTree({ git, base, top, files }) {
     execFileSync('git', ['-C', top, 'read-tree', base], { env, stdio: 'ignore' });
     execFileSync('git', ['-C', top, 'checkout-index', '-a', '-f', `--prefix=${dir}${path.sep}`], { env, stdio: 'ignore' });
     fs.rmSync(index);
+    layWorktree(dir);
     for (const f of files) {
       fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
       fs.copyFileSync(path.join(top, f), path.join(dir, f));

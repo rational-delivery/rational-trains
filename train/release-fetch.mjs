@@ -3,7 +3,6 @@
 // rt check: reads the newest release and, where it is newer than every live deployment's copy on this machine, lays it beside
 // the others with bin/install.sh --release-only. No deployment, launcher or Node link changes. The hub runs it too (#2674).
 // 0 checked, 1 failed and in the record, 2 usage.
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,8 +11,8 @@ import { isMain } from '../cloud-reviewer/lib/main.mjs';
 import { obsoleteOf } from '../lib/deployment-obsolete.mjs';
 import { refuseRealHome } from '../lib/files.mjs';
 import { compareReleases, isRelease } from '../lib/release.mjs';
+import { install, LAY_MS, NEWEST_MS, noLogin } from '../lib/release-install.mjs';
 import { stateFolder } from '../lib/settings.mjs';
-import { systemRoot } from '../lib/system-root.mjs';
 import { rtVersion } from '../lib/version.mjs';
 import { discover } from './ops/hub.mjs';
 import { isLaid, readRecord, recordFile } from './fetched-release.mjs';
@@ -21,24 +20,7 @@ import { isLaid, readRecord, recordFile } from './fetched-release.mjs';
 /** @typedef {import('./fetched-release.mjs').FetchRecord} FetchRecord */
 /** @typedef {{ home: string, env: NodeJS.ProcessEnv }} Machine */
 
-const INSTALL = path.join(systemRoot(), 'bin', 'install.sh');
-export const NEWEST_MS = 3 * 60_000;
-export const LAY_MS = 30 * 60_000;
-
-/** The installer's words without a mirror's login, which ends at the last @ before the path, as curl reads it. @param {string} text */
-export const noLogin = (text) => text.replace(/\/\/[^/\s]+@/g, '//');
-
-/** Its own words for a stop. @param {string} text */
-const whyOf = (text) => noLogin((text.trim().split('\n').at(-1) ?? '').replace(/^install\.sh: /, ''));
-
-/** The installer alone reads a release's source and lays it. A killed one's lock is taken over by the next. @param {string[]} args @param {number} timeout @param {Machine & { version?: string }} o @returns {{ out: string, why: string | null }} */
-export function install(args, timeout, { home, env, version }) {
-  const r = spawnSync('sh', [INSTALL, ...args], { env: { ...env, HOME: home, RT_VERSION: version ?? '' }, encoding: 'utf8', timeout, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
-  const late = /** @type {NodeJS.ErrnoException | undefined} */ (r.error)?.code === 'ETIMEDOUT';
-  if (late) return { out: '', why: `the download did not end in ${timeout / 60_000} minutes and was stopped` };
-  if (r.error) return { out: '', why: r.error.message };
-  return { out: r.stdout.trim(), why: r.status === 0 ? null : whyOf(r.stderr) || `bin/install.sh exited ${r.status ?? r.signal}` };
-}
+export { install, LAY_MS, NEWEST_MS, noLogin };
 
 /**
  * Each live deployment the schedule names, with the release the folder its line runs is at, null where that is not read.

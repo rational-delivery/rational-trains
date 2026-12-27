@@ -54,7 +54,7 @@ FROM `{{project}}.{{dataset}}.v_railgun` WHERE NOT release_pr AND merged_at IS N
 
 -- 8. Lines on main by week and area. A NULL path is a commit total: left out, or every line counts twice.
 --    The first arm must stay first: RT_REPORT_PRODUCT_FOLDERS's folders inside tools/ and ci/ are the product's.
---    A product's copy of the system (rational-trains/, rational-trains.copy) is in no area and no total: rt#407.
+--    A product's copy of the system (rational-trains/, rational-trains.copy, rational-trains.pin) is in no area and no total: rt#407.
 SELECT FORMAT_DATE('%G-W%V', DATE(committed_at, '{{time_zone}}')) wk,
        CASE WHEN REGEXP_CONTAINS(path, r'{{product_folders}}') THEN IF(REGEXP_CONTAINS(path, r'(^|/)(test|tests|__tests__)/|\.test\.|\.spec\.'), 'product tests', 'product code')
             WHEN REGEXP_CONTAINS(path, r'^(tools|ci|\.claude)/') THEN IF(REGEXP_CONTAINS(path, r'(^|/)(test|tests|__tests__)/|\.test\.|\.spec\.'), 'system tests', 'system code')
@@ -62,7 +62,7 @@ SELECT FORMAT_DATE('%G-W%V', DATE(committed_at, '{{time_zone}}')) wk,
             WHEN REGEXP_CONTAINS(path, r'^(apps|supabase|services|packages|functions)/') THEN IF(REGEXP_CONTAINS(path, r'(^|/)(test|tests|__tests__)/|\.test\.|\.spec\.'), 'product tests', 'product code')
             ELSE 'other' END area,
        SUM(additions) added, SUM(deletions) deleted
-FROM `{{project}}.{{dataset}}.main_commits_latest` WHERE path IS NOT NULL AND NOT REGEXP_CONTAINS(path, r'pnpm-lock|package-lock|\.generated\.|^rational-trains/|^rational-trains\.copy$') AND repo = '{{journal_repo}}'
+FROM `{{project}}.{{dataset}}.main_commits_latest` WHERE path IS NOT NULL AND NOT REGEXP_CONTAINS(path, r'pnpm-lock|package-lock|\.generated\.|^rational-trains\.pin$|^rational-trains/|^rational-trains\.copy$') AND repo = '{{journal_repo}}'
 GROUP BY 1, 2 ORDER BY 1, 2;
 
 -- 9. Changed lines the reviewers read, by week. From the cars, never the diffs, so an unrecorded PR is counted:
@@ -74,7 +74,7 @@ WITH cars AS (
 recorded AS (SELECT DISTINCT pr FROM `{{project}}.{{dataset}}.car_commits_latest` WHERE path IS NULL AND repo = '{{journal_repo}}'),
 lines AS (
   SELECT pr, SUM(additions) + SUM(deletions) changed FROM `{{project}}.{{dataset}}.car_diffs_latest`
-  WHERE NOT REGEXP_CONTAINS(path, r'pnpm-lock|package-lock|\.generated\.|(^|/)VERSION$|package\.json$|^rational-trains/|^rational-trains\.copy$') AND repo = '{{journal_repo}}' GROUP BY pr
+  WHERE NOT REGEXP_CONTAINS(path, r'pnpm-lock|package-lock|\.generated\.|(^|/)VERSION$|package\.json$|^rational-trains\.pin$|^rational-trains/|^rational-trains\.copy$') AND repo = '{{journal_repo}}' GROUP BY pr
 )
 SELECT FORMAT_DATE('%G-W%V', DATE(c.merged_at, '{{time_zone}}')) wk, COUNT(*) prs,
        COUNTIF(rc.pr IS NULL) prs_unrecorded, SUM(IF(rc.pr IS NULL, 0, IFNULL(l.changed, 0))) changed

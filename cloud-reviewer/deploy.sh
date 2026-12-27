@@ -17,6 +17,19 @@ config="$here/../lib/config.mjs"
 PROJECT=$(node "$config" project)
 REPO=$(node "$config" repo)
 REGION=$(node "$config" region)
+TAG=$(git rev-parse --short HEAD)
+
+# The image's inputs, which job-sync.mjs reads from this line. The tag names a commit, so they must be that commit's, or, in a
+# pinned product, the pinned release's (#2754): asked before gcloud is called at all.
+image_paths=("$rt/cloud-reviewer" "$rt/lib" "$rt/prompts" "$rt/settings.defaults.conf" "$rt/VERSION" "$rt/skills/train-review/SKILL.md" "$rt/quality/gh.mjs" "$rt/quality/gh" "$rt/quality/rates")
+read_inputs() { node "$here/job-sync.mjs" --clean && node "$here/job-sync.mjs" --inputs; }
+inputs_read=$(read_inputs)
+# The version tag names a release (#943): only inputs identical to its source tag's get it. The job names its version and
+# inputs, which job-sync.mjs reads its record against (#951).
+{ IFS=$'\t' read -r source_tag release; read -r inputs; } <<< "$inputs_read"
+if [ -z "$release" ]; then echo "deploy.sh: the image's inputs are not those of $source_tag in this checkout, so the image is tagged $TAG alone"; fi
+VERSION=$(cat "$rt/VERSION")
+labels="rt-version=v${VERSION//./-},rt-inputs=$inputs"
 
 # Resolved here, where a developer's override is, and put on the job: the job's environment is the image loader's
 # first level. A value the loader refuses stops the deploy before anything is built.
@@ -94,27 +107,6 @@ if [ -n "$deployment" ]; then
 fi
 REPOSITORY=$(node "$config" runnerRepository)
 REPO_PATH=$REGION-docker.pkg.dev/$PROJECT/$REPOSITORY/gemini-reviewer
-TAG=$(git rev-parse --short HEAD)
-
-# The tag names a commit, so the image must be that commit's code.
-image_paths=("$rt/cloud-reviewer" "$rt/lib" "$rt/prompts" "$rt/settings.defaults.conf" "$rt/VERSION" "$rt/skills/train-review/SKILL.md" "$rt/quality/gh.mjs" "$rt/quality/gh" "$rt/quality/rates")
-if [ -n "$(git status --porcelain -- "${image_paths[@]}")" ]; then
-  echo "${image_paths[*]}: uncommitted changes there: commit them first, the image is tagged $TAG" >&2
-  exit 1
-fi
-
-# The version tag names a release (#943): only inputs identical to its source tag's get it.
-VERSION=$(cat "$rt/VERSION")
-case "$(git -C "$rt" rev-parse --show-prefix)" in '') source_tag=v$VERSION ;; *) source_tag=rt-v$VERSION ;; esac
-release=
-if git rev-parse -q --verify "refs/tags/$source_tag^{commit}" >/dev/null; then
-  at_tag=$(git ls-tree -r "refs/tags/$source_tag" -- "${image_paths[@]}")
-  if [ -n "$at_tag" ] && [ "$at_tag" = "$(git ls-tree -r HEAD -- "${image_paths[@]}")" ]; then release=v$VERSION; fi
-fi
-if [ -z "$release" ]; then echo "deploy.sh: the image's inputs are not those of $source_tag in this checkout, so the image is tagged $TAG alone"; fi
-# The job names its version and inputs, which job-sync.mjs reads its record against (#951).
-inputs=$(node "$here/job-sync.mjs" --inputs)
-labels="rt-version=v${VERSION//./-},rt-inputs=$inputs"
 
 # Empty where the tag names no image; any other failed read stops the deploy.
 digest_of() {
@@ -144,6 +136,11 @@ else
   build_config=$(mktemp)
   trap 'rm -f "$build_config"' EXIT
   node "$config" --render "$rt/cloud-reviewer/cloudbuild.yaml" > "$build_config"
+  # Read again at the upload, which takes the folder as it is by now: an edit, a commit or a lay since would go out as $TAG.
+  if [ "$(read_inputs)" != "$inputs_read" ]; then
+    echo "deploy.sh: the image's inputs changed since this deploy began: nothing was built or deployed" >&2
+    exit 1
+  fi
   gcloud builds submit "$rt" --project "$PROJECT" --region "$REGION" \
     --config "$build_config" \
     --gcs-source-staging-dir "gs://${PROJECT}_cloudbuild/source" \

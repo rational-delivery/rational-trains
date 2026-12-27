@@ -248,7 +248,7 @@ test('#1046 L4 an unknown check under the earlier hold says so, and the next cur
   const run = (/** @type {string} */ cmd, /** @type {string[]} */ args) => {
     if (String(args[0]).endsWith('train/update-health.mjs')) return (checked.push(args[2]), { status: 0, stdout: `${JSON.stringify({ verdict: VERDICTS.passed, line: 'health: passed after v0.9.1', paused: 'cleared' })}\n`, stderr: '' });
     const git = args.slice(2).join(' ');
-    if (git.startsWith('symbolic-ref')) return { status: 1, stdout: '', stderr: '' };
+    if (git.startsWith('symbolic-ref') || git.endsWith(':rational-trains.pin')) return { status: 1, stdout: '', stderr: '' };
     if (git.startsWith('show ')) return { status: 0, stdout: '0.9.1\n', stderr: '' };
     return { status: 0, stdout: git.startsWith('rev-parse') ? `${SHA}\n` : '', stderr: '' };
   };

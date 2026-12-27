@@ -36,6 +36,23 @@ test('#824 tw hands tmux the view loop as bash -c arguments, so the default shel
   assert.equal(spawnSync('bash', ['-n', '-c', started[at + 2]]).status, 0, 'the loop parses as bash');
 });
 
+// protects: a pinned deployment's tab closed with no message while its folder waits to be laid (process)
+test("tw keeps the tab of a pinned worktree whose folder is not laid, and leaves out one whose committed copy is gone", () => {
+  const [pin, copy] = ['pinned-wt', 'copied-wt'].map((name) => path.join(dir, 'laid', name));
+  write(path.join(pin, 'rational-trains.pin'), 'release 0.8.11\n');
+  write(path.join(copy, 'rational-trains.copy'), 'source example-owner/example-system\n');
+  const bin = path.join(dir, 'laid', 'bin');
+  const lines = [[pin, 'shop'], [copy, 'copy']].map(([wt, name]) => `4 * * * * '${wt}/rational-trains/train/dispatch.sh' --tick >> /l 2>&1  # #706 train dispatcher, deployment ${name}`);
+  write(path.join(bin, 'cron.txt'), `${lines.join('\n')}\n`);
+  write(path.join(bin, 'crontab'), `#!/bin/sh\ncat '${bin}/cron.txt'\n`, 0o755);
+  const tw = (/** @type {string[]} */ ...args) => spawnSync('bash', [TW, ...args], { encoding: 'utf8', env: { ...process.env, HOME: path.join(dir, 'laid'), PATH: `${bin}:${process.env.PATH}`, RT_PLATFORM_STANDIN: 'linux' } });
+  const view = (/** @type {string} */ wt) => `${wt}/rational-trains/train/watch/train-watch`;
+  const r = tw('-l');
+  assert.deepEqual(r.stdout.trim().split('\n').map((l) => l.split('\t').slice(1)), [['shop', view(pin)]], r.stderr);
+  assert.equal(r.stderr.trim(), `tw: copy's ${view(copy)} is not there to run: its tab is left out`);
+  assert.deepEqual([tw('listed', 'shop', view(pin)).status, tw('listed', 'copy', view(copy)).status], [0, 1], "the loop's own question, which closes the tab");
+});
+
 const WATCH = fileURLToPath(new URL('../../train/watch/train-watch', import.meta.url));
 const HERE = path.dirname(WATCH);
 const SPEND = { requests: 412, tokens: { input: 1200, cache_write: 2_500_000, cache_read: 91_000_000, output: 64_000 }, usd: 38.5, unpriced: 0 };

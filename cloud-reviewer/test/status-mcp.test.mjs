@@ -563,7 +563,7 @@ test('#834 the real read-only adapter: an older journal named, a missing one lef
 test('#834 launched from a plugin cache into two products: each its own snapshot and journal, though their issues overlap', async () => {
   const cache = tmp('plugin-cache');
   fs.mkdirSync(path.join(cache, 'train', 'status'), { recursive: true });
-  fs.copyFileSync(SERVER, path.join(cache, 'train', 'status', 'mcp-server.mjs'));
+  for (const file of ['mcp-server.mjs', 'copy-place.mjs']) fs.copyFileSync(path.join(ROOT, 'train', 'status', file), path.join(cache, 'train', 'status', file));
   const server = path.join(cache, 'train', 'status', 'mcp-server.mjs');
   const repos = { alpha: `${OWNER}/alpha`, beta: `${OWNER}/beta` };
   const car = (/** @type {string} */ repo) => ({ pr: 1901, recorded_at: AT, source: 't', car_issue: 901, train_issue: 900, state: 'MERGED', branch: 'feat/901-x', opened_at: AT, repo });

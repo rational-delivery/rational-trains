@@ -53,6 +53,7 @@
                 "why": { "type": "string", "description": "The reason word for word, never shortened." },
                 "lines": { "type": "array", "items": { "type": "string" }, "description": "The reason, each ❌ item a line." },
                 "commands": { "type": "array", "items": { "type": "string" }, "description": "Each command the reason names, once, in its order." },
+                "unfinished": { "const": true, "description": "#2800: its way back failed too, so the dispatcher's worktree stands at a release that is installed in part; `commands` then holds the way back by hand. It stays, at main's commit too, until an activation ends or the worktree is back. Absent on any other failure." },
                 "train": { "type": ["integer", "null"], "description": "The train it holds back: the running one, else the next ready one; null with none, never a number made up." }
               }
             },

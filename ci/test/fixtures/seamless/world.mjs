@@ -39,9 +39,10 @@ function system(at, git, { versions, standIns, each }) {
   fs.copyFileSync(path.join(BLANK, 'rational-trains.product.conf'), path.join(at, 'rational-trains.product.conf'));
   fs.appendFileSync(path.join(at, 'rational-trains.product.conf'), DECIDED);
   git(at, 'init', '-q', '-b', 'main');
-  const [n, n1] = versions;
+  const [n, n1, ...later] = versions;
   const stood = { renamed: standIns ? [[STAND_IN.old, STAND_IN.renamed]] : [], ...(standIns ? { kept: [[STAND_IN.added, STAND_IN.value]] } : {}) };
-  for (const [version, entries] of /** @type {const} */ ([[n, []], [n1, [{ version: n1, settings: { removed: [GONE], ...stood }, machine: [] }]]])) {
+  const migration = [{ version: n1, settings: { removed: [GONE], ...stood }, machine: [] }];
+  for (const [version, entries] of /** @type {const} */ ([[n, []], [n1, migration], ...later.map((v) => [v, migration])])) {
     const retired = JSON.stringify([{ variable: GONE, removedIn: n1, until: next(n1), what: 'the PostHog host' }]);
     const own = entries.length ? standIn('standInOld', STAND_IN.renamed, STAND_IN.old) + standIn('standInAdded', STAND_IN.added) : standIn('standInOld', STAND_IN.old);
     if (standIns) edit(path.join(at, 'lib/settings.mjs'), (t) => t.replace(/\{ key: 'standInOld'.*?\{ key: 'repoCodes',|\{ key: 'repoCodes',/, `${own}${REGISTERED}`));
@@ -56,7 +57,7 @@ function system(at, git, { versions, standIns, each }) {
   }
 }
 
-/** @param {{ versions?: string[], standIns?: boolean, each?: (at: string, version: string) => void }} [o] versions: N's and N+1's; standIns: #2073's; each: a version's tree just before its commit */
+/** @param {{ versions?: string[], standIns?: boolean, each?: (at: string, version: string) => void }} [o] versions: N's, N+1's and any later ones; standIns: #2073's; each: a version's tree just before its commit */
 export function world({ versions = [N, N1], standIns = false, each } = {}) {
   const [n, n1] = versions;
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'seamless-')));

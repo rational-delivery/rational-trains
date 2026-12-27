@@ -190,7 +190,7 @@ test("#109 the dispatcher's tick proposes it last, and a tick never fails on it"
 test('#109 the command the skills run says the proposal in one line', () => {
   const tool = path.join(systemRoot(), 'train/copy-offer.mjs');
   const none = spawnSync(process.execPath, [tool, '--root', product(null)], { encoding: 'utf8' });
-  assert.deepEqual([none.status, none.stdout], [0, 'copy offer: none (no rational-trains.copy: the system is not a copy here)\n']);
+  assert.deepEqual([none.status, none.stdout], [0, 'copy offer: none (no rational-trains.pin and no rational-trains.copy: the system is not a copy here)\n']);
   assert.equal(spawnSync(process.execPath, [tool, '--bad'], { encoding: 'utf8' }).status, 2);
   for (const skill of ['train-depot', 'train-groom']) assert.match(fs.readFileSync(path.join(systemRoot(), 'skills', skill, 'SKILL.md'), 'utf8'), /node rational-trains\/train\/copy-offer\.mjs/, `${skill} runs it`);
 });

@@ -96,7 +96,7 @@ GitHub (issues, PRs, commits, fragments, notes) is in **English**.
 The work goes in its own worktree from `origin/main`, never the primary
 checkout (AGENTS.md, "every task gets a worktree"): `git worktree add -b
 fix/<slug> ../<prefix>polish-<date> origin/main` (`<prefix>` the deployment's
-worktree prefix, #1644: `worktreePrefix()` in `rational-trains/quality/sessions.mjs` makes it, `<deployment>-wt-` for a deployment that names itself), then the
+worktree prefix, #1644: `worktreePrefix()` in `rational-trains/quality/sessions.mjs` makes it, `<deployment>-wt-` for a deployment that names itself). In a product with `rational-trains.pin`, run `~/.local/bin/rt lay --root <the worktree>` next (`~/.local/bin/rational-trains` where `rt` is another program). Then the
 product's install (`RT_INSTALL_COMMAND`) and the copy of the app's `.env` (the `.env` in the folder `node
 rational-trains/lib/product.mjs appDir` prints, as AGENTS.md's recipe has it;
 `rational-trains.env` needs none: the primary checkout's is read; AGENTS.md

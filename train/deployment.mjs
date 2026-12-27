@@ -289,7 +289,7 @@ function itemsOf(c, io) {
     {
       group: 'This machine',
       label: "the dispatcher's schedule (LaunchAgent)",
-      check: () => agentVerdict(ticks, labelOf('dispatcher', deployment), `${RT}train/dispatch.sh --install from this checkout, or switch it on in Login Items`, path.join(places().worktree, `${RT}train/dispatch.sh`)),
+      check: () => agentVerdict(ticks, labelOf('dispatcher', deployment), `${RT}train/dispatch.sh --install from this checkout, or switch it on in Login Items`, places().worktree),
     },
   ];
 

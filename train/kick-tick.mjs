@@ -10,11 +10,11 @@ import { linesOf } from './dispatch-cron.mjs';
 /** #1855: a waited tick's own time, past its wait for a running one. */
 const TICK_MIN = 20;
 
-/** @param {string} script @param {NodeJS.ProcessEnv} env @param {string} log @returns {number | undefined} */
-export function startTick(script, env, log) {
+/** @param {string[]} words the command and its arguments @param {NodeJS.ProcessEnv} env @param {string} log @returns {number | undefined} */
+export function startTick([command, ...args], env, log) {
   const fd = fs.openSync(log, 'a');
   try {
-    const child = spawn(script, ['--tick'], { detached: true, stdio: ['ignore', fd, fd], env, cwd: env.HOME || '/' });
+    const child = spawn(command, args, { detached: true, stdio: ['ignore', fd, fd], env, cwd: env.HOME || '/' });
     child.on('error', (error) => process.stderr.write(`== the kicked tick did not start (${error.message})\n`));
     child.unref();
     return child.pid;
@@ -26,12 +26,12 @@ export function startTick(script, env, log) {
 /**
  * #1855: the tick in the foreground, its output into the cron log as a background tick's goes; done only once its
  * ingestion saved the configuration's run (ingest.mjs's `go-config.json`, in the state folder) while it was waited for.
- * @param {string} script @param {NodeJS.ProcessEnv} env @param {{ cronLog: string, kickWaitSeconds: number, beatDir: string }} c @param {string | null} stale
+ * @param {string[]} words the command and its arguments @param {NodeJS.ProcessEnv} env @param {{ cronLog: string, kickWaitSeconds: number, beatDir: string }} c @param {string | null} stale
  */
-export function waitedTick(script, env, c, stale) {
+export function waitedTick([command, ...args], env, c, stale) {
   // A second early: a filesystem that keeps whole seconds.
   const since = Date.now() - 1000;
-  const r = spawnSync(script, ['--tick'], { env, cwd: env.HOME || '/', encoding: 'utf8', timeout: (c.kickWaitSeconds + TICK_MIN * 60) * 1000, stdio: ['ignore', 'pipe', 'pipe'] });
+  const r = spawnSync(command, args, { env, cwd: env.HOME || '/', encoding: 'utf8', timeout: (c.kickWaitSeconds + TICK_MIN * 60) * 1000, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     fs.appendFileSync(c.cronLog, `${r.stdout ?? ''}${r.stderr ?? ''}`);
   } catch {
