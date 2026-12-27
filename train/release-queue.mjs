@@ -18,6 +18,7 @@ import { githubHost } from '../lib/code-host/github/pr.mjs';
 import { productGiven, systemPrefix } from '../lib/system-root.mjs';
 import { copyAlone, mainStart, verifyCopyMerge } from './copy-update.mjs';
 import { config, timeZone } from '../lib/config.mjs';
+import { issueOfBranch, issueOfTitle } from '../lib/car-issue.mjs';
 import { CHANGELOG_ANCHOR, releaseFiles, shortName, withManifestVersion } from './release-files.mjs';
 import { stateRoot } from '../lib/files.mjs';
 import { lockCommand, probe } from '../lib/lock.mjs';
@@ -33,7 +34,7 @@ import { checkLockedTests } from './queue-locked-tests.mjs';
 import { permissionHold, startHolds } from './queue-holds.mjs';
 import { checkHandOver } from './queue-hand-over.mjs';
 import { checkTripwire } from './tripwire.mjs';
-import { carIssue, carNoteRefusal, issueOfBranch, issueOfTitle, knownCar, noteWhere, prAtHead } from './queue-notes.mjs';
+import { carIssue, carNoteRefusal, knownCar, noteWhere, prAtHead } from './queue-notes.mjs';
 import { trainCarried } from './queue-history.mjs';
 import { backToEntry, leaveAsFound } from './queue-back.mjs';
 import { HEAD_POLL_MS, HEAD_WAIT_MS, publishHead, treeTests, valueOf, waitForHead } from './queue-ci.mjs';
@@ -41,15 +42,15 @@ import { authorityHold, heldComment } from './queue-authority.mjs';
 import { tagRelease } from './release-tag.mjs';
 import { publishReleases } from './queue-artifacts.mjs';
 import { recordStop, stopComment, stopHint } from './queue-stop.mjs';
-import { teed } from './command-result.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { teed } from '../lib/command-result.mjs';
+import { isMain } from '../lib/main.mjs';
 import { checkGo, goHold, refreshCommand } from './plan-digest.mjs';
 import { checkRedChecks, checkReleaseReview, coAuthorOf, isTrainBranch, releaseHoldOf } from './queue-release-review.mjs';
 import { holdingOf, orderOverlaps } from './queue-order.mjs';
 import { lanesOf, queueLanes } from './lease.mjs';
 
 export { cloudRunCache, cloudTestArgs, runCloudTests, stopHint, waitForHead };
-export { issueOfBranch, issueOfPr, issueOfTitle, PR_HEAD_FIELDS } from './queue-notes.mjs';
+export { PR_HEAD_FIELDS } from './queue-notes.mjs';
 
 /** The queue's lock: machine-wide and shared by every deployment on this machine, on purpose (#1637): one box, one release. */
 export const LOCK = path.join(stateRoot(), 'release.lock');

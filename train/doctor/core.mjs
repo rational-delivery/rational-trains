@@ -4,6 +4,7 @@ import path from 'node:path';
 import { signedIn } from '../../lib/claude-login.mjs';
 import { claudeCli, desktopCliDir } from '../../lib/config.mjs';
 import { managedFiles } from '../../lib/managed-settings.mjs';
+import { tilde, where } from '../../lib/platform.mjs';
 import { runtimeVerdict } from '../../lib/runtime.mjs';
 import { API_KEY, claudeAccess, ENV_FILE, overridesOf, PRODUCT_FILE } from '../../lib/settings.mjs';
 import { productGiven, systemPrefix } from '../../lib/system-root.mjs';
@@ -13,7 +14,7 @@ import { conductorPush, deploymentIn } from '../push-handoff.mjs';
 import { pushDeclined } from '../watchdog.mjs';
 import { subscriptionAt } from '../setup/claude-accounts.mjs';
 import { accountSettings, ANNOUNCE_TOOLS, CLAUDE_SETTINGS, factoryRules, FACTORY, knowsFactory, missingRules } from '../setup/claude-settings.mjs';
-import { sessionListing } from '../setup/plugin-settings.mjs';
+import { sessionListing } from '../../lib/plugin-settings.mjs';
 import { masked, readScheduleLine } from '../watch/schedule-line.mjs';
 import { defaultAccount } from '../usage.mjs';
 import { socketsOf } from '../arrival.mjs';
@@ -70,12 +71,6 @@ const ok = (found) => ({ level: 'ok', found });
 const fail = (found, fix) => ({ level: 'fail', found, fix });
 /** @param {string} found @param {string} fix @returns {Result} */
 const warn = (found, fix) => ({ level: 'warn', found, fix });
-
-/** A path under the home as `~/…`, a Windows user's folder as `<user>`, so no user name is printed. @param {string} file @param {string} home */
-export const tilde = (file, home) => (file === home || file.startsWith(`${home}/`) ? `~${file.slice(home.length)}` : file).replace(/^(\/mnt\/[a-z]\/Users\/)[^/]+/i, '$1<user>');
-
-/** Where the shell's PATH, or `dirs`, finds a command; '' for nowhere. @param {Io} io @param {string} name @param {string} [dirs] */
-export const where = (io, name, dirs) => (dirs ? io.run('sh', ['-c', 'PATH=$1; command -v "$2"', 'sh', dirs, name]) : io.run('sh', ['-c', 'command -v "$1"', 'sh', name])).stdout.trim();
 
 /** @param {Io} io @param {keyof typeof INSTALL} name */
 const installOf = (io, name) => String(INSTALL[name][io.platform === 'darwin' ? 0 : 1]);

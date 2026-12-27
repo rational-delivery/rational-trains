@@ -6,7 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 import { beatAge, beatCars, beatFresh, beatLoad } from '../beat-file.mjs';
 import { barLines, fillLine } from './train-bar.mjs';
 import { carFigure, carMoments, trainLine as railgunTrainLine } from './train-railgun.mjs';

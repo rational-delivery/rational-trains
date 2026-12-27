@@ -6,7 +6,7 @@
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { guiDomain } from '../lib/launchd.mjs';
 import { platformOf } from '../lib/platform.mjs';
 

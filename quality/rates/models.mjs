@@ -8,7 +8,8 @@ import { CODEX_MODEL, DEEPSEEK_SERVED, servedBy } from '../../cloud-reviewer/lib
 import { carReviewers } from '../../lib/reviewers.mjs';
 import { closeoutReviewerList, loadSettings, REGISTRY } from '../../lib/settings.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
-import { TEMPLATES, TEXTS } from '../../train/setup/templates.mjs';
+import { TEXTS } from '../../train/setup/templates.mjs';
+import { TEMPLATES } from '../../lib/issue-templates.mjs';
 
 /** @typedef {Pick<import('../../lib/settings.mjs').Settings, 'get' | 'resolve'>} Settings */
 /** @typedef {{ model: string, roles: string[] }} Selected */

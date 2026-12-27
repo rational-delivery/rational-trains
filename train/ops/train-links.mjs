@@ -4,7 +4,7 @@
 //   {"deployment":…,"checkout":…,"issue":{"url","why"},"guard":{"url","why"},"attach":…,"attach_why":…}
 // The tracker's addresses are built here, never in train/ops/core, which names no host; the pane and the start card (#1652) read it.
 
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 import { loadConfig } from '../../lib/config.mjs';
 import { checkoutRoot, loadSettings, primaryCheckout } from '../../lib/settings.mjs';
 import { BoardOff, boardOn } from '../../quality/board.mjs';

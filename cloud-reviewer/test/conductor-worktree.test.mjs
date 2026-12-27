@@ -7,10 +7,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { conductorPlace, conductorsVerdict, trusts } from '../../lib/conductor-worktree.mjs';
+import { conductorPlace, conductorsVerdict, trusts } from '../../train/conductor-worktree.mjs';
 import { conductorsDir, OWN_STATE, stateDir } from '../../lib/files.mjs';
 import { loadSettings } from '../../lib/settings.mjs';
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { FIRST_RUN } from '../../train/conductor-start.mjs';
 import { config, filesOf, tick } from '../../train/dispatch.mjs';
 import { reap } from '../../train/worktree-reaper.mjs';

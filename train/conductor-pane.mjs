@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { attachLine, sessionOf, socketsOf } from './arrival.mjs';
-import { firstLine } from './command-result.mjs';
+import { firstLine } from '../lib/command-result.mjs';
 import { readJson, trainLock } from '../lib/files.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { selfMatchingWait, waitLoop } from '../lib/self-matching.mjs';

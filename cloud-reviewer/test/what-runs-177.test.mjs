@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { main, NOT_KNOWN, whatRuns } from '../../lib/files.mjs';
 import { cronLine, dispatcherStep, install } from '../../train/dispatch-cron.mjs';
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 import { OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
 

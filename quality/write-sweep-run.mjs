@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { record } from './record.mjs';
 import { billedCost, perMinute } from '../ci/build-times.mjs';
 import { region } from '../lib/config.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 /** The machine cloudbuild-sweep.yaml and cloudbuild-e2e.yaml ask for. */
 const MACHINE = 'E2_HIGHCPU_8';

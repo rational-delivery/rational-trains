@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { firstLine } from './command-result.mjs';
+import { firstLine } from '../lib/command-result.mjs';
 import { loadSettings } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 

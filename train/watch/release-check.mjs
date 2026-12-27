@@ -7,12 +7,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 import { readJson } from '../../lib/files.mjs';
 import { sourceIn } from '../../lib/plugin-refresh.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { inRange, outsideLine, reinstallLine, supportedRange } from '../../lib/version.mjs';
-import { catalog } from '../setup/plugin-settings.mjs';
+import { catalog } from '../../lib/plugin-settings.mjs';
 import { readyRelease } from '../fetched-release.mjs';
 import { compare, parse } from '../version-words.mjs';
 import { machineRoot } from './ui-settings.mjs';

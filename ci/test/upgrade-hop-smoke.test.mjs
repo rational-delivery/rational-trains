@@ -11,7 +11,7 @@ import readline from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { formatRecord } from '../copy-integrity.mjs';
-import { artifactFiles } from '../copy-refresh.mjs';
+import { artifactFiles } from '../../lib/release-names.mjs';
 import { config } from '../../lib/config.mjs';
 import { activationFile, readJson, stateDir } from '../../lib/files.mjs';
 import { folderTransport, inbox } from '../../lib/inbox.mjs';

@@ -11,13 +11,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { holdLock, named, upgradeLock } from '../lib/files.mjs';
 import { hold, letGo, markHeld } from '../lib/lock.mjs';
 import { prompt } from '../lib/prompts.mjs';
-import { firstLine, runner, userBus } from './command-result.mjs';
+import { firstLine, runner, userBus } from '../lib/command-result.mjs';
 import { inHand } from './ops/core/upgrade.mjs';
 import { FIRST } from './ops/hub-address.mjs';
 import { startOf } from './status/mcp-sessions.mjs';
@@ -97,7 +97,7 @@ function handed(c, run, id) {
 /** The Claude accounts that could take it: signed in, with this checkout trusted; or why none can. @param {any} c @param {any} run @param {Workspace} at @returns {Promise<{ accounts: { name: string, dir: string }[] } | Refused>} */
 async function accountsFor(c, run, at) {
   if (run(c.tmux, ['-V'], { timeout: 30_000 }).status !== 0) return { why: 'tmux is not here' };
-  const [{ onKey }, { accountsOf, unsetAccount }, { signedIn }, { claudeOn, openOnce, trusts }] = await Promise.all([import('./conductor-start.mjs'), import('./usage.mjs'), import('../lib/claude-login.mjs'), import('../lib/conductor-worktree.mjs')]);
+  const [{ onKey }, { accountsOf, unsetAccount }, { signedIn }, { claudeOn, openOnce, trusts }] = await Promise.all([import('./conductor-start.mjs'), import('./usage.mjs'), import('../lib/claude-login.mjs'), import('./conductor-worktree.mjs')]);
   const all = accountsOf(c.env);
   const signed = onKey(c) ? [unsetAccount(all, c.env)] : all.filter((a) => signedIn(a, { env: c.env }));
   if (!signed.length) return { why: 'no Claude account is signed in here' };

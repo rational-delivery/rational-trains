@@ -9,7 +9,7 @@ import { defaultIo, runChecks } from '../../train/doctor.mjs';
 import { CLAUDE_HOST } from '../../train/doctor/claude-host.mjs';
 import { CORE } from '../../train/doctor/core.mjs';
 import { productRoot, systemRoot } from '../../lib/system-root.mjs';
-import { catalog } from '../../train/setup/plugin-settings.mjs';
+import { catalog } from '../../lib/plugin-settings.mjs';
 import { atTheUpdate } from './fixtures/rehearsal-world.mjs';
 
 const { key, marketplace } = catalog();

@@ -2,7 +2,7 @@
 // Claude Code as the doctor's conductor host: its announcement permissions (#2377), and whether it loads the plugin (#2549).
 import path from 'node:path';
 
-import { CLAUDE_ANNOUNCE } from '../../lib/conductor-worktree.mjs';
+import { CLAUDE_ANNOUNCE } from '../conductor-worktree.mjs';
 import { claudeCli } from '../../lib/config.mjs';
 import { interfaceOf } from '../../lib/plugin-interface.mjs';
 import { PIN_FILE } from '../../lib/pin.mjs';
@@ -10,7 +10,7 @@ import { copyVersion, discover, pluginVersion } from '../../lib/plugin-version.m
 import { compareReleases } from '../../lib/release.mjs';
 import { COPY_FILE, productRoot, SYSTEM_FOLDER, systemPrefix } from '../../lib/system-root.mjs';
 import { shellWord } from '../ops/core/components.mjs';
-import { catalog, pinnedSource, readClaudeSettings, registered, teammateSteps } from '../setup/plugin-settings.mjs';
+import { catalog, pinnedSource, readClaudeSettings, registered, teammateSteps } from '../../lib/plugin-settings.mjs';
 
 /**
  * @typedef {Pick<import('./core.mjs').Io, 'env' | 'home' | 'platform' | 'run' | 'list' | 'exists'> & { root: string, where: (name: string) => string, tilde: (file: string) => string }} Asked
@@ -29,7 +29,7 @@ function rootWords(root, tilde) {
   return ` --root ${shown.startsWith('~/') ? `~/${shellWord(shown.slice(2))}` : shellWord(shown)}`;
 }
 
-/** @param {string} root @param {import('../setup/plugin-settings.mjs').Catalog} cat @param {Asked['tilde']} tilde */
+/** @param {string} root @param {import('../../lib/plugin-settings.mjs').Catalog} cat @param {Asked['tilde']} tilde */
 function installCure(root, cat, tilde) {
   let source = null;
   try {
@@ -41,7 +41,7 @@ function installCure(root, cat, tilde) {
   return source ? `${teammateSteps(cat, source).map((argv) => argv.join(' ')).join(' && ')} from this checkout` : `node ${systemPrefix()}train/setup/wizard.mjs --only plugin${rootWords(root, tilde)}`;
 }
 
-/** @param {string} root @param {{ root: string, scope: string }} at @param {import('../setup/plugin-settings.mjs').Catalog} cat @param {{ copied: boolean, pinned: boolean, account: string }} o  copied: a pin too; account: the refresh's words for the profile asked */
+/** @param {string} root @param {{ root: string, scope: string }} at @param {import('../../lib/plugin-settings.mjs').Catalog} cat @param {{ copied: boolean, pinned: boolean, account: string }} o  copied: a pin too; account: the refresh's words for the profile asked */
 function updateCure(root, at, { key, marketplace }, { copied, pinned, account }) {
   if (!copied) return `claude plugin marketplace update ${marketplace} && claude plugin update ${key} --scope ${at.scope}`;
   const [copy, plugin] = [copyVersion(root)?.version, pluginVersion(at.root).version];

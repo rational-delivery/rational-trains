@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { factoryRules } from '../../train/setup/claude-settings.mjs';
-import { CLAUDE_SETTINGS } from '../../train/setup/plugin-settings.mjs';
+import { CLAUDE_SETTINGS } from '../../lib/plugin-settings.mjs';
 import { newOutcome, startRefused } from '../../train/update-run.mjs';
 import { runCommand } from '../../train/update-trial.mjs';
 

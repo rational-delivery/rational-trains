@@ -22,7 +22,7 @@ function world(t) {
   for (const version of ['0.8.10', '0.8.11']) {
     const release = path.join(releasesDir(home), version);
     const tree = path.join(release, SYSTEM_FOLDER);
-    const own = ['settings.defaults.conf', 'cloud-reviewer/lib/main.mjs', 'train/rt.mjs',
+    const own = ['settings.defaults.conf', 'train/rt.mjs',
       ...fs.readdirSync(path.join(systemRoot(), 'lib')).filter((f) => f.endsWith('.mjs')).map((f) => `lib/${f}`)];
     for (const rel of own) {
       fs.mkdirSync(path.dirname(path.join(tree, rel)), { recursive: true });

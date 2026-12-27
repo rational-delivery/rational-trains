@@ -20,7 +20,7 @@ import { PIN_FILE, readPin } from '../lib/pin.mjs';
 import { googleCloudOff, loadSettings } from '../lib/settings.mjs';
 import { productRoot, SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
 import { claimObject, releaseObject, renewObject, storeOf } from '../train/lease.mjs';
-import { isMain } from './lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 const USAGE = 'node rational-trains/cloud-reviewer/job-sync.mjs [--dry-run] [--downgrade --to v<version>] | --inputs | --clean';
 const JOB = 'gemini-reviewer';

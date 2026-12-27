@@ -14,7 +14,7 @@ import { productRoot, systemPrefix } from '../lib/system-root.mjs';
 import { querySync } from '../quality/journal-sync.mjs';
 import { qualityOff } from '../quality/record.mjs';
 import { ofRepo, trainInputsSql, writeStore } from '../quality/journal.mjs';
-import { firstLine, runner } from './command-result.mjs';
+import { firstLine, runner } from '../lib/command-result.mjs';
 import { snapshotNow } from './status/snapshot-now.mjs';
 import { trainInputs } from './lease.mjs';
 

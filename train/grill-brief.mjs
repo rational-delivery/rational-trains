@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import { config } from '../lib/config.mjs';
 import { isModelName } from '../lib/settings.mjs';
 import { systemRoot } from '../lib/system-root.mjs';
-import { isMain, runMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain, runMain } from '../lib/main.mjs';
 import { TOOLS } from '../cloud-reviewer/claude-pr.mjs';
 import { CODEX_MODEL, git, requireCodexLogin } from '../cloud-reviewer/codex-train.mjs';
 import { runRow } from '../cloud-reviewer/codex-run.mjs';

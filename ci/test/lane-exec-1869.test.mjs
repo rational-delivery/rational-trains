@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { evidenceOf } from '../../train/command-result.mjs';
+import { evidenceOf } from '../../lib/command-result.mjs';
 import { laneFile, main } from '../../train/lane-exec.mjs';
 
 const CAR = 1869;

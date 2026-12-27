@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { compareVersions, SOURCE } from '../ci/copy-refresh.mjs';
 import { systemFolderOf } from '../ci/system-smoke.mjs';
 import { BASELINE_DIR, lowerBaselines, releaseLines } from '../ci/static/ratchet.mjs';

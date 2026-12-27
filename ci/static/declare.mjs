@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 import { CONTEXT_FILE, readContextFile } from './context.mjs';
 import { BASELINE_DIRS, judgeTool } from './ratchet.mjs';
 import { configDigest } from './registry.mjs';

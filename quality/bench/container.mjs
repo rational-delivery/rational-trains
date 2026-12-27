@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import readline from 'node:readline';
 import { parseArgs } from 'node:util';
 
-import { isMain, runMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain, runMain } from '../../lib/main.mjs';
 
 export const WORKDIR = '/testbed';
 export const TOOL_NAME = 'run';

@@ -7,7 +7,8 @@ import path from 'node:path';
 
 import { agentFile, labelOf, minutesOf, readAgent, renderAgent } from '../../lib/launchd.mjs';
 import { MIGRATIONS } from '../../lib/update-migrations.mjs';
-import { moveTickMinute, SCHEDULE, scheduleOf, tagOf } from '../../train/dispatch-cron.mjs';
+import { moveTickMinute, tagOf } from '../../train/dispatch-cron.mjs';
+import { SCHEDULE, scheduleOf } from '../../lib/schedule.mjs';
 import { MACHINE, TICK_READER } from '../../train/update-migrate.mjs';
 import { settingsStep } from '../../train/update-trial.mjs';
 

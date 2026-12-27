@@ -5,7 +5,7 @@ import { directionFiles, placesAt } from '../lib/instructions.mjs';
 import { ConfigError, parseEnvFile, PRODUCT_FILE, readIfThere } from '../lib/settings.mjs';
 import { SYSTEM_FOLDER } from '../lib/system-root.mjs';
 import { CHANGELOG_ANCHOR, OLD_RELEASE_FILES } from './release-files.mjs';
-import { CLAUDE_SETTINGS, pluginChangeAlone, pluginUnshared } from './setup/plugin-settings.mjs';
+import { CLAUDE_SETTINGS, pluginChangeAlone, pluginUnshared } from '../lib/plugin-settings.mjs';
 
 /** @typedef {{ file: string, state: 'uncommitted' | 'unpushed' | 'ignored' | 'yours', main: string | null, rule?: string }} WizardChange */
 

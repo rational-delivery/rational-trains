@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { classRecord } from '../ci/static/classes.mjs';
 import { count } from '../ci/static/context.mjs';
 import { CLASSES } from '../ci/static/crapper.mjs';

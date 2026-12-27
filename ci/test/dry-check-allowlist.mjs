@@ -118,13 +118,6 @@ export const ALLOWED = [
     why: "Proves the first product's handed-in values equal the old literals reader by reader (#1550), on its real files, and skips where the checkout holds none of them. Once there is no old path it has nothing to compare with, and goes.",
   },
   {
-    path: 'rational-trains/quality/migration-ledger.mjs',
-    phrase: 'OLD_DATABASE = ',
-    kind: 'old-path',
-    followUp: OLD_PATHS_FOLLOW_UP,
-    why: "The database's places before #1596, the first product's Supabase migrations and functions folders: what an unset RT_MIGRATIONS_DIR and RT_FUNCTIONS_DIR read, for the ledger, the hours estimate (human.mjs) and the board's manual steps (project-fields.mjs) alike. The product names its own in #1599; this stays as the way back.",
-  },
-  {
     path: 'rational-trains/ci/static/osv.mjs',
     phrase: 'OLD_IMPORT_ROOTS = ',
     kind: 'old-path',

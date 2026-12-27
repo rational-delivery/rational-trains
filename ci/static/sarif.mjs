@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { isObject } from './context.mjs';
 import { NOT_RUN } from './registry.mjs';
 import { shape } from './run.mjs';
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 import { ownArgv } from '../../lib/seams/validate.mjs';
 
 const USAGE = 'usage: node rational-trains/ci/static/sarif.mjs --declaration <file>   (under RT_SEAM_INVOCATION and RT_SEAM_RESULT)';

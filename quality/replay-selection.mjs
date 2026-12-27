@@ -13,7 +13,7 @@ import { parseArgs } from 'node:util';
 
 import { gcloudToken, ofRepo, query } from './journal.mjs';
 import { ghJson } from './gh.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { REPO_ROOT, loadProduct } from '../lib/product.mjs';
 import { bqMs } from '../lib/time.mjs';
 import { systemRoot } from '../lib/system-root.mjs';

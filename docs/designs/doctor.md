@@ -136,7 +136,7 @@ file of the doctor's own (`train/doctor.mjs`, `train/doctor/`) names `gh`
 - **each skill listed once** (`skills.listed-once`, #2159): for each
   account the trains use, what a session in this checkout lists, read from
   the files by the plugin's own listing rule (`sessionListing` in
-  `train/setup/plugin-settings.mjs`): the account's `settings.json`, the
+  `lib/plugin-settings.mjs`): the account's `settings.json`, the
   project's and its `settings.local.json` turn the plugin on or off and give
   the overrides, a personal pointer goes over a project copy of its name, and
   an override hides a bare name. A machine-wide pointer another deployment

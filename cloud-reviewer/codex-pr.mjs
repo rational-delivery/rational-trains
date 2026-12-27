@@ -7,7 +7,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { planLogin, reviewPr, readRates, rateWarning, CODEX_MODEL } from './codex-train.mjs';
 import { keepPerHead, withPrCheckout } from './lib/pr-checkout.mjs';
-import { isMain, runMain } from './lib/main.mjs';
+import { isMain, runMain } from '../lib/main.mjs';
 import { sandboxVerdict } from './lib/codex-sandbox.mjs';
 import { record } from '../quality/record.mjs';
 import { reviewEvent } from '../quality/reviews.mjs';

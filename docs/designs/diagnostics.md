@@ -43,7 +43,7 @@ then `gh api repos/rational-delivery/rational-trains/private-vulnerability-repor
 reads back `{"enabled":true}`. No car does it.
 
 Both files are the factory's own. A copy of the system never carries them:
-`.github` is the repository's own (`REPOSITORY_OWN` in `ci/copy-refresh.mjs`),
+`.github` is the repository's own (`REPOSITORY_OWN` in `lib/release-names.mjs`),
 so neither a copy refresh nor a release's artifact (`train/release-artifact.mjs`,
 through the same `copiedFiles`) holds them, and the boundary places both on
 the system's side in `HOSTED` (`lib/boundary.mjs`). A product keeps its own

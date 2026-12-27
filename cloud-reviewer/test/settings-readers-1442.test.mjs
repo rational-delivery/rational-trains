@@ -8,7 +8,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { loadSettings, REGISTRY, REPO_ROOT, SYSTEM_FILE } from '../../lib/settings.mjs';
-import { IMAGE_VARIABLES, imageEnv } from '../lib/reviewer-settings.mjs';
+import { imageEnv } from '../lib/reviewer-settings.mjs';
+import { IMAGE_VARIABLES } from '../../lib/env-names.mjs';
 import { MAX_PROMPT_TOKENS, TIMEOUT_SECONDS } from '../lib/direct.mjs';
 import { authFile, effortDefault, ratesFile } from '../lib/deepseek.mjs';
 import { DEEPSEEK_TIMEOUT_SECONDS, PATHS, SONNET_TIMEOUT_SECONDS } from '../claude-pr.mjs';

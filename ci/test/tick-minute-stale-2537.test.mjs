@@ -8,7 +8,8 @@ import path from 'node:path';
 import { dispatcherWorktrees } from '../../lib/files.mjs';
 import { systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { ledgerFile, MIGRATIONS, readLedger, readLeft } from '../../lib/update-migrations.mjs';
-import { cronLine, placesOf, SCHEDULE, scheduleOf, staleLine, taggedLines } from '../../train/dispatch-cron.mjs';
+import { cronLine, placesOf, staleLine, taggedLines } from '../../train/dispatch-cron.mjs';
+import { SCHEDULE, scheduleOf } from '../../lib/schedule.mjs';
 import { migrateMachine, TICK_READER } from '../../train/update-migrate.mjs';
 import { scheduleLine } from '../../train/watch/schedule-line.mjs';
 

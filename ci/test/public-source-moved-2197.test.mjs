@@ -9,7 +9,7 @@ import { main as pluginRefresh } from '../../lib/plugin-refresh.mjs';
 import { ENV_FILE, PRODUCT_FILE } from '../../lib/settings.mjs';
 import { COPY_FILE, FACTORY_REPO, OLD_PUBLIC_SOURCES, PUBLIC_SOURCE, SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
 import { moveSources, movedSource, sourceMoves } from '../../lib/update-migrations.mjs';
-import { catalog, CLAUDE_SETTINGS } from '../../train/setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS } from '../../lib/plugin-settings.mjs';
 import { migrateSettings } from '../../train/update-migrate.mjs';
 import { LAUNCHER_FILES } from '../copy-integrity.mjs';
 import { judge } from '../system-smoke.mjs';

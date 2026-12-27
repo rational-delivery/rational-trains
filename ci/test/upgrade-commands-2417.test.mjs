@@ -14,7 +14,7 @@ import { catchUp, pluginRefresh, RECONNECT } from '../../train/catch-up.mjs';
 import { activationStop, components, copyText, partsBehind, shellWord } from '../../train/ops/core/components.mjs';
 import { CATCH_UP, upgradeOf } from '../../train/ops/core/upgrade.mjs';
 import { runChild, upgradeRuns } from '../../train/ops/node/posts.mjs';
-import { catalog } from '../../train/setup/plugin-settings.mjs';
+import { catalog } from '../../lib/plugin-settings.mjs';
 import { recordSession, sessionsFolder, startOf } from '../../train/status/mcp-sessions.mjs';
 import { hopOf } from '../../train/update-changes.mjs';
 

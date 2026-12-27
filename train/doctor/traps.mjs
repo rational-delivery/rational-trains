@@ -3,10 +3,9 @@ import path from 'node:path';
 
 import { FALLBACK, sandboxVerdict } from '../../cloud-reviewer/lib/codex-sandbox.mjs';
 import { conductorClaude } from '../../lib/config.mjs';
-import { jobEnv } from '../../lib/platform.mjs';
+import { jobEnv, tilde, where } from '../../lib/platform.mjs';
 import { MACHINE_DIR } from '../../lib/settings.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
-import { tilde, where } from './core.mjs';
 
 /**
  * @typedef {import('./core.mjs').Io} Io

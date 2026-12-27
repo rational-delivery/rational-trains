@@ -12,8 +12,9 @@ import { agentFile, labelOf, minutesOf, renderAgent } from '../../lib/launchd.mj
 import { pointerPlan } from '../../lib/skill-pointers.mjs';
 import { PUBLIC_SOURCE, releasesDir, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { due } from '../../lib/update-migrations.mjs';
-import { runner } from '../../train/command-result.mjs';
-import { lockOf, placesOf, readSchedule, scheduleOf, staleLine, taggedLines } from '../../train/dispatch-cron.mjs';
+import { runner } from '../../lib/command-result.mjs';
+import { lockOf, placesOf, staleLine, taggedLines } from '../../train/dispatch-cron.mjs';
+import { readSchedule, scheduleOf } from '../../lib/schedule.mjs';
 import { twPlaces, WATCHDOG_FILES, WATCHDOG_READER } from '../../train/machine.mjs';
 import { agentVerdict } from '../../train/machine-verdicts.mjs';
 import { discover, listed } from '../../train/ops/hub.mjs';

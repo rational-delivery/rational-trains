@@ -14,9 +14,9 @@ import { DEPLOYMENTS_DIR, ENV_FILE, isDeployment, isMainModule, machinePath, pri
 import { loadSqlite } from '../../lib/sqlite.mjs';
 import { hubWhy, obsoleteOf } from '../../lib/deployment-obsolete.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
-import { runner } from '../command-result.mjs';
-import { linesOf, readSchedule, TAG } from '../dispatch-cron.mjs';
-import { INSTALL_LAUNCHER, missingOf, readScheduleLine } from '../watch/schedule-line.mjs';
+import { runner } from '../../lib/command-result.mjs';
+import { linesOf, readSchedule } from '../../lib/schedule.mjs';
+import { INSTALL_LAUNCHER, missingOf, readScheduleLine, TAG } from '../watch/schedule-line.mjs';
 import { codeLabel, codeOf } from './code.mjs';
 import { redOf } from './core/model.mjs';
 import { fetcher, LOOK_MS } from './hub-fetch.mjs';

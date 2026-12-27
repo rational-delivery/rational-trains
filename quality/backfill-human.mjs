@@ -16,7 +16,7 @@ import { writeValues } from '../lib/code-host/github/board.mjs';
 import { LATE_COLUMNS, record } from './record.mjs';
 import { local } from './ride.mjs';
 import { myStatus, updateTrainStatus } from './train-status.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { bqIso, bqMs } from '../lib/time.mjs';
 import { zoneName } from '../lib/config.mjs';
 

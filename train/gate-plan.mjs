@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { statusesOf } from '../quality/board-fields.mjs';
 import { statusesSql } from '../quality/journal-statuses.mjs';
 import { gcloudToken, query } from '../quality/journal.mjs';

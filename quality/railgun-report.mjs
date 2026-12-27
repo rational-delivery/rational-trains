@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { ofRepo, query, readToken } from './journal.mjs';
 import { ghText as ghRetry } from './gh.mjs';
 import { config } from '../lib/config.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { bqIso, utcMinute } from '../lib/time.mjs';
 import { CAR_KEYS } from '../lib/reviewers.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';

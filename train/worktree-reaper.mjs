@@ -10,9 +10,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { firstLine, runner } from './command-result.mjs';
+import { firstLine, runner } from '../lib/command-result.mjs';
 import { sessionAlive } from './conductor-pane.mjs';
-import { placesOf, readSchedule, taggedLines } from './dispatch-cron.mjs';
+import { placesOf, taggedLines } from './dispatch-cron.mjs';
+import { readSchedule } from '../lib/schedule.mjs';
 import { accountsOf } from './usage.mjs';
 import { bytesSaid, freeOf, inventory, partSaid, sizeOf, underFloor } from './disk.mjs';
 import { repoOf } from '../lib/config.mjs';

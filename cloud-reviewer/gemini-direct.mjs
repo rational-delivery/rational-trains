@@ -9,7 +9,7 @@ import { accessToken, nodeFetch, reviewToolless, TIMEOUT_SECONDS } from './lib/d
 import { reviewHappened } from './lib/ladder.mjs';
 import { scrub } from './codex-train.mjs';
 import { keepPerHead, withPrCheckout } from './lib/pr-checkout.mjs';
-import { isMain, runMain } from './lib/main.mjs';
+import { isMain, runMain } from '../lib/main.mjs';
 import { record } from '../quality/record.mjs';
 import { reviewEvent } from '../quality/reviews.mjs';
 import { refreshTrainStatus } from '../quality/refresh.mjs';

@@ -13,7 +13,7 @@ import { SNAPSHOT_TABLE, snapshotRows } from '../lib/settings-digest.mjs';
 import { settingsProblems } from '../lib/result-file.mjs';
 import { isRelease } from '../lib/release.mjs';
 import { carColumn } from '../lib/car-issue.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
 

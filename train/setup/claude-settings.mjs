@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 import { PIN_FILE } from '../../lib/pin.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
 

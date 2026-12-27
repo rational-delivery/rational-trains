@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import { ghText } from '../quality/gh.mjs';
 import { settled } from './push-verdict.mjs';
 import { chainReading, hostGap, readClock, sleptText, slewOf } from './host-clock.mjs';
-import { runner } from './command-result.mjs';
+import { runner } from '../lib/command-result.mjs';
 import { readStore, reasonOf, storeWords } from './git-store.mjs';
 import { coresOf, laneWorkers } from './lane-budget.mjs';
 import { boardOn } from '../quality/board.mjs';
@@ -32,7 +32,7 @@ import { FAILURES, fixPushes, loopLine, loopPast } from '../cloud-reviewer/lib/l
 import { cachedRounds } from '../cloud-reviewer/lib/round-loader.mjs';
 import { carIssueOf } from '../lib/car-issue.mjs';
 import { branchPushes } from '../quality/reviews.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { NAMES } from '../lib/reviewers.mjs';
 import { pushUnanswered, watchLanes, watchLines } from './lane-watch.mjs';
 

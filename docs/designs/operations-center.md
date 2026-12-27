@@ -49,7 +49,7 @@ the start shows its new release (#1457).
 
 - **Where it finds the projects.** The deployments are the state root (the first deployment, when it holds a snapshot)
   and each folder of its `deployments/`; a deployment's checkout is the one its dispatcher's schedule line runs from
-  (`train/dispatch-cron.mjs`'s `readSchedule`: the crontab, or the LaunchAgents on macOS), the dispatcher's worktree at
+  (`lib/schedule.mjs`'s `readSchedule`: the crontab, or the LaunchAgents on macOS), the dispatcher's worktree at
   `origin/main`, whose copy is the project's released one and whose settings are its primary checkout's. No remote is
   read: a project outside GitHub is served the same. A deployment no line names is listed without a checkout. One whose
   line runs a folder that is not there is `no-worktree` (#2092): the worktree was removed under its schedule, every tick

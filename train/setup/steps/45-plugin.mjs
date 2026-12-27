@@ -7,7 +7,7 @@ import { systemPrefix, systemRoot } from '../../../lib/system-root.mjs';
 import { MARK } from '../../deployment.mjs';
 import { ignoringRule } from '../../wizard-changes.mjs';
 import { DEFAULT_SOURCE, localScope } from '../bootstrap.mjs';
-import { catalog, changeLines, CLAUDE_SETTINGS, copyRelease, merged, OWN_REPOSITORY, pinnedSource, pluginEntries, readClaudeSettings, registered, skillsIn, teammateInstall, teammateSteps, unruled, writeClaudeSettings } from '../plugin-settings.mjs';
+import { catalog, changeLines, CLAUDE_SETTINGS, copyRelease, merged, OWN_REPOSITORY, pinnedSource, pluginEntries, readClaudeSettings, registered, skillsIn, teammateInstall, teammateSteps, unruled, writeClaudeSettings } from '../../../lib/plugin-settings.mjs';
 import { AGAIN, NO_PRODUCT } from './40-product.mjs';
 
 /** @typedef {{ refused?: string, own?: boolean, on?: boolean, ruled?: boolean, repo?: string, local?: string | null, user?: boolean }} Facts */

@@ -16,7 +16,7 @@ import { systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { fixtureJournal } from '../../quality/check-views/sqlite.mjs';
 import { TRAINS_RECORDED_CASE } from '../../quality/check-views/trains.mjs';
 import { stateDir } from '../../train/beat-file.mjs';
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { install, lockOf, lockReason } from '../../train/dispatch-cron.mjs';
 import { beat, lanesFile } from '../../train/heartbeat.mjs';
 import { trainRelease } from '../../train/train-release.mjs';

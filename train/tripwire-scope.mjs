@@ -1,18 +1,18 @@
 // @ts-check
 // What the tripwire trips on (#1980), and the trips a car's plan predicts, which the go approves as its scope (#2167).
 import { globRe } from '../lib/glob.mjs';
+import { isTestPath } from '../lib/paths-of-tests.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
 import { loadSettings, NONE, PRODUCT_FILE, testGlobList } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { migrationsDir } from '../quality/migration-ledger.mjs';
-import { isTestPath } from './queue-done-ids.mjs';
 
 /** @typedef {{ kind: keyof typeof KINDS, path: string, line?: number }} Trip */
 
 /** #2193: the system's defaults, whose RT_AUTOPILOT a base without the product's own sets the mode by. */
 export const DEFAULTS = 'settings.defaults.conf';
 /** What decides a merge: the queue and its checks, the tripwire and its matcher, the go's grant, Authority, the review policy; from the system's root. */
-const POLICY = Object.freeze(['instructions/release.md', 'instructions/reviews.md', 'lib/reviewers.mjs', 'lib/glob.mjs', 'train/release-queue.mjs', 'train/queue-*.mjs', 'train/tripwire.mjs', 'train/tripwire-scope.mjs', 'ci/static/comment-only.mjs', 'lib/strip-types.mjs', 'train/plan-digest.mjs', 'train/authority.mjs', 'train/signal.mjs', 'train/ingest.mjs', DEFAULTS]);
+const POLICY = Object.freeze(['instructions/release.md', 'instructions/reviews.md', 'lib/reviewers.mjs', 'lib/glob.mjs', 'train/release-queue.mjs', 'train/queue-*.mjs', 'train/locked-reports.mjs', 'lib/car-issue.mjs', 'lib/paths-of-tests.mjs', 'train/tripwire.mjs', 'train/tripwire-scope.mjs', 'ci/static/comment-only.mjs', 'lib/strip-types.mjs', 'train/plan-digest.mjs', 'train/authority.mjs', 'train/signal.mjs', 'train/ingest.mjs', DEFAULTS]);
 export const KINDS = Object.freeze({ workflow: 'a CI workflow', migration: 'a migration', policy: 'the merge and review policy', product: "the product's own paths (RT_TRIPWIRE_PATHS)", skip: 'a skip marker added to a test' });
 export const SKIP = /\.(?:skip|skipIf|skipif|todo|fixme)\b(?:\s*\(|\.\w)|\bx(?:it|describe|test)\s*\(|\b(?:skip|todo)\s*:|\bmark\.skip\b/;
 const WORKFLOWS = '.github/workflows/';

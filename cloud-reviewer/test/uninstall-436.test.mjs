@@ -19,11 +19,12 @@ import { telemetryLine } from '../../train/ingest.mjs';
 import { copyDir, COPIED, entryCommand, MARK } from '../../lib/session-hook-install.mjs';
 import { MARKER } from '../../lib/skill-pointers.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { CHANGELOG_START, main as bootstrap } from '../../train/setup/bootstrap.mjs';
-import { labelled, readManifest, systemText, TEMPLATE_DIR } from '../../train/setup/templates.mjs';
+import { labelled, readManifest, systemText } from '../../train/setup/templates.mjs';
+import { TEMPLATE_DIR } from '../../lib/issue-templates.mjs';
 import { installTw, twPlaces } from '../../train/machine.mjs';
-import { catalog } from '../../train/setup/plugin-settings.mjs';
+import { catalog } from '../../lib/plugin-settings.mjs';
 import { BRANCH, main as uninstall } from '../../train/uninstall.mjs';
 import { OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
 

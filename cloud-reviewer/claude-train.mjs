@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isMain, runMain } from './lib/main.mjs';
+import { isMain, runMain } from '../lib/main.mjs';
 import { closeoutOff, finishTrain, postedBefore, postMark, runTrain } from './lib/train-run.mjs';
 import { trainArgs, trainStart } from './lib/train-args.mjs';
 import { reviewTrainPr } from './lib/claude-train-pr.mjs';

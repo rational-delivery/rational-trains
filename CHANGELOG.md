@@ -13,6 +13,27 @@ entry here in the same commit.
 
 <!-- new entries go directly below this line -->
 
+## 0.8.12 — 2026-12-27
+
+- **The dispatcher's schedule is read from a module of its own** (#2118): `lib/schedule.mjs` holds the schedule's minutes and the readers of the crontab and the LaunchAgents, and the conductors' tmux socket is named in `lib/files.mjs`. What writes the schedule stays in `train/dispatch-cron.mjs`.
+- `train/dispatch-cron.mjs` no longer reaches the conductor's files, nor do the skill pointers, the session hook's installer and the settings page, so a car that changes one of those files runs fewer tests (#2118).
+- Internal: no command, flag or setting changes (#2118).
+- **The reviewers no longer load the release queue** (#2119): `issueOfBranch`, `issueOfTitle` and `issueOfPr` live in `lib/car-issue.mjs`, and a car's lock is read and reported by `train/locked-reports.mjs`. `car-report.mjs` reaches 176 files instead of 316, `claude-pr.mjs` 143 instead of 192.
+- What decides a release on a locked test stays in `train/queue-locked-tests.mjs` (#2119); no command, flag, setting or decision changes.
+- `isTestPath` and `isRunnableTest` live in `lib/paths-of-tests.mjs` (#2119).
+- **The tripwire's merge policy names the three modules that took this code** (#2119), so a later change of one is held as a change of the queue is.
+- **`lib/`, the shared base, no longer imports the folders above it for a small module or a name** (#2120): running a command, the plugin's entries in `.claude/settings.json`, the settings file's writer and the token estimate live in `lib/`, with the names of the board, the release's files and the issue templates. The conductor's worktree moved up to `train/`.
+- The code host's doctor and the settings page reach far fewer files, so a car that changes the conductor's code runs fewer tests (#2120).
+- What `lib/` still imports from above (the GitHub adapter, the test executor, public paths) is listed by path in its test (#2120).
+- Internal: no command, flag or setting changes (#2120).
+- **`isMain`, `runMain` and `refusedLine`, the entry-point helpers of every script, live in `lib/main.mjs`** (#2121): they were in the reviewers' private folder. Every importer reads the new place, and nothing is left at the old one.
+- `lib/` now imports from the folders above it only what its test lists by path (#2121).
+- Internal: no command, flag or setting changes (#2121).
+- **Two boundaries of the system's own code are held by the ratchet** (#2122): `lib/` imports nothing from the folders above it but a listed debt, each importer and module with its reason, and the reviewers never import the release queue.
+- **`node ci/static/reach.mjs` prints how many files each module loads by its imports** (#2122): the median, p90, the twenty largest, and the imports across folders into heavy modules. It is no gate.
+- Internal: the new command only reads, and no other command, flag or setting changes (#2122).
+- The test of the plugin refresh whose lock file is removed under it no longer rests on nine seconds: the competing lock is held until the test lets it go, so a busy machine cannot fail it (#2821).
+
 ## 0.8.11 — 2026-12-27
 
 - **The system knows `rational-trains.pin`** (PR #2768, #2747): a small file at a product's root that names the release it runs, by its version, its manifest's digest and its source. `lib/pin.mjs` reads and checks it, in a checkout or at a commit, and refuses a malformed one by its key.

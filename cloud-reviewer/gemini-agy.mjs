@@ -19,7 +19,7 @@ import { TIMEOUT_SECONDS } from './lib/direct.mjs';
 import { costOf, listPrice } from './lib/gemini-rates.mjs';
 import { reviewHappened, sideNotesOf } from './lib/ladder.mjs';
 import { promptFor } from './lib/local-review.mjs';
-import { isMain, runMain } from './lib/main.mjs';
+import { isMain, runMain } from '../lib/main.mjs';
 import { refuseBeyondLadder, withPrCheckout } from './lib/pr-checkout.mjs';
 import { reviewFacts } from './lib/prompt.mjs';
 import { reviewerSetting } from './lib/reviewer-settings.mjs';

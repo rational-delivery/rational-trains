@@ -13,7 +13,7 @@ import { labelOf } from '../../lib/launchd.mjs';
 import { pollUntil } from '../../lib/supervise.mjs';
 import { releasesDir, systemRoot } from '../../lib/system-root.mjs';
 import { bringHub, catchUp } from '../../train/catch-up.mjs';
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { HUB_UNIT, hubLaid, hubPlaces, hubRecord, hubStep, installHub, relaunchHub } from '../../train/machine.mjs';
 import { PLATFORMS } from '../../train/node-release.mjs';
 import { ownService } from '../../train/ops/hub.mjs';

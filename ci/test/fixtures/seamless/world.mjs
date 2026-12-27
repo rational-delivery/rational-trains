@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { systemRoot } from '../../../../lib/system-root.mjs';
 import { buildArtifact } from '../../../../train/release-artifact.mjs';
-import { catalog, CLAUDE_SETTINGS } from '../../../../train/setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS } from '../../../../lib/plugin-settings.mjs';
 import { copySystem } from '../product.mjs';
 
 const OWNER = 'example-owner';

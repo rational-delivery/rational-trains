@@ -15,7 +15,7 @@ import { ghText } from '../quality/gh.mjs';
 import { boardOn, setStatusOf } from '../quality/board.mjs';
 import { eventRow } from '../quality/reviews.mjs';
 import { record } from '../quality/record.mjs';
-import { isMain } from './lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { LETTERS, NAME_OF_LETTER } from '../lib/reviewers.mjs';
 import { readJson } from '../lib/files.mjs';
 import { itemPlace, SIDE_LABELS, treeFiles } from '../lib/boundary.mjs';

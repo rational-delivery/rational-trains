@@ -11,7 +11,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { scrubPosted } from '../cloud-reviewer/lib/scrub.mjs';
 import { carColumn, carIssueOf } from '../lib/car-issue.mjs';
 import { config } from '../lib/config.mjs';

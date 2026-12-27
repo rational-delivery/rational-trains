@@ -11,7 +11,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { copiedFiles, fetchRelease, Refused, TAG, versionAt } from '../ci/copy-refresh.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { systemRepo } from '../lib/product.mjs';
 import { ENV_FILE, NONE, PRODUCT_FILE, REGISTRY } from '../lib/settings.mjs';
 import { PUBLIC_SOURCE, SYSTEM_FOLDER } from '../lib/system-root.mjs';

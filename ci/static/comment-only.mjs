@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 import { loadProduct } from '../../lib/product.mjs';
 import { stripTypes, TYPED } from '../../lib/strip-types.mjs';
 

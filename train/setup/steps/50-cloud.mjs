@@ -8,7 +8,7 @@ import { SYSTEM_FOLDER, systemPrefix } from '../../../lib/system-root.mjs';
 import { MARK } from '../../deployment.mjs';
 import { BILLING_VIEWS, billNow, billSetting, exportTable, readsAsSaid } from '../../../quality/billing.mjs';
 import { identitySql, ownerIn } from '../../../quality/views-owner.mjs';
-import { applyFile, planFile } from '../settings-file.mjs';
+import { applyFile, planFile } from '../../../lib/settings-file.mjs';
 import { AGAIN, NO_PRODUCT, readBackWrong, settingsRefused } from './40-product.mjs';
 import { systemIn } from './60-machine-install.mjs';
 

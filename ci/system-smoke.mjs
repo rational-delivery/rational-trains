@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { BLANK_LEAKS, blankValues, valuePattern } from '../lib/boundary.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';

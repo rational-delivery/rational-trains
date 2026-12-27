@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { asJson } from '../../quality/migration-ledger.mjs';
-import { FIELD_IDS } from '../../quality/project-fields.mjs';
+import { FIELD_IDS } from '../../lib/board-names.mjs';
 import { trainBoard } from '../../quality/train-board.mjs';
 import { ambulanceAfterAmbulance, blocksNextTrain, commentBody, dependsOn, EXIT, FIELDS, goBoxes, headOf, idleNotice, isRetrospective, MARK, nextSaved, POST_BUDGET_MS, pendingMigrations, postUnposted, readLedger, run, runGate, sameComment, setState, signal, stateFile, summaryOf, tick, trainOf, unposted, withState } from '../../train/signal.mjs';
 import { productRoot, systemRoot } from '../../lib/system-root.mjs';

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { refuseRealHome } from '../lib/files.mjs';
 import { stateRoot } from '../lib/settings.mjs';
 import { releasesDir, SYSTEM_FOLDER } from '../lib/system-root.mjs';
-import { runner, userBus } from './command-result.mjs';
+import { runner, userBus } from '../lib/command-result.mjs';
 
 /** @typedef {{ home: string, env: NodeJS.ProcessEnv, to: string, args: string[] }} Start args: rt upgrade's own, but --to */
 

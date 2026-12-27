@@ -17,7 +17,7 @@ import { onPath } from './static/on-path.mjs';
 import { readingOf } from './static/reading.mjs';
 import { productAdapters } from './static/registry.mjs';
 import { concurrencyOf, notApplicable, recordClasses, resultOf, runStage, stopOnSignal, waitsForTests } from './static/run.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { readJson } from '../lib/files.mjs';
 import { CMD, NONE, product, productFact } from '../lib/product.mjs';
 import { CLASS_STATE } from '../lib/seams/classes.mjs';

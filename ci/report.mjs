@@ -23,7 +23,7 @@ import { isProfile, OUTCOMES, SAMPLES, scoreOf } from '../lib/seams/mutation.mjs
 import { lanesOf } from '../lib/seams/lanes.mjs';
 import { NOT_RUN } from '../lib/test-executor/port.mjs';
 import { readJson } from '../lib/files.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { integrityLines } from './copy-integrity.mjs';
 import { profileOf, readJunit, RETRIED_NAMED } from './junit.mjs';
 import { minSec } from '../lib/time.mjs';

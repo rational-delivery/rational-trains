@@ -9,7 +9,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { config } from '../lib/config.mjs';
 import { readJson } from '../lib/files.mjs';
 import { ConfigError, loadSettings, REPO_ROOT } from '../lib/settings.mjs';

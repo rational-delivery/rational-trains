@@ -11,7 +11,7 @@ import { readJson } from '../../lib/files.mjs';
 import { loadSettings, localFilesOf, machinePath, NOT_SETTINGS, parseEnvLines, readIfThere } from '../../lib/settings.mjs';
 import { JOB_COMMANDS, MARK } from '../deployment.mjs';
 import { gateAccounts } from './claude-accounts.mjs';
-import { catalog } from './plugin-settings.mjs';
+import { catalog } from '../../lib/plugin-settings.mjs';
 import { NAME, redOf, tried } from './rehearsal-repos.mjs';
 
 /**
@@ -179,7 +179,7 @@ export function layMachines(c, repo) {
   }
 }
 
-/** The `.claude.json` the trains read an account's trust from (lib/conductor-worktree.mjs): the default account's beside it. @param {string} home @param {string} account */
+/** The `.claude.json` the trains read an account's trust from (train/conductor-worktree.mjs): the default account's beside it. @param {string} home @param {string} account */
 const trustFile = (home, account) => path.join(path.resolve(account) === path.join(home, '.claude') ? home : account, '.claude.json');
 
 /**

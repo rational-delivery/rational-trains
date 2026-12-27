@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import { CONCERNS, INSTRUCTIONS, instructionFile, loadInstructions, loadInstructionSet, namedInstructions, SESSIONS_POINTER, SETS, tokenLines } from '../../lib/instructions.mjs';
 import { execFileSync } from 'node:child_process';
-import { catalog, CLAUDE_SETTINGS } from '../../train/setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS } from '../../lib/plugin-settings.mjs';
 import { INSTRUCTIONS as SERVER_INSTRUCTIONS, TOOLS } from '../../train/status/mcp-server.mjs';
 import { conductorCommand } from '../../train/dispatch.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';

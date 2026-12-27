@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 import { conductorsDir, deploymentOf, readJson, stateDir } from '../../lib/files.mjs';
 import { primaryCheckout } from '../../lib/settings.mjs';
 import { productRoot } from '../../lib/system-root.mjs';

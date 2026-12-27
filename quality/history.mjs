@@ -13,7 +13,7 @@ import { config, timeZone } from '../lib/config.mjs';
 import { loadSettings } from '../lib/settings.mjs';
 import { productLabel } from '../lib/product.mjs';
 import { discoveryComment, historySection, median, postDiscovery, readRailgun } from './railgun-report.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { bqIso, bqMs } from '../lib/time.mjs';
 import { CAR_KEYS, SCORECARD_SERIES } from '../lib/reviewers.mjs';
 import { LARGE_CODE_LINES } from './pr-size.mjs';

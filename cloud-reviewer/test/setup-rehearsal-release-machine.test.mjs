@@ -10,7 +10,8 @@ import { dir, names, OWNER, published, stateOf, world } from '../../ci/test/fixt
 import { agentState, labelOf, loadAgent, unloadAgent } from '../../lib/launchd.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { HELD, holdKeys } from '../../lib/session-hook-install.mjs';
-import { placesOf, readCrontab } from '../../train/dispatch-cron.mjs';
+import { placesOf } from '../../train/dispatch-cron.mjs';
+import { readCrontab } from '../../lib/schedule.mjs';
 import { installWatchdog, unitAgent, watchdogPlaces, watchdogTimer } from '../../train/machine.mjs';
 import { STATE } from '../../train/setup/rehearsal.mjs';
 import { inside, layMachines, MACHINE_MARK, MOVED, OWN_MACHINE, profileEnv } from '../../train/setup/rehearsal-machine.mjs';

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { PATHS, claudeArgs as readOnlyArgs, readClaudeEvents } from '../../cloud-reviewer/claude-pr.mjs';
 import { DEFAULT_ROUNDS, failureOf, knownIssuesOf, leftOut, reviewsHold } from '../../cloud-reviewer/lib/ladder.mjs';
 import { GEMINI, reviewLocal } from '../../cloud-reviewer/lib/local-review.mjs';
-import { isMain, runMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain, runMain } from '../../lib/main.mjs';
 import { fence } from '../../cloud-reviewer/lib/prompt.mjs';
 import { applyVerdicts, findingsOf, parseVerdict, VERDICTS } from '../../cloud-reviewer/lib/report-findings.mjs';
 import { methodTexts, TRIAGE } from '../../lib/methodology.mjs';

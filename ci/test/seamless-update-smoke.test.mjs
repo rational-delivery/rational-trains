@@ -9,7 +9,7 @@ import { stateDir } from '../../lib/files.mjs';
 import { ledgerFile, readLedger } from '../../lib/update-migrations.mjs';
 import { readActivation } from '../../train/activate.mjs';
 import { PAUSED } from '../../train/dispatch-pause.mjs';
-import { catalog, CLAUDE_SETTINGS } from '../../train/setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS } from '../../lib/plugin-settings.mjs';
 import { healthCheck, VERDICTS } from '../../train/update-health.mjs';
 import { migrated, N, N1, SOURCE, world } from './fixtures/seamless/world.mjs';
 

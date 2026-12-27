@@ -19,7 +19,7 @@ import { BILLING, syncRows } from './reviews.mjs';
 import { failureOf } from '../cloud-reviewer/lib/ladder.mjs';
 import { CAR_DEFAULT, CAR_DEFAULT_ERROR } from '../lib/reviewers.mjs';
 import { journalBlock, readJournal } from '../train/render.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { bqIso, utcMinute } from '../lib/time.mjs';
 import { isProductLive } from '../lib/product.mjs';
 import { carriedIssues, planRow } from '../lib/issue-refs.mjs';

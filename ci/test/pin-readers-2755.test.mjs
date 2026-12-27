@@ -16,7 +16,7 @@ import { copyOf, offerOf, offerStep, offerText } from '../../train/copy-offer.mj
 import { CLAUDE_HOST } from '../../train/doctor/claude-host.mjs';
 import { systemRepository } from '../../train/release-artifact.mjs';
 import { prune } from '../../train/release-prune.mjs';
-import { catalog } from '../../train/setup/plugin-settings.mjs';
+import { catalog } from '../../lib/plugin-settings.mjs';
 import { sourceReleaseItems } from '../../train/source-release.mjs';
 import { installedCopy, ownRepository, whereItStands } from '../../train/update-changes.mjs';
 import { update } from '../../train/update.mjs';

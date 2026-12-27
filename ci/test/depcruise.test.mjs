@@ -1,9 +1,11 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { promisify } from 'node:util';
 
 import { foldersOf, NOT_FOLLOWED, read, ruleNames, run } from '../static/depcruise.mjs';
 import { inApp } from '../../lib/product.mjs';
@@ -47,11 +49,66 @@ test("the first product's real config is still those six (#1332)", { skip: notHe
   assert.deepEqual(ruleNames(load(path.join(root, inApp('.dependency-cruiser.cjs')))), FIRST);
 });
 
-// protects: the factory's own config holds its scope to cycles and test imports, and the parser the adapter demands
-test("the factory's root config: import-cycle and import-from-test, read by TypeScript's parser", { skip: fs.existsSync(path.join(systemRoot(), '.dependency-cruiser.cjs')) ? false : 'no root config here' }, () => {
-  const own = load(path.join(systemRoot(), '.dependency-cruiser.cjs'));
-  assert.deepEqual(ruleNames(own), ['import-cycle', 'import-from-test']);
+const OWN = path.join(systemRoot(), '.dependency-cruiser.cjs');
+const noOwn = fs.existsSync(OWN) ? false : 'no root config here';
+
+// protects: the factory's own config losing a rule, or the parser the adapter demands; an entry of one name counted as a rule of its own (unit)
+test("the factory's root config: its four rules, each named once, read by TypeScript's parser", { skip: noOwn }, () => {
+  const own = load(OWN);
+  assert.deepEqual(ruleNames(own), ['import-cycle', 'import-from-test', 'lib-stays-below', 'reviewers-not-queue']);
   assert.equal(own.options.parser, 'tsc');
+});
+
+/** The findings of the factory's own config over a scratch tree, as the adapter reads them. @param {Record<string, string[]>} tree each file and what it imports */
+async function cruised(tree) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'depcruise-own-'));
+  scratches.push(dir);
+  for (const rel of new Set([...Object.keys(tree), ...Object.values(tree).flat()])) {
+    fs.mkdirSync(path.join(dir, path.dirname(rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), (tree[rel] ?? []).map((to) => `import '${path.posix.relative(path.posix.dirname(rel), to).replace(/^(?![.])/, './')}';\n`).join(''));
+  }
+  const folders = fs.readdirSync(dir);
+  const out = path.join(dir, 'report.json');
+  await promisify(execFile)(process.execPath, [path.join(systemRoot(), 'node_modules/dependency-cruiser/bin/dependency-cruiser.mjs'), ...folders, '--config', OWN, '--output-type', 'json', '--output-to', out], { cwd: dir, timeout: 300_000 });
+  const seen = JSON.parse(fs.readFileSync(out, 'utf8'));
+  const rules = ruleNames(load(OWN));
+  const found = read(seen, { folders, rules }).findings.filter((f) => f.count === undefined);
+  const imports = seen.modules.flatMap((m) => m.dependencies.flatMap((d) => (d.rules ?? []).map((r) => `${r.name}: ${m.source} imports ${d.resolved}`)));
+  assert.equal(imports.length, found.length, 'the adapter counts each import once');
+  return imports.sort();
+}
+
+// protects: [2122-7505e1] an upward import of lib/ passing, by a new importer, a new module of a debtor, or a folder the rule leaves out (process)
+test('[2122-7866dc] lib-stays-below: a debt is one importer and one module, and any other upward import is a finding', { skip: noOwn }, async () => {
+  assert.deepEqual(
+    await cruised({
+      'lib/stops.mjs': ['quality/gh/limit.mjs', 'quality/gh.mjs', 'lib/new.mjs'],
+      'lib/bundle.mjs': ['cloud-reviewer/lib/scrub.mjs', 'quality/journal.mjs', 'quality/gh/limit.mjs'],
+      'lib/new.mjs': ['quality/gh/limit.mjs', 'train/a.mjs', 'ci/a.mjs', 'cloud-reviewer/a.mjs', 'move/a.mjs'],
+      'train/b.mjs': ['lib/new.mjs', 'quality/gh.mjs'],
+    }),
+    [
+      'lib/bundle.mjs imports quality/gh/limit.mjs',
+      'lib/new.mjs imports ci/a.mjs',
+      'lib/new.mjs imports cloud-reviewer/a.mjs',
+      'lib/new.mjs imports move/a.mjs',
+      'lib/new.mjs imports quality/gh/limit.mjs',
+      'lib/new.mjs imports train/a.mjs',
+      'lib/stops.mjs imports quality/gh.mjs',
+    ].map((line) => `lib-stays-below: ${line}`),
+  );
+});
+
+// protects: a reviewer loading the release queue again, or a queue's test refused for importing it (process)
+test('[2122-7866dc] reviewers-not-queue: a production import of the queue is a finding, a test\'s passes', { skip: noOwn }, async () => {
+  assert.deepEqual(
+    await cruised({
+      'cloud-reviewer/report.mjs': ['train/release-queue.mjs', 'train/locked-reports.mjs'],
+      'cloud-reviewer/lib/part.mjs': ['train/queue-locked-tests.mjs'],
+      'cloud-reviewer/test/queue.test.mjs': ['train/release-queue.mjs', 'train/queue-locked-tests.mjs'],
+    }),
+    ['reviewers-not-queue: cloud-reviewer/lib/part.mjs imports train/queue-locked-tests.mjs', 'reviewers-not-queue: cloud-reviewer/report.mjs imports train/release-queue.mjs'],
+  );
 });
 
 test('a config with no rule, or a nameless one, is refused', () => {

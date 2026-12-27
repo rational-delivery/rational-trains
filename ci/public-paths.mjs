@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { compareReleases, isRelease } from '../lib/release.mjs';
 import { rtVersion } from '../lib/version.mjs';
 import { WATCHDOG_FILES, WATCHDOG_NODE, WATCHDOG_READER } from '../train/machine.mjs';

@@ -17,7 +17,7 @@ import { closeIfDone } from './close-out-close.mjs';
 import { autopilotNow, ownersNow } from './plan-digest.mjs';
 import { kindNote, kindOf, outsideKinds } from './step-kind.mjs';
 import { moveStatus } from '../quality/statuses.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 /** @typedef {import('./render.mjs').Step} Step */
 

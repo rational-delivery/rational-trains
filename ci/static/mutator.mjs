@@ -8,7 +8,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 import { coveringTests } from '../covering-tests.mjs';
 import { readReach } from '../reach-map.mjs';
 import { changesSince, gitIn } from '../select-tests.mjs';

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { SYSTEM_FOLDER, systemRoot } from '../../../lib/system-root.mjs';
-import { catalog, CLAUDE_SETTINGS } from '../../../train/setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS } from '../../../lib/plugin-settings.mjs';
 import { runCommand, trialFolder } from '../../../train/update-trial.mjs';
 import { update } from '../../../train/update.mjs';
 import { copySystem } from './product.mjs';

@@ -17,7 +17,7 @@ import { components, liveReadings, serverGap, STAYS_MS, stripOf, withLive } from
 import { allViews } from '../../train/ops/core/model.mjs';
 import { hubOf, productOf, serve } from '../../train/ops/hub.mjs';
 import { WATCHDOG_FILES, watchdogPlaces } from '../../train/machine.mjs';
-import { catalog } from '../../train/setup/plugin-settings.mjs';
+import { catalog } from '../../lib/plugin-settings.mjs';
 import { build, gather } from '../../train/snapshot.mjs';
 import { FACTORY_CLIENT, forgetSession, openSessions, recordSession, sessionsFolder, startOf } from '../../train/status/mcp-sessions.mjs';
 import { main, MODERN, VERSION_KEY } from '../../train/status/mcp-server.mjs';

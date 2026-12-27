@@ -10,7 +10,7 @@ import { stateDir } from '../../lib/files.mjs';
 import { systemRepo } from '../../lib/product.mjs';
 import { loadSettings, parseEnvFile, PRODUCT_FILE } from '../../lib/settings.mjs';
 import { PUBLIC_SOURCE } from '../../lib/system-root.mjs';
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { watchFile } from '../../train/self-wait-watch.mjs';
 import { productFiles } from '../../train/setup/bootstrap.mjs';
 import { DISPOSABLE, KEPT, main as uninstall } from '../../train/uninstall.mjs';

@@ -7,7 +7,7 @@ import path from 'node:path';
 
 import { agentFile, LABEL_PREFIX, labelOf, renderAgent } from '../../lib/launchd.mjs';
 import { dispatcherSystems } from '../../lib/skill-pointers.mjs';
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { cronLine, lockOf, lockReason, TAG } from '../../train/dispatch-cron.mjs';
 import { removeDispatcher } from '../../train/uninstall.mjs';
 import { LABEL_PREFIX as WATCHDOG_LABEL, SCHEDULE_TAG, scheduledLine } from '../../train/watchdog.mjs';

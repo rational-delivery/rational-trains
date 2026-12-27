@@ -1,6 +1,5 @@
 // @ts-check
 // #1085's hand baseline and its provenance, with no import a settings migration would not need. #923
-import crypto from 'node:crypto';
 
 // Measured by hand before the backfill. Weeks pin no code: the weekly hand reading left generated files
 // and build output out of code.
@@ -29,9 +28,3 @@ export const BASELINE = Object.freeze({
 
 /** The first week the hand measured. */
 export const BASELINE_FROM = BASELINE.weeks.map((w) => w.week).sort()[0];
-
-// The repository it was measured on, owner/name lowercased, as its sha256: the shipped core names no product. #842
-const MEASURED_ON = '46f4ebcfd3218b5623ce8ea9332ca3565641cc42779977be8ee27864ee01232f';
-
-/** @param {string | null | undefined} repo owner/name */
-export const measuredOn = (repo) => Boolean(repo) && crypto.createHash('sha256').update(String(repo).toLowerCase()).digest('hex') === MEASURED_ON;

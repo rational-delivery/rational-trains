@@ -15,7 +15,7 @@ import { cureOf, FALLBACK, SANDBOX_FILE } from '../../cloud-reviewer/lib/codex-s
 import { USERNS_SYSCTL } from '../../cloud-reviewer/codex-train.mjs';
 import { reviewsDir } from '../../lib/reviewers.mjs';
 import { scheduleLine, unreadLine } from '../../train/watch/schedule-line.mjs';
-import { catalog } from '../../train/setup/plugin-settings.mjs';
+import { catalog } from '../../lib/plugin-settings.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const DOCTOR = path.join(ROOT, 'train', 'doctor.mjs');

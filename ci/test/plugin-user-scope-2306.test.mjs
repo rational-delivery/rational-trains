@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { catalog, CLAUDE_SETTINGS, readClaudeSettings } from '../../train/setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS, readClaudeSettings } from '../../lib/plugin-settings.mjs';
 import { step } from '../../train/setup/steps/45-plugin.mjs';
 
 const cat = catalog();

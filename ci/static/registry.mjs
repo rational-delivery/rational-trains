@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 import { readJson } from '../../lib/files.mjs';
 import { globRe } from '../../lib/glob.mjs';
 import { anyMutant, SAMPLES, SCORE, scoreOf, servesMutation, SUITE_FAILED } from '../../lib/seams/mutation.mjs';

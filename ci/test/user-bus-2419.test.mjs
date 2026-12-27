@@ -9,7 +9,7 @@ import path from 'node:path';
 import { loadSettings } from '../../lib/settings.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { hubOps } from '../../train/catch-up.mjs';
-import { runner, userBus, withUserBus } from '../../train/command-result.mjs';
+import { runner, userBus, withUserBus } from '../../lib/command-result.mjs';
 import { HUB_UNIT, installWatchdog, watchdogPlaces } from '../../train/machine.mjs';
 import { machineStep } from '../../train/setup/steps/10-machine.mjs';
 import { wizardIo } from '../../train/setup/wizard.mjs';

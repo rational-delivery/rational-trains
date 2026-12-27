@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { isMain, runMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain, runMain } from '../../lib/main.mjs';
 import { append, gcloudToken } from '../journal.mjs';
 import { imageRef, run } from './container.mjs';
 import { fetchJson, readSource, taskEntry } from './rtb-set.mjs';

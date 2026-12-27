@@ -20,8 +20,9 @@ import { productRoot, systemPrefix, systemRoot } from '../lib/system-root.mjs';
 import { gcloudToken, LEGACY_PULL_MINUTES, pullMinutes, pullSource, repoStamp } from '../quality/journal.mjs';
 import { pull } from '../quality/journal-pull.mjs';
 import { journalFile } from '../quality/sqlite-schema.mjs';
-import { firstLine, quote, runner } from './command-result.mjs';
-import { placesOf, readCrontab as readCron } from './dispatch-cron.mjs';
+import { firstLine, quote, runner } from '../lib/command-result.mjs';
+import { placesOf } from './dispatch-cron.mjs';
+import { readCrontab as readCron } from '../lib/schedule.mjs';
 
 /** @typedef {import('../quality/journal-pull.mjs').Target} Target */
 /** @typedef {{ dataset: string, repo: string | null, first: boolean, source: string, script: string, node: string, every?: number }} Record  every: the minutes this deployment asks, none in a record older than #2261 */

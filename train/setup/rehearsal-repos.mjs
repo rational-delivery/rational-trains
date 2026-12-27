@@ -4,7 +4,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { compareVersions, releaseRepo, TAG, versionAt } from '../../ci/copy-refresh.mjs';
+import { compareVersions, TAG, versionAt } from '../../ci/copy-refresh.mjs';
+import { releaseRepo } from '../../lib/release-names.mjs';
 import { readJson } from '../../lib/files.mjs';
 import { REHEARSAL } from '../../lib/plugin-refresh.mjs';
 import { MANIFEST } from '../../lib/plugin-version.mjs';

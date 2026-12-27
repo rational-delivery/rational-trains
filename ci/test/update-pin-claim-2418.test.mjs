@@ -10,7 +10,7 @@ import path from 'node:path';
 import { refresh } from '../copy-refresh.mjs';
 import { refreshPlan } from '../../lib/plugin-refresh.mjs';
 import { copyText } from '../../train/ops/core/components.mjs';
-import { catalog, CLAUDE_SETTINGS, LOCAL_SETTINGS } from '../../train/setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS, LOCAL_SETTINGS } from '../../lib/plugin-settings.mjs';
 import { migrateSettings } from '../../train/update-migrate.mjs';
 import { runCommand, trialPlace } from '../../train/update-trial.mjs';
 import { update } from '../../train/update.mjs';

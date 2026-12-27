@@ -18,7 +18,7 @@ import { readFocus, reviewReading } from '../claude-pr.mjs';
 import { finishTrain } from '../lib/train-run.mjs';
 import { briefText } from '../../train/brief-check.mjs';
 import { boardFieldsVerdict, FIELD_TYPES, FIELDS_QUERY, fieldsOf } from '../../train/deployment.mjs';
-import { ORDER as STATUS_ORDER } from '../../quality/statuses.mjs';
+import { STATUS_ORDER } from '../../lib/board-names.mjs';
 import { trainStateRow, TRAIN_STATES } from '../../quality/journal.mjs';
 import { build, rolesRow } from '../../train/snapshot.mjs';
 import { formatLine } from '../../train/watch/rt-version.mjs';

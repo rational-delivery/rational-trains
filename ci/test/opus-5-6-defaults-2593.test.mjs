@@ -17,7 +17,8 @@ import { price } from '../../quality/sessions.mjs';
 import { main as telemetry, outboxDir, sampleText, setupOf, validateTelemetry } from '../../quality/telemetry.mjs';
 import { releaseCar } from '../../train/release-queue.mjs';
 import { coAuthorOf } from '../../train/settings.mjs';
-import { TEMPLATE_DIR, TEMPLATES, TEXTS } from '../../train/setup/templates.mjs';
+import { TEXTS } from '../../train/setup/templates.mjs';
+import { TEMPLATE_DIR, TEMPLATES } from '../../lib/issue-templates.mjs';
 
 const root = systemRoot();
 const read = (/** @type {string} */ file) => fs.readFileSync(path.join(root, file), 'utf8');

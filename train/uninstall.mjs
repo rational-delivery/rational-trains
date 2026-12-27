@@ -10,22 +10,23 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { COPY_FILE, SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { socketsOf } from './arrival.mjs';
-import { firstLine, quote, runner, withUserBus } from './command-result.mjs';
+import { firstLine, quote, runner, withUserBus } from '../lib/command-result.mjs';
 import { conductorSessions, socketFor } from './conductor-pane.mjs';
 import { closeFinished } from './dispatch.mjs';
 import { removePull } from './journal-pull-schedule.mjs';
-import { linesOf, lockOf, onMac, placesOf, readSchedule, TAG, taggedLines, uninstall as unschedule, withoutCronLine } from './dispatch-cron.mjs';
+import { lockOf, onMac, placesOf, TAG, taggedLines, uninstall as unschedule, withoutCronLine } from './dispatch-cron.mjs';
+import { linesOf, readSchedule } from '../lib/schedule.mjs';
 import { hubRecord, installHub, removeHub, twLinked, twPlaces, WATCHDOG_FILES, WATCHDOG_NODE, watchdogPlaces } from './machine.mjs';
 import { lineRunsIn, masked } from './watch/schedule-line.mjs';
 import { uninstall as guardOut } from './push-guard.mjs';
 import { sideLabel } from './setup/bootstrap.mjs';
 import { gateAccounts } from './setup/claude-accounts.mjs';
 import { ANNOUNCE_TOOLS, factoryRules, withoutRules } from './setup/claude-settings.mjs';
-import { catalog, CLAUDE_SETTINGS, changeLines, readClaudeSettings, ruledIn, skillsIn, withoutPlugin, writeClaudeSettings } from './setup/plugin-settings.mjs';
-import { classify, readManifest, TEMPLATE_DIR, TEMPLATES } from './setup/templates.mjs';
+import { catalog, CLAUDE_SETTINGS, changeLines, readClaudeSettings, ruledIn, skillsIn, withoutPlugin, writeClaudeSettings } from '../lib/plugin-settings.mjs';
+import { releasedTemplates } from './setup/templates.mjs';
 import { defaultAccount } from './usage.mjs';
 import { DROP_EDITS, dropLaid, laidForHub, laidRefusal, nextSupplier, pinnedAt, pinnedLines, shippedSkills, skillsRefusal, unignored } from './uninstall-pin.mjs';
 import { guardOf, heldBack, lockHeld, SANDBOX, worktreesOf } from './worktree-reaper.mjs';
@@ -105,10 +106,7 @@ function repoRemovals(root, { product, home }) {
   const skills = [...shipped.map((name) => `${SKILLS_HOST}${name}`), ...obsoleteSkills(root, shipped).gone];
   const origin = parseRemote(git(root, ['remote', 'get-url', 'origin']).out);
   const label = sideLabel(root, origin?.name ?? 'product');
-  const t = classify(root, label, readManifest(systemRoot()));
-  // #641: a copy-era text is no release's; it holds the product's own lines.
-  const keep = [...t.add, ...t.kept, ...t.unknown, ...t.stale.filter((s) => !/^\d/.test(s.from)).map((s) => s.rel)];
-  const templates = TEMPLATES.map((name) => `${TEMPLATE_DIR}/${name}`).filter((rel) => !keep.includes(rel));
+  const templates = releasedTemplates(root, label);
   const tracked = new Set(git(root, ['ls-files']).out.split('\n'));
   const isTracked = (/** @type {string} */ rel) => tracked.has(rel) || [...tracked].some((f) => f.startsWith(`${rel}/`));
   return [SYSTEM_DIR, COPY_FILE, PIN_FILE, ENV_EXAMPLE, ...skills, ...templates, ...(product ? [PRODUCT_FILE] : [])].filter((rel) => has(rel) && isTracked(rel));
@@ -834,7 +832,7 @@ const keptBy = (home, deployment) => (deployment && installOf(home, deployment)?
 
 /**
  * #778: the plugin's own removal, printed and never run: its project scope, then the marketplace only where no other installation
- * of this account takes a plugin from it. @param {{ root: string, cat: import('./setup/plugin-settings.mjs').Catalog, env?: Record<string, string | undefined>, list?: import('../lib/plugin-version.mjs').List }} o
+ * of this account takes a plugin from it. @param {{ root: string, cat: import('../lib/plugin-settings.mjs').Catalog, env?: Record<string, string | undefined>, list?: import('../lib/plugin-version.mjs').List }} o
  */
 export function pluginLines({ root, cat, env = process.env, list = listPlugins }) {
   const entries = listed(list(root, env));
@@ -860,7 +858,7 @@ export function pluginLines({ root, cat, env = process.env, list = listPlugins }
 /**
  * #1189: trusting the product's folder in another account of this machine adds its marketplace and cache there, which
  * `claude plugin list` above never reads: each named with its command where no other installation there takes a plugin from it.
- * @param {{ root: string, home: string, env: NodeJS.ProcessEnv, accounts: { value?: unknown }, cat: import('./setup/plugin-settings.mjs').Catalog }} o @returns {string[]}
+ * @param {{ root: string, home: string, env: NodeJS.ProcessEnv, accounts: { value?: unknown }, cat: import('../lib/plugin-settings.mjs').Catalog }} o @returns {string[]}
  */
 function accountMarketplaces({ root, home, env, accounts, cat }) {
   const listedHere = path.resolve(env.CLAUDE_CONFIG_DIR?.trim() || path.join(env.HOME || home, '.claude'));
@@ -1008,7 +1006,7 @@ function pluginRead(root) {
   }
 }
 
-/** Read before the commit takes the copy away. @param {string} root @param {string} system @returns {import('./setup/plugin-settings.mjs').Catalog | string} */
+/** Read before the commit takes the copy away. @param {string} root @param {string} system @returns {import('../lib/plugin-settings.mjs').Catalog | string} */
 function catalogRead(root, system) {
   try {
     return catalog(fs.existsSync(path.join(root, SYSTEM_DIR, '.claude-plugin', 'marketplace.json')) ? path.join(root, SYSTEM_DIR) : system);

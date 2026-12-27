@@ -12,7 +12,7 @@ import { MAIN_LOG_ARGS, mainRows, parseMainLog, recordRailgun } from './railgun.
 import { record } from './record.mjs';
 import { CHECKPOINT } from './check-views/freshness.mjs';
 import { config } from '../lib/config.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 // Under this many REST calls left in the hour, the load waits for GitHub's reset.
 export const FLOOR = 300;

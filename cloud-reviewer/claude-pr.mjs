@@ -15,11 +15,11 @@ import { BILLING as PLATFORM_KEY, cleanWith, costOf, effortDefault, LoginError, 
 import { keepPerHead, withPrCheckout } from './lib/pr-checkout.mjs';
 import { reviewLocal } from './lib/local-review.mjs';
 import { readGate, thinRead } from './lib/read-gate.mjs';
-import { isMain, runMain } from './lib/main.mjs';
+import { isMain, runMain } from '../lib/main.mjs';
 import { qualityOff, record } from '../quality/record.mjs';
 import { reviewEvent, reviewRunRows } from '../quality/reviews.mjs';
 import { envelope } from '../lib/result-file.mjs';
-import { carIssueOf, withCarIssue } from '../lib/car-issue.mjs';
+import { carIssueOf, issueOfPr, withCarIssue } from '../lib/car-issue.mjs';
 import { carriedBy, ownProvenance } from '../lib/provenance.mjs';
 import { putResult } from '../lib/inbox.mjs';
 import { claudeToRun, repoOf } from '../lib/config.mjs';
@@ -32,8 +32,7 @@ import { durationOf, superviseGroup, tiedTo } from '../lib/supervise.mjs';
 import { reviewerSetting, reviewerWhole } from './lib/reviewer-settings.mjs';
 import { servedBy } from './lib/served-models.mjs';
 import { noRateOf, rateOf } from '../quality/rates/index.mjs';
-import { lockedFocus } from '../train/queue-locked-tests.mjs';
-import { issueOfPr } from '../train/queue-notes.mjs';
+import { lockedFocus } from '../train/locked-reports.mjs';
 
 export const TOOLS = ['Read', 'Grep', 'Glob'];
 

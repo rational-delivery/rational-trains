@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { stateDir } from '../lib/files.mjs';
 import { loadProduct, testTiers } from '../lib/product.mjs';
 import { loadSettings } from '../lib/settings.mjs';

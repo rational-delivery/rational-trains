@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { CHANGE_KINDS, carNoteRefusal, changeKind, noteRefusal, sideOfLabels } from '../../train/queue-notes.mjs';
-import { issueOfPr, PR_HEAD_FIELDS, releaseCar, retrySafe } from '../../train/release-queue.mjs';
+import { issueOfPr } from '../../lib/car-issue.mjs';
+import { PR_HEAD_FIELDS, releaseCar, retrySafe } from '../../train/release-queue.mjs';
 import { OLD_PRODUCT_LABEL } from '../../lib/product.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 import { oneSide } from '../../ci/test/fixtures/product.mjs';

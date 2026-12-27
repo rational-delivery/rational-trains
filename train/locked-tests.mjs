@@ -25,7 +25,7 @@ import { CODEX_MODEL, costSaid, limitOf, planLogin, readEvents, readRates, scrub
 import { codeBlock, inlineCode } from '../cloud-reviewer/lib/comment.mjs';
 import { sandboxVerdict } from '../cloud-reviewer/lib/codex-sandbox.mjs';
 import { couldBeSame } from '../cloud-reviewer/lib/ladder.mjs';
-import { isMain, runMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain, runMain } from '../lib/main.mjs';
 import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { modelOfRun } from '../cloud-reviewer/verify-findings.mjs';
 import { linkModules } from '../ci/link-modules.mjs';
@@ -35,16 +35,17 @@ import { authorsOf, executionOf, recordAuthor, testAuthors } from '../lib/execut
 import { fenceFor } from '../lib/issue-guard.mjs';
 import { layWorktree } from '../lib/lay-worktree.mjs';
 import { prompt } from '../lib/prompts.mjs';
+import { isRunnableTest, isTestPath } from '../lib/paths-of-tests.mjs';
 import { isModelName, loadSettings } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { ghText } from '../quality/gh.mjs';
 import { qualityOff, record, recordLate } from '../quality/record.mjs';
 import { eventRow } from '../quality/reviews.mjs';
 import { codexArgs, executorEnv, issueOf, withoutSecrets } from './lane-exec.mjs';
+import { commitProblems, lockedRevisions, OWNER } from './locked-reports.mjs';
 import { armState, testOne } from './one-test-run.mjs';
 import { ownersNow } from './plan-digest.mjs';
-import { isRunnableTest, isTestPath } from './queue-done-ids.mjs';
-import { commitProblems, lockedRevisions, lockedTestRefusal, OWNER } from './queue-locked-tests.mjs';
+import { lockedTestRefusal } from './queue-locked-tests.mjs';
 import { armOf, resolve } from './settings.mjs';
 
 const EXIT = Object.freeze({ locked: 0, revised: 0, kept: 0, ruled: 0, none: 3, skipped: 3, unanswered: 3, refused: 2, unrecorded: 2, blocked: 4, usage: 64 });

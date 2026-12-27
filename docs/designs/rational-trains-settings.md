@@ -399,8 +399,8 @@ Invisible to a reader of the repository, so each is named here with the command 
 
 - **Holds:** `Version`, `PR to live (min)`, `Rounds`, `Test runs`, `Passed (%)`, `Findings real`, `Findings false`, `Cost (USD)`, `To Pay (USD)`, `API price (USD)`, `Human equivalent (h)`, `Live`, `Train`, `Car #`, `Tests passed (%)`, `Flaky runs`, `Dev Time (min)`, `Release Time (min)`, `Status`; the Status options `Todo`, `In Progress`, `Ready for Deployment`, `Done`. Found by id, so a field renamed on the board keeps filling; a status renamed does not
 - **Read:** `gh project field-list <RT_BOARD_NUMBER> --owner <RT_REPO_OWNER> --format json`
-- **Set:** the board's own settings (a new field: `gh project field-create`, then its id in `./quality/board.mjs`'s FIELD_IDS)
-- **From the repository:** `./quality/board.mjs`, `./quality/project-fields.mjs`, `./quality/statuses.mjs`
+- **Set:** the board's own settings (a new field: `gh project field-create`, then its id in `./lib/board-names.mjs`'s FIELD_IDS)
+- **From the repository:** `./lib/board-names.mjs`, `./quality/board.mjs`, `./quality/project-fields.mjs`, `./quality/statuses.mjs`
 
 ## Read from the environment, and not settings (196)
 

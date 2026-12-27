@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { childEnv, checkEnv, deepseekModel, DEEPSEEK_ENDPOINT, DEEPSEEK_TIMEOUT_SECONDS, noReview, PATHS, priceAgentic, readClaudeEvents, runClaude, servedBy, SONNET_TIMEOUT_SECONDS } from '../claude-pr.mjs';
-import { runMain } from '../lib/main.mjs';
+import { runMain } from '../../lib/main.mjs';
 import { leftOut } from '../lib/ladder.mjs';
 import { findItem } from '../known-issue.mjs';
 import { applyVerdicts, buildCar, findingsOf, knownOf, noReviewNote, parseVerdict, postedData, readyToDeploy, renderCar } from '../car-report.mjs';

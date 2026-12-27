@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util';
 
 import { CODEX_MODEL, codexEnv, codexVersionOf, cureOf, filesRead, limitOf, readEvents, refusalOf, refusedLine, SHELL_POLICY, USERNS_SYSCTL } from '../codex-train.mjs';
 import { reviewsDir } from '../../lib/reviewers.mjs';
-import { isMain } from './main.mjs';
+import { isMain } from '../../lib/main.mjs';
 
 // #2099: defined beside readEvents, so codex-train.mjs imports nothing from here (no import cycle).
 export { BWRAP_PROFILE, CURE_RISK, cureLine, cureOf, refusalOf, refusedLine } from '../codex-train.mjs';

@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { cronLine, install, placesOf, readSchedule, scheduleOf, staleLine, taggedLines, uninstall } from '../../train/dispatch-cron.mjs';
+import { cronLine, install, placesOf, staleLine, taggedLines, uninstall } from '../../train/dispatch-cron.mjs';
+import { readSchedule, scheduleOf } from '../../lib/schedule.mjs';
 import { kick, status } from '../../train/dispatch.mjs';
 import { installWatchdog, main as machine, watchdogPlaces } from '../../train/machine.mjs';
 import { dispatcherCheckout } from '../../train/watch/rt-version.mjs';

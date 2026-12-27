@@ -4,7 +4,7 @@
 //   A session's go on the owner's word in its own chat (#2302): the boxes ticked and the words written in one edit, then a comment.
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { identity, notOwner } from '../lib/code-host/github/owners.mjs';
 import { config } from '../lib/config.mjs';
 import { ghText } from '../quality/gh.mjs';

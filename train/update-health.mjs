@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { systemFolderOf } from '../ci/system-smoke.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { activationFile, readJson, trainLock } from '../lib/files.mjs';
 import { ownVersion } from '../lib/settings.mjs';

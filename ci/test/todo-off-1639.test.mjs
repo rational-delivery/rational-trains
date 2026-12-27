@@ -11,7 +11,7 @@ import { ENV_FILE, loadSettings, parseEnvFile } from '../../lib/settings.mjs';
 import { allViews } from '../../train/ops/core/model.mjs';
 import { TODO_ON_BRANCH, todoKept, todoRead } from '../../train/ops/core/todo.mjs';
 import { NOT_SET } from '../../train/ops/node/todo-source.mjs';
-import { applyFile, planFile } from '../../train/setup/settings-file.mjs';
+import { applyFile, planFile } from '../../lib/settings-file.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..', '..');

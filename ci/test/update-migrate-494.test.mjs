@@ -6,13 +6,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { dispatcherWorktree, named } from '../../lib/files.mjs';
+import { dispatcherWorktree, named, socketOf } from '../../lib/files.mjs';
 import { loadSettings, MACHINE_NAMES, machinePath, OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { ledgerFile, pinPlugin, readLedger } from '../../lib/update-migrations.mjs';
-import { socketOf } from '../../train/arrival.mjs';
 import { installWatchdog } from '../../train/machine.mjs';
-import { catalog, CLAUDE_SETTINGS } from '../../train/setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS } from '../../lib/plugin-settings.mjs';
 import { MACHINE, migrateMachine, moveFolder } from '../../train/update-migrate.mjs';
 import { migrateStep } from '../../train/update-trial.mjs';
 import { copySystem } from './fixtures/product.mjs';

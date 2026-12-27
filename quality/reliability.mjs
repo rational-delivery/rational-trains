@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 
 import { append, gcloudToken, ofRepo, query, trainEventRow } from './journal.mjs';
 import { readMoments } from './policy-moments.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { loadSettings, NONE, PRODUCT_FILE, ENV_FILE } from '../lib/settings.mjs';
 import { bqIso, EPOCH_SECONDS } from '../lib/time.mjs';
 

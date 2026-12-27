@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import { COPY_FILE, FACTORY_REPO, OLD_PUBLIC_SOURCES, PUBLIC_SOURCE, SYSTEM_FOLDER } from '../../lib/system-root.mjs';
 import { assetNames, MANIFEST, SUMS } from '../../train/release-artifact.mjs';
-import { catalog } from '../../train/setup/plugin-settings.mjs';
+import { catalog } from '../../lib/plugin-settings.mjs';
 import { copySystem } from './fixtures/product.mjs';
 
 // The deployment check as the update trial invokes it: the product's own copy, `train/deployment.mjs --check --root`.

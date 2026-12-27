@@ -7,7 +7,7 @@ import { SYSTEM_DIR } from '../../ci/copy-integrity.mjs';
 import { readJson } from '../../lib/files.mjs';
 import { interfaceOf } from '../../lib/plugin-interface.mjs';
 import { listed as pluginEntries, pluginVersion, servesHere } from '../../lib/plugin-version.mjs';
-import { catalog, skillsIn } from './plugin-settings.mjs';
+import { catalog, skillsIn } from '../../lib/plugin-settings.mjs';
 import { inside } from './rehearsal-machine.mjs';
 import { lastLine, tried } from './rehearsal-repos.mjs';
 

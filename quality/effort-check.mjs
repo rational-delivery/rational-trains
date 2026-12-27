@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 
 import { JournalMissing, ofRepo, readOnlyQuery, readToken } from './journal.mjs';
 import { developerRuns, onlyValue } from './sessions.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { bqMs } from '../lib/time.mjs';
 
 /** NaN for none, so an unreadable row sorts nowhere in particular. */

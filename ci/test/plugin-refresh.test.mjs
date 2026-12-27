@@ -2,6 +2,7 @@ import '../../lib/test-names.mjs';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +10,7 @@ import path from 'node:path';
 import { stateRoot } from '../../lib/settings.mjs';
 import { LOG, lockOf, main } from '../../lib/plugin-refresh.mjs';
 import { FACTORY_REPO, PUBLIC_SOURCE, SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
-import { catalog } from '../../train/setup/plugin-settings.mjs';
+import { catalog } from '../../lib/plugin-settings.mjs';
 import { DRY_NOTHING, MIGRATION_FLOOR } from '../../train/update-migrate.mjs';
 import { copySystem } from './fixtures/product.mjs';
 
@@ -496,23 +497,28 @@ test("#1047 two accounts refreshing one project at once: the projects' settings 
 });
 
 // protects: #1047 C13 a refresh locking a lock file uninstall removed, so two refreshes of one account run at once
-test("#1047 a refresh whose lock file was removed between its open and its lock takes the new file's lock, which another refresh holds", { skip: process.platform === 'darwin' && 'flock(1) is the Linux lock' }, () => {
+test("#1047 a refresh whose lock file was removed between its open and its lock takes the new file's lock, which another refresh holds", { skip: process.platform === 'darwin' && 'flock(1) is the Linux lock' }, async () => {
   const w = world({ installs: [{ scope: 'user', version: '0.7.25' }] });
   const root = w.product('mine');
   const lock = lockOf(w.home, w.account);
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   const real = execFileSync('sh', ['-c', 'command -v flock'], { encoding: 'utf8' }).trim();
-  const [raced, held] = ['raced', 'held'].map((n) => path.join(w.base, n));
-  const race = `if [ ! -e '${raced}' ]; then : > '${raced}'; rm -f '${lock}'; '${real}' '${lock}' sh -c ": > '${held}'; sleep 9" </dev/null >/dev/null 2>&1 3>&- & while [ ! -e '${held}' ]; do sleep 0.05; done; fi`;
-  fs.writeFileSync(path.join(w.base, 'bin', 'flock'), `#!/bin/sh\n${race}\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  const theirs = `${lock}.theirs`;
+  fs.writeFileSync(path.join(w.base, 'bin', 'flock'), `#!/bin/sh\n[ ! -e '${theirs}' ] || mv -f '${theirs}' '${lock}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
   const PATH = process.env.PATH;
-  process.env.PATH = w.env.PATH;
+  // It holds the lock until its stdin closes, which the test's own death does too.
+  const other = spawn(real, [theirs, 'sh', '-c', 'echo held; exec cat'], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const ended = once(other, 'close');
   try {
+    await once(other.stdout, 'data', { signal: AbortSignal.timeout(60_000) });
+    process.env.PATH = w.env.PATH;
     const r = refresh(w, root);
     assert.deepEqual([r.code, r.line], [1, `the plugin's refresh to v0.7.26: ${w.account}: another refresh of this account holds ${lock}: nothing moved, run it again once it ends`]);
     assert.deepEqual(w.mutating(), []);
   } finally {
     process.env.PATH = PATH;
+    other.stdin.end();
+    await ended;
   }
 });
 

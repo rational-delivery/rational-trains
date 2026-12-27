@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { doorbellTrain, processArgs, processesUnder } from '../../lib/processes.mjs';
 import { install, leftBehind } from '../../train/dispatch-cron.mjs';
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 

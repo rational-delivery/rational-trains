@@ -15,8 +15,9 @@ import { agentFile, agentState, labelOf, looseAgent, readAgent } from '../lib/la
 import { holdWithin } from '../lib/lock.mjs';
 import { isMainModule, noticesToStderr } from '../lib/settings.mjs';
 import { releasesDir, SYSTEM_FOLDER } from '../lib/system-root.mjs';
-import { quote, runner } from './command-result.mjs';
-import { asLaunchd, linesOf, onMac, ownLine, placesOf, readCrontab, reloadAgent, stoppedAgent, writeCrontab } from './dispatch-cron.mjs';
+import { quote, runner } from '../lib/command-result.mjs';
+import { asLaunchd, onMac, ownLine, placesOf, reloadAgent, stoppedAgent, writeCrontab } from './dispatch-cron.mjs';
+import { linesOf, readCrontab } from '../lib/schedule.mjs';
 import { newestInstalled, pathOf, scheduleCommand, ticksByLauncher } from './schedule-command.mjs';
 import { keptEnv, readProgram, readScheduleLine, runsIn, withProgram } from './watch/schedule-line.mjs';
 

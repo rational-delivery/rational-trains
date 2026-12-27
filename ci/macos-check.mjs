@@ -20,7 +20,7 @@ import { IGNORE_LINE, PIN_FILE, pinText } from '../lib/pin.mjs';
 import { jobEnv, kernelOf, REFUSED } from '../lib/platform.mjs';
 import { isMainModule, MACHINE_NAMES, OLD_MACHINE_NAMES } from '../lib/settings.mjs';
 import { PUBLIC_SOURCE, releasesDir, SYSTEM_FOLDER } from '../lib/system-root.mjs';
-import { runner } from '../train/command-result.mjs';
+import { runner } from '../lib/command-result.mjs';
 import { asLaunchd } from '../train/dispatch-cron.mjs';
 import { afterTick } from '../train/schedule-move.mjs';
 import { accountsOf, defaultAccount } from '../train/usage.mjs';

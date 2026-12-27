@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { isMain, runMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain, runMain } from '../../lib/main.mjs';
 import { methodologyVersion } from '../../lib/methodology.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { EFFORTS, isEffort, isModelName } from '../../train/settings.mjs';

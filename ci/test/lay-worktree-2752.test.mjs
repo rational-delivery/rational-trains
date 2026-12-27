@@ -13,7 +13,7 @@ import { tryHold } from '../../lib/lock.mjs';
 import { loadSettings, REGISTRY, useRegistry } from '../../lib/settings.mjs';
 import { COPY_FILE, SYSTEM_FOLDER, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { runNight } from '../../lib/test-executor/schedule.mjs';
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { install } from '../../train/dispatch-cron.mjs';
 import { main as laneMain } from '../../train/lane-exec.mjs';
 import { readAtMain } from '../../train/make-up-main.mjs';
@@ -321,7 +321,7 @@ test('a move from one pin to another replaces the files that differ and keeps th
 
 const CUT = /'worktree', '?add\b|\bgit(?: -C \S+)? worktree add|checkout-index|git clone|\['clone'/g;
 /** The files that lay what they cut, and how many trees each cuts. */
-const LAYS = { 'ci/coverage-worktree.sh': 1, 'lib/conductor-worktree.mjs': 1, 'lib/test-executor/schedule.mjs': 1, 'train/dispatch-cron.mjs': 2, 'train/lane-exec.mjs': 1, 'train/locked-tests.mjs': 1, 'train/make-up-main.mjs': 1, 'train/update-trial.mjs': 1 };
+const LAYS = { 'ci/coverage-worktree.sh': 1, 'train/conductor-worktree.mjs': 1, 'lib/test-executor/schedule.mjs': 1, 'train/dispatch-cron.mjs': 2, 'train/lane-exec.mjs': 1, 'train/locked-tests.mjs': 1, 'train/make-up-main.mjs': 1, 'train/update-trial.mjs': 1 };
 /** @type {Record<string, string>} every file that cuts a tree and does not lay it, with why */
 const EXEMPT = {
   'ci/coverage-daily-build.json': 'the cloud build lays its own release (#2757)',

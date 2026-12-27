@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { evidenceOf } from '../../train/command-result.mjs';
+import { evidenceOf } from '../../lib/command-result.mjs';
 import { checkReviews } from '../../train/queue-reviews.mjs';
 import { backgroundOf, boarded, branchName, diffRefusal, fixesOf, handBackArgs, installIn, laneFile, main, primaryPrint, putHandBack, reviewCommands, reviewDue, stillOut } from '../../train/lane-exec.mjs';
 

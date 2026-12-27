@@ -6,7 +6,7 @@ import path from 'node:path';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { prose, refsIn } from '../../move/issues.mjs';
 import { SYSTEM_ISSUES } from '../../train/deployment.mjs';
-import { TEMPLATE_DIR, TEMPLATES } from '../../train/setup/templates.mjs';
+import { TEMPLATE_DIR, TEMPLATES } from '../../lib/issue-templates.mjs';
 import { releaseBody } from '../../train/train-release.mjs';
 import { PUBLIC_SOURCE } from '../../lib/system-root.mjs';
 import { scorecardSection } from '../../quality/history.mjs';

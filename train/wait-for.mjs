@@ -14,7 +14,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { parseArgs } from 'node:util';
 
 import { current, github } from '../ci/ci-status.mjs';
-import { isMain, runMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain, runMain } from '../lib/main.mjs';
 import { deploymentOf, stateDir } from '../lib/files.mjs';
 import { hold } from '../lib/lock.mjs';
 import { loadSettings, parseRemote } from '../lib/settings.mjs';

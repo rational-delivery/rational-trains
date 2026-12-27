@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { reap, worktreesOf } from '../../../train/worktree-reaper.mjs';
-import { runner } from '../../../train/command-result.mjs';
+import { runner } from '../../../lib/command-result.mjs';
 import { OLD_WORKTREE_PREFIX } from '../../../lib/product.mjs';
 import { OLD_MACHINE_NAMES } from '../../../lib/settings.mjs';
 import { systemRoot } from '../../../lib/system-root.mjs';

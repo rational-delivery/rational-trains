@@ -14,7 +14,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { compareVersions, Refused, releaseRepo } from '../ci/copy-refresh.mjs';
+import { compareVersions, Refused } from '../ci/copy-refresh.mjs';
+import { releaseRepo } from '../lib/release-names.mjs';
 import { CONFIG_FILE, scanFolder, UNREASONED, unreasonedAllowlists } from '../ci/static/gitleaks.mjs';
 import { globRe } from '../lib/glob.mjs';
 import { isRelease, RELEASE_WORDS } from '../lib/release.mjs';

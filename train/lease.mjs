@@ -14,7 +14,7 @@ import { config } from '../lib/config.mjs';
 import { readSwitch } from '../lib/env-names.mjs';
 import { stateRoot } from '../lib/files.mjs';
 import { openDatabase } from '../lib/sqlite.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { gcloudToken as journalToken, query, trainEventRow, trainInputsSql } from '../quality/journal.mjs';
 import { record } from '../quality/record.mjs';
 import { utcMinute } from '../lib/time.mjs';

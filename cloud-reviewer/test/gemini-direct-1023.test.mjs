@@ -284,7 +284,7 @@ test('the request outlives a slow answer, a late failure is not sent twice, and 
   assert.equal(runRow({ execution: 'y', payload: { kind: 'gemini-review', gate: 'FAIL (refused)' }, source: 'gemini-direct' }).cost_usd, 0);
 });
 
-test("the image holds everything review.mjs and entrypoint.sh's lib/comment.mjs load, the toolless path's modules included", () => {
+test("[2120-0021b0] the image holds everything review.mjs and entrypoint.sh's lib/comment.mjs load, the toolless path's modules included", () => {
   const here = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
   const list = copies();
   const seen = new Set();

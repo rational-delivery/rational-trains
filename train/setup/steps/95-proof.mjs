@@ -22,7 +22,7 @@ import { querySync } from '../../../quality/journal-sync.mjs';
 import { checksHere, decidedSaid, heldSaid, LIFT } from '../../../lib/seams/check-decisions.mjs';
 import { checkDeployment, defaultIo, MARK } from '../../deployment.mjs';
 import { pushesOff } from '../../push-verdict.mjs';
-import { SCHEDULE, scheduleOf } from '../../dispatch-cron.mjs';
+import { SCHEDULE, scheduleOf } from '../../../lib/schedule.mjs';
 import { releaseFiles } from '../../release-files.mjs';
 import { PROOF_SHORT, WHATS_NEW_PENDING } from '../../plan-lint.mjs';
 import { goTicked } from '../../signal.mjs';

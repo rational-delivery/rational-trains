@@ -11,7 +11,7 @@ import { copyAlone, copyUpdateCheck, pluginSettingsAlone } from '../../train/cop
 import { defaultIo, runChecks } from '../../train/doctor.mjs';
 import { CORE } from '../../train/doctor/core.mjs';
 import { accountSettings, ANNOUNCE_TOOLS, autoModeBlock, autoModeLines, broad, factoryRules, ownedAt, withoutOwned } from '../../train/setup/claude-settings.mjs';
-import { catalog, CLAUDE_SETTINGS, pluginChangeAlone, writeClaudeSettings } from '../../train/setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS, pluginChangeAlone, writeClaudeSettings } from '../../lib/plugin-settings.mjs';
 import { allowLines, autoModeLines as stepLines } from '../../train/setup/steps/60-machine-install.mjs';
 import { productFiles } from '../../train/setup/bootstrap.mjs';
 import { pluginRemoval } from '../../train/uninstall.mjs';

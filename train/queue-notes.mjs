@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { heldAs, SIDE_LABELS } from '../lib/boundary.mjs';
+import { issueOfPr } from '../lib/car-issue.mjs';
 import { githubHost } from '../lib/code-host/github/pr.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
 import { REPO_ROOT } from '../lib/product.mjs';
@@ -29,14 +30,6 @@ const NOTE_DIRS = Object.freeze(dirsOf(systemPrefix()));
 const FRAGMENT = /^(?:rational-trains\/)?changelog\.d\/(\d+)\.md$/;
 const KINDS = CHANGE_KINDS.map((k) => `\`${k}\``).join(', ').replace(/, (?=[^,]*$)/, ' or ');
 const HEAD = `its first line \`**Change:** <kind>\`, the kind ${KINDS}`;
-
-export const issueOfBranch = (/** @type {unknown} */ branch) => Number(String(branch ?? '').match(/(?:^|\/)(\d+)-/)?.[1]) || null;
-
-/** A "(#N)" earlier in the title is a reference, not the car. */
-export const issueOfTitle = (/** @type {unknown} */ title) => Number(String(title ?? '').match(/\(#(\d+)\)\s*$/)?.[1]) || null;
-
-/** The queue's car alone also reads a leading `#N` (#752); the journal's `issueOfTitle` stays as it is. @param {{ branch: string, title: string, local?: string | null }} pr */
-export const issueOfPr = ({ branch, title, local = null }) => issueOfBranch(branch) ?? issueOfTitle(title) ?? (Number(title.match(/^#(\d+)\b/)?.[1]) || null) ?? issueOfBranch(local);
 
 export const PR_HEAD_FIELDS = 'headRefName,headRefOid,title';
 

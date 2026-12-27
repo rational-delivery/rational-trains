@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { tickCrossed, tickPutBack, tickUndo } from '../../train/activate.mjs';
-import { firstLine } from '../../train/command-result.mjs';
+import { firstLine } from '../../lib/command-result.mjs';
 import { diedAtOnce, keepFailure, reportBy, resumeEnvOf } from '../../train/conductor-start.mjs';
 import { main as uninstall } from '../../train/uninstall.mjs';
 import { stateRoot } from '../../lib/settings.mjs';

@@ -49,7 +49,7 @@ async function reservesOf(env) {
 
 /** A moment, never seconds: the snapshot is read up to minutes after it was written. @param {{ tmux: string, deployment: string | null, stateDir: string }} c @param {number} n @param {Date} now */
 async function paneOf(c, n, now) {
-  const [P, R] = await Promise.all([import('../conductor-pane.mjs'), import('../command-result.mjs')]);
+  const [P, R] = await Promise.all([import('../conductor-pane.mjs'), import('../../lib/command-result.mjs')]);
   const alive = P.sessionAlive(c, R.runner, n);
   if (alive !== true) return unread(alive === false ? `no session train-${n} on this machine` : 'tmux could not be asked');
   const s = P.silenceOf(c, R.runner, n, now);

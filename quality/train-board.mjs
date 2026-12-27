@@ -11,7 +11,7 @@ import { boardOn } from './board.mjs';
 import { moveStatus } from './statuses.mjs';
 import { config } from '../lib/config.mjs';
 import { addField, itemsWhere, optionOf, valuesMutation, writeValues } from '../lib/code-host/github/board.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 const PACE_MS = 1500;
 

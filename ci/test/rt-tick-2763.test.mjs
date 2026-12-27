@@ -15,7 +15,7 @@ import { layWorktree } from '../../lib/lay-worktree.mjs';
 import { probe, tryHold } from '../../lib/lock.mjs';
 import { IGNORE_LINE, PIN_FILE, pinText } from '../../lib/pin.mjs';
 import { COPY_FILE, PUBLIC_SOURCE, releasesDir, SYSTEM_FOLDER, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { config, kick } from '../../train/dispatch-kick.mjs';
 import { main, rtTick } from '../../train/rt-tick.mjs';
 

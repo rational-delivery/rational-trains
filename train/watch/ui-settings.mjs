@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 
 /** Copies of lib/settings.mjs's, held equal by trains-line-766.test.mjs. */
 export const HOMES = Object.freeze({ STATE_HOME: '.rational-trains', LEGACY_HOME: '.gstack', LEGACY_MARKS: ['release.lock', 'dispatch-tick.lock', 'deployments'] });

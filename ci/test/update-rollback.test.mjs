@@ -17,7 +17,7 @@ import { PAUSED } from '../../train/dispatch-pause.mjs';
 import { compareVersions } from '../../ci/copy-refresh.mjs';
 import { copyUpdateCheck } from '../../train/copy-update.mjs';
 import { factoryRules, sameSettings } from '../../train/setup/claude-settings.mjs';
-import { catalog, CLAUDE_SETTINGS, pluginEntries, ruledIn, skillsIn, VERSIONS_ITEM, withoutPlugin, writeClaudeSettings } from '../../train/setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS, pluginEntries, ruledIn, skillsIn, VERSIONS_ITEM, withoutPlugin, writeClaudeSettings } from '../../lib/plugin-settings.mjs';
 import { ROLLBACK_FLOOR, whereItStands } from '../../train/update-changes.mjs';
 import { migrateMachine } from '../../train/update-migrate.mjs';
 import { LOCAL_SETTINGS, runCommand, settingsStep, trialFolder } from '../../train/update-trial.mjs';

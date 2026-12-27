@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { journalWrite, levelOf, NO_TOPIC, notify, repoEnv } from './notify.mjs';
 import { loadSettings } from '../lib/settings.mjs';
 import { deploymentOf, stateDir } from '../lib/files.mjs';

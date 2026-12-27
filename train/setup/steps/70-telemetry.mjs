@@ -6,7 +6,7 @@ import { ConfigError, ENV_FILE, googleCloudOff } from '../../../lib/settings.mjs
 import { systemPrefix } from '../../../lib/system-root.mjs';
 import { register, sampleText, setupOf, tokenFile } from '../../../quality/telemetry.mjs';
 import { MARK } from '../../deployment.mjs';
-import { applyFile, planFile } from '../settings-file.mjs';
+import { applyFile, planFile } from '../../../lib/settings-file.mjs';
 import { AGAIN, NO_PRODUCT, readBackWrong, settingsRefused } from './40-product.mjs';
 
 const VARIABLE = 'RT_TELEMETRY';

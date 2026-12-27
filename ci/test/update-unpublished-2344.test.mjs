@@ -10,7 +10,7 @@ import path from 'node:path';
 import { main as refreshMain } from '../../lib/plugin-refresh.mjs';
 import { COPY_FILE, FACTORY_REPO, OLD_PUBLIC_SOURCES, PUBLIC_SOURCE, systemRoot } from '../../lib/system-root.mjs';
 import { offerOf } from '../../train/copy-offer.mjs';
-import { catalog } from '../../train/setup/plugin-settings.mjs';
+import { catalog } from '../../lib/plugin-settings.mjs';
 import { assetNames, MANIFEST, SUMS } from '../../train/release-artifact.mjs';
 import { runCommand } from '../../train/update-trial.mjs';
 import { update } from '../../train/update.mjs';

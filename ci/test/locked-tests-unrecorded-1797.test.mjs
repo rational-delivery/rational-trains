@@ -7,8 +7,9 @@ import path from 'node:path';
 
 import { append } from '../../quality/journal.mjs';
 import { record } from '../../quality/record.mjs';
+import { lockedRevisions } from '../../train/locked-reports.mjs';
 import { claudeAuthor, claudeResult, flagTest, writeTest } from '../../train/locked-tests.mjs';
-import { lockedRevisions, lockedTestRefusal } from '../../train/queue-locked-tests.mjs';
+import { lockedTestRefusal } from '../../train/queue-locked-tests.mjs';
 
 process.env.RT_GCP_PROJECT = 'none';
 delete process.env.RT_QUALITY_OFF;

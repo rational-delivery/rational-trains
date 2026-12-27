@@ -8,7 +8,7 @@ import { ghText as ghRetry } from './gh.mjs';
 import { carRideEvents } from './train-status.mjs';
 import { renderCarSummary, SUMMARY_MARK } from './summary.mjs';
 import { isTrainReview } from './train-reviews.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { bqIso, bqMs } from '../lib/time.mjs';
 
 const Q = '`{{project}}.{{dataset}}';

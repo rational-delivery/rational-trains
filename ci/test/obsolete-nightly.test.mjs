@@ -9,7 +9,7 @@ import { markObsolete, obsoleteOf } from '../../lib/deployment-obsolete.mjs';
 import { stateDir } from '../../lib/files.mjs';
 import { TEST_REAL_HOME } from '../../lib/settings.mjs';
 import { nightOf } from '../../lib/test-executor/schedule.mjs';
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { watchdogPlaces } from '../../train/machine.mjs';
 import { main as uninstall } from '../../train/uninstall.mjs';
 

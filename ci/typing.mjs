@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { changedFiles } from './static/ratchet.mjs';
 import { inApp, product, REPO_ROOT } from '../lib/product.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 
 const ROOT = REPO_ROOT;

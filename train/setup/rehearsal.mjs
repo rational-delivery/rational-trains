@@ -32,7 +32,7 @@ import { systemRepository } from '../release-artifact.mjs';
 import { ENV_EXAMPLE, KEPT } from '../uninstall.mjs';
 import { directionOff, outOf } from '../wizard-changes.mjs';
 import { HEALTH_FILE, VERDICTS } from '../update-health.mjs';
-import { catalog, CLAUDE_SETTINGS, copyRelease, enables, pinnedSource, readClaudeSettings, ruledIn, skillsIn, teammateSteps } from './plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS, copyRelease, enables, pinnedSource, readClaudeSettings, ruledIn, skillsIn, teammateSteps } from '../../lib/plugin-settings.mjs';
 import { argsOf, misused, modeRefusal, stateRefusal, tagOf, USAGE, versionRefusal, VIAS, walkOf, walkRefusal } from './rehearsal-args.mjs';
 import { changedIn, checkRed, contentOf, digestOf, inside, layMachines, LOGIN, MACHINE_MARK, OWN_MACHINE, profileEnv, rulesLeft, SIGN_IN, ticksLines, trustOn, untouched, updateApart, updateEnv, updateWhere } from './rehearsal-machine.mjs';
 import { bad, carried, carryOn, create, deleteOf, deleteReleases, failedWhole, follow, gh, lastLine, leftBefore, leftIn, NAME, notesMoved, ok, otherOwner, OWED, owedOf, PREFIX, recordOwed, rehearses, repoAct, runTool, sayOwed, TEAMMATES, TO_MAIN, tried, urlOf, WAIT, waiting, wizardCommits } from './rehearsal-repos.mjs';
@@ -159,7 +159,7 @@ const git = (c, repo, args) => c.io.run('git', ['-C', path.join(c.scratch, repo.
 /** The version the plugin must install: --to's, else its source's own. @param {Ctx} c */
 const underTest = (c) => (c.to ? c.to.replace(/^v/, '') : pluginVersion(c.from && fs.existsSync(c.from) ? c.from : systemRoot()).version);
 
-/** What of the system a checkout still holds. @param {string} dir @param {string[]} skills @param {import('./plugin-settings.mjs').Catalog} cat */
+/** What of the system a checkout still holds. @param {string} dir @param {string[]} skills @param {import('../../lib/plugin-settings.mjs').Catalog} cat */
 function checkoutLeft(dir, skills, cat) {
   const settings = tried(() => readClaudeSettings(dir));
   const keys = /** @type {[string, string][]} */ ([['extraKnownMarketplaces', cat.marketplace], ['enabledPlugins', cat.key]]).filter(([k, v]) => settings?.[k] && Object.hasOwn(settings[k], v));
@@ -170,7 +170,7 @@ function checkoutLeft(dir, skills, cat) {
   ].map((x) => `${path.basename(dir)}: ${x}`);
 }
 
-/** What of the plugin an isolated profile still holds. @param {string} who @param {string} config @param {string[]} skills @param {import('./plugin-settings.mjs').Catalog} cat */
+/** What of the plugin an isolated profile still holds. @param {string} who @param {string} config @param {string[]} skills @param {import('../../lib/plugin-settings.mjs').Catalog} cat */
 function profileLeft(who, config, skills, cat) {
   const plugins = path.join(config, 'plugins');
   return [

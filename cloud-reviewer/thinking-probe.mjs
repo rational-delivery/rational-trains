@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { isMain } from './lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 const SETTINGS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'gemini-settings.json');
 

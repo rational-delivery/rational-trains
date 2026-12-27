@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { isMain } from '../../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../../lib/main.mjs';
 import { PUBLIC_SOURCE } from '../../../lib/system-root.mjs';
 import { machineRoot } from '../../watch/ui-settings.mjs';
 

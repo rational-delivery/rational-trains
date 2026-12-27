@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 
 import { record, recordLate } from './record.mjs';
 import { LETTER, mergeTrainReviews, storeFile, trainRows } from './train-reviews.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const DATA = path.join(here, 'backfill', 'close-out-verdicts-986.json');

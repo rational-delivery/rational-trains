@@ -13,7 +13,7 @@ import { stateOf } from './project-fields.mjs';
 import { namedIssue } from './sync.mjs';
 import { config } from '../lib/config.mjs';
 import { openInbox } from '../lib/inbox.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 /** @typedef {import('./journal.mjs').Sql} Sql */
 

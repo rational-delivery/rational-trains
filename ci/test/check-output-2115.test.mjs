@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import { inDir, shIn, trainCar } from '../../cloud-reviewer/test/fixtures/queue-car.mjs';
 import { systemPrefix, systemRoot } from '../../lib/system-root.mjs';
-import { evidenceLine, evidenceOf } from '../../train/command-result.mjs';
+import { evidenceLine, evidenceOf } from '../../lib/command-result.mjs';
 import { laneFile, main, runEnded, runSuite } from '../../train/lane-exec.mjs';
 import { cloudRunCache, liveSh, releaseCar, runCloudTests, stopHint } from '../../train/release-queue.mjs';
 import { stopComment, stopStep } from '../../train/queue-stop.mjs';

@@ -37,7 +37,7 @@ import { config } from '../lib/config.mjs';
 import { tokenHolder, withToken } from '../lib/gcloud.mjs';
 import { carriedIssues, planRow } from '../lib/issue-refs.mjs';
 import { liveDetail, NO_PRODUCTION, previewProject, production, productFact } from '../lib/product.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { issueAsList } from '../cloud-reviewer/known-issue.mjs';
 import { isRelease } from '../lib/release.mjs';
 

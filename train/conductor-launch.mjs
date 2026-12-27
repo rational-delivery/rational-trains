@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { firstLine, userBus } from './command-result.mjs';
+import { firstLine, userBus } from '../lib/command-result.mjs';
 import { named } from '../lib/files.mjs';
 import { standIn } from '../lib/platform.mjs';
 

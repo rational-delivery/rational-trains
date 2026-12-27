@@ -10,7 +10,7 @@ import { carIssueOf } from '../lib/car-issue.mjs';
 import { config } from '../lib/config.mjs';
 import { gcloudEnv, tokenHolder, withToken } from '../lib/gcloud.mjs';
 import { appendRuns, executedOn, prOf } from './write-test-run.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { billedCost, buildTimes, perMinute } from '../ci/build-times.mjs';
 
 /** @typedef {{ tokens: import('../lib/gcloud.mjs').TokenHolder, fetchImpl: typeof fetch }} Calls */

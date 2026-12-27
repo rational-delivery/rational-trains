@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { freshness, gcloudToken, heldStore, holdBigQuery, onOneStore, query, readToken, writeStore } from './journal.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
 const TIMEOUT_MS = 120_000;

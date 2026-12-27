@@ -15,7 +15,7 @@ import { requestsOf, totalOf, usageOf } from './lib/codex-requests.mjs';
 import { knownIssuesOf, NO_PLAN_LOGIN, PLAN_LIMIT } from './lib/ladder.mjs';
 import { scrub } from './lib/scrub.mjs';
 import { checkTrainArgs, closeoutOff, finishTrain, git, NET, RELEASE_SOURCE, resolveTrain, runTrain, trainFocus, trainFromLog, trainIssueOf } from './lib/train-run.mjs';
-import { isMain } from './lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { CODEX_MODEL } from './lib/served-models.mjs';
 import { loadSettings } from '../lib/settings.mjs';
 import { methodologyVersion } from '../lib/methodology.mjs';

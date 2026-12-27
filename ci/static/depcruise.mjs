@@ -49,16 +49,17 @@ function rulesOf(list, at) {
 const plural = (list, one, many) => `${list.length === 1 ? one : many} ${list.join(', ')}`;
 
 /**
- * The names of a config's forbidden list, in its order: the rules a run must apply. #882
+ * The names of a config's forbidden list, in its order, one that several entries share once: the rules a run must apply. #882
  * @param {{ forbidden?: Array<{ name?: string }> } | null | undefined} config
  */
 export function ruleNames(config, at = inApp(CONFIG, APP)) {
   const forbidden = config?.forbidden;
   if (!Array.isArray(forbidden) || forbidden.length === 0) throw new Error(`${at} names no rule in its forbidden list`);
-  return forbidden.map((rule, i) => {
+  const names = forbidden.map((rule, i) => {
     if (!text(rule?.name)) throw new Error(`rule ${i + 1} of the forbidden list in ${at} has no name`);
     return rule.name;
   });
+  return [...new Set(names)];
 }
 
 /** Every rule the report applied, with its severity; throws on one of `rules` it lacks, or one the baseline holds. */

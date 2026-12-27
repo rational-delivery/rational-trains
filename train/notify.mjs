@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { config } from '../lib/config.mjs';
 import { namesOf } from '../lib/settings.mjs';

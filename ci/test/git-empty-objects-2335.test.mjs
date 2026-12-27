@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { CORE } from '../../train/doctor/core.mjs';
 import { defaultIo, runChecks } from '../../train/doctor.mjs';
 import { brokenRefs, emptyObjects, readStore } from '../../train/git-store.mjs';

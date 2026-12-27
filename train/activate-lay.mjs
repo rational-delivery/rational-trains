@@ -6,7 +6,7 @@ import { layWorktree, moveLaid } from '../lib/lay-worktree.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
 import { systemAt } from '../lib/system-at.mjs';
 import { SYSTEM_FOLDER } from '../lib/system-root.mjs';
-import { firstLine, quote } from './command-result.mjs';
+import { firstLine, quote } from '../lib/command-result.mjs';
 
 /** @typedef {import('../lib/pin.mjs').Pin} Pin */
 /** @typedef {(args: string[]) => { status: number | null, stdout: string, stderr: string }} Git  git in the dispatcher's worktree */

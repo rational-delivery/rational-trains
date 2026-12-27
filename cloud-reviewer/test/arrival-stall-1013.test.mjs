@@ -6,11 +6,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { arrivalOf, conductorOf, isRetrospective as arrivalRetro, SIGNALS, SOCKET, STALL_MARK, STALL_MINUTES, stallsOf } from '../../train/arrival.mjs';
+import { arrivalOf, conductorOf, isRetrospective as arrivalRetro, SIGNALS, STALL_MARK, STALL_MINUTES, stallsOf } from '../../train/arrival.mjs';
 import { config, KICK_WAIT_SECONDS, kick, kickEnv, SOCKET as DISPATCH_SOCKET, sessionOf } from '../../train/dispatch.mjs';
 import { FIELDS, isRetrospective, notifyCmd, signal, stateFile, tick, trainOf } from '../../train/signal.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { writeUi } from '../../train/watch/ui-settings.mjs';
+import { SOCKET } from '../../lib/files.mjs';
 import { OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
 import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 

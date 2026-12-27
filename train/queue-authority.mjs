@@ -6,7 +6,7 @@ import { systemPrefix } from '../lib/system-root.mjs';
 import { gcloudToken, manualStepRow } from '../quality/journal.mjs';
 import { qualityOff } from '../quality/record.mjs';
 import { authorityOf, MERGE_STEP, mergeTitle } from './authority.mjs';
-import { firstLine, runner } from './command-result.mjs';
+import { firstLine, runner } from '../lib/command-result.mjs';
 import { carEndLeases, trainInputs } from './lease.mjs';
 import { nextAddedId } from './manual-step.mjs';
 import { checkGo, FRESH_WAIT_S, ownersNow, refreshCommand } from './plan-digest.mjs';

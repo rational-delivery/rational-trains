@@ -4,7 +4,7 @@
 // Exit 2 refuses a wait whose pgrep -f/pkill -f pattern matches its own shell, the route on stderr; anything else exits 0.
 import fs from 'node:fs';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { selfMatchingWait } from '../lib/self-matching.mjs';
 
 export const REFUSAL =

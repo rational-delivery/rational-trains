@@ -14,7 +14,7 @@ import { IGNORE_LINE, PIN_FILE, pinText } from '../../lib/pin.mjs';
 import { COPY_FILE, OLD_PUBLIC_SOURCES, PUBLIC_SOURCE, releasesDir, SYSTEM_FOLDER } from '../../lib/system-root.mjs';
 import { copyAlone, copyUpdateCheck, mainStart } from '../../train/copy-update.mjs';
 import { factoryRules } from '../../train/setup/claude-settings.mjs';
-import { CLAUDE_SETTINGS } from '../../train/setup/plugin-settings.mjs';
+import { CLAUDE_SETTINGS } from '../../lib/plugin-settings.mjs';
 
 /** @typedef {Record<string, string>} Tree */
 

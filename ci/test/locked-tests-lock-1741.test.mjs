@@ -13,8 +13,9 @@ import { findingsOf } from '../../cloud-reviewer/lib/report-findings.mjs';
 import { inDir, shIn, trainCar } from '../../cloud-reviewer/test/fixtures/queue-car.mjs';
 import { append, query } from '../../quality/journal.mjs';
 import { record } from '../../quality/record.mjs';
+import { lockedFocus, lockedReport } from '../../train/locked-reports.mjs';
 import { main } from '../../train/locked-tests.mjs';
-import { checkLockedTests, lockedFocus, lockedReport, lockedTestRefusal } from '../../train/queue-locked-tests.mjs';
+import { checkLockedTests, lockedTestRefusal } from '../../train/queue-locked-tests.mjs';
 import { releaseCar } from '../../train/release-queue.mjs';
 
 process.env.RT_GCP_PROJECT = 'none';

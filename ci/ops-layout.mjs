@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { ACTIONS } from '../train/ops/core/messages.mjs';
 import { allViews } from '../train/ops/core/model.mjs';
 

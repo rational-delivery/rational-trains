@@ -11,7 +11,8 @@ import path from 'node:path';
 import { boundaryPaths } from '../../move/paths.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
 import { assetNames, buildArtifact, MANIFEST, SUMS } from '../../train/release-artifact.mjs';
-import { artifactFiles, changesBetween, fetchRelease, fetchTag, FIRST_ARTIFACT, refresh as refreshIn, Refused, releaseRepo, REPOSITORY_OWN } from '../copy-refresh.mjs';
+import { changesBetween, fetchRelease, fetchTag, FIRST_ARTIFACT, refresh as refreshIn, Refused } from '../copy-refresh.mjs';
+import { artifactFiles, releaseRepo, REPOSITORY_OWN } from '../../lib/release-names.mjs';
 import { COPY_FILE, LICENCE } from '../copy-integrity.mjs';
 import { copySystem } from './fixtures/product.mjs';
 

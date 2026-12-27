@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import { agentFile, agentState, agentsOf, LABEL_PREFIX, labelOf, loadAgent, minutesOf, NOT_OURS, readAgent, renderAgent, unloadAgent } from '../../lib/launchd.mjs';
 import { ConfigError, RESERVED_DEPLOYMENTS } from '../../lib/settings.mjs';
-import { SCHEDULE } from '../../train/dispatch-cron.mjs';
+import { SCHEDULE } from '../../lib/schedule.mjs';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'rt-189-'));
 const ODD = "/Users/a b/it's & <co>";

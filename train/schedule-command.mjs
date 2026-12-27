@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { firstLine, runner } from './command-result.mjs';
+import { firstLine, runner } from '../lib/command-result.mjs';
 import { INSTALL_LAUNCHER } from './watch/schedule-line.mjs';
 import { compareReleases, isRelease } from '../lib/release.mjs';
 import { installationOf, releasesDir, systemFolderOf } from '../lib/system-root.mjs';

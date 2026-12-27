@@ -8,7 +8,7 @@ import { ghText } from './gh.mjs';
 import { record } from './record.mjs';
 import { statusEvent } from './statuses.mjs';
 import { config } from '../lib/config.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 export function startsOf(comments) {
   const out = new Map();

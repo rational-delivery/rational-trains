@@ -18,7 +18,7 @@ import { defaultIo, runChecks } from '../../train/doctor.mjs';
 import { CORE } from '../../train/doctor/core.mjs';
 import { checkRedChecks } from '../../train/queue-red-checks.mjs';
 import { autoModeBlock, factoryRules, missingRules, sameSettings, withoutRules, withRules } from '../../train/setup/claude-settings.mjs';
-import { catalog, CLAUDE_SETTINGS, readClaudeSettings, sessionListing, writeClaudeSettings } from '../../train/setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS, readClaudeSettings, sessionListing, writeClaudeSettings } from '../../lib/plugin-settings.mjs';
 import { step } from '../../train/setup/steps/45-plugin.mjs';
 import { migrateSettings } from '../../train/update-migrate.mjs';
 import { copySystem } from './fixtures/product.mjs';

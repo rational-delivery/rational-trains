@@ -8,7 +8,7 @@ import { defaultLogins, onlyInFile } from '../../../lib/config.mjs';
 import { ConfigError, ENV_FILE } from '../../../lib/settings.mjs';
 import { MARK } from '../../deployment.mjs';
 import { otherSubscription } from '../claude-accounts.mjs';
-import { gitignored } from '../settings-file.mjs';
+import { gitignored } from '../../../lib/settings-file.mjs';
 import { AGAIN, settingsRefused } from './40-product.mjs';
 
 export const PROBE = fileURLToPath(new URL('../key-probe.mjs', import.meta.url));

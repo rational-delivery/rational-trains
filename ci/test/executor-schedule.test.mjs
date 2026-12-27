@@ -9,7 +9,7 @@ import { loadConfig } from '../../lib/config.mjs';
 import { loadSettings } from '../../lib/settings.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { coverageOf, migrate, runNight, TAG, whereOf } from '../../lib/test-executor/schedule.mjs';
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { copySystem } from './fixtures/product.mjs';
 
 const GIT_ENV = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };

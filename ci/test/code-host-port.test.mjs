@@ -6,7 +6,8 @@ import { github } from '../ci-status.mjs';
 import { fakeHost } from '../../lib/code-host/fake.mjs';
 import { githubHost } from '../../lib/code-host/github/pr.mjs';
 import { FIELDS, OPS } from '../../lib/code-host/port.mjs';
-import { issueOfTitle, PR_HEAD_FIELDS } from '../../train/queue-notes.mjs';
+import { issueOfTitle } from '../../lib/car-issue.mjs';
+import { PR_HEAD_FIELDS } from '../../train/queue-notes.mjs';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);

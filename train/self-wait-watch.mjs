@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import { settled } from './push-verdict.mjs';
 import { sessionOf } from './arrival.mjs';
-import { quote } from './command-result.mjs';
+import { quote } from '../lib/command-result.mjs';
 import { loopsOf, socketFor } from './conductor-pane.mjs';
 import { readJson } from '../lib/files.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';

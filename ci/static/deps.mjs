@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 import { config } from '../../lib/config.mjs';
 import { copyPrefix, inCopy } from '../../lib/system-root.mjs';
 import { managerOf } from '../runner-tag.mjs';

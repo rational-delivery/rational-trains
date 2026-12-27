@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { repoOf } from '../lib/config.mjs';
 import { cacheDir, readJson } from '../lib/files.mjs';
 import { newestResult, openInbox } from '../lib/inbox.mjs';

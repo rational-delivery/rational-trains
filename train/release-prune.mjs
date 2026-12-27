@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { holdActivation, holdLock, refuseRealHome, upgradeLock } from '../lib/files.mjs';
 import { letGo, markHeld } from '../lib/lock.mjs';
 import { readPin } from '../lib/pin.mjs';
@@ -16,7 +16,7 @@ import { processArgs, processesUnder } from '../lib/processes.mjs';
 import { compareReleases, isRelease } from '../lib/release.mjs';
 import { readIfThere } from '../lib/settings.mjs';
 import { releasesDir, systemRoot } from '../lib/system-root.mjs';
-import { firstLine } from './command-result.mjs';
+import { firstLine } from '../lib/command-result.mjs';
 import { hubPlaces } from './machine.mjs';
 import { FIRST } from './ops/hub-address.mjs';
 import { liveCopies } from './release-fetch.mjs';

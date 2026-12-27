@@ -130,7 +130,7 @@ test("[2547-16d85b] the lane is this repository's own, and its gate is on", () =
 
 // protects: [2547-16d85b] the handoff: cloud-test.sh's own lines export and pack, the lane's own command checks, with no .git there
 test('[2547-16d85b] an unpacked cloud tree without .git is checked on the export packed with it, and fails without that export', () => {
-  const code = ['ci/plugin-check.mjs', 'ci/factory-lanes.json', 'lib/plugin-interface.mjs', 'cloud-reviewer/lib/main.mjs', 'cloud-reviewer/lib/scrub.mjs', 'package.json'];
+  const code = ['ci/plugin-check.mjs', 'ci/factory-lanes.json', 'lib/plugin-interface.mjs', 'lib/main.mjs', 'cloud-reviewer/lib/scrub.mjs', 'package.json'];
   const { tree } = plugin('handed', Object.fromEntries(code.map((f) => [f, read(f)])));
   fs.writeFileSync(path.join(tree, 'hooks/new.mjs'), 'export {};\n');
   const block = /^if \[ "\$rt" = \. \]; then\n {2}node ci\/plugin-check\.mjs --export[\s\S]*?^fi$/m.exec(read('ci/cloud-test.sh'))?.[0];

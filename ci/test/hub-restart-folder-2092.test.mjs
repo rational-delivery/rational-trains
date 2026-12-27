@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { cronLine } from '../../train/dispatch-cron.mjs';
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { codeOf } from '../../train/ops/code.mjs';
 import { discover, hubOf, listed, restartStale, serve } from '../../train/ops/hub.mjs';
 

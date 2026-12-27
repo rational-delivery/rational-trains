@@ -1,19 +1,18 @@
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { firstLine, quote, runner } from './command-result.mjs';
-import { socketOf } from './arrival.mjs';
-import { clearPendingNames, deploymentOf, dispatcherWorktree, holdLock, named, stateDir, systemNameOf, tickLock, viewName } from '../lib/files.mjs';
+import { firstLine, quote, runner } from '../lib/command-result.mjs';
+import { clearPendingNames, deploymentOf, dispatcherWorktree, holdLock, named, socketOf, stateDir, systemNameOf, tickLock, viewName } from '../lib/files.mjs';
 import { ENV_FILE, MACHINE_NAMES, ownVersion, PENDING_NAMES, primaryCheckout, REGISTRY } from '../lib/settings.mjs';
-import { agentFile, agentsOf, agentState, labelOf, loadAgent, looseAgent, minutesOf, readAgent, renderAgent, unloadAgent } from '../lib/launchd.mjs';
+import { agentFile, agentsOf, agentState, labelOf, loadAgent, minutesOf, readAgent, renderAgent, unloadAgent } from '../lib/launchd.mjs';
 import { layWorktree, moveLaid } from '../lib/lay-worktree.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
 import { jobEnv, platformOf } from '../lib/platform.mjs';
 import { doorbellTrain, processesUnder } from '../lib/processes.mjs';
+import { installedAgent, linesOf, readCrontab, readSchedule, SCHEDULE, scheduleOf } from '../lib/schedule.mjs';
 import { productRoot, SYSTEM_FOLDER, systemPrefix } from '../lib/system-root.mjs';
 import { VERSION_FILE } from '../lib/version.mjs';
 import { pathOf, scheduleCommand } from './schedule-command.mjs';
-import { assignment, bareDir, keptEnv, lineDeployment, masked, readProgram, readScheduleLine, runsIn, scheduleLine, TAG, unreadLine } from './watch/schedule-line.mjs';
+import { assignment, bareDir, keptEnv, lineDeployment, masked, readScheduleLine, runsIn, scheduleLine, TAG } from './watch/schedule-line.mjs';
 
 /** @param {string} worktree */
 const dispatchSh = (worktree) => path.join(worktree, `${systemPrefix()}train/dispatch.sh`);
@@ -69,14 +68,6 @@ export function placesOf({ env, home, checkout, deployment = undefined }) {
 
 /** How --install finds its own line, and the only line it ever changes. */
 export { masked, TAG };
-export const SCHEDULE = '4-59/20 * * * *';
-
-/** #2260: a named deployment's tick minute, from its name, never the first's 4; every 20 minutes still. @param {string | null} [deployment] */
-export const scheduleOf = (deployment = null) => {
-  if (deployment == null) return SCHEDULE;
-  const from = (4 + 1 + (createHash('sha256').update(deployment).digest().readUInt32BE(0) % 19)) % 20;
-  return `${from}-59/20 * * * *`;
-};
 
 export const tagOf = (deployment = null) => (deployment == null ? TAG : `${TAG}, deployment ${deployment}`);
 
@@ -104,37 +95,9 @@ const processOnlyOf = () => (systemPrefix() === '' ? PROCESS_ONLY : []);
 export const onMac = () => platformOf() === 'darwin';
 const agentOf = (c) => labelOf('dispatcher', c.deployment ?? null);
 
-/** #2127: an installed agent as written or as a person's editor left it; null for no file, throws what it cannot read. @param {string} file */
-function installedAgent(file) {
-  if (!fs.existsSync(file)) return null;
-  const agent = looseAgent(fs.readFileSync(file, 'utf8'));
-  if (agent.env !== undefined && (typeof agent.env !== 'object' || Array.isArray(agent.env) || !Object.values(agent.env).every((v) => typeof v === 'string'))) throw new Error('its EnvironmentVariables are not names to strings');
-  return agent;
-}
-
-// Each agent as the line cron would run, so every reader of the crontab reads one shape (rt#191); an unread one as unread (#2127).
-function agentLines(home) {
-  return agentsOf(home, 'dispatcher').flatMap(({ deployment, file, agent: strict }) => {
-    const scheduled = minutesOf(scheduleOf(deployment)).join(',');
-    let agent = strict;
-    try {
-      agent ??= installedAgent(file);
-    } catch (error) {
-      return [unreadLine(`the LaunchAgent ${file} is not read (${error instanceof Error ? error.message : error})`, deployment)];
-    }
-    if (typeof agent?.log !== 'string' || !readProgram(agent.program)) return [unreadLine(`the LaunchAgent ${file} runs no dispatch.sh --tick or rt tick --checkout with a log`, deployment)];
-    if (agent.minutes?.some((m) => !Number.isInteger(m))) return [unreadLine(`the LaunchAgent ${file} runs on a calendar of more than minutes`, deployment)];
-    const minutes = Array.isArray(agent.minutes) ? agent.minutes.join(',') : '-';
-    return [scheduleLine({ schedule: minutes === scheduled ? scheduleOf(deployment) : `${minutes} * * * *`, program: agent.program, log: agent.log, deployment })];
-  });
-}
-
-/** A command's runner, `runner` or an update's own: a schedule or a worktree's lock is read and written through either. @typedef {(cmd: string, args: string[], o?: { input?: string, timeout?: number, env?: Record<string, string> }) => { status: number | null, stdout: string, stderr: string }} Run */
-
-/** @param {any} c its home and crontab @param {Run} [run] @returns {string} */
-export const readSchedule = (c, run = runner) => (onMac() ? agentLines(c.home).map((l) => `${l}\n`).join('') : readCrontab(c, run));
-
 export const scheduleLines = (c, run = runner) => linesOf(readSchedule(c, run)).filter((l) => l.includes(TAG)).join('\n');
+
+/** @typedef {import('../lib/schedule.mjs').Run} Run */
 
 /** launchd.mjs reads a run's error as an Error; runner's is its message. @param {Run} run @returns {import('../lib/launchd.mjs').Run} */
 export const asLaunchd = (run) => (cmd, args) => {
@@ -158,12 +121,6 @@ export function agentStatus(c, run = runner) {
 
 export const noSchedule = (c) => (onMac() ? `no LaunchAgent (${agentFile(c.home, agentOf(c))})` : 'no crontab line');
 
-export const linesOf = (text) => {
-  const lines = String(text ?? '').split('\n');
-  if (lines.at(-1) === '') lines.pop();
-  return lines;
-};
-
 export const taggedLines = (text, deployment = null) => linesOf(text).filter((l) => ownLine(l, deployment));
 
 export function withCronLine(text, line, deployment = null) {
@@ -177,13 +134,6 @@ export function withCronLine(text, line, deployment = null) {
 export function withoutCronLine(text, deployment = null) {
   const kept = linesOf(text).filter((l) => !ownLine(l, deployment));
   return kept.length ? `${kept.join('\n')}\n` : '';
-}
-
-export function readCrontab(c, run) {
-  const r = run(c.crontab, ['-l'], { timeout: 30_000 });
-  if (r.status === 0) return r.stdout;
-  if (/no crontab/i.test(r.stderr)) return '';
-  throw new Error(`crontab -l failed (${firstLine(r)})`);
 }
 
 export function writeCrontab(c, run, text) {

@@ -2,11 +2,11 @@
 import { systemPrefix } from '../lib/system-root.mjs';
 import { record } from '../quality/record.mjs';
 import { eventRow } from '../quality/reviews.mjs';
-import { evidenceLine } from './command-result.mjs';
+import { evidenceLine } from '../lib/command-result.mjs';
 import { copyVerifyCommand, mergeCommitOf } from './copy-update.mjs';
 import { display, written } from './versions.mjs';
 
-/** @typedef {import('./command-result.mjs').Evidence} Evidence */
+/** @typedef {import('../lib/command-result.mjs').Evidence} Evidence */
 
 /** The hand-finish is a command that runs as printed, never a placeholder to fill in. @param {{ error: any, pr: number | string, target: string }} o */
 export function stopHint({ error, pr, target }) {

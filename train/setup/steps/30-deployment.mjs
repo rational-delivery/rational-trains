@@ -17,7 +17,7 @@ import { TODO_ON_BRANCH } from '../../ops/core/todo.mjs';
 import { ratesVerdict } from '../../rates-verdict.mjs';
 import { placeOf, readList } from '../../todo-list.mjs';
 import { ATTEMPT_FILE, BoardError, boardTitle, createBoard, dropAttempt, ghLogin, readAttempt } from '../board.mjs';
-import { applyFile, planFile } from '../settings-file.mjs';
+import { applyFile, planFile } from '../../../lib/settings-file.mjs';
 import { AGAIN, NO_PRODUCT, settingsRefused } from './40-product.mjs';
 
 const BAD = MARK.bad;

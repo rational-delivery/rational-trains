@@ -4,7 +4,7 @@
 // (never silently read as open), or a close-out the station could not read.
 
 import path from 'node:path';
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 import { readJson, stateDir } from '../../lib/files.mjs';
 
 export const GROUPS = [

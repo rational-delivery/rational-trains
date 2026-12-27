@@ -28,11 +28,11 @@ import { stepStates } from '../train/watch/train-closeout.mjs';
 import { config, timeZone } from '../lib/config.mjs';
 import { ownIssueRefs, planRow, thisRepo } from '../lib/issue-refs.mjs';
 import { product, REPO_ROOT } from '../lib/product.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { bqIso, bqMs } from '../lib/time.mjs';
 import { boardFields, boardOn, fieldOf, ghText, itemState, same } from './board.mjs';
 import { cutName, ensureTrainOptionNamed, isTrain, KIND_MARKS, recordedFacts, renameTrainOptions, trainLabel, versionRange, withMark } from './train-options.mjs';
-export { BOARD, boardFields, boardOn, FIELD_IDS, fieldOf, itemOf, itemState, same, valuesOf } from './board.mjs';
+export { BOARD, boardFields, boardOn, fieldOf, itemOf, itemState, same, valuesOf } from './board.mjs';
 export { carFields, combineCars, flakyRuns, manualCarValues, share, testsPassedPct } from './board-values.mjs';
 // A train, car issue or PR number is its repository's: without it another deployment's PR would be read as this one's.
 const MINE = ofRepo();

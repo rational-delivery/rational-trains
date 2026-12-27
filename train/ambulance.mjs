@@ -9,7 +9,7 @@ import { ghText, sleepSync } from '../quality/gh.mjs';
 import { boardOn, setStatusOf } from '../quality/board.mjs';
 import { byVersion, isRetrospective, label, readAll, readTrain, trainOf } from './signal.mjs';
 import { config } from '../lib/config.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { utcMinute } from '../lib/time.mjs';
 import { itemPlace, layoutOf, SIDE_LABELS, treeFiles } from '../lib/boundary.mjs';
 import { REPO_ROOT, systemRepo as systemRepoSetting } from '../lib/product.mjs';

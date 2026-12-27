@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import { BEAT_STALE_MIN, beatAge, readBeat, stateDir } from './beat-file.mjs';
 import { display, parse } from './versions.mjs';
-import { deploymentOf, named, readJson } from '../lib/files.mjs';
+import { deploymentOf, named, readJson, socketOf } from '../lib/files.mjs';
 import { MACHINE_NAMES, OLD_MACHINE_NAMES } from '../lib/settings.mjs';
 import { boardOn } from '../quality/board.mjs';
 import { gcloudToken } from '../quality/journal.mjs';
@@ -14,7 +14,7 @@ import { readManual } from '../quality/project-fields.mjs';
 import { KIND_MARKS, MANUAL_MARK, TRAIN_MARK } from '../quality/train-options.mjs';
 import { ago, utcMinute } from '../lib/time.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
-import { quote } from './command-result.mjs';
+import { quote } from '../lib/command-result.mjs';
 import { PENDING_PUSH } from './push-verdict.mjs';
 
 const RT = systemPrefix();
@@ -56,10 +56,6 @@ export function arrivalOf(t, { comments }) {
   return { arrived: true, released, releasedAt, retrospective, missing: [], why: null };
 }
 
-/** Their own tmux server, as claude-rc has its own. */
-export const SOCKET = MACHINE_NAMES.socket;
-/** The socket a new conductor starts on. @param {string | null} [deployment] */
-export const socketOf = (deployment = null) => named(SOCKET, deployment);
 /** Every reader of a conductor's session looks on these, its own first, then the one an older dispatcher started it on (#494). @param {string | null} [deployment] */
 export const socketsOf = (deployment = null) => [socketOf(deployment), named(OLD_MACHINE_NAMES.socket, deployment)];
 export const sessionOf = (n) => `train-${Number(n)}`;

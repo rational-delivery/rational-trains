@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 import { kernelOf } from '../../lib/platform.mjs';
 import { byVersion, iconOf } from '../ops/core/base.mjs';
 import { isBehind, readyRelease } from '../fetched-release.mjs';

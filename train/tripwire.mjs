@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { githubActions } from '../ci/policy/github-actions.mjs';
 import { ciRisks, riskText } from '../ci/policy/port.mjs';
 import { compareFile, espreeAt, messageOnly, yamlCommentsOnly } from '../ci/static/comment-only.mjs';
+import { isTestPath } from '../lib/paths-of-tests.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
 import { GATE_NAMES, NONE, parseEnvLines, PRODUCT_FILE, SYSTEM_FILE } from '../lib/settings.mjs';
 import { systemAt } from '../lib/system-at.mjs';
@@ -16,7 +17,7 @@ import { qualityOff, record } from '../quality/record.mjs';
 import { trainInputs } from './lease.mjs';
 import { nextAddedId } from './manual-step.mjs';
 import { GO_EDIT, GRANT, ownersNow, PLAN, refusedAuthor } from './plan-digest.mjs';
-import { isTestPath, TOKEN } from './queue-done-ids.mjs';
+import { TOKEN } from './queue-done-ids.mjs';
 import { readJournal } from './render.mjs';
 import { decisionRecord, DEFAULTS, KINDS, pathTrips, SECURITY_KEYS, SKIP, uncovered } from './tripwire-scope.mjs';
 

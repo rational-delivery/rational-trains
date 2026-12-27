@@ -7,7 +7,8 @@ import path from 'node:path';
 
 import { OWN_PRODUCT_CONF } from '../../move/rehearse.mjs';
 import { loadSettings, PRODUCT_FILE } from '../../lib/settings.mjs';
-import { fingerprint, MANIFEST, TEMPLATE_DIR, TEMPLATES, TEXTS } from '../../train/setup/templates.mjs';
+import { fingerprint, MANIFEST, TEXTS } from '../../train/setup/templates.mjs';
+import { TEMPLATE_DIR, TEMPLATES } from '../../lib/issue-templates.mjs';
 import { loadReleaseFiles } from '../../train/release-files.mjs';
 import { trainRelease, withLateNotes } from '../../train/train-release.mjs';
 import { carryOn, notesMoved, rehearses } from '../../train/setup/rehearsal-repos.mjs';

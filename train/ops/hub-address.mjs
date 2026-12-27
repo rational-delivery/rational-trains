@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 import { kernelOf } from '../../lib/platform.mjs';
 import { machineRoot } from '../watch/trains-line.mjs';
 import { codeLabel } from './code.mjs';

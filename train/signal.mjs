@@ -42,7 +42,7 @@ import { notifyCmd } from './notify.mjs';
 export { notifyCmd, repoEnv } from './notify.mjs';
 import { lineAccount } from './conductor-start.mjs';
 import { gateOnce, pendingMigrations, pendingText, readLedger, runGate } from './signal-gate.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { byVersion, commentBody, FOOTER, IDLE_MARK, idleNotice, label, MARK, nameOf, nextSaved, postUnposted, previousTrain, reason, stallStep, unposted, upsertComment } from './signal-post.mjs';
 export { byVersion, commentBody, idleNotice, label, MARK, nextSaved, POST_BUDGET_MS, postUnposted, sameComment, unposted } from './signal-post.mjs';
 export { pendingMigrations, primeStatuses, readLedger, runGate };

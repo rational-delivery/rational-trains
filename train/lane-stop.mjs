@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isMain, runMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain, runMain } from '../lib/main.mjs';
 import { readJson, stateDir } from '../lib/files.mjs';
 import { endTree, leaderOver, processRows, stopOwned, treeOf } from '../lib/supervise.mjs';
 import { commandPush, notify } from './notify.mjs';

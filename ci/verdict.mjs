@@ -1,7 +1,7 @@
 //   printf '%s' "$findings" | node rational-trains/ci/verdict.mjs sweep|e2e <verdict file>
 // Always prints a verdict line and writes a verdict, so the wrapper goes on: unreadable findings are NO-REPORT, which fails.
 import fs from 'node:fs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 const LABEL = { sweep: 'SWEEP', e2e: 'E2E' };
 const list = (x) => (Array.isArray(x) ? x : []);

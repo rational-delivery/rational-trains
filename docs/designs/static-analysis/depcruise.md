@@ -90,6 +90,8 @@ names `depcruise`.
 |---|---|
 | `import-cycle` | an import that is part of a cycle, counted as above |
 | `import-from-test` | a file outside every `test/` folder that imports from one |
+| `lib-stays-below` | a file of `lib/` that imports one of `train/`, `quality/`, `ci/`, `cloud-reviewer/` or `move/`, outside the listed debt (#2122) |
+| `reviewers-not-queue` | a file of `cloud-reviewer/`, its `test/` left out, that imports `train/release-queue.mjs` or a `train/queue-*.mjs` (#2122) |
 
 - **Two trees are left out** (`exclude`): a tree under a test's
   `fixtures/<name>/` is another product's, read as data (as knip leaves it,
@@ -98,14 +100,26 @@ names `depcruise`.
   `tools/qa/`); either would be an import of the app's own the tool cannot
   follow.
 - No boundary rule of the first product's applies: the factory has no `pages/` and no
-  `shared/`. A boundary of its own (`lib/` importing nothing of `train/`) is
-  a decision, added to the config with its reason.
+  `shared/`. Its own two boundaries are the last two rows, both `error` and
+  allowed 0: the baseline names neither.
+- **`lib/`'s debt is a list of pairs** (`LIB_DEBT` in the config, #2120): this
+  importer from that module, each with its reason. A new importer of a listed
+  module is a finding, and so is a new upward import in a listed file. One rule
+  cannot pair the two ends, so each importer has an entry of its own under the
+  one name; the adapter reads the name once and counts them together. A pair
+  no longer imported leaves the list: `ci/test/lib-stays-below-2120.test.mjs`,
+  which reads the same list, fails on it.
+- **One upward import no scanner sees:** `lib/files.mjs` loads
+  `train/watch/schedule-line.mjs`, a public path, by
+  `createRequire(import.meta.url)(…)` on call. The rule does not count it and
+  the list does not name it. `lib/config.mjs`'s `require()` of
+  `train/release-files.mjs` is seen, and is in the list.
 - **The first count, 2026-11-10:** 732 files, 7,067 imports, 0 unresolved;
   `import-cycle` **46**, `import-from-test` 0. The cycles run through
   `train/settings.mjs`, `quality/statuses.mjs`, `quality/reviews.mjs` and
   `lib/skills.mjs`; paying them down is a car of its own.
 - **The hub edges cut, #1170:** `import-cycle` **4**. Each shared piece moved
-  to a module that imports none of its importers (`cloud-reviewer/lib/tokens.mjs`,
+  to a module that imports none of its importers (`lib/tokens.mjs`,
   `lib/front-matter.mjs`, `quality/journal-statuses.mjs`,
   `ci/static/context.mjs`; `SYSTEM_REPO` to `lib/system-root.mjs`,
   `CHANGE_KINDS` to `train/version-words.mjs`), the old module re-exporting
@@ -519,7 +533,8 @@ kind included, so it is a decision, and the PR that makes it lowers the
 baseline by the same number. A `pathNot` without a reason is the thing rule 7
 exists to catch.
 
-None is in the config today: the first baseline holds what was there,
+None is in the first product's config today (the factory's own holds
+[`lib/`'s debt](#the-factorys-own-rules-882)): the first baseline holds what was there,
 excepted nothing, and judged it in #677's comment.
 
 ## Running it locally

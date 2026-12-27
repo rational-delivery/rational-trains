@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 
 import { hotFiles, namedOverlap, parseCars, plannedTouches, rowsWithoutTouches, startCheck, unreadableCars } from './release-queue.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { carSide, copyEdits, heldAs, layoutOf, recordIn, SIDE_LABELS, sideOfLabel, treeFiles } from '../lib/boundary.mjs';
 import { COPY_FILE } from '../ci/copy-integrity.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';

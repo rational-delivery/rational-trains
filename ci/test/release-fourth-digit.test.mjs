@@ -25,7 +25,7 @@ import { testRunEnvelope, writesRunner } from '../../quality/write-test-run.mjs'
 import { argsOf } from '../../train/catch-up.mjs';
 import { checkPlan } from '../../train/plan-check.mjs';
 import { releasedSystemVersion } from '../../train/release-tag.mjs';
-import { catalog, copyRelease } from '../../train/setup/plugin-settings.mjs';
+import { catalog, copyRelease } from '../../lib/plugin-settings.mjs';
 import { sourceReleaseItems } from '../../train/source-release.mjs';
 import { heldBy } from '../../train/status/writer.mjs';
 import { outsideRange } from '../../train/update-migrate.mjs';
@@ -74,7 +74,7 @@ const READERS = {
   'quality/sqlite-views.mjs': (v) => (newerStamp(v, null) ? v : null),
   'train/catch-up.mjs': (v) => argsOf(['--to', v])?.to ?? null,
   'train/release-tag.mjs': (v) => releasedSystemVersion({ sh: (_cmd, /** @type {string[]} */ args) => (args[1].startsWith(`${SHA}:`) ? v : '0.8.6'), sha: SHA, prefix: '' }),
-  'train/setup/plugin-settings.mjs': (v) => {
+  'lib/plugin-settings.mjs': (v) => {
     put('VERSION', `${v}\n`);
     try {
       return copyRelease(dir);

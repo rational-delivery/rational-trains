@@ -19,7 +19,7 @@ import { parseArgs } from 'node:util';
 
 import { ignoredFiles } from '../ci/copy-integrity.mjs';
 import { compareVersions } from '../ci/copy-refresh.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { identity, userOwner } from '../lib/code-host/github/owners.mjs';
 import { activationFile, activationHolder, activationLock, heldBy, holdActivation, installId, journalRepo, readJson, stateDir } from '../lib/files.mjs';
 import { DIRECTION_SINCE, DIRECTION_STRENGTHS_SINCE, directionFilesAt, placesAt, SESSIONS_RULE_SINCE, sessionsRuleFilesAt, strengthsFilesAt, TODO_RULE_SINCE, todoRuleFilesAt, uncarried } from '../lib/instructions.mjs';
@@ -29,12 +29,13 @@ import { ENV_FILE, isDeployment, isValid, localFilesOf, MACHINE_DIR, machinePath
 import { productRoot, sourceOf, SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
 import { inRange, order, outsideLine, reinstallLine, supportedRange } from '../lib/version.mjs';
 import { due, inversesOf, keepLeft, keepMigrated, keepUpdate, LABEL_BRIDGE, labelOf, LEDGER, ledgerFile, ledgerRefused, machineLines, MIGRATIONS, migrateText, movedValues, moveSources, pinPlugin, projectNames, readLedger, readLeft, redactHistory, reopened, restoreOwned, sameLabel, SHARED_FILE, sourceMoves, UPDATE_ID, updateId, writeLedger } from '../lib/update-migrations.mjs';
-import { quote } from './command-result.mjs';
-import { lockDispatcher, lockOf, moveTickMinute, placesOf, readSchedule, SCHEDULE, scheduleOf, taggedLines } from './dispatch-cron.mjs';
+import { quote } from '../lib/command-result.mjs';
+import { lockDispatcher, lockOf, moveTickMinute, placesOf, taggedLines } from './dispatch-cron.mjs';
+import { readSchedule, SCHEDULE, scheduleOf } from '../lib/schedule.mjs';
 import { hubPlaces, hubStep, installWatchdog, refreshTw, stateStep } from './machine.mjs';
 import { GRANT } from './plan-digest.mjs';
 import { ALLOW_SINCE, missingRules, withRules } from './setup/claude-settings.mjs';
-import { catalog, CLAUDE_SETTINGS, readClaudeSettings, writeClaudeSettings } from './setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS, readClaudeSettings, writeClaudeSettings } from '../lib/plugin-settings.mjs';
 import { lineRunsIn } from './watch/schedule-line.mjs';
 import { LOCAL_SETTINGS, runCommand, TIMEOUT_MS } from './update-trial.mjs';
 

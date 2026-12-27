@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { TAG } from '../../train/dispatch-cron.mjs';
 import { MARK as CHECK } from '../../train/deployment.mjs';
 import { HOOK_QUESTIONS, hookLines, machineInstallStep } from '../../train/setup/steps/60-machine-install.mjs';

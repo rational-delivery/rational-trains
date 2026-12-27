@@ -1,6 +1,6 @@
 import { ghText } from '../quality/gh.mjs';
 import { BoardOff } from '../quality/board.mjs';
-import { FIELD_IDS } from '../quality/project-fields.mjs';
+import { FIELD_IDS } from '../lib/board-names.mjs';
 import { boardId } from './board-id.mjs';
 import { addItemById, newField, selectFields, writeValues } from '../lib/code-host/github/board.mjs';
 

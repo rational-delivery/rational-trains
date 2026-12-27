@@ -7,7 +7,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { main } from '../../lib/plugin-refresh.mjs';
-import { catalog, settingsText } from '../../train/setup/plugin-settings.mjs';
+import { catalog, settingsText } from '../../lib/plugin-settings.mjs';
 
 const CAT = catalog();
 const REPO = 'example-owner/example-system';

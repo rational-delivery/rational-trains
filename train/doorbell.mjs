@@ -16,7 +16,7 @@ import { utcMinute } from '../lib/time.mjs';
 import { PUSH_OFF, sessionOf } from './arrival.mjs';
 import { rememberPush } from './conductor-push.mjs';
 import { PENDING_PUSH } from './push-verdict.mjs';
-import { quote } from './command-result.mjs';
+import { quote } from '../lib/command-result.mjs';
 import { doorbellOf, refusalAt, silenceOf, socketFor } from './conductor-pane.mjs';
 import { settingsOf } from './settings.mjs';
 

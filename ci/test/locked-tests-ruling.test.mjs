@@ -6,13 +6,14 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { config } from '../../lib/config.mjs';
+import { isRunnableTest } from '../../lib/paths-of-tests.mjs';
 import { fixtureJournal } from '../../quality/check-views/sqlite.mjs';
 import { append, query } from '../../quality/journal.mjs';
 import { authorCost, authorSql } from '../../quality/project-fields.mjs';
 import { record } from '../../quality/record.mjs';
+import { lockedFocus, lockedReport, lockedRevisions } from '../../train/locked-reports.mjs';
 import { flagTest, githubRuling, main, ruleTest, writeTest } from '../../train/locked-tests.mjs';
-import { lockedFocus, lockedReport, lockedRevisions, lockedTestRefusal } from '../../train/queue-locked-tests.mjs';
-import { isRunnableTest } from '../../train/queue-done-ids.mjs';
+import { lockedTestRefusal } from '../../train/queue-locked-tests.mjs';
 
 process.env.RT_GCP_PROJECT = 'none';
 delete process.env.RT_QUALITY_OFF;

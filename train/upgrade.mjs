@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { movedWords, obsoleteOf } from '../lib/deployment-obsolete.mjs';
 import { holdLock, readJson, refuseRealHome, stateDir, tailOf, trainLock, upgradeLock, whatRuns } from '../lib/files.mjs';
@@ -23,7 +23,7 @@ import { installedRelease, releasesDir, SYSTEM_FOLDER } from '../lib/system-root
 import { rtVersion } from '../lib/version.mjs';
 import { ownersViews } from '../quality/views-owner.mjs';
 import { bringHub, hubOps } from './catch-up.mjs';
-import { quote } from './command-result.mjs';
+import { quote } from '../lib/command-result.mjs';
 import { isLaid } from './fetched-release.mjs';
 import { inHand } from './ops/core/upgrade.mjs';
 import { childEnv, discover, listed } from './ops/hub.mjs';

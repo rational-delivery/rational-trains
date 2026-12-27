@@ -7,10 +7,10 @@ import { fileURLToPath } from 'node:url';
 
 import { attachLine, PUSH_OFF, sessionOf } from './arrival.mjs';
 import { heartbeatFile } from './beat-file.mjs';
-import { firstLine, quote, runner } from './command-result.mjs';
+import { firstLine, quote, runner } from '../lib/command-result.mjs';
 import { observeStart, sessionAlive, socketFor } from './conductor-pane.mjs';
 import { launch } from './conductor-launch.mjs';
-import { fillProfile } from '../lib/conductor-worktree.mjs';
+import { fillProfile } from './conductor-worktree.mjs';
 import { remoteName } from './dispatch-cron.mjs';
 import { doorbellCommand } from './doorbell.mjs';
 import { bootIdOf } from './host-clock.mjs';

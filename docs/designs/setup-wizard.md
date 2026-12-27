@@ -527,13 +527,13 @@ shown, since it may quote a value. A `--yes` id no step returned is ❌ too.
 
 Each step's file comes with its car; until then the wizard runs the steps it
 finds. The settings writer every writing step goes through is
-`train/setup/settings-file.mjs` (#195, [below](#the-settings-writer)): one
+`lib/settings-file.mjs` (#195, [below](#the-settings-writer)): one
 edit per line, the person's lines byte for byte, a dry-run diff, and never a
 key.
 
 ## The settings writer
 
-`train/setup/settings-file.mjs` (#195) is the one writer of
+`lib/settings-file.mjs` (#195) is the one writer of
 `rational-trains.env` and `rational-trains.product.conf`, so a second run
 changes nothing, a dry run writes nothing, and no line the person wrote (their
 keys, their comments, their project's keys below `# ---- project ----`) moves
@@ -995,7 +995,7 @@ check (#822 C21); in the system's own repository the step is settled and asks no
 file with the product file once the plugin's entries are its only change against `origin/main`; a change of the
 person's own in it stays theirs to commit. Its push of `main` is offered only when every commit ahead of
 `origin/main` changes the wizard's files alone, each as the wizard does against its parent, so a commit the working
-tree took back is named, never published (#822 C20). `train/setup/plugin-settings.mjs` holds the reading, the merge,
+tree took back is named, never published (#822 C20). `lib/plugin-settings.mjs` holds the reading, the merge,
 the removal and the listing model.
 
 **A teammate runs two commands** (#871, #1064). Once the file is on `main`, a teammate's trust of the folder is not
@@ -1010,7 +1010,7 @@ file pins, then installs:
 `/plugin install` in Claude Code), with read access to the marketplace's repository and git signed in to GitHub
 (`gh auth setup-git`, or any credential helper: a private marketplace is cloned with git). The step's question and its
 read-back line name both, and a run that writes the registration adds them to the Next steps as the teammates' two items
-(`teammateSteps` in `plugin-settings.mjs`, the source read from the file by `pinnedSource`). The file is written in
+(`teammateSteps` in `lib/plugin-settings.mjs`, the source read from the file by `pinnedSource`). The file is written in
 Claude Code's own order, `enabledPlugins` then `extraKnownMarketplaces` last (2.1.323 re-adds both at the end; 2.1.321
 moved `enabledPlugins` alone, F5), so that install rewrites nothing and leaves the teammate's tree clean, and the guards that read a settings change as the plugin's alone (`pluginChangeAlone`: the
 machine-install step's commit and push, the copy update's check) compare the rest key-order-blind, an array's order and
@@ -1480,7 +1480,7 @@ system can fill only the first.
    a message to it expires after 5 minutes; that is a user-scope setting, so
    this step prints the line with each account's file that lacks it and
    writes none. The doctor's row `conductor.announce` reads both through the
-   conductor host's adapter (`CLAUDE_ANNOUNCE` in `lib/conductor-worktree.mjs`):
+   conductor host's adapter (`CLAUDE_ANNOUNCE` in `train/conductor-worktree.mjs`):
    the project's rules once, an account's own rule standing in, and the key
    in each conductor account (with fewer than two accounts, the one the
    start inherits: `CLAUDE_CONFIG_DIR`, else `~/.claude`); a host without the

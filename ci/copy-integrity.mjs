@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { copiedAdapters, counted, LAID_MANIFEST, LAUNCHER_FILES, laidCheck } from '../lib/laid.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
 import { REPO_ROOT as ROOT } from '../lib/settings.mjs';

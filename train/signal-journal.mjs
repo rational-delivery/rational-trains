@@ -11,7 +11,7 @@ import { primaryCheckout } from '../lib/settings.mjs';
 import { productRoot, systemPrefix } from '../lib/system-root.mjs';
 import { LEAVE, watchSaid } from './arrival.mjs';
 import { ofThisRepo } from './board-id.mjs';
-import { firstLine } from './command-result.mjs';
+import { firstLine } from '../lib/command-result.mjs';
 import { placesOf } from './dispatch-cron.mjs';
 import { byVersion, previousTrain } from './holds.mjs';
 import { label } from './signal-post.mjs';

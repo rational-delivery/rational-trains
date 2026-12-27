@@ -16,8 +16,8 @@ import { movedSource, sourceMoves } from '../lib/update-migrations.mjs';
 import { noVersionFile, shortName } from './release-files.mjs';
 import { COPY_VERSION } from './copy-offer.mjs';
 import { ownedAt, sameSettings, withoutOwned } from './setup/claude-settings.mjs';
-import { CLAUDE_SETTINGS, pluginChangeAlone } from './setup/plugin-settings.mjs';
-import { TEMPLATE_DIR, TEMPLATES } from './setup/templates.mjs';
+import { CLAUDE_SETTINGS, pluginChangeAlone } from '../lib/plugin-settings.mjs';
+import { TEMPLATE_DIR, TEMPLATES } from '../lib/issue-templates.mjs';
 import { parse } from './versions.mjs';
 
 /** @typedef {(cmd: string, args: string[], opts?: { inherit?: boolean }) => string} Sh */

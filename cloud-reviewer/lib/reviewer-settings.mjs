@@ -4,8 +4,6 @@
 //     each of IMAGE_VARIABLES, `NAME<TAB>value<TAB>level`, as deploy.sh reads them
 import { fileURLToPath } from 'node:url';
 
-export const IMAGE_VARIABLES = Object.freeze(['REVIEW_MODEL', 'REVIEW_TIMEOUT_SECONDS', 'RT_GEMINI_CLI_LINE', 'RT_GEMINI_TIMEOUT_SECONDS', 'RT_TOOLLESS_MAX_PROMPT_TOKENS', 'RT_TIME_ZONE']);
-
 /**
  * A module of the system's lib/, or null when this checkout of the reviewer has none (the image).
  * @param {string} name
@@ -23,6 +21,9 @@ async function systemLib(name) {
 
 /** @type {typeof import('../../lib/settings.mjs') | null} */
 const loaderModule = await systemLib('settings.mjs');
+
+/** @type {typeof import('../../lib/env-names.mjs') | null} */
+const names = await systemLib('env-names.mjs');
 
 export const loader = loaderModule ? loaderModule.loadSettings() : null;
 
@@ -71,8 +72,8 @@ export async function vertexProject(env = process.env) {
  * @returns {{ variable: string, value: string, level: string }[]}
  */
 export function imageEnv(settings = loader) {
-  if (!settings) throw new Error('no settings loader beside this checkout: deploy.sh runs from the repository');
-  return IMAGE_VARIABLES.map((variable) => {
+  if (!settings || !names) throw new Error('no settings loader beside this checkout: deploy.sh runs from the repository');
+  return names.IMAGE_VARIABLES.map((variable) => {
     const found = settings.resolve(variable);
     if (!found) throw new Error(`${variable} is not set at any level (rational-trains/settings.defaults.conf holds the system's defaults)`);
     if (/\s/.test(found.value) || (variable !== 'REVIEW_MODEL' && found.value.includes(','))) throw new Error(`${variable}=${JSON.stringify(found.value.slice(0, 80))}, from ${found.text}: a value with a comma or a space cannot go on the job (--set-env-vars splits it)`);

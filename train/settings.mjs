@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 
 import { ghJson, ghText } from '../quality/gh.mjs';
 import { boardOn } from '../quality/board.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { DEFAULT_ROUNDS } from '../cloud-reviewer/lib/ladder.mjs';
 import { head, ownLines, saidLine } from './head-lines.mjs';
 import { versionToken } from './version-words.mjs';

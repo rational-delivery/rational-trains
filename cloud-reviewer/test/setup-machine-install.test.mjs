@@ -12,7 +12,7 @@ import { TABLES } from '../../quality/journal-check.mjs';
 import { installTw, twPlaces } from '../../train/machine.mjs';
 import { BILLING_VIEWS, checkDeployment, KEYED_VIEWS, MARK, NO_PUSH, SYSTEM_ISSUES } from '../../train/deployment.mjs';
 import { NO_BILLING_ROWS } from '../../lib/config.mjs';
-import { trustedIn } from '../../lib/conductor-worktree.mjs';
+import { trustedIn } from '../../train/conductor-worktree.mjs';
 import { machineInstallStep, machineLines } from '../../train/setup/steps/60-machine-install.mjs';
 import { KEPT_ANSWERS, main } from '../../train/setup/wizard.mjs';
 

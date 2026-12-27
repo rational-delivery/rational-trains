@@ -36,7 +36,7 @@ const git = (cwd, ...args) => execFileSync('git', args, { cwd, env: { ...process
 const says = (what) => `import fs from 'node:fs';\nfs.appendFileSync(process.env.SEEN, '${what}\\n');\n`;
 /** The release's real installer and lay, with stand-ins for what the nights run of it. @type {Record<string, string>} */
 const FILES = {
-  ...Object.fromEntries(['bin/install.sh', 'lib/code-host/github/release-source.sh', 'cloud-reviewer/lib/main.mjs', 'settings.defaults.conf', 'train/rt.mjs', ...fs.readdirSync(path.join(systemRoot(), 'lib')).filter((f) => f.endsWith('.mjs')).map((f) => `lib/${f}`)].map((rel) => [rel, own(rel)])),
+  ...Object.fromEntries(['bin/install.sh', 'lib/code-host/github/release-source.sh', 'settings.defaults.conf', 'train/rt.mjs', ...fs.readdirSync(path.join(systemRoot(), 'lib')).filter((f) => f.endsWith('.mjs')).map((f) => `lib/${f}`)].map((rel) => [rel, own(rel)])),
   VERSION: `${RELEASE}\n`,
   'quality/backfill-railgun.mjs': says('journal'),
   'ci/runner-tag.mjs': `${says('runner')}console.log('t1');\n`,

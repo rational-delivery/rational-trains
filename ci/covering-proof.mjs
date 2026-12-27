@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { treeFiles } from '../lib/boundary.mjs';
 import { productRoot, systemPrefix } from '../lib/system-root.mjs';
 import { coveringTests, laneTests } from './covering-tests.mjs';

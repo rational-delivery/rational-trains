@@ -4,7 +4,7 @@
 // Never changes the run's verdict: a failed write is one warning, exit 0.
 
 import { recordRun, rowVerdict, runArgs, startedOf, timeColumns } from './write-sweep-run.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 const int = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
 

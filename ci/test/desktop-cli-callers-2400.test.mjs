@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import { desktopCliDir } from '../../lib/config.mjs';
 import { COPY_FILE, SYSTEM_FOLDER } from '../../lib/system-root.mjs';
-import { catalog } from '../../train/setup/plugin-settings.mjs';
+import { catalog } from '../../lib/plugin-settings.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const PR = 901;

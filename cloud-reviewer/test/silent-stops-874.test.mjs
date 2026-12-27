@@ -38,7 +38,7 @@ function* scripts(dir) {
 }
 test('#874: no script under rational-trains/ compares import.meta.url with file://argv[1]', () => {
   const left = [...scripts(SYSTEM)].filter((f) => OLD_GUARD.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(SYSTEM, f));
-  assert.deepEqual(left, [], 'use isMain(import.meta.url) from cloud-reviewer/lib/main.mjs');
+  assert.deepEqual(left, [], 'use isMain(import.meta.url) from lib/main.mjs');
 });
 
 test('#874: tile-check.mjs and versions.mjs run when reached through a symlink in a folder with a space', () => {

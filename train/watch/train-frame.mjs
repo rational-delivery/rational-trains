@@ -6,7 +6,7 @@
 // or a ROW splits it into parts kept whole where they fit; a CUT and a CAR are one row each, ellipsized (#774).
 
 import fs from 'node:fs';
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 
 const E = '\x1b';
 const RST = `${E}[0m`;

@@ -6,8 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { runner } from './command-result.mjs';
-import { installedSettings, linesOf, noSchedule, placesOf, readSchedule, staleLine, taggedLines } from './dispatch-cron.mjs';
+import { runner } from '../lib/command-result.mjs';
+import { installedSettings, noSchedule, placesOf, staleLine, taggedLines } from './dispatch-cron.mjs';
+import { linesOf, readSchedule } from '../lib/schedule.mjs';
 import { PAUSED } from './dispatch-pause.mjs';
 import { startTick, waitedTick } from './kick-tick.mjs';
 import { launcherOf, runs, scheduleCommand } from './schedule-command.mjs';

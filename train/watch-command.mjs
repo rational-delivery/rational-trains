@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // node rational-trains/train/watch-command.mjs <train>   prints this deployment's command to watch the train, then the one to attach to it
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { config } from './dispatch.mjs';
 import { LEAVE, watchSaid } from './arrival.mjs';
 

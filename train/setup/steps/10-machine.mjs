@@ -9,7 +9,7 @@ import { claudeCli, defaultLogins, desktopCliDir } from '../../../lib/config.mjs
 import { isWsl, PlatformError, platformOf, standIn } from '../../../lib/platform.mjs';
 import { runtimeVerdict } from '../../../lib/runtime.mjs';
 import { ConfigError } from '../../../lib/settings.mjs';
-import { withUserBus } from '../../command-result.mjs';
+import { withUserBus } from '../../../lib/command-result.mjs';
 import { MARK } from '../../deployment.mjs';
 import { INSTALL as CORE_INSTALL } from '../../doctor/core.mjs';
 import { IDENTITY, NO_IDENTITY } from '../bootstrap.mjs';

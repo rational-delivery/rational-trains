@@ -7,7 +7,7 @@ import path from 'node:path';
 
 import { ENV_FILE, localFilesOf, machinePath, PRODUCT_FILE } from '../../lib/settings.mjs';
 import { ledgerFile, readLedger, writeLedger } from '../../lib/update-migrations.mjs';
-import { catalog, CLAUDE_SETTINGS } from '../../train/setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS } from '../../lib/plugin-settings.mjs';
 import { leftIn, TEAMMATES } from '../../train/setup/rehearsal-repos.mjs';
 import { STAND_IN, world } from './fixtures/seamless/world.mjs';
 

@@ -35,7 +35,7 @@ import { STATE_LINE, stateOf } from './status/state-line.mjs';
 import { behindActivated, heldBy, ownWriter } from './status/writer.mjs';
 import { decide, LOCK_FILE, takeWriteLock, undeliveredOf } from './notify-decisions.mjs';
 import { tellHealth } from './health-told.mjs';
-import { readSchedule } from './dispatch-cron.mjs';
+import { readSchedule } from '../lib/schedule.mjs';
 import { QUESTION, questionIn } from './question-wait.mjs';
 import { carriedWaits, newerStops, standingStops, stopWaits } from '../lib/stops.mjs';
 import { parse } from './versions.mjs';

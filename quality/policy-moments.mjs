@@ -5,7 +5,7 @@
 // A deployment's rulings (#1986): v_train_scorecard and reliability.mjs read them from policy_moments_latest, each
 // repository its own. Exit 0 done, 1 the journal could not be read or written, 2 usage.
 import { append, gcloudToken, ofRepo, query, writeStore } from './journal.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { bqIso } from '../lib/time.mjs';
 
 export const MOMENTS = Object.freeze(['no_per_car_codex_from', 'deepseek_from', 'deepseek_closeout_from', 'reliability_from']);

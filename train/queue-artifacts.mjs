@@ -1,7 +1,8 @@
 // @ts-check
 // After the queue tags a release: its artifact published and verified, then each earlier release's from FIRST that has none (#943),
 // then the factory's release on the public source (#2344).
-import { compareVersions, releaseRepo, TAG } from '../ci/copy-refresh.mjs';
+import { compareVersions, TAG } from '../ci/copy-refresh.mjs';
+import { releaseRepo } from '../lib/release-names.mjs';
 import { releaseAccount, releaseTags } from '../lib/code-host/github/releases.mjs';
 import { githubHost } from '../lib/code-host/github/pr.mjs';
 import { repoOf } from '../lib/config.mjs';

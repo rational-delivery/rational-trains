@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { copyVersion, discover, exitOf, givenRoot, listPlugins, main, MANIFEST, pluginVersion, readVersions, skewLine, versionsVerdict } from '../../lib/plugin-version.mjs';
 import { COPY_FILE, SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
-import { catalog } from '../../train/setup/plugin-settings.mjs';
+import { catalog } from '../../lib/plugin-settings.mjs';
 import { main as uninstall, pluginLines } from '../../train/uninstall.mjs';
 
 const dirs = [];

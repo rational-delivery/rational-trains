@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { copiedFiles, fetchRelease, REPOSITORY_OWN } from '../copy-refresh.mjs';
+import { copiedFiles, fetchRelease } from '../copy-refresh.mjs';
+import { REPOSITORY_OWN } from '../../lib/release-names.mjs';
 import { PUBLIC_SOURCE } from '../../lib/system-root.mjs';
 import { parseTaboo } from '../../lib/taboo.mjs';
 import { INSTALL_FILES } from '../../move/paths.mjs';

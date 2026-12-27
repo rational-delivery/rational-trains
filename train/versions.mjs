@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { isRelease } from '../lib/release.mjs';
 import { ConfigError, loadSettings, PRODUCT_FILE, REPO_ROOT } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';

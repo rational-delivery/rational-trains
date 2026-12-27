@@ -4,7 +4,7 @@
 // Cloud Build bills from createTime: the bill tracks create->finish within 2-4 %, so never price build_seconds alone.
 import fs from 'node:fs';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 const seconds = (from, to) => {
   const n = (Date.parse(to) - Date.parse(from)) / 1000;

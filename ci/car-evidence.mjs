@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { loadSettings } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { ghJson } from '../quality/gh.mjs';

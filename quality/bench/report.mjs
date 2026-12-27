@@ -3,7 +3,7 @@
 //   node quality/bench/report.mjs [--set RTB-1]
 import { parseArgs } from 'node:util';
 
-import { isMain, runMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain, runMain } from '../../lib/main.mjs';
 import { bqMs } from '../../lib/time.mjs';
 import { gcloudToken, JournalMissing, ofRepo, readOnlyQuery } from '../journal.mjs';
 

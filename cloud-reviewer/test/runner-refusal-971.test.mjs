@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { isMain, refusedLine, runMain } from '../lib/main.mjs';
+import { isMain, refusedLine, runMain } from '../../lib/main.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNNERS = path.resolve(HERE, '..');

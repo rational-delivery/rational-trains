@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isMain, runMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain, runMain } from '../lib/main.mjs';
 import { loadSettings } from '../lib/settings.mjs';
 import { durationOf, endTree, superviseGroup, tiedTo, TIMED_OUT } from '../lib/supervise.mjs';
 import { ownerOf, registryOf, stopNotice } from './lane-stop.mjs';

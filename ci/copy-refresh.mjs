@@ -11,9 +11,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
 import { systemRepo } from '../lib/product.mjs';
+import { artifactFiles, releaseRepo, REPOSITORY_OWN } from '../lib/release-names.mjs';
 import { compareReleases, isRelease, RELEASE_HEAD, RELEASE_TAG } from '../lib/release.mjs';
 import { runtimeVerdict } from '../lib/runtime.mjs';
 import { loadSettings, REPO_ROOT } from '../lib/settings.mjs';
@@ -30,9 +31,6 @@ export const FLOOR = '0.0.0';
 export const FIRST_ARTIFACT = '0.7.23';
 /** gh's words where GitHub, or gh itself, says no; anything else is a failure to try again (#944). */
 const DENIED = /HTTP 4(?!29)\d\d\b|not found|gh auth login|bad credentials|saml/i;
-
-/** The system repository's root entries that are its own, never a product's copy: rt#108 */
-export const REPOSITORY_OWN = Object.freeze(['.github', '.claude', 'docs', 'LICENSE', 'EVALUATION.md', 'rational-trains.env.example', 'rational-trains.product.conf']);
 
 export class Refused extends Error {}
 
@@ -63,9 +61,6 @@ export function changesBetween(text, from, to) {
   }
   return entries.filter((e) => compareVersions(e.version, from) > 0 && compareVersions(e.version, to) <= 0).reverse();
 }
-
-/** @param {string} src @returns {string} */
-export const releaseRepo = (src) => `https://github.com/${src}.git`;
 
 /** A call that hangs ends as a failure, never holds the release queue's lock (#1020). */
 const RUN_TIMEOUT_MS = 600_000;
@@ -101,9 +96,6 @@ const ghCall = (args) => ghRun(args, { timeout: 600_000, killSignal: 'SIGKILL' }
 
 /** @param {Buffer | string} bytes */
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-
-/** The copy's tarball, SHA256SUMS and manifest.json, as train/release-artifact.mjs names them. @param {string} version */
-export const artifactFiles = (version) => [`${SYSTEM_FOLDER}-${version}-copy.tar.gz`, 'SHA256SUMS', 'manifest.json'];
 
 /** A refusal where GitHub or gh says no, which no git fallback may answer; else a failure to try again. @param {unknown} error @param {string} what */
 function ghFailure(error, what) {

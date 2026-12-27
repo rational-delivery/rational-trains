@@ -13,7 +13,7 @@ import { readSwitch } from '../lib/env-names.mjs';
 import { stateRoot } from '../lib/files.mjs';
 import { changeState, readState, stateDbFile } from '../lib/state-db.mjs';
 import { API_KEY, claudeAccess, claudeAccountList, ConfigError, loadSettings } from '../lib/settings.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 export const DEFAULT_URL = 'https://api.anthropic.com/api/oauth/usage';
 const FRESH_S = 60;

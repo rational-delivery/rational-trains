@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { COPY_FILE } from '../../../ci/copy-integrity.mjs';
-import { claudeOn, conductorAccounts as launched, openOnce, trusts } from '../../../lib/conductor-worktree.mjs';
+import { claudeOn, conductorAccounts as launched, openOnce, trusts } from '../../conductor-worktree.mjs';
 import { conductorsDir, installOf, stateDir } from '../../../lib/files.mjs';
-import { PlatformError, platformOf, standIn } from '../../../lib/platform.mjs';
+import { PlatformError, platformOf, standIn, tilde } from '../../../lib/platform.mjs';
 import { compareVersions } from '../../../ci/copy-refresh.mjs';
 import { ConfigError, ENV_FILE, googleCloudOff, isValid, localFilesOf, MACHINE_DIR, machinePath, ownVersion, parseEnvLines, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../../../lib/settings.mjs';
 import { heldEntries, holdKeys, olderCopy } from '../../../lib/session-hook-install.mjs';
@@ -18,12 +18,11 @@ import { HUB_UNIT, hubFiles, twPlaces, twState } from '../../machine.mjs';
 import { changeWords, checkDeployment, defaultIo, MARK, notesFileOf, wizardChangesOff } from '../../deployment.mjs';
 import { status as guardStatus } from '../../push-guard.mjs';
 import { NOTIFY_ENV, pushChannelVerdict } from '../../push-verdict.mjs';
-import { tilde } from '../../doctor/core.mjs';
 import { directionLaid, FACTS_BRANCH, ignoringRule } from '../../wizard-changes.mjs';
 import { gateAccounts } from '../claude-accounts.mjs';
 import { acceptsInbound, accountSettings, ALLOW_SINCE, autoModeBlock, FACTORY, INBOUND_LINE, knowsFactory, missingRules, readAccount, withRules } from '../claude-settings.mjs';
-import { CLAUDE_SETTINGS, pluginChangeAlone, readClaudeSettings, writeClaudeSettings } from '../plugin-settings.mjs';
-import { applyFile, planFile } from '../settings-file.mjs';
+import { CLAUDE_SETTINGS, pluginChangeAlone, readClaudeSettings, writeClaudeSettings } from '../../../lib/plugin-settings.mjs';
+import { applyFile, planFile } from '../../../lib/settings-file.mjs';
 import { AGAIN, settingsRefused, withAnchor } from './40-product.mjs';
 
 const VARIABLE = 'WATCHDOG_NOTIFY_CMD';

@@ -10,7 +10,7 @@ import { gcloudToken } from '../quality/journal.mjs';
 import { record } from '../quality/record.mjs';
 import { moveStatus } from '../quality/statuses.mjs';
 import { config } from '../lib/config.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { setState } from './signal.mjs';
 import { boxesFrom, closeOutHolds } from './holds.mjs';
 import { bodyNow, changedMeanwhile, closeOutSteps, ingestSteps, readCloseOuts, readJournal, writeCloseOut } from './render.mjs';

@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { ConfigError, ENV_FILE, loadSettings, PRODUCT_FILE, REGISTRY } from '../../lib/settings.mjs';
-import { applyFile, gitignored, planFile } from '../../train/setup/settings-file.mjs';
+import { applyFile, gitignored, planFile } from '../../lib/settings-file.mjs';
 
 const KEY = ['sk', 'ant', 'api03', 'Zq9'.repeat(14)].join('-');
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));

@@ -15,7 +15,7 @@ them, so they are listed once, in `ci/public-paths.json`, and held by `ci/test/p
 
 ## The three kinds
 
-- **A command behind a shim.** `isMain()` (`cloud-reviewer/lib/main.mjs`) compares the executed path with the
+- **A command behind a shim.** `isMain()` (`lib/main.mjs`) compares the executed path with the
   module's own, so a `.mjs` file that only imports a renamed implementation runs nothing, and exits 0.
 - **A standalone unit.** The watchdog runs as an installed copy of `train/machine.mjs`'s `WATCHDOG_FILES`
   (`watchdog.sh`, `watchdog.mjs`, `notify.sh`) and imports nothing from the repository; the dispatcher's crontab

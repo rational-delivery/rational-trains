@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { systemPrefix } from '../../lib/system-root.mjs';
 import { due } from '../../lib/update-migrations.mjs';
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { install, uninstall } from '../../train/dispatch-cron.mjs';
 import { MACHINE } from '../../train/update-migrate.mjs';
 

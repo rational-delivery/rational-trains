@@ -4,7 +4,7 @@
 import os from 'node:os';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { oldSwitchName, readSwitch, switchName } from '../lib/env-names.mjs';
 
 /** Must equal the app's vite.config.mjs pin (a test holds the two together). */

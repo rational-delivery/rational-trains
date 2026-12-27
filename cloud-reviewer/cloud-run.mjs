@@ -13,7 +13,7 @@ import { runRow, runSnapshot, runVersion } from '../quality/gemini-runs.mjs';
 import { provenanceOf } from '../lib/provenance.mjs';
 import { carIssueOf } from '../lib/car-issue.mjs';
 import { repoStamp } from '../quality/journal.mjs';
-import { isMain, refusedLine } from './lib/main.mjs';
+import { isMain, refusedLine } from '../lib/main.mjs';
 import { refuseBeyondLadder } from './lib/pr-checkout.mjs';
 import { lastRoundOf } from '../train/settings.mjs';
 import { config } from '../lib/config.mjs';

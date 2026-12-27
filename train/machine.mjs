@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { firstLine, runner, withUserBus } from './command-result.mjs';
+import { firstLine, runner, withUserBus } from '../lib/command-result.mjs';
 import { obsoleteOf } from '../lib/deployment-obsolete.mjs';
 import { activationHolder, activationLock, deploymentOf, heldBy, holdActivation, LEGACY_HOME, moveState, named, OWN_STATE, readJson, STATE_HOME, stateRoot } from '../lib/files.mjs';
 import { agentFile, agentState, guiDomain, labelOf, loadAgent, readAgent, renderAgent, unloadAgent } from '../lib/launchd.mjs';

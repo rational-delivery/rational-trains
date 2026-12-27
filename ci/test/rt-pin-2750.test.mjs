@@ -45,7 +45,7 @@ assert.ok(RT.includes('says.mjs'));
 
 /** The files of a release that rt, the lay and the installer need, under rational-trains/. @param {string} version @param {Record<string, string | null>} [more] null takes one out */
 function filesOf(version, more = {}) {
-  const real = ['bin/install.sh', 'lib/code-host/github/release-source.sh', 'cloud-reviewer/lib/main.mjs', 'settings.defaults.conf', ...fs.readdirSync(own('lib')).filter((f) => f.endsWith('.mjs')).map((f) => `lib/${f}`)];
+  const real = ['bin/install.sh', 'lib/code-host/github/release-source.sh', 'settings.defaults.conf', ...fs.readdirSync(own('lib')).filter((f) => f.endsWith('.mjs')).map((f) => `lib/${f}`)];
   const files = { ...Object.fromEntries(real.map((rel) => [rel, read(own(rel))])), VERSION: `${version}\n`, 'package.json': '{ "engines": { "node": ">=24" } }\n', 'train/rt.mjs': RT, 'train/doctor.mjs': says(version), 'train/says.mjs': says(version), 'train/setup/wizard.mjs': says(version), ...more };
   return /** @type {Record<string, string>} */ (Object.fromEntries(Object.entries(files).filter(([, text]) => text !== null)));
 }
@@ -221,7 +221,7 @@ test("[2750-a11e40] launcher 1 in a pinned checkout, laid and not laid, ends on 
   const root = product(pin);
   ends(root);
   // No edited module runs on the way, and a missing one stops nothing.
-  for (const rel of ['lib/system-root.mjs', 'lib/release.mjs', 'lib/lay.mjs', 'cloud-reviewer/lib/main.mjs', 'train/says.mjs']) fs.writeFileSync(laid(root, rel), `console.log('edited');\n${read(laid(root, rel))}`);
+  for (const rel of ['lib/system-root.mjs', 'lib/release.mjs', 'lib/lay.mjs', 'lib/main.mjs', 'train/says.mjs']) fs.writeFileSync(laid(root, rel), `console.log('edited');\n${read(laid(root, rel))}`);
   ends(root);
   fs.rmSync(laid(root, 'lib/pin.mjs'));
   ends(root);

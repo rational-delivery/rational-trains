@@ -12,7 +12,7 @@ import { systemPrefix } from '../../lib/system-root.mjs';
 import { buildFailed, copyAt, firstLive, verifyCopyUpdate } from '../../quality/prod-verify.mjs';
 import { copyAlone, copyPath, copyUpdateCheck, todoPointerAlone } from '../../train/copy-update.mjs';
 import { stopHint } from '../../train/release-queue.mjs';
-import { catalog, CLAUDE_SETTINGS } from '../../train/setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS } from '../../lib/plugin-settings.mjs';
 import { migrateSettings } from '../../train/update-migrate.mjs';
 import { updateRelease } from '../../train/update-release.mjs';
 

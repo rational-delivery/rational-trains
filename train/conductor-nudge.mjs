@@ -5,7 +5,7 @@ import fs from 'node:fs';
 
 import { sessionOf } from './arrival.mjs';
 import { heartbeatFile } from './beat-file.mjs';
-import { firstLine } from './command-result.mjs';
+import { firstLine } from '../lib/command-result.mjs';
 import { loopsOf, silenceOf, socketFor, standingAt } from './conductor-pane.mjs';
 import { gateFor } from './conductor-start.mjs';
 import { filesOf, readJson } from './dispatch-kick.mjs';

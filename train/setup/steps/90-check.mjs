@@ -1,6 +1,6 @@
 // @ts-check
 import { systemPrefix } from '../../../lib/system-root.mjs';
-import { quote } from '../../command-result.mjs';
+import { quote } from '../../../lib/command-result.mjs';
 import { checkDeployment, defaultIo, MARK } from '../../deployment.mjs';
 import { doctor as runDoctor } from '../../doctor.mjs';
 

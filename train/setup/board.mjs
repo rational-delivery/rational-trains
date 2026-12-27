@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { TRAIN_STATES } from '../../quality/journal.mjs';
-import { ORDER as STATUS_ORDER } from '../../quality/statuses.mjs';
+import { STATUS_ORDER } from '../../lib/board-names.mjs';
 import { boardRead, boardSettings, boardsNamed, copyBoard, createField, linkBoard, makeBoard, writeOptions } from '../../lib/code-host/github/board.mjs';
 import { boardFieldsVerdict, FIELD_TYPES } from '../deployment.mjs';
 

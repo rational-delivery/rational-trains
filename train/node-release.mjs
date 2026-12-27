@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { readJson } from '../lib/files.mjs';
 import { meets, nodeFloor } from '../lib/runtime.mjs';
 import { systemRoot } from '../lib/system-root.mjs';

@@ -207,7 +207,7 @@ test('#2759 the folder\'s own files and an untracked one are not read, and a fol
 test('[2759-663a54] the step run by sh does nothing beside a committed copy, and lays beside a pin', () => {
   const home = fs.mkdtempSync(path.join(dir, 'home-'));
   const lib = fs.readdirSync(path.join(systemRoot(), 'lib')).filter((f) => f.endsWith('.mjs')).map((f) => `lib/${f}`);
-  const pin = installRelease(home, RELEASE, Object.fromEntries(['train/rt.mjs', 'cloud-reviewer/lib/main.mjs', 'settings.defaults.conf', ...lib].map((rel) => [rel, own(rel)])));
+  const pin = installRelease(home, RELEASE, Object.fromEntries(['train/rt.mjs', 'settings.defaults.conf', ...lib].map((rel) => [rel, own(rel)])));
   const bin = fs.mkdtempSync(path.join(dir, 'bin-'));
   const asked = path.join(bin, 'asked');
   // The release is installed already: the installer curl brings only says how it was called.

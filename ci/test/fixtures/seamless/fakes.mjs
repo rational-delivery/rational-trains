@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { catalog } from '../../../../train/setup/plugin-settings.mjs';
+import { catalog } from '../../../../lib/plugin-settings.mjs';
 
 const hub = String(process.env.SEAMLESS_HUB);
 const [tool, ...a] = process.argv.slice(2);

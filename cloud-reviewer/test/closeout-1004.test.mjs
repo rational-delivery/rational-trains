@@ -9,6 +9,7 @@ import { beat, heartbeatFile } from '../../train/heartbeat.mjs';
 import { startCheck, touchesMeet } from '../../train/release-queue.mjs';
 import { standIn } from '../../train/touches.mjs';
 import { productRoot, systemRoot } from '../../lib/system-root.mjs';
+import { FIELD_IDS } from '../../lib/board-names.mjs';
 
 const MIN = 60_000;
 const root = productRoot();
@@ -122,7 +123,7 @@ test('#1004: the overlay names when its own state began', async () => {
 });
 
 test('#1004: a car\'s stamped Version is not cleared by a later write of its fields', async () => {
-  const { FIELD_IDS, projectFields } = await import('../../quality/project-fields.mjs');
+  const { projectFields } = await import('../../quality/project-fields.mjs');
   const run = async ({ onBoard, version }) => {
     const sent = [];
     const node = { id: 'I', project: { number: 2 }, fieldValues: { nodes: onBoard ? [{ text: onBoard, field: { id: FIELD_IDS.Version, name: 'Version' } }] : [] } };

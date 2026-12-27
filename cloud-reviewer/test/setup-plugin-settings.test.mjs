@@ -10,7 +10,7 @@ import { pluginSettingsAlone } from '../../train/copy-update.mjs';
 import { tagOf } from '../../train/dispatch-cron.mjs';
 import { wizardChangesOff } from '../../train/deployment.mjs';
 import { pluginRemoval } from '../../train/uninstall.mjs';
-import { catalog, CLAUDE_SETTINGS, copyRelease, listed, LOCAL_SETTINGS, OWN_REPOSITORY, pluginVerdict, readClaudeSettings, sessionListing, skillsIn, twice } from '../../train/setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS, copyRelease, listed, LOCAL_SETTINGS, OWN_REPOSITORY, pluginVerdict, readClaudeSettings, sessionListing, skillsIn, twice } from '../../lib/plugin-settings.mjs';
 import { MARKER } from '../../lib/skill-pointers.mjs';
 import { main as bootstrap } from '../../train/setup/bootstrap.mjs';
 import { KEPT_ANSWERS, main as wizard } from '../../train/setup/wizard.mjs';

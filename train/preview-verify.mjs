@@ -10,7 +10,7 @@ import { buildCheck, bundleOf, carEnd } from '../quality/prod-verify.mjs';
 import { NO_PREVIEW, previewProject, production } from '../lib/product.mjs';
 import { ConfigError, loadSettings } from '../lib/settings.mjs';
 import { carEndLeases } from './lease.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 export const noPreviewDetail = (sha) => `${String(sha).slice(0, 12)}: ${NO_PREVIEW}`;
 

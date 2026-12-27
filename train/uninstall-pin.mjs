@@ -13,7 +13,7 @@ import { IGNORE_LINE, PIN_FILE, readPin } from '../lib/pin.mjs';
 import { SKILLS_HOST } from '../lib/skills.mjs';
 import { installedManifest } from '../lib/system-at.mjs';
 import { SYSTEM_FOLDER } from '../lib/system-root.mjs';
-import { quote } from './command-result.mjs';
+import { quote } from '../lib/command-result.mjs';
 import { HUB_UNIT } from './machine.mjs';
 
 /** @typedef {import('../lib/pin.mjs').Pin} Pin */

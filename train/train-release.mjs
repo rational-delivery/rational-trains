@@ -9,15 +9,17 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { NONE, placeOf, productFact, REPO_ROOT } from '../lib/product.mjs';
+import { issueOfBranch, issueOfTitle } from '../lib/car-issue.mjs';
 import { isCopy, releaseLines, releaseSection } from '../ci/static/ratchet.mjs';
 import { COPY_FILE } from '../ci/copy-integrity.mjs';
 import { kindOf, noVersionNote, readTrain, shortNameOf } from '../quality/project-fields.mjs';
 import { local } from '../quality/ride.mjs';
 import { moveStatus } from '../quality/statuses.mjs';
 import { planOrder } from '../quality/train-board.mjs';
-import { changelogSection, issueOfBranch, issueOfTitle, withChangelog, withWhatsNew } from './release-queue.mjs';
+import { changelogSection, withChangelog, withWhatsNew } from './release-queue.mjs';
 import { releaseReviewCommand } from './queue-release-review.mjs';
-import { MANIFEST, TEMPLATE_DIR, TEXTS, TEMPLATES, withTemplates } from './setup/templates.mjs';
+import { MANIFEST, TEXTS, withTemplates } from './setup/templates.mjs';
+import { TEMPLATE_DIR, TEMPLATES } from '../lib/issue-templates.mjs';
 import { noVersionFile, releaseFiles, shortName, withManifestVersion } from './release-files.mjs';
 import { bumpSystem, compare, display, full, hasNoLine, isTrainLine, manifest, next, nextSystem, parse, SYSTEM_BUMPS, trainLine, versionToken } from './versions.mjs';
 import { changeKind } from './queue-notes.mjs';
@@ -31,7 +33,7 @@ import { ghText } from '../quality/gh.mjs';
 import { loadSettings, PRODUCT_FILE } from '../lib/settings.mjs';
 import { stateDir } from '../lib/files.mjs';
 import { grantedEnv } from '../lib/seams/validate.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 const RT = systemPrefix();
 const FRAGMENTS = 'changelog.d';

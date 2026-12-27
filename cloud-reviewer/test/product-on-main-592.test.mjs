@@ -8,7 +8,8 @@ import path from 'node:path';
 
 import { due, MIGRATIONS } from '../../lib/update-migrations.mjs';
 import { NONE, OLD_CLOUD_NAMES } from '../../lib/settings.mjs';
-import { checkLedgers, describe, functionsDir, migrationsDir, OLD_DATABASE } from '../../quality/migration-ledger.mjs';
+import { checkLedgers, describe, functionsDir, migrationsDir } from '../../quality/migration-ledger.mjs';
+import { OLD_DATABASE } from '../../lib/product.mjs';
 import { checkDeployment, MARK, wizardChangesOff } from '../../train/deployment.mjs';
 import { withAnchor } from '../../train/setup/steps/40-product.mjs';
 import { onMain } from '../../train/setup/steps/60-machine-install.mjs';

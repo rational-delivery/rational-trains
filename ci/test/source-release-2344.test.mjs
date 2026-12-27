@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { PUBLIC_SOURCE } from '../../lib/system-root.mjs';
-import { catalog } from '../../train/setup/plugin-settings.mjs';
+import { catalog } from '../../lib/plugin-settings.mjs';
 import { sourceReleaseItems } from '../../train/source-release.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'source-release-2344-'));

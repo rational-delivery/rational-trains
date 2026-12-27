@@ -11,7 +11,7 @@ import { journalIndex, staleNote } from '../train/signal-journal.mjs';
 import { boardFields, fieldOf, hasMark, labelHasVersion, numberOf, readManual, readTrain, readTrainOptions, renameTrainOptions, sameName, trainFacts, UNRECORDED, unrecordedLineNote, versionOfTrain, versionWarning, withMark } from './project-fields.mjs';
 import { record } from './record.mjs';
 import { changedMeanwhile, ingestSteps, openSteps, readCloseOuts, readJournal, unansweredOf, writeCloseOut } from '../train/render.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { kindNote, outsideKinds } from '../train/step-kind.mjs';
 
 const RULES = { line: 'Manual line', car: 'manual car', migration: 'migration', function: 'Supabase function', step: 'manual step' };

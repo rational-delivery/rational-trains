@@ -8,7 +8,7 @@ import { releaseArtifact, releaseTags } from '../lib/code-host/github/releases.m
 import { sourceIn } from '../lib/plugin-refresh.mjs';
 import { RELEASE_TAG } from '../lib/release.mjs';
 import { copyOf } from './copy-offer.mjs';
-import { catalog } from './setup/plugin-settings.mjs';
+import { catalog } from '../lib/plugin-settings.mjs';
 
 /** @typedef {{ ok: boolean | null, note?: string, warn?: boolean }} Verdict */
 /** @typedef {(args: string[]) => string} Gh */

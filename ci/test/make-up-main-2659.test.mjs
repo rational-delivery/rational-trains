@@ -12,10 +12,10 @@ import { SIDE_LABELS } from '../../lib/boundary.mjs';
 import { JS } from '../../lib/seams/product-adapter.mjs';
 import { ANALYSIS_CLASSES } from '../../lib/seams/validate.mjs';
 import { ConfigError, loadSettings, PRODUCT_FILE } from '../../lib/settings.mjs';
+import { lockedReport } from '../../train/locked-reports.mjs';
 import { readAtMain } from '../../train/make-up-main.mjs';
 import { armRead, armState } from '../../train/one-test-run.mjs';
 import { lintMakeUp, makeUpComment, ratesRead } from '../../train/plan-lint.mjs';
-import { lockedReport } from '../../train/queue-locked-tests.mjs';
 
 const LINK = 'https://tracker.example/issues/7#comment-1';
 const NOW = new Date('2026-12-23T12:00:00Z');

@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util';
 import { config } from '../lib/config.mjs';
 import { promptText } from '../lib/prompts.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
-import { isMain, runMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain, runMain } from '../lib/main.mjs';
 import { ghText } from '../quality/gh.mjs';
 import { upsertComment } from './signal-post.mjs';
 import { readTrain } from './signal.mjs';

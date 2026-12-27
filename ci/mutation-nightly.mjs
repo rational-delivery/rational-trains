@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { gitIn } from './select-tests.mjs';
 import { measuredSources } from './static/crapper.mjs';
 import { headOf, main as mutator, nightOf, perFileLines, writeJson } from './static/mutator.mjs';

@@ -10,7 +10,7 @@ import { systemRoot } from '../../lib/system-root.mjs';
 import { defaultIo, runChecks } from '../../train/doctor.mjs';
 import { CORE } from '../../train/doctor/core.mjs';
 import { accountSettings, ANNOUNCE_TOOLS, broad, factoryRules, INBOUND_LINE } from '../../train/setup/claude-settings.mjs';
-import { CLAUDE_SETTINGS, writeClaudeSettings } from '../../train/setup/plugin-settings.mjs';
+import { CLAUDE_SETTINGS, writeClaudeSettings } from '../../lib/plugin-settings.mjs';
 import { allowLines, autoModeLines, inboundLines } from '../../train/setup/steps/60-machine-install.mjs';
 import { pluginRemoval } from '../../train/uninstall.mjs';
 import { migrateSettings } from '../../train/update-migrate.mjs';

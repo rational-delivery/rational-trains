@@ -22,7 +22,7 @@ import { readCoverage } from '../ci/coverage.mjs';
 import { measuredSources } from '../ci/static/crapper.mjs';
 import { ROOT } from '../ci/static/ratchet.mjs';
 import { profileOf, readJunit } from '../ci/junit.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { isRelease } from '../lib/release.mjs';
 import { ghText } from './gh.mjs';
 

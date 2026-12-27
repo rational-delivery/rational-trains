@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 import { config } from '../lib/config.mjs';
-import { placeOf, productFact, productFacts, REPO_ROOT } from '../lib/product.mjs';
+import { OLD_DATABASE, placeOf, productFact, productFacts, REPO_ROOT } from '../lib/product.mjs';
 // lib's, not cloud-reviewer's: the telemetry receiver's image (quality/telemetry/deploy.sh) copies lib/, quality/ and train/ alone (#1171).
 import { ConfigError, isMainModule, loadSettings } from '../lib/settings.mjs';
 
@@ -26,9 +26,6 @@ export function parseMigration(file) {
   const m = /^(\d{14})_([a-z0-9_]+)\.sql$/.exec(file);
   return m ? { version: m[1], name: m[2] } : null;
 }
-
-// What RT_MIGRATIONS_DIR / RT_FUNCTIONS_DIR read under RT_PRODUCT_FACTS=off; unset with the facts on reads none (#592).
-export const OLD_DATABASE = Object.freeze({ migrationsDir: 'supabase/migrations', functionsDir: 'supabase/functions' });
 
 /** @param {'migrationsDir' | 'functionsDir'} key @param {(key: string) => string | null} fact @param {boolean | undefined} off */
 const databaseDir = (key, fact, off) => placeOf(key, (off ?? (fact === productFact && !productFacts().on)) ? OLD_DATABASE[key] : null, fact);

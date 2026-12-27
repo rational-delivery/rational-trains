@@ -20,7 +20,7 @@ import { isRunning, reviewFiles } from '../cloud-reviewer/car-report.mjs';
 import { CODEX_MODEL, costSaid, limitOf, planLogin, readEvents, readRates, SHELL_POLICY } from '../cloud-reviewer/codex-train.mjs';
 import { sandboxVerdict } from '../cloud-reviewer/lib/codex-sandbox.mjs';
 import { blockersOf, countsOnLadder, DEFAULT_ROUNDS, earnsNext, fixesToVerify, fixPushes, loopLine, loopPast } from '../cloud-reviewer/lib/ladder.mjs';
-import { isMain, runMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain, runMain } from '../lib/main.mjs';
 import { linksOutOfCheckout } from '../cloud-reviewer/lib/pr-checkout.mjs';
 import { cachedRounds } from '../cloud-reviewer/lib/round-loader.mjs';
 import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
@@ -41,7 +41,7 @@ import { record } from '../quality/record.mjs';
 import { branchPushes } from '../quality/reviews.mjs';
 import { worktreePrefix } from '../quality/sessions.mjs';
 import { findSecrets } from './brief-check.mjs';
-import { evidenceLine, evidenceOf } from './command-result.mjs';
+import { evidenceLine, evidenceOf } from '../lib/command-result.mjs';
 import { carVerdict } from './done-ids.mjs';
 import { collaboratorsOf } from './night-hazards.mjs';
 import { manualStep } from './manual-step.mjs';
@@ -478,7 +478,7 @@ export function putHandBack(args, worktree, { script = tool('train/car-result.mj
   return last(run.stdout) || last(run.stderr);
 }
 
-/** @typedef {import('./command-result.mjs').Evidence} Evidence */
+/** @typedef {import('../lib/command-result.mjs').Evidence} Evidence */
 /** @typedef {{ code: number | null, signal: string | null, error: string | null, seconds: number }} Ended */
 
 /** @param {string} cmd @param {string[]} args @param {{ cwd: string, log: string, env?: NodeJS.ProcessEnv }} o @returns {Promise<Ended>} */

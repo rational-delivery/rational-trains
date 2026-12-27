@@ -7,7 +7,7 @@ import path from 'node:path';
 
 import { blocksOf, doctrineOf, homeOf, homeProblems, INVENTORY, inventoryProblems, parseInventory, productHeld, reader, RULE_FILES, ruleFilesOf, rulesOf, SOURCES } from '../../lib/rules-inventory.mjs';
 import { CONCERNS, INSTRUCTIONS, instructionFile, loadInstructions, loadSet, SESSIONS_POINTER, SETS, TODO_POINTER, tokenLines } from '../../lib/instructions.mjs';
-import { estimateTokens } from '../lib/deepseek.mjs';
+import { estimateTokens } from '../../lib/tokens.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { notHeld } from '../../ci/test/fixtures/product.mjs';
 

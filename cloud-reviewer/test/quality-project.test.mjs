@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { carFields, combineCars, mutationFor, missingFields, itemOf, itemState, valuesOf, same, projectFields, flakyRuns, testsPassedPct, FIELDS, BOARD } from '../../quality/project-fields.mjs';
 import { query } from '../../quality/journal.mjs';
+import { FIELD_IDS } from '../../lib/board-names.mjs';
 
 const CAR = { pr: 549, car_issue: 488, version: '0.1.207', opened_at: '2026-10-07T08:50:47.000Z' };
 const EVENTS = [
@@ -297,7 +298,7 @@ test('only what changed is written', () => {
 });
 
 test('board fields are found by id, so a rename keeps them filling', async () => {
-  const { boardFields, valuesOf, fieldOf, FIELD_IDS } = await import('../../quality/project-fields.mjs');
+  const { boardFields, valuesOf, fieldOf } = await import('../../quality/project-fields.mjs');
   const fields = [
     { id: FIELD_IDS['PR to live (min)'], name: 'Go Live 🕘' },
     { id: FIELD_IDS['To Pay (USD)'], name: 'Actual💲' },

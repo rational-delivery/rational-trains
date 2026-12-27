@@ -3,9 +3,9 @@ import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { Refused } from '../ci/copy-refresh.mjs';
 import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { NONE, parseEnvFile, PRODUCT_FILE } from '../lib/settings.mjs';
-import { quote } from './command-result.mjs';
+import { quote } from '../lib/command-result.mjs';
 import { ownedAt } from './setup/claude-settings.mjs';
-import { CLAUDE_SETTINGS } from './setup/plugin-settings.mjs';
+import { CLAUDE_SETTINGS } from '../lib/plugin-settings.mjs';
 import { allowBack, discard, dropCommands, trialWorktree } from './update-trial.mjs';
 
 /** @param {unknown} error */

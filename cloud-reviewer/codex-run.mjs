@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util';
 import { execFileSync } from 'node:child_process';
 import { CODEX_MODEL, costSaid, git, rateWarning, readEvents, readNothing, readRates, refusalOf, requireCodexLogin, runCodex, scrub } from './codex-train.mjs';
 import { sandboxVerdict } from './lib/codex-sandbox.mjs';
-import { isMain, runMain } from './lib/main.mjs';
+import { isMain, runMain } from '../lib/main.mjs';
 import { record, recordLate } from '../quality/record.mjs';
 import { harnessOf, inputTokens, methodColumn, planColumns, sha, text } from '../quality/reviews.mjs';
 import { subjectOf } from '../train/grill.mjs';

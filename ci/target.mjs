@@ -1,6 +1,6 @@
 // node rational-trains/ci/target.mjs <preview url>: "<branch> <commit> <url>" of the Cloudflare preview, or exit 1 saying
 // why; the wrappers then name the commit "unknown", never the local checkout's.
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 /** Cloudflare Pages' alias for a branch: lower case, non-alphanumerics a hyphen, at most 28, none at either end. */
 export function aliasOf(branch) {

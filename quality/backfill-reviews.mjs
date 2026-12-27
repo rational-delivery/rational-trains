@@ -8,7 +8,7 @@ import { buildCar, findingsOf, myReport, postedData, recordCar } from '../cloud-
 import { loadRounds } from '../cloud-reviewer/lib/round-loader.mjs';
 import { keyRounds } from '../cloud-reviewer/lib/finding-key.mjs';
 import { REVIEWER_KEYS, findingRows, idParts, reviewRunRows } from './reviews.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { NAMES } from '../lib/reviewers.mjs';
 import { readJson } from '../lib/files.mjs';
 import { carIssueOf } from '../lib/car-issue.mjs';

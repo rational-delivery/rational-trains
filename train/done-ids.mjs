@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { gcloudToken, query } from '../quality/journal.mjs';
 import { doneIdsRefusal } from './queue-done-ids.mjs';
 

@@ -1,5 +1,6 @@
 // @ts-check
 // The board's fields, one list (#1112): the metric writer, the deployment check, the board's setup and the status MCP's board tool read it.
+import { STATUS_ORDER } from '../lib/board-names.mjs';
 import { bqIso } from '../lib/time.mjs';
 
 /**
@@ -8,7 +9,6 @@ import { bqIso } from '../lib/time.mjs';
  * @typedef {{ name: string, type: Kind, scope: Scope, writer: 'statuses' | 'signal' | 'roster' | 'metrics', unknown: string }} BoardField
  */
 
-export const STATUS_ORDER = Object.freeze(['Todo', 'In Progress', 'Ready for Deployment', 'Done']);
 export const STATUS_STAGES = Object.freeze({ 'In Progress': 'status_in_progress', 'Ready for Deployment': 'status_ready', Done: 'status_done' });
 /** @type {readonly string[]} */
 export const STATUS_MOVES = Object.freeze(Object.values(STATUS_STAGES));

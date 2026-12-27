@@ -14,7 +14,7 @@ import { COPY_FILE, FACTORY_REPO, OLD_PUBLIC_SOURCES, PUBLIC_SOURCE, SYSTEM_FOLD
 import { ledgerFile, MIGRATIONS, moveSources, readLedger, sourceMoves } from '../../lib/update-migrations.mjs';
 import { assetNames, MANIFEST, SUMS } from '../../train/release-artifact.mjs';
 import { DEFAULT_SOURCE } from '../../train/setup/bootstrap.mjs';
-import { catalog, CLAUDE_SETTINGS } from '../../train/setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS } from '../../lib/plugin-settings.mjs';
 import { whereItStands } from '../../train/update-changes.mjs';
 import { migrateSettings } from '../../train/update-migrate.mjs';
 import { runCommand } from '../../train/update-trial.mjs';

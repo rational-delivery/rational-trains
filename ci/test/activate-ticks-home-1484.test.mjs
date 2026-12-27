@@ -12,7 +12,8 @@ import { stateRoot } from '../../lib/files.mjs';
 import { copyDir } from '../../lib/session-hook-install.mjs';
 import { ledgerFile, readLedger, writeLedger } from '../../lib/update-migrations.mjs';
 import { activate, activationFile, readActivation } from '../../train/activate.mjs';
-import { SCHEDULE, TAG } from '../../train/dispatch-cron.mjs';
+import { SCHEDULE } from '../../lib/schedule.mjs';
+import { TAG } from '../../train/watch/schedule-line.mjs';
 import { runCommand } from '../../train/update-trial.mjs';
 import { copySystem } from './fixtures/product.mjs';
 

@@ -14,9 +14,10 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { COPY_FILE, hashes, parseRecord } from '../ci/copy-integrity.mjs';
-import { compareVersions, copiedFiles, fetchTag, Refused, releaseRepo, SOURCE, TAG, versionAt } from '../ci/copy-refresh.mjs';
+import { compareVersions, copiedFiles, fetchTag, Refused, SOURCE, TAG, versionAt } from '../ci/copy-refresh.mjs';
+import { releaseRepo } from '../lib/release-names.mjs';
 import { isCopy } from '../ci/static/ratchet.mjs';
 import { repoOf } from '../lib/config.mjs';
 import { REPO_ROOT } from '../lib/settings.mjs';

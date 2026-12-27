@@ -8,8 +8,9 @@ import path from 'node:path';
 import { CODEX_MODEL } from '../../cloud-reviewer/codex-train.mjs';
 import { append, query } from '../../quality/journal.mjs';
 import { record } from '../../quality/record.mjs';
+import { lockedRevisions } from '../../train/locked-reports.mjs';
 import { flagTest, main, writeTest } from '../../train/locked-tests.mjs';
-import { lockedRevisions, lockedTestRefusal } from '../../train/queue-locked-tests.mjs';
+import { lockedTestRefusal } from '../../train/queue-locked-tests.mjs';
 import { installRelease, pinned } from './fixtures/laid-release.mjs';
 
 process.env.RT_GCP_PROJECT = 'none';

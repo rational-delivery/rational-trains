@@ -13,7 +13,7 @@ import { OWN_STATE, stateDir } from '../../lib/files.mjs';
 import { machinePath, TEST_REAL_HOME } from '../../lib/settings.mjs';
 import { loadSqlite } from '../../lib/sqlite.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { tagOf } from '../../train/dispatch-cron.mjs';
 import { keyOfLine, reconcile, runPull, targetsOn } from '../../train/journal-pull-schedule.mjs';
 import { discover, hubOf, listed, serve } from '../../train/ops/hub.mjs';

@@ -1,7 +1,7 @@
 // @ts-check
 import path from 'node:path';
 
-import { firstLine, runner } from './command-result.mjs';
+import { firstLine, runner } from '../lib/command-result.mjs';
 
 /**
  * @typedef {{ status: number | null, stdout: string, stderr: string, error?: unknown }} Ran

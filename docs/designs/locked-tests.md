@@ -138,7 +138,7 @@ terms:
 | **is** | one fresh session per write or revision, started by `train/locked-test.mjs`, never the car's developer session, never a reviewer's or a verifier's |
 | **reads** | the car's issue as GitHub serves it (its Why, its bug report, its Done when with the IDs), the repository at the train branch's commit the car was cut from, the product's test conventions (its facts, `RT_TEST_COMMAND`), and the `writing-tests` skill (#2606), which wins over a neighbouring test that waits on time or writes into the tree |
 | **never reads** | anything the developer wrote: no diff, no comment, no message from the lane (at a revision, the developer's flag alone, §4) |
-| **writes** | new test files only, under a test path (`isTestPath` in `train/queue-done-ids.mjs`: a `test`, `tests`, `spec`, `__tests__` or `e2e` folder, or a `*.test.*`, `*.spec.*`, `*_test.*`, `test_*.*` file). It never edits an existing file and never touches code |
+| **writes** | new test files only, under a test path (`isTestPath` in `lib/paths-of-tests.mjs`: a `test`, `tests`, `spec`, `__tests__` or `e2e` folder, or a `*.test.*`, `*.spec.*`, `*_test.*`, `test_*.*` file). It never edits an existing file and never touches code |
 | **cites** | the car's Done-when ID for the bug on the test's `// protects:` line or opening its quoted name (#1510), so `done-ids.mjs` counts it held |
 | **answers** | `locked` (the files, which fail), or `none: <why>` (it found no way to show the bug with a test) |
 | **is recorded** | as an author of the car with the role `tester`: `execution-identity.mjs --author <car> --role tester`, under the session's explicit identity (`RT_EXECUTION`, as `verify-findings.mjs` sets it). An author never gives a finding's verdict (`verifierHold`, `cloud-reviewer/lib/ladder.mjs`), so the tester never judges findings on its own test either |
@@ -418,6 +418,11 @@ queue's verdict on HEAD and exits 1 where it would hold the car, as
 
 ### The lock as built (#1741)
 
+- **Two modules** (#2119): `train/locked-reports.mjs` reads a car's lock at a
+  head and words it for the car report and the reviewers' prompt;
+  `train/queue-locked-tests.mjs` decides the release from that reading. The
+  reviewers import the first alone, and it reaches no module of the queue.
+  Both are merge policy to the tripwire.
 - **The step:** `train/queue-locked-tests.mjs`, in the queue's start step into
   a train branch, after the reviews and the Done-when IDs, before anything is
   merged or tested; a release into `main` is never checked. A hold is the

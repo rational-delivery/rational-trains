@@ -4,7 +4,7 @@
 // A single-page fallback answers 200 with index.html, which a browser keeps under the .js name.
 import crypto from 'node:crypto';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 /** Under /assets/, where the app's chunks are and where the 404 must hold. */
 export const MISSING_PREFIX = '/assets/does-not-exist-';

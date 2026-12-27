@@ -2,7 +2,7 @@ import '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { merged, pluginEntries } from '../../train/setup/plugin-settings.mjs';
+import { merged, pluginEntries } from '../../lib/plugin-settings.mjs';
 import { contentOf, rulesLeft } from '../../train/setup/rehearsal-machine.mjs';
 
 const cat = { marketplace: 'rational-delivery', plugin: 'rational-trains', key: 'rational-trains@rational-delivery' };

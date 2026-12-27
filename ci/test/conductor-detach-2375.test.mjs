@@ -8,7 +8,7 @@ import path from 'node:path';
 import { config, HAND, tick } from '../../train/dispatch.mjs';
 import { CORE } from '../../train/doctor/core.mjs';
 import { heartbeatFile } from '../../train/beat-file.mjs';
-import { socketOf } from '../../train/arrival.mjs';
+import { socketOf } from '../../lib/files.mjs';
 
 const STARTED = new Date('2026-12-11T02:00:00Z');
 const BACK = new Date('2026-12-11T03:00:00Z');

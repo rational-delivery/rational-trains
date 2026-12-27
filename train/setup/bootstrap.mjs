@@ -10,7 +10,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 import { check, COPY_FILE, ignoredFiles, integrityLines, SYSTEM_DIR } from '../../ci/copy-integrity.mjs';
 import { compareVersions, FLOOR, refresh, Refused, SOURCE, TAG } from '../../ci/copy-refresh.mjs';
 import { entryFilesAt, SESSIONS_RULE_SINCE, uncarried } from '../../lib/instructions.mjs';
@@ -23,11 +23,11 @@ import { ghText } from '../../quality/gh.mjs';
 import { latestRelease, releasesOf } from '../copy-offer.mjs';
 import { defaultIo, labelCommands } from '../deployment.mjs';
 import { ALLOW_SINCE, withRules } from './claude-settings.mjs';
-import { catalog, CLAUDE_SETTINGS, enables, pluginChangeAlone, readClaudeSettings, settingsText, teammateInstall } from './plugin-settings.mjs';
-import { gitignored } from './settings-file.mjs';
+import { catalog, CLAUDE_SETTINGS, enables, pluginChangeAlone, readClaudeSettings, settingsText, teammateInstall } from '../../lib/plugin-settings.mjs';
+import { gitignored } from '../../lib/settings-file.mjs';
 import { classify, fromName, keptLine, labelled, readManifest, staleLine, systemText, unknownLine } from './templates.mjs';
 
-export { labelled, TEMPLATE_DIR, TEMPLATES } from './templates.mjs';
+export { labelled } from './templates.mjs';
 
 export const DEFAULT_SOURCE = PUBLIC_SOURCE;
 export const STARTER_CONF = 'RT_APP_DIR=.\nRT_QA_DIR=none\nRT_FLAG_REGISTRY=none\n';

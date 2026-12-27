@@ -4,8 +4,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { firstLine } from './command-result.mjs';
-import { linesOf } from './dispatch-cron.mjs';
+import { firstLine } from '../lib/command-result.mjs';
+import { linesOf } from '../lib/schedule.mjs';
 
 /** #1855: a waited tick's own time, past its wait for a running one. */
 const TICK_MIN = 20;

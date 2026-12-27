@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { checkDoneIds, doneIdsRefusal, isTestPath, journalRows } from '../../train/queue-done-ids.mjs';
+import { isTestPath } from '../../lib/paths-of-tests.mjs';
+import { checkDoneIds, doneIdsRefusal, journalRows } from '../../train/queue-done-ids.mjs';
 import { carVerdict } from '../../train/done-ids.mjs';
 import { trainInputsSql } from '../../quality/journal.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';

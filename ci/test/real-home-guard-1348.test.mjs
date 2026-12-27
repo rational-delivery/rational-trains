@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { refuseRealHome, stateDir, underTest } from '../../lib/files.mjs';
 import { applyPointers, MARKER } from '../../lib/skill-pointers.mjs';
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { main as uninstall } from '../../train/uninstall.mjs';
 
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'real-home-1348-')));

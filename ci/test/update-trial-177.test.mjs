@@ -11,11 +11,12 @@ import { ENV_FILE, PRODUCT_FILE } from '../../lib/settings.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
 import { NAME_BRIDGE } from '../../lib/update-migrations.mjs';
 import { COPY_FILE } from '../copy-integrity.mjs';
-import { artifactFiles, Refused } from '../copy-refresh.mjs';
+import { Refused } from '../copy-refresh.mjs';
+import { artifactFiles } from '../../lib/release-names.mjs';
 import { buildArtifact } from '../../train/release-artifact.mjs';
 import { CHECK_DIED, checkMarks, discard, LOCAL_SETTINGS, releaseRuntime, runCommand, settingsStep, skillsStep, smokeStep, trial, trialFolder, trialOf, trialPlace, trialWorktree } from '../../train/update-trial.mjs';
 import { installVerdict, pluginVersionsVerdict, SYSTEM_ISSUES } from '../../train/deployment.mjs';
-import { catalog, VERSIONS_ITEM } from '../../train/setup/plugin-settings.mjs';
+import { catalog, VERSIONS_ITEM } from '../../lib/plugin-settings.mjs';
 import { MANIFEST, skewLine } from '../../lib/plugin-version.mjs';
 import { copySystem } from './fixtures/product.mjs';
 

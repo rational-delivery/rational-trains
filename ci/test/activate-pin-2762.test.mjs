@@ -14,7 +14,7 @@ import { PIN_FILE, pinText, readPin } from '../../lib/pin.mjs';
 import { SYSTEM_FOLDER, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { ledgerFile, readLedger } from '../../lib/update-migrations.mjs';
 import { activationFile, readActivation } from '../../train/activate.mjs';
-import { runner } from '../../train/command-result.mjs';
+import { runner } from '../../lib/command-result.mjs';
 import { install } from '../../train/dispatch-cron.mjs';
 import { BIN, deployed, dir, ENV_TEXT, failing, git, go, read } from './fixtures/activation-world.mjs';
 import { pinned, putAll, releaseIn, unlayable } from './fixtures/laid-release.mjs';

@@ -22,7 +22,7 @@ import { AFTER_LOG, busyRunner, gitRunner, isDeploymentRepo, layPinned, moveChec
 import { ConfigError, isMainModule, isNewer, stateFolder, stateRoot } from '../lib/settings.mjs';
 import { releaseAt } from '../lib/system-at.mjs';
 import { commandRoot, installedRelease, noProduct, productGiven, productRoot, systemRoot } from '../lib/system-root.mjs';
-import { runner, withUserBus } from './command-result.mjs';
+import { runner, withUserBus } from '../lib/command-result.mjs';
 import { HUB_UNIT, hubLaid, hubService, hubSource, hubStep } from './machine.mjs';
 import { codeLabel, codeOf } from './ops/code.mjs';
 import { FIRST, handOver, hubAddress, runningHub, servedHub } from './ops/hub-address.mjs';

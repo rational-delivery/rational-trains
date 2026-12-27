@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { announceSettings, CLAUDE_ANNOUNCE } from '../../lib/conductor-worktree.mjs';
+import { announceSettings, CLAUDE_ANNOUNCE } from '../../train/conductor-worktree.mjs';
 import { defaultIo, runChecks } from '../../train/doctor.mjs';
 import { CORE } from '../../train/doctor/core.mjs';
 

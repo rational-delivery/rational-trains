@@ -16,7 +16,7 @@ import { checkLatestCap, crossReviewCases, doubled, latestRepoSql, latestRepoWan
 import { checkRailgun } from './railgun-check.mjs';
 import { checkPrSize } from './pr-size-check.mjs';
 import { GATE_COLUMNS } from './testRuns.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { body, FIRST_REPO, Q, rowsOf, stamp, structs, viewName, wall } from './check-views/fixture.mjs';
 import { TRAIN_COLUMNS, TRAIN_RECORDED_COLUMNS, trainRecordedRow, trainRow, TRAINS_CASE, TRAINS_RECORDED_CASE, trainsLatestInvariantsSql, trainsRecordedWant, trainsSql, trainStateOf, trainStatesSql, trainStatesWant, trainsUnchangedSql, trainsWant } from './check-views/trains.mjs';
 import { COMPUTE_WANT, computeCostsSql, computeRow, costRow, COSTS_CASE, costsSql } from './check-views/costs.mjs';

@@ -11,7 +11,7 @@ import { parseArgs } from 'node:util';
 
 import { methodologyVersionAt } from '../../lib/methodology.mjs';
 import { provenanceOf } from '../../lib/provenance.mjs';
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 import { appendRows, gcloudToken, JournalMissing, ofRepo, readOnlyQuery } from '../journal.mjs';
 
 /** @import { Provenance } from '../../lib/provenance.mjs' */

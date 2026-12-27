@@ -16,7 +16,7 @@ import { mergeLaneLcov } from './lcov.mjs';
 import { summaryLines, writeReport } from './report.mjs';
 import { CLASS_TOOLS_FILE } from './static/classes.mjs';
 import { stageLimits } from './static/run.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { readJson } from '../lib/files.mjs';
 import { productFact } from '../lib/product.mjs';
 import { NOT_RUN } from '../lib/test-executor/port.mjs';

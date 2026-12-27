@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { secretNamed } from '../cloud-reviewer/lib/scrub.mjs';
 import { interfaceOf } from '../lib/plugin-interface.mjs';
 

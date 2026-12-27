@@ -621,7 +621,8 @@ either, so no cost). The owner, 2026-10-15: *"надо сделать agentic п
   the `Dockerfile`, and their tests. What the DeepSeek reviewers share (the
   key, the rates and the price, the scrub with the key redacted) and what
   Gemini's one-request review uses (`collectFiles`, `changedNames`,
-  `estimateTokens`, `retryWait`) moved to `lib/deepseek.mjs`.
+  `estimateTokens`, `retryWait`) moved to `lib/deepseek.mjs`
+  (`estimateTokens` is `rational-trains/lib/tokens.mjs`'s since #2120).
   `deepseek-pr.mjs` stood for a while as six names passed on to
   `claude-pr.mjs`, whose import was another lane's file on train #940 (#948);
   #950 moved that import to `lib/deepseek.mjs` and deleted the file.
@@ -2247,7 +2248,7 @@ and the image copies one settings file). A flag (`--model`, `--timeout`,
 **The Gemini job's image holds the loader** since #1444 widened its build
 context to `rational-trains/`: the Dockerfile copies the system's `lib/` and
 `settings.defaults.conf`. The job's environment is its first level:
-`deploy.sh` resolves each of `IMAGE_VARIABLES` (`lib/reviewer-settings.mjs`)
+`deploy.sh` resolves each of `IMAGE_VARIABLES` (`rational-trains/lib/env-names.mjs`)
 where it runs, a developer's override included, and puts it on the job; a
 variable the job lacks is the image's own system default, from the same
 commit as its code, never a value written in the code. The image reads no

@@ -6,13 +6,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../../lib/main.mjs';
 
+import { SHIPPED, TEMPLATE_DIR, TEMPLATES, unlabelled } from '../../lib/issue-templates.mjs';
 import { OLD_PRODUCT_LABEL } from '../../lib/product.mjs';
 import { FACTORY_REPO, systemRoot } from '../../lib/system-root.mjs';
 
-export const TEMPLATES = Object.freeze(['autopilot-train.md', 'ambulance-train.md', 'train-close-out.md']);
-export const TEMPLATE_DIR = '.github/ISSUE_TEMPLATE';
 /** The copy leaves `.github` out (#437): the templates travel inside it, with every released version's fingerprint. */
 export const MANIFEST = 'train/setup/templates.json';
 /** The shipped texts, beside the manifest: markdown, as `.github` holds them. */
@@ -23,13 +22,6 @@ export const TEXTS = 'train/setup/templates';
  * @typedef {{ add: string[], stale: { rel: string, from: string }[], kept: string[], unknown: string[] }} Templates
  */
 
-/** The side label's place in a shipped template; a release before 0.7.21 shipped the core's fallback there (#800). */
-export const LABEL_PLACEHOLDER = '<side-label>';
-const PLACE = '(^labels: |side label `|--label )';
-const END = '(?![A-Za-z0-9._-])';
-const escaped = (/** @type {string} */ s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const SHIPPED = new RegExp(`${PLACE}(?:${escaped(LABEL_PLACEHOLDER)}|${OLD_PRODUCT_LABEL}${END})`, 'gm');
-
 const SYSTEM_RELEASE_CHECK = /^<!-- rt:system-release-check\b[^\n]*-->\n[\s\S]*?^<!-- \/rt:system-release-check -->\n/gm;
 const PRODUCT_RELEASE_CHECK = `- [ ] **2c. The update and rollback rehearsal:** not needed: a product release. The system here is the product's copy, released and rehearsed in its own repository, and the release check refuses to run here (${FACTORY_REPO}#1100).\n`;
 
@@ -38,9 +30,6 @@ export const forProduct = (text) => text.replace(SYSTEM_RELEASE_CHECK, PRODUCT_R
 
 /** A product's template; its front matter cannot read a setting. @param {string} text @param {string} label */
 export const labelled = (text, label) => forProduct(text).replace(SHIPPED, `$1${label}`);
-
-/** @param {string} text @param {string} label @param {string} [token] the legacy token for an older release's fingerprint */
-export const unlabelled = (text, label, token = LABEL_PLACEHOLDER) => text.replace(new RegExp(`${PLACE}${escaped(label)}${END}`, 'gm'), `$1${token}`);
 
 /** @param {string} text */
 export const fingerprint = (text) => crypto.createHash('sha256').update(text).digest('hex');
@@ -91,6 +80,13 @@ export function classify(root, label, manifest) {
     }
   }
   return out;
+}
+
+/** The templates `root` holds as a release wrote them; a copy-era text is no release's and holds the product's own lines (#641). @param {string} root @param {string} label */
+export function releasedTemplates(root, label) {
+  const t = classify(root, label, readManifest(systemRoot()));
+  const keep = [...t.add, ...t.kept, ...t.unknown, ...t.stale.filter((s) => !/^\d/.test(s.from)).map((s) => s.rel)];
+  return TEMPLATES.map((name) => `${TEMPLATE_DIR}/${name}`).filter((rel) => !keep.includes(rel));
 }
 
 /** @param {string} rel @param {string} label */

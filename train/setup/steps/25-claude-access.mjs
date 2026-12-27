@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { API_KEY, ConfigError, ENV_FILE } from '../../../lib/settings.mjs';
 import { MARK } from '../../deployment.mjs';
-import { applyFile, planFile } from '../settings-file.mjs';
+import { applyFile, planFile } from '../../../lib/settings-file.mjs';
 import { API_KEY_VARIABLE } from './20-keys.mjs';
 import { AGAIN, NO_PRODUCT, readBackWrong, settingsRefused } from './40-product.mjs';
 

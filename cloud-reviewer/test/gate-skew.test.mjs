@@ -12,7 +12,7 @@ import { admit, admitTrain, copyRevision, gateVersions, main, MANIFEST, readAdmi
 import { COPY_FILE, SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
 import { unlock } from '../../train/dispatch.mjs';
 import { gcsStore, leases } from '../../train/lease.mjs';
-import { catalog } from '../../train/setup/plugin-settings.mjs';
+import { catalog } from '../../lib/plugin-settings.mjs';
 import { startFakeGcs } from './fake-gcs.mjs';
 
 const GATE = path.join(systemRoot(), 'train/gate.sh');

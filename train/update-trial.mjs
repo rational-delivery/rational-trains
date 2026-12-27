@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { ignoredFiles, SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { compareVersions, fetchRelease, FLOOR, refresh, Refused, SOURCE, TAG } from '../ci/copy-refresh.mjs';
 import { FAILED_MARK, systemFolderOf } from '../ci/system-smoke.mjs';
@@ -22,11 +22,11 @@ import { runtimeVerdict } from '../lib/runtime.mjs';
 import { entriesByRtNode } from '../lib/session-hook-install.mjs';
 import { ENV_FILE, localFilesOf, machinePath, NONE, ownVersion, parseEnvFile, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../lib/settings.mjs';
 import { bridgedDown, bridgeRefusal, migrateText, namesIn, namesOut, rangeArgs, rollbackBridges, sessionsBack, valueBridges } from '../lib/update-migrations.mjs';
-import { quote } from './command-result.mjs';
+import { quote } from '../lib/command-result.mjs';
 import { COPY_VERSION } from './copy-offer.mjs';
 import { agentByLink } from './machine.mjs';
 import { ownedAt, withoutOwned } from './setup/claude-settings.mjs';
-import { CLAUDE_SETTINGS, readClaudeSettings, VERSIONS_ITEM, writeClaudeSettings } from './setup/plugin-settings.mjs';
+import { CLAUDE_SETTINGS, readClaudeSettings, VERSIONS_ITEM, writeClaudeSettings } from '../lib/plugin-settings.mjs';
 import { ownRepository, rootAsked } from './update-changes.mjs';
 
 const USAGE = 'node rational-trains/train/update-trial.mjs --to v<version> [--source <owner/repo>] [--keep] [--root DIR]';

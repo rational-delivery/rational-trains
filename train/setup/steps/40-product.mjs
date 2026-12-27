@@ -12,7 +12,7 @@ import { MARK } from '../../deployment.mjs';
 import { CHANGELOG_ANCHOR, loadReleaseFiles } from '../../release-files.mjs';
 import { compare, next, parse, trainLine, written } from '../../versions.mjs';
 import { sideLabel } from '../bootstrap.mjs';
-import { applyFile, planFile } from '../settings-file.mjs';
+import { applyFile, planFile } from '../../../lib/settings-file.mjs';
 
 const BAD = MARK.bad;
 const SCRIPTS = Object.freeze(['test', 'lint', 'typecheck', 'build']);

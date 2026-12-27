@@ -40,6 +40,7 @@
     "ci/static/local.mjs": ["command"],
     "ci/static/mutator.mjs": ["command"],
     "ci/static/ratchet.mjs": ["bin","command"],
+    "ci/static/reach.mjs": ["command"],
     "ci/static/run.mjs": ["command"],
     "ci/survey.mjs": ["bin","command"],
     "ci/sweep-build.mjs": ["command"],

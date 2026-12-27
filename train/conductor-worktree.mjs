@@ -2,15 +2,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { conductorsDir, readJson, trainLock } from './files.mjs';
-import { layWorktree } from './lay-worktree.mjs';
-import { readIfThere } from './settings.mjs';
-import { systemPrefix } from './system-root.mjs';
-import { firstLine } from '../train/command-result.mjs';
-import { moveWorktree } from '../train/dispatch-cron.mjs';
-import { accountSettings, acceptsInbound, ANNOUNCE_TOOLS, CLAUDE_SETTINGS, INBOUND_LINE } from '../train/setup/claude-settings.mjs';
-import { defaultAccount } from '../train/usage.mjs';
-import { productVersionFile } from '../train/watch/rt-version.mjs';
+import { conductorsDir, readJson, trainLock } from '../lib/files.mjs';
+import { layWorktree } from '../lib/lay-worktree.mjs';
+import { readIfThere } from '../lib/settings.mjs';
+import { systemPrefix } from '../lib/system-root.mjs';
+import { firstLine } from '../lib/command-result.mjs';
+import { moveWorktree } from './dispatch-cron.mjs';
+import { accountSettings, acceptsInbound, ANNOUNCE_TOOLS, CLAUDE_SETTINGS, INBOUND_LINE } from './setup/claude-settings.mjs';
+import { defaultAccount } from './usage.mjs';
+import { productVersionFile } from './watch/rt-version.mjs';
 
 /**
  * @typedef {{ name: string, dir: string }} Account

@@ -1,7 +1,7 @@
 {
   "tool": "depcruise",
   "mode": "enforce",
-  "note": "The factory's own first baseline (#882), from its car's cloud run, approved by the owner's go on #889 (D3): dependency-cruiser over RT_STATIC_SOURCE by the root's .dependency-cruiser.cjs, whose forbidden list (import-cycle, import-from-test) the adapter reads. A rule not named here is allowed 0. docs/designs/static-analysis/depcruise.md has the rules.",
+  "note": "The factory's own first baseline (#882), from its car's cloud run, approved by the owner's go on #889 (D3): dependency-cruiser over RT_STATIC_SOURCE by the root's .dependency-cruiser.cjs, whose forbidden list (import-cycle, import-from-test and, since #2122, lib-stays-below and reviewers-not-queue) the adapter reads. A rule not named here is allowed 0. docs/designs/static-analysis/depcruise.md has the rules.",
   "rules": {
     "import-cycle": 4
   },

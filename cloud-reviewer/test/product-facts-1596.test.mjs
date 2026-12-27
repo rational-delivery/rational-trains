@@ -7,9 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { ENV_FILE, loadSettings, PRODUCT_FILE, REGISTRY } from '../../lib/settings.mjs';
-import { loadFacts, NONE, placeOf, placesOf } from '../../lib/product.mjs';
+import { loadFacts, NONE, OLD_DATABASE, placeOf, placesOf } from '../../lib/product.mjs';
 import { FACT_PLACEHOLDERS, foldersPattern, OLD_REPORT_PRODUCT_FOLDERS, renderTemplate } from '../../lib/config.mjs';
-import { checkLedgers, describe, functionsDir, migrationFiles, migrationsDir, OLD_DATABASE } from '../../quality/migration-ledger.mjs';
+import { checkLedgers, describe, functionsDir, migrationFiles, migrationsDir } from '../../quality/migration-ledger.mjs';
 import { kindOf, kindsWith } from '../../quality/human.mjs';
 import { stepPatterns, trainSteps } from '../../quality/project-fields.mjs';
 import { importRoots, listImports, OLD_IMPORT_ROOTS } from '../../ci/static/osv.mjs';

@@ -12,8 +12,9 @@ import { OLD_PRODUCT_LABEL } from '../../lib/product.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { isProductLabel, loadSettings, parseEnvFile } from '../../lib/settings.mjs';
 import { step as productStep } from '../../train/setup/steps/40-product.mjs';
-import { argvOf, CHANGELOG_START, fetchFailure, labelled, main, NO_IDENTITY, PRIVATE, productVersion, proposedLabel, sideLabel, STARTER_CONF, TEMPLATE_DIR, TEMPLATES, withoutUserinfo } from '../../train/setup/bootstrap.mjs';
-import { catalog, CLAUDE_SETTINGS, readClaudeSettings, skillsIn, unruled } from '../../train/setup/plugin-settings.mjs';
+import { argvOf, CHANGELOG_START, fetchFailure, labelled, main, NO_IDENTITY, PRIVATE, productVersion, proposedLabel, sideLabel, STARTER_CONF, withoutUserinfo } from '../../train/setup/bootstrap.mjs';
+import { TEMPLATE_DIR, TEMPLATES } from '../../lib/issue-templates.mjs';
+import { catalog, CLAUDE_SETTINGS, readClaudeSettings, skillsIn, unruled } from '../../lib/plugin-settings.mjs';
 import { fingerprint, MANIFEST, readManifest } from '../../train/setup/templates.mjs';
 
 const SOURCE = 'example-owner/example-system';

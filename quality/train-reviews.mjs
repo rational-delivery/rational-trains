@@ -14,7 +14,7 @@ import { BILLING, REVIEWER_KEYS, harnessOf, idParts, inputTokens, iso, keyColumn
 import { fetchCar } from './sync.mjs';
 import { inlineCode } from '../cloud-reviewer/lib/comment.mjs';
 import { scrub, scrubPosted } from '../cloud-reviewer/lib/scrub.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { failureOf, FAILURES } from '../cloud-reviewer/lib/ladder.mjs';
 import { keyOfText, matchOf } from '../cloud-reviewer/lib/finding-key.mjs';
 import { minSec, utcMinute } from '../lib/time.mjs';

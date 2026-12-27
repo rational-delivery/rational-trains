@@ -13,7 +13,7 @@ import { developerRan } from './sessions.mjs';
 import { carMaxCodeLines } from './pr-size.mjs';
 import { goMarks } from '../train/gate-row.mjs';
 import { armOf, configuredRoles, defaultsOf } from '../train/settings.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 const QUERY = `query($owner: String!, $name: String!, $pr: Int!) {
   repository(owner: $owner, name: $name) {

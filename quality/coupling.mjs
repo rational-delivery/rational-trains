@@ -5,7 +5,7 @@
 import { parseArgs } from 'node:util';
 
 import { gcloudToken, ofRepo, query } from './journal.mjs';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 
 const Q = '`{{project}}.{{dataset}}';
 /** A cross-domain pair at this Jaccard and these co-changes goes to the Ambulance's decision list. */

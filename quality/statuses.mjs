@@ -11,9 +11,10 @@ import { record } from './record.mjs';
 import { eventRow } from './reviews.mjs';
 import { BOARD, boardFields, boardOn, fieldOf, itemState } from './board.mjs';
 import { statusItemOf, writeValues } from '../lib/code-host/github/board.mjs';
-import { STATUS_ORDER as ORDER, STATUS_STAGES as STAGE_OF } from './board-fields.mjs';
+import { STATUS_STAGES as STAGE_OF } from './board-fields.mjs';
+import { STATUS_ORDER as ORDER } from '../lib/board-names.mjs';
 
-export { ORDER, STAGE_OF };
+export { STAGE_OF };
 export { journalStatuses, statusesSql };
 export { timings } from './board-values.mjs';
 // No Status is Todo. A name not in ORDER never reaches a rank: moveStatus refuses it first.

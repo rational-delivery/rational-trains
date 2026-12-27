@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { COPY_FILE, SYSTEM_FOLDER } from '../../lib/system-root.mjs';
-import { catalog } from '../../train/setup/plugin-settings.mjs';
+import { catalog } from '../../lib/plugin-settings.mjs';
 import { hostReadings } from '../../train/snapshot.mjs';
 import { pluginReadings } from '../../train/watch/rt-version.mjs';
 

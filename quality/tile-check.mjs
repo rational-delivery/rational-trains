@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
-import { isMain } from '../cloud-reviewer/lib/main.mjs';
+import { isMain } from '../lib/main.mjs';
 import { ConfigError } from '../lib/settings.mjs';
 import { NONE, placeOf, productFact, REPO_ROOT } from '../lib/product.mjs';
 

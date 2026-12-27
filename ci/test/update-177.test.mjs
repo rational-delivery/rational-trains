@@ -15,7 +15,7 @@ import { ledgerFile, readLedger, writeLedger } from '../../lib/update-migrations
 import { activate, readActivation } from '../../train/activate.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
 import { watchdogPlaces } from '../../train/machine.mjs';
-import { catalog, CLAUDE_SETTINGS } from '../../train/setup/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS } from '../../lib/plugin-settings.mjs';
 import { runCommand, trialFolder } from '../../train/update-trial.mjs';
 import { FINISH } from '../../train/update-run.mjs';
 import { BRIDGE, MACHINE_AGAIN, NO_REPO, PRODUCTS_OWN, receiverDeploy, receiverInputs, update } from '../../train/update.mjs';
