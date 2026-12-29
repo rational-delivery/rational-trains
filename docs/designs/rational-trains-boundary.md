@@ -640,7 +640,7 @@ place, `lib/system-root.mjs`:
 
 | Use | Where | Name |
 | --- | --- | --- |
-| A new installation's first copy and its plugin | `train/setup/bootstrap.mjs` `DEFAULT_SOURCE`, `train/setup/steps/45-plugin.mjs` | public source |
+| A new installation's pin or first copy, and its plugin | `train/setup/bootstrap.mjs` `DEFAULT_SOURCE`, `train/setup/bootstrap-pin.mjs`, `train/setup/steps/45-plugin.mjs` | public source |
 | A reproduction's clone, when nothing else names one | `train/reproduce.mjs` | public source |
 | A new installation's system items (`RT_SYSTEM_REPO` unset) | `lib/product.mjs` `systemRepo` | public source |
 | The docs links a person follows | `quality/train-reviews.mjs` (the metrics page), `quality/history.mjs` (the locked tests), `train/setup/steps/95-proof.mjs` (the glossary) | public source |
@@ -648,6 +648,8 @@ place, `lib/system-root.mjs`:
 | A release's commit, its tag and its artifact, from the export (#1971) | `move/publish.mjs` | public source |
 | The addresses the Mac check answers from a local folder, as it installs its own release (#2680) | `ci/macos-check.mjs` `release` | public source |
 | The one source a pinned release that is not installed is fetched from (#2749) | `lib/lay.mjs` | public source |
+| The source a pinned product's update refuses to leave for a release that is not installed, exit 2 (#2825) | `train/update-pin.mjs` | public source |
+| The one source a release must come from for another machine to fetch it, as the check before a pin and the move itself read it (#2826, #2829) | `train/pin-start.mjs` | public source |
 | The system's own issues, where a train's record and its references go | `train/deployment.mjs` `SYSTEM_ISSUES` | factory |
 | The rules' decisions, cited in a product's instructions | `lib/instructions.mjs` (#1294, #1578), `train/setup/templates.mjs` (#1100) | factory |
 | The system's own deployment, whose update releases itself | `train/update.mjs` `receiverDeploy` | factory |

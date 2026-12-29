@@ -26,7 +26,7 @@ import { DIRECTION_SINCE, DIRECTION_STRENGTHS_SINCE, directionFilesAt, placesAt,
 import { OLD_WORKTREE_PREFIX } from '../lib/product.mjs';
 import { isRelease, RELEASE_HEAD } from '../lib/release.mjs';
 import { ENV_FILE, isDeployment, isValid, localFilesOf, MACHINE_DIR, machinePath, NONE, OLD_MACHINE_NAMES, ownVersion, parseEnvFile, parseRemote, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../lib/settings.mjs';
-import { productRoot, sourceOf, SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
+import { installationOf, productRoot, sourceOf, SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
 import { inRange, order, outsideLine, reinstallLine, supportedRange } from '../lib/version.mjs';
 import { due, inversesOf, keepLeft, keepMigrated, keepUpdate, LABEL_BRIDGE, labelOf, LEDGER, ledgerFile, ledgerRefused, machineLines, MIGRATIONS, migrateText, movedValues, moveSources, pinPlugin, projectNames, readLedger, readLeft, redactHistory, reopened, restoreOwned, sameLabel, SHARED_FILE, sourceMoves, UPDATE_ID, updateId, writeLedger } from '../lib/update-migrations.mjs';
 import { quote } from '../lib/command-result.mjs';
@@ -477,10 +477,14 @@ export function migrateProductFile({ root, from, to, env, list, readers }) {
  * @param {{ since: string, from: string, to: string, files: () => Record<string, string>, said: (rel: string) => string }} o
  */
 function layOnce(root, { since, from, to, files, said }) {
+  if (compareVersions(from, since) >= 0 || compareVersions(to, since) < 0) return { files: [], steps: [] };
+  return layEntries(root, files(), said);
+}
+
+/** `due` written over the checkout's own files, one the product ignores or whose link leaves the checkout left as it is; `files`: where each write landed. @param {string} root @param {Record<string, string>} due @param {(rel: string) => string} said */
+export function layEntries(root, due, said) {
   /** @type {{ files: string[], steps: string[] }} */
   const out = { files: [], steps: [] };
-  if (compareVersions(from, since) >= 0 || compareVersions(to, since) < 0) return out;
-  const due = files();
   const ignored = uncarried(Object.keys(due), (paths) => ignoredFiles(root, paths));
   for (const [rel, text] of Object.entries(due).filter(([r]) => !ignored.includes(r))) {
     const written = landing(root, rel);
@@ -511,7 +515,7 @@ function landing(root, rel) {
 }
 
 /** @param {string} root @param {string} pointer @returns {(rel: string) => string} */
-const pointerSaid = (root, pointer) => (rel) => `${rel === 'CLAUDE.md' ? '@AGENTS.md' : pointer}${fs.existsSync(path.join(root, rel)) ? ', below its own lines' : ', a new file'}`;
+export const pointerSaid = (root, pointer) => (rel) => `${rel === 'CLAUDE.md' ? '@AGENTS.md' : pointer}${fs.existsSync(path.join(root, rel)) ? ', below its own lines' : ', a new file'}`;
 /** @param {string} rel */
 const directionSaid = (rel) => (rel === 'AGENTS.md' ? "the direction's pointer, below its own lines" : 'a draft, for the owner to write and approve');
 
@@ -968,7 +972,7 @@ export function migrateOwnMachine({ env: given, root = systemRoot(), run = runCo
 export function outsideRange({ from, to }, root, changelog = path.join(systemRoot(), 'CHANGELOG.md')) {
   const releases = [...(readIfThere(changelog) ?? '').matchAll(new RegExp(RELEASE_HEAD, 'gm'))].map((m) => m[1]);
   const range = order(from, to) < 0 ? supportedRange(to, releases) : null;
-  return range && !inRange(from, range) ? `${outsideLine(from, to, range)}: ${reinstallLine({ to, root: primaryCheckout(root) ?? root, source: sourceOf(root) })}` : null;
+  return range && !inRange(from, range) ? `${outsideLine(from, to, range)}: ${reinstallLine({ to, root: primaryCheckout(root) ?? root, source: sourceOf(root), copy: installationOf(root)?.kind === 'copy' })}` : null;
 }
 
 /** The machine step under the machine's activation lock, taken here unless `held` says the caller owns it (#933); a step that takes it is no activation's, and adopts its release (#935). @param {{ own: boolean, range: { from: string, to: string }, held: boolean }} o */

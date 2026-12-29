@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { copySystem } from './fixtures/product.mjs';
+import { stubbedPath } from './fixtures/stubs.mjs';
 import { markObsolete } from '../../lib/deployment-obsolete.mjs';
 import { stateDir, tickLock } from '../../lib/files.mjs';
 import { laidCheck, sha256 } from '../../lib/laid.mjs';
@@ -109,7 +110,7 @@ function withNewest(home) {
 }
 
 /** Cron's own, and the release's test trace (ci/reach-trace.mjs) kept out: it adds its variables to a child not given RT_TEST_REACH. @param {string} home */
-const cronEnv = (home) => ({ HOME: home, LOGNAME: 'test', SHELL: '/bin/sh', PATH: '/usr/bin:/bin', RT_TEST_REACH: '' });
+const cronEnv = (home) => ({ HOME: home, LOGNAME: 'test', SHELL: '/bin/sh', PATH: stubbedPath('/usr/bin:/bin'), RT_TEST_REACH: '' });
 
 /** As cron runs it: from HOME, by a shell, in cron's own environment. @param {string} home @param {string[]} args @param {string} [launcher] @param {NodeJS.ProcessEnv} [more] */
 function cron(home, args, launcher = path.join(home, '.local/bin/rt'), more = {}) {
@@ -124,7 +125,7 @@ const tickEnv = (home) => Object.fromEntries(read(path.join(home, 'tick-env')).t
 function assertCronEnv(home, node) {
   const given = tickEnv(home);
   for (const added of ['PWD', 'OLDPWD', 'SHLVL', '_', 'NODE_V8_COVERAGE']) delete given[added];
-  assert.deepEqual(given, { ...cronEnv(home), PATH: `${node}:/usr/bin:/bin` });
+  assert.deepEqual(given, { ...cronEnv(home), PATH: `${node}:${stubbedPath('/usr/bin:/bin')}` });
 }
 
 // protects: [2763-8efc3c] a schedule that finds no command once the laid folder is gone, or that ticks by the newest release's logic (process)

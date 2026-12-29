@@ -181,7 +181,8 @@ plan:
   `rational-trains/changelog.d/<issue>.md` for `rational-trains`, its first line `**Change:** breaking`, `feature` or
   `fix` (`rational-trains/changelog.d/README.md`); the release queue holds a
   car whose note is in the other folder or has no kind. Two layouts differ:
-  a product that holds the system as a copy (`rational-trains.copy`) has no
+  a product that holds the system as a copy (`rational-trains.copy`) or by its
+  pin (`rational-trains.pin`) has no
   system side, so every car takes the product's label and its note goes in
   `changelog.d/`; in the system's own repository every car is
   `rational-trains` and its note, with its kind, goes in `changelog.d/`.

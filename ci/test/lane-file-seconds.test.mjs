@@ -74,7 +74,7 @@ test('[2223-3b35ef] a lane run writes one test_files row per lane file with its 
   assert.ok(files[3].seconds >= 0.4, `the file's process timed from spawn to exit, its module's 400 ms included: ${files[3].seconds}`);
 });
 
-test("the reporter writes a file's line once it has both its own test and its summary, in either order, and one that died with no counts at the end", async () => {
+test("the reporter writes a file's line once it has both its own test and its summary, in either order, one that died with no counts at the end, and says a file ended while its summary waits", async () => {
   // protects: a failed file whose summary comes after its process's end written with no counts, a crashed file losing its row
   const file = (/** @type {string} */ name) => path.resolve(name);
   const ran = (/** @type {string} */ name, passed = true) => ({ type: 'test:complete', data: { name, nesting: 0, file: file(name), details: { passed, duration_ms: 812 } } });
@@ -84,9 +84,23 @@ test("the reporter writes a file's line once it has both its own test and its su
   for await (const line of laneFiles((async function* () { yield* events; })())) lines.push(JSON.parse(line));
   assert.deepEqual(lines, [
     { path: 'ci/test/a.test.mjs', passed: true, ms: 812, counts: { tests: 1 } },
+    { path: 'ci/test/b.test.mjs', passed: false, ended: true },
+    { path: 'ci/test/c.test.mjs', passed: false, ended: true },
     { path: 'ci/test/b.test.mjs', passed: false, ms: 812, counts: { tests: 1 } },
     { path: 'ci/test/c.test.mjs', passed: false, ms: 812, counts: null },
   ]);
+});
+
+// protects: a stopped lane naming files that had ended, whose counts the runner held back behind the one that hung; one the stop's signal ended read as ended (unit)
+test('[2810-eeacac] the reporter marks a file as taken and as ended, but not one a signal ended', async () => {
+  const of = (/** @type {string} */ name) => ({ name, nesting: 0, file: path.resolve(name) });
+  const killed = Object.assign(new Error('test failed'), { signal: 'SIGTERM' });
+  const events = [...['h', 'z', 'k'].map((n) => ({ type: 'test:dequeue', data: of(`ci/test/${n}.test.mjs`) })), { type: 'test:complete', data: { ...of('ci/test/z.test.mjs'), details: { passed: true, duration_ms: 5 } } }, { type: 'test:complete', data: { ...of('ci/test/k.test.mjs'), details: { passed: false, duration_ms: 5, error: killed } } }];
+  /** @type {Record<string, any>[]} */
+  const lines = [];
+  const stopped = (async function* () { yield* events; throw new Error('the runner was stopped'); })();
+  await assert.rejects(async () => { for await (const line of laneFiles(stopped)) lines.push(JSON.parse(line)); }, /the runner was stopped/);
+  assert.deepEqual(lines, [...['h', 'z', 'k'].map((n) => ({ path: `ci/test/${n}.test.mjs`, started: true })), { path: 'ci/test/z.test.mjs', passed: true, ended: true }]);
 });
 
 test("laneFileRows keeps a count it was not given null, reads a cancelled test as failed and skips a line it cannot read; the replay leaves a lane's files out", () => {

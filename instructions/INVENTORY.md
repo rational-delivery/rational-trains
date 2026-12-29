@@ -259,6 +259,7 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | **A product's browsers go into the runner image, at `/opt/ms-playwright`** | instructions/cloud-tests.md | #2534: the system's image sets `PLAYWRIGHT_BROWSERS_PATH`; the product's install command puts them there, as root alone |
 | **Train #1837 ships `RT_TEST_SCOPE=full`** | instructions/cloud-tests.md | #1835 flips the default after the manual tail |
 | **A pinned product's run carries the release its pin names** | instructions/cloud-tests.md | #2753: `rt` [lays](../docs/glossary.md#lay) the release of the [pin](../docs/glossary.md#pin) before the bundle is packed, an edit there is laid over and named, and a run with no such release stops before anything goes up |
+| **A run in Cloud Build stops itself before the build's limit** | instructions/cloud-tests.md | #2810: its tests end 240 s before the limit, the report still goes up FAILED and names the test files that had not ended |
 
 ## `rational-trains/instructions/reviews.md`
 

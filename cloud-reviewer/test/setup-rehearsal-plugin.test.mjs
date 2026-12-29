@@ -137,6 +137,20 @@ test('[1813-4a9671] the plugin rung: no version read on either side fails it', a
   assert.equal(stateOf(w).repos[0].plugin, undefined);
 });
 
+// protects: a rehearsal whose rungs read a committed copy, over a bootstrap that starts on a pin or does not know --copy (#2830)
+test('#2830 the bootstrap rung asks for a committed copy, of a bootstrap that knows the word alone', async () => {
+  for (const [version, copy] of /** @type {const} */ ([['0.8.13', true], ['0.7.28', false]])) {
+    const w = await created();
+    w.set({ oldBootstrap: true, pluginVersion: version });
+    await viaPlugin(w, ['--to', `v${version}`]);
+    const { root } = stateOf(w).repos[0].plugin;
+    fs.writeFileSync(path.join(root, 'VERSION'), `${version}\n`);
+    fs.writeFileSync(path.join(root, 'train/setup/bootstrap.mjs'), "console.log(`committed on x: ${process.argv.slice(2).join(' ')}`);\n");
+    const r = await install(w, ['--resume']);
+    assert.equal(/ bootstrap: committed on x: .* --copy /.test(r.text), copy, r.text);
+  }
+});
+
 // protects: [1813-4ca7ab] a bootstrap that fails keeps its whole output, said and in the report, past a later run that passes
 test("[1813-4ca7ab] the bootstrap rung keeps a refusal's whole output, not its last line alone", async () => {
   const w = await created();

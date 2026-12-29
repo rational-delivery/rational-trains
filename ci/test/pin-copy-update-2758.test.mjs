@@ -1,91 +1,18 @@
 // @ts-check
 import '../../lib/test-names.mjs';
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
-import { formatRecord } from '../copy-integrity.mjs';
 import { DIRECTION_SINCE, directionFiles } from '../../lib/instructions.mjs';
-import { sha256 } from '../../lib/laid.mjs';
-import { IGNORE_LINE, PIN_FILE, pinText } from '../../lib/pin.mjs';
-import { COPY_FILE, OLD_PUBLIC_SOURCES, PUBLIC_SOURCE, releasesDir, SYSTEM_FOLDER } from '../../lib/system-root.mjs';
-import { copyAlone, copyUpdateCheck, mainStart } from '../../train/copy-update.mjs';
-import { factoryRules } from '../../train/setup/claude-settings.mjs';
+import { IGNORE_LINE, PIN_FILE } from '../../lib/pin.mjs';
 import { CLAUDE_SETTINGS } from '../../lib/plugin-settings.mjs';
+import { COPY_FILE, OLD_PUBLIC_SOURCES, releasesDir } from '../../lib/system-root.mjs';
+import { factoryRules } from '../../train/setup/claude-settings.mjs';
+import { copy, HOST, pin, pr, PREFIX, recordOf, refused, SKILL, without } from './fixtures/copy-update-pr.mjs';
 
-/** @typedef {Record<string, string>} Tree */
-
-const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pin-copy-update-2758-')));
-after(() => fs.rmSync(dir, { recursive: true, force: true }));
-
-const PREFIX = `${SYSTEM_FOLDER}/`;
-const SKILL = 'skills/rt-demo/SKILL.md';
-const HOST = `.claude/${SKILL}`;
-const PRODUCT = Object.freeze({ VERSION: '1.0.0.0\n', 'rational-trains.product.conf': 'RT_VERSION_FILE=VERSION\nRT_COPY_UPDATE_RELEASE=none\n', '.gitignore': 'node_modules/\n' });
-const textsOf = (/** @type {string} */ version, /** @type {Tree} */ more = {}) => Object.fromEntries(Object.entries({ VERSION: `${version}\n`, 'lib/a.mjs': 'export {};\n', [SKILL]: `the skill of ${version}\n`, ...more }).map(([rel, text]) => [`${PREFIX}${rel}`, text]));
-
-/** @param {string} root @param {Tree} files */
-function put(root, files) {
-  for (const [rel, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
-    fs.writeFileSync(path.join(root, rel), text);
-  }
-}
-const recordOf = (/** @type {string} */ version, source = PUBLIC_SOURCE) => formatRecord({ source, commit: 'c0ffee1', files: new Map(Object.entries(textsOf(version)).map(([rel, text]) => [rel, sha256(text)])) });
-/** A product with a committed copy. @param {string} version @param {string} [source] @returns {Tree} */
-const copy = (version, source) => ({ ...PRODUCT, ...textsOf(version), [HOST]: `the skill of ${version}\n`, [COPY_FILE]: recordOf(version, source) });
-/** A product on a pin, its release installed under this process's made-up home. @param {string} version @param {{ source?: string, more?: Tree }} [o] @returns {Tree} */
-function pin(version, { source = PUBLIC_SOURCE, more } = {}) {
-  const texts = textsOf(version, more);
-  const manifest = `${JSON.stringify({ version, commit: 'c0ffee1', files: Object.fromEntries(Object.entries(texts).map(([rel, text]) => [rel, sha256(text)])) })}\n`;
-  put(path.join(releasesDir(), version), { 'manifest.json': manifest, ...texts });
-  return { ...PRODUCT, '.gitignore': `node_modules/\n${IGNORE_LINE}\n`, [HOST]: `the skill of ${version}\n`, [PIN_FILE]: pinText({ release: version, manifest: sha256(manifest), source }) };
-}
-
-/** The PR from `base` to `head` in a real repository, main at `before` first where given: the queue's start, and its check of the tree as it merges, main one commit on. @param {Tree} base @param {Tree} head @param {Tree} [before] */
-function pr(base, head, before) {
-  const root = fs.mkdtempSync(path.join(dir, 'repo-'));
-  const sh = (/** @type {string} */ cmd, /** @type {string[]} */ args) => execFileSync(cmd, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  const git = (/** @type {string[]} */ ...args) => sh('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args]);
-  const commit = (/** @type {Tree} */ files) => {
-    for (const f of fs.readdirSync(root)) if (f !== '.git') fs.rmSync(path.join(root, f), { recursive: true });
-    put(root, files);
-    git('add', '-A', '-f');
-    git('commit', '-qm', 'a tree');
-  };
-  git('init', '-q', '-b', 'main');
-  git('remote', 'add', 'origin', '.');
-  if (before) commit(before);
-  commit(base);
-  git('checkout', '-qb', 'up');
-  commit(head);
-  git('checkout', '-q', 'main');
-  commit({ ...base, 'other.mjs': 'export {};\n' });
-  git('checkout', '-q', 'up');
-  const release = { version: 'VERSION' };
-  const start = () => copyUpdateCheck({ sh, target: 'main', head: 'up', release, none: true, copy: () => PREFIX });
-  return {
-    start,
-    said() {
-      /** @type {string[]} */
-      const lines = [];
-      mainStart({ sh, target: 'main', head: 'up', release, readFile: () => assert.fail('no version is read'), log: (l) => lines.push(l), check: start });
-      return lines.join('\n');
-    },
-    merged() {
-      const update = /** @type {import('../../train/copy-update.mjs').CopyUpdate} */ (start());
-      git('fetch', '-q', 'origin', 'main');
-      git('merge', '-q', '--no-edit', 'origin/main');
-      copyAlone(git('diff', '--name-only', 'origin/main...HEAD').split('\n').filter(Boolean), update, { sh, target: 'main' });
-      return update;
-    },
-  };
-}
-const without = (/** @type {Tree} */ tree, /** @type {string} */ file) => Object.fromEntries(Object.entries(tree).filter(([f]) => f !== file));
-const refused = (/** @type {Tree} */ base, /** @type {Tree} */ head, /** @type {RegExp} */ why) => assert.throws(pr(base, head).start, (/** @type {any} */ e) => e.step === 'start' && why.test(e.message) || assert.fail(e.message));
+/** @typedef {import('./fixtures/copy-update-pr.mjs').Tree} Tree */
 
 // protects: [2758-57eda9] under none, a pinned product whose every update the queue refuses, with the old record beside the pin or not (integration)
 test('an update of the pin alone passes, at the start and as it merges, with and without the legacy record', () => {

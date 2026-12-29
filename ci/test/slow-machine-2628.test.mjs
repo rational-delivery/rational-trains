@@ -13,11 +13,11 @@ import { systemRoot } from '../../lib/system-root.mjs';
 const AROUND_BUILD = 150;
 
 // protects: a slow machine's run ended with no verdict, by its build's limit or by a lane's step ceiling before it
-test('[2628-db09d1] the tests\' build may run 2400 s, and ends before a lane\'s default step ceiling', () => {
+test('[2628-db09d1] the tests\' build may run 3000 s, and ends before a lane\'s default step ceiling', () => {
   const root = systemRoot();
   const text = renderTemplate(fs.readFileSync(path.join(root, 'ci/cloudbuild-tests.yaml'), 'utf8'), loadConfig());
   const timeout = Number(/^timeout: (\d+)s$/m.exec(text)?.[1]);
-  assert.equal(timeout, 2400);
+  assert.equal(timeout, 3000);
   const blank = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-2628-'));
   const ceiling = Number(loadSettings({ env: {}, root: null, repoRoot: blank, localDir: blank }).get('stepCeilingMinutes'));
   fs.rmSync(blank, { recursive: true });

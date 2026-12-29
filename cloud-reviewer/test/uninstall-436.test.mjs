@@ -12,7 +12,7 @@ import { copySystem } from '../../ci/test/fixtures/product.mjs';
 import { activeMarker } from '../lib/round-loader.mjs';
 import { conductorsDir, stateDir, stateRoot, OLD_CACHES } from '../../lib/files.mjs';
 import { admissionsDir } from '../../lib/plugin-version.mjs';
-import { AFTER_LOG } from '../../lib/session-hook.mjs';
+import { AFTER_LOG, REFRESH_LOG } from '../../lib/session-hook.mjs';
 import { tryHold } from '../../lib/lock.mjs';
 import { machineFile, main as telemetry, outboxDir } from '../../quality/telemetry.mjs';
 import { telemetryLine } from '../../train/ingest.mjs';
@@ -510,7 +510,7 @@ test("a lane's sandbox under .claude/worktrees goes when its lock's process is g
   assert.ok(m.said.includes(`  kept: the worktree ${live}, locked (claude agent agent-def456 (pid ${process.pid} start 1)); once that is settled: git -C ${m.root} worktree unlock ${live} && git -C ${m.root} worktree remove ${live}`), m.text());
 });
 
-// protects: #668, #667 and #618, the caches go, the logs and the machine's own files are named, and a path through an old name's link is named once; #957 the plugin refresh's free locks go, a held one and its log are named
+// protects: #668, #667 and #618, the caches go, the logs and the machine's own files are named, and a path through an old name's link is named once; #957 the plugin refresh's free locks go, a held one and its log are named; [2860-657e8d] so is the state folder's refresh log
 test("the caches go, the logs and the last deployment's machine files are named, and the old names' links are named once, as links", () => {
   const m = machine();
   const [lib, config, root] = [path.join(m.home, '.local/lib'), path.join(m.home, '.config'), stateRoot(m.home)];
@@ -518,7 +518,7 @@ test("the caches go, the logs and the last deployment's machine files are named,
   for (const at of [lib, config]) fs.symlinkSync('rt-train', path.join(at, OLD_MACHINE_NAMES.dir));
   const caches = ['rt-quality-shop', `${OLD_CACHES.reviews}-shop`, 'rt-cloud-test-shop'].map((n) => path.join(m.home, '.cache', n));
   for (const at of [...caches, path.join(m.home, '.cache', 'rt-quality-other')]) write(at, { x: '1\n' });
-  const logs = [path.join(m.home, '.claude/logs/dispatcher-shop.cron.log'), path.join(m.home, '.claude/logs/watchdog-shop.log'), path.join(m.state, AFTER_LOG)];
+  const logs = [path.join(m.home, '.claude/logs/dispatcher-shop.cron.log'), path.join(m.home, '.claude/logs/watchdog-shop.log'), path.join(m.state, AFTER_LOG), path.join(m.state, REFRESH_LOG)];
   for (const at of logs) write(path.dirname(at), { [path.basename(at)]: 'a line\n' });
   write(root, { 'leases.db': '', 'release.lock': '', 'usage-cache.json': '{}\n', 'plugin-refresh.log': 'followed\n', 'plugin-refresh/free.lock': '', 'plugin-refresh/held.lock': '' });
   logs.push(path.join(root, 'plugin-refresh.log'));
@@ -562,18 +562,19 @@ test('a cache a live process works in is kept and named with its stop command; t
   }
 });
 
-// protects: #671, the reinstall hint never names the bootstrap.mjs of the copy the commit has just removed
-test('the reinstall hint names a bootstrap that is there after the removal', () => {
-  const m = machine();
-  assert.equal(m.go(), 0, m.text());
-  const named = /^ {2}node (\S+bootstrap\.mjs) --root /m.exec(m.text());
-  assert.ok(named && fs.existsSync(named[1]), m.text());
+// protects: #671, the reinstall hint never names the bootstrap.mjs of the copy the commit has just removed, nor turns a committed copy into a pin (#2830)
+test('the reinstall hint names a bootstrap that is there after the removal, and asks it for a copy where it knows the word', () => {
+  for (const [version, word] of [['0.8.12', ''], ['0.8.13', ' --copy']]) {
+    const m = Object.assign(machine(), { system: path.join(dir, `release-${version}`) });
+    write(m.system, { VERSION: `${version}\n` });
+    assert.equal(m.go(), 0, m.text());
+    assert.ok(m.said.includes(`  node ${path.join(m.system, 'train/setup/bootstrap.mjs')} --root ${m.root}${word}`), m.text());
+  }
   const n = machine();
   n.system = path.join(n.root, 'rational-trains');
   assert.equal(n.go(), 0, n.text());
   const beside = path.join(path.dirname(n.root), 'example-system');
-  assert.ok(n.said.includes(`  git clone https://github.com/example-owner/example-system.git ${beside}`), n.text());
-  assert.ok(n.said.includes(`  node ${path.join(beside, 'train/setup/bootstrap.mjs')} --root ${n.root}`), n.text());
+  assert.ok(n.text().includes(`  git clone https://github.com/example-owner/example-system.git ${beside}\n  node ${path.join(beside, 'train/setup/bootstrap.mjs')} --root ${n.root} --copy\n`), n.text());
   assert.ok(!fs.existsSync(n.system));
 });
 

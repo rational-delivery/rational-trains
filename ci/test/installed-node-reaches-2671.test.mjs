@@ -16,6 +16,7 @@ import { systemRoot } from '../../lib/system-root.mjs';
 import { CORE } from '../../train/doctor/core.mjs';
 import { hubPlaces, unitAgent, watchdogFiles, watchdogPlaces } from '../../train/machine.mjs';
 import { settingsStep } from '../../train/update-trial.mjs';
+import { stubbedPath } from './fixtures/stubs.mjs';
 
 const ROOT = systemRoot();
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'node-reaches-2671-')));
@@ -86,7 +87,7 @@ test('[2671-59a6c2] with no Node on PATH and the link laid, the tick, the instal
   markObsolete(stateDir(m.home, 'shop'), { to: 'the studio mac', now: new Date('2026-12-23T09:00:00Z'), by: 'andy@laptop' });
   const { PATH } = jobEnv({ home: m.home, platform: 'linux' });
   assert.equal(m.run('sh', ['-c', 'command -v node'], { PATH }).stdout.trim(), path.join(m.link, 'bin/node'), 'before any other of this machine');
-  const tick = m.run('bash', [at('train/dispatch.sh'), '--tick'], { PATH, RT_PLATFORM_STANDIN: 'linux' });
+  const tick = m.run('bash', [at('train/dispatch.sh'), '--tick'], { PATH: stubbedPath(PATH), RT_PLATFORM_STANDIN: 'linux' });
   assert.match(tick.stdout, /\| tick: skipped, this deployment is obsolete: /, tick.stderr);
   started(/lib\/platform\.mjs --name$/m);
 

@@ -2904,12 +2904,34 @@ a laptop that is the person's own accounts.
 
 - **The stubs come first on PATH.** `rational-trains/lib/test-names.mjs`,
   which both lanes `--import`, puts `rational-trains/ci/test/fixtures/bin/`
-  first: `gh`, `gcloud`, `bq`, `claude`, `codex`, `gemini` and `pnpm`, each
+  first: `gh`, `gcloud`, `bq`, `claude`, `codex`, `gemini` and `pnpm`, and
+  the five that reach this machine's services and schedule (below), each
   sourcing `fixtures/stub.sh`. A stub answers nothing and exits 1, saying it
   is a stub. `RT_STUB_LOG=<file>` records each call's argv, a line per call;
   `RT_STUB_ANSWERS=<folder>` answers from `<tool>.out`, with the exit status
   in `<tool>.status` (0 without one). A test that wants a richer answer still
   writes its own stand-in ahead of the stubs, as before.
+- **No test reaches this machine's service manager or crontab** (#2808):
+  `systemctl`, `systemd-run`, `loginctl`, `launchctl` and `crontab` are stubs
+  too, since a scratch HOME stops none of them: the first four talk to the
+  user's own service manager, and the crontab is the user's. Twice on train
+  #2454 a test or a hand run reached the live one (#2757, #2765).
+  - **A reach is said by name.** A call a stub has no answer for is also
+    written to the test file's own `RT_STUB_REACHED`, and `test-names.mjs`
+    prints those of the five on stderr when that file's process ends:
+    `reached the stand-in of systemctl: systemctl --user daemon-reload`. It
+    fails nothing: a test that needs the program gets its own stand-in in its
+    own file, never `RT_TEST_REAL_TOOLS`. The one exception is a Mac's proof
+    of the real platform, which names `launchctl`: `macos-smoke.yml`, and the
+    tests stage of `ci/macos-check.mjs`.
+  - **`dispatch.sh` keeps the PATH it was given in front** where
+    `RT_TEST_REAL_HOME` is set, as it does on macOS, so the stubs come before
+    `/usr/bin`. Outside a test nothing sets it, and its PATH is what it was.
+  - **Not covered:** a test that builds an environment from nothing with
+    `PATH=/usr/bin:/bin` and uses neither `stubbedPath()` nor `stubsInto()`;
+    a program called by its absolute path; a hand run outside a test. A child
+    whose environment lacks `RT_STUB_REACHED` meets the stub, and its call is
+    not printed.
 - **An environment built from nothing** (cron's `PATH=/usr/bin:/bin`, where
   `gcloud` lives on many machines) takes `stubbedPath('/usr/bin:/bin')` from
   `fixtures/stubs.mjs`; a script that puts its own folders first
@@ -3373,6 +3395,10 @@ its report and verdict (exit 0 passed, 1 failed):
 - then the pass after the tests, once, on that aggregate: a part's own
   coverage-dependent result never stands for it.
 
+What the tests' end stopped in a part is said for the whole run with the part's
+number (`STOPPED part 2/3's ci lane at …`, #2810), a part kept out of the merge
+included.
+
 A part missing, there twice, of another split or commit, or with no report
 of its own (no `summary.json` or `part-run.json`) fails the merged verdict,
 naming it (`PARTS part 2/3 is missing`, the gate `parts`, which no `RT_GATES`
@@ -3432,6 +3458,55 @@ run's LCOV, which the mutation run reads on the launcher by its share
 (#2233), never in parts. The fakes prove none of a real cluster's
 scheduling, its registry's login, a NetworkPolicy's timing or another
 architecture.
+
+### The run stops itself before the build's limit (#2810)
+
+A build Cloud Build ends by its timeout uploads nothing, so nobody could say what
+held it. In a build of `cloudbuild-tests.yaml` the tests now end 240 s before
+its limit, the seconds the report and its upload keep: 3000 - 240 = 2760 s from
+the script's start, said on its first line, `== tests started, to end by 2760 s`.
+
+- **What it stops.** `by_end` in `run-tests.sh` puts `timeout -k 10 <the seconds
+  left>` in front of every command the report waits for: the lint, format and
+  type checks, each system lane and its coverage's conversion, each extra lane,
+  the system smoke and the copy's check, a part's listing of Vitest's files, the
+  main suite and the pretest hook before it. They share what is left: a hook
+  gives its suite no time of its own, and what comes after the end is not begun.
+  A survey's suite keeps its own limit where that is shorter; the static stage
+  has its own, cut only where it starts so late that it would pass the tests' end. The suite's `tee` ends 20 s after the tests' end, so a process
+  the suite left behind cannot hold the report.
+- **The verdict.** A stopped command's exit, 124 or 137, is its lane's status,
+  and the run fails the gate `deadline` too, which no `RT_GATES` turns off.
+- **What it says.** `ci/unfinished.mjs` writes `unfinished.json`, and the build's
+  log, the summary, the page and `cloud-test.sh` carry its lines: `STOPPED the ci
+  lane at 2760 s, 240 s before the build's limit: 2 test files had not ended (a,
+  b); 41 had not started`, at most 20 names. The names are a system lane's, from
+  `ci/lane-files.mjs`'s records. A product's own suite is said to be stopped,
+  with its output so far in `vitest.txt`; its files are not named. A command that
+  ended with a timeout's exit before the tests' end (its own limit, or memory
+  that ran out) is said with its own second and exit, and fails what it failed
+  before.
+- **Where there is no end:** a run on this machine or in Kubernetes, and the two
+  scheduled builds, whose earlier steps the script cannot see.
+
+**The times and their limits**, a full run on `E2_HIGHCPU_8`, from the journal:
+
+| day | full runs | median build | slowest build |
+|---|---|---|---|
+| 2026-12-20 | 23 | 1248 s | 1802 s |
+| 2026-12-24 | 54 | 1479 s | 2183 s |
+| 2026-12-25 | 56 | 1527 s | 2271 s |
+| 2026-12-26 | 69 | 1579 s | 2275 s |
+| 2026-12-27 | 23 | 1644 s | 1770 s, and two ended at 2400 s |
+
+About one run in twelve lands on a slow machine, 1.44 to 1.49 times the day's
+median: 2370 to 2450 s at 1644 s. What was changed: the build's limit from 2400
+to 3000 s, and the step around it (`RT_STEP_CEILING_MIN`) from 45 to 55 minutes,
+which holds the 3000 s and the 150 s spent around a build. A deployment that set
+the ceiling itself keeps it; one below 53 minutes ends a slow run before the
+build does. At 1.49 the tests' 2760 s hold until the median build is about
+1850 s. Semgrep's times stand beside its limit on
+[its page](static-analysis/semgrep.md#time).
 
 ### The test reach map (#1511)
 

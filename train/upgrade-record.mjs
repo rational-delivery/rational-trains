@@ -21,10 +21,11 @@ export const SESSION_MARK = 'RT_UPGRADE_SESSION';
  * @typedef {typeof UPDATER_STAGES[number] | typeof LATER_STAGES[number]} Stage
  * @typedef {'queued' | 'running' | 'waiting' | 'updated' | 'failed'} State
  * @typedef {'person' | 'hub'} By
+ * @typedef {'pin' | 'copy'} Move  what a run takes the product to at the release it is on (#2828)
  * @typedef {{ for: 'run' | 'owner' | 'other', what: string, train: number | null }} Waits  run: a tick, a train or a release here; owner: a merge that is the owner's
  * @typedef {{ state: State, stage: Stage | null, since: string, from: string | null, to: string, by: By, waits: Waits | null, pr: { number: number, url: string | null } | null,
- *   why: string | null, command: string | null, note: string | null, log: string, tail: string | null, trial: Trial | null, session: Session | null }} Entry
- *   stage: null until one begins; since: this state and stage; from: what the journal's steps start at; by: who started the run that wrote it; note: what was left to another
+ *   why: string | null, command: string | null, note: string | null, log: string, tail: string | null, trial: Trial | null, session: Session | null, move: Move | null }} Entry
+ *   stage: null until one begins; since: this state and stage; from: what the journal's steps start at; by: who started the run that wrote it; note: what was left to another; move: null for an update
  * @typedef {{ path: string, branch: string }} Trial  the update's own worktree, kept by a failure a session may repair (#2678)
  * @typedef {{ id: string, since: string, pid: number, start: string | null, attach: string, said: string | null, endedAt: string | null }} Session  id: Claude's own; said: its last words
  * @typedef {{ to: string, by: By, process: { pid: number, start: string | null } | null, startedAt: string, endedAt: string | null, deployments: Record<string, Entry> }} Saved  deployments: by the hub's id
@@ -57,7 +58,7 @@ export function readUpgrade(home = os.homedir(), start = startOf) {
   const live = there(saved.process);
   const shown = (/** @type {Entry} */ e) => ({
     ...e, state: !live && (e.state === 'queued' || e.state === 'running') ? /** @type {const} */ ('stopped') : e.state,
-    trial: e.trial ?? null, session: e.session ? { ...e.session, live: e.session.endedAt === null && there(e.session) } : null,
+    trial: e.trial ?? null, move: e.move ?? null, session: e.session ? { ...e.session, live: e.session.endedAt === null && there(e.session) } : null,
   });
   return { ...saved, live, deployments: Object.fromEntries(Object.entries(saved.deployments).map(([id, e]) => [id, shown(e)])) };
 }

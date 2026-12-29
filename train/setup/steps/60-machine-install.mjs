@@ -3,14 +3,16 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { COPY_FILE } from '../../../ci/copy-integrity.mjs';
 import { claudeOn, conductorAccounts as launched, openOnce, trusts } from '../../conductor-worktree.mjs';
+import { recordIn as systemRecord } from '../../../lib/boundary.mjs';
 import { conductorsDir, installOf, stateDir } from '../../../lib/files.mjs';
 import { PlatformError, platformOf, standIn, tilde } from '../../../lib/platform.mjs';
 import { compareVersions } from '../../../ci/copy-refresh.mjs';
-import { ConfigError, ENV_FILE, googleCloudOff, isValid, localFilesOf, MACHINE_DIR, machinePath, ownVersion, parseEnvLines, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../../../lib/settings.mjs';
+import { ConfigError, ENV_FILE, googleCloudOff, isValid, localFilesOf, MACHINE_DIR, machinePath, parseEnvLines, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../../../lib/settings.mjs';
 import { heldEntries, holdKeys, olderCopy } from '../../../lib/session-hook-install.mjs';
-import { SYSTEM_FOLDER } from '../../../lib/system-root.mjs';
+import { PIN_FILE } from '../../../lib/pin.mjs';
+import { copyVersion } from '../../../lib/plugin-version.mjs';
+import { COPY_FILE, SYSTEM_FOLDER } from '../../../lib/system-root.mjs';
 import { placesOf } from '../../dispatch-cron.mjs';
 import { recordIn } from '../../journal-pull-schedule.mjs';
 import { pullMinutes } from '../../../quality/journal.mjs';
@@ -43,15 +45,21 @@ const gitLine = (io, args) => {
   return r.status === 0 ? r.stdout.trim() : null;
 };
 
+/** @param {string} root @returns {string | null} */
+const recordOf = (root) => systemRecord([PIN_FILE, COPY_FILE].filter((f) => fs.existsSync(path.join(root, f))));
+/** @param {string} root */
+const recordWords = (root) => (recordOf(root) === PIN_FILE ? `the pin (${PIN_FILE})` : `the copy (${COPY_FILE})`);
+
 /** Any merge method: the same blob on HEAD and on origin/main, else the branch's pull request (#400). @param {Io} io @returns {Copy} */
 function copyState(io) {
   if (!io.root) return { copy: 'unread' };
-  if (!fs.existsSync(path.join(io.root, COPY_FILE))) return { copy: 'absent' };
-  const mine = gitLine(io, ['rev-parse', '--verify', '-q', `HEAD:${COPY_FILE}`]);
+  const record = recordOf(io.root);
+  if (!record) return { copy: 'absent' };
+  const mine = gitLine(io, ['rev-parse', '--verify', '-q', `HEAD:${record}`]);
   if (!mine) return { copy: 'unmerged' };
-  const main = gitLine(io, ['rev-parse', '--verify', '-q', `origin/main:${COPY_FILE}`]);
+  const main = gitLine(io, ['rev-parse', '--verify', '-q', `origin/main:${record}`]);
   if (mine === main) return { copy: 'merged' };
-  const last = main && gitLine(io, ['log', '-1', '--format=%H', '--', COPY_FILE]);
+  const last = main && gitLine(io, ['log', '-1', '--format=%H', '--', record]);
   if (last && io.run('git', ['-C', String(io.root), 'merge-base', '--is-ancestor', last, 'origin/main']).status === 0) return { copy: 'merged' };
   const branch = gitLine(io, ['symbolic-ref', '-q', '--short', 'HEAD']);
   let repo;
@@ -265,8 +273,8 @@ function guardBack(io, system) {
  */
 export function allowLines(io) {
   const root = String(io.root);
-  const copy = ownVersion(path.join(root, SYSTEM_FOLDER, 'VERSION'));
-  if (!fs.existsSync(path.join(root, COPY_FILE)) || !copy || compareVersions(copy, ALLOW_SINCE) < 0) return [];
+  const copy = copyVersion(root)?.version;
+  if (!copy || compareVersions(copy, ALLOW_SINCE) < 0) return [];
   let before, after;
   try {
     before = readClaudeSettings(root);
@@ -559,19 +567,20 @@ export function machineInstallStep({ check = (root) => checkDeployment(defaultIo
       const commands = [];
       const until = 'the trains start from main, so nothing below is offered until then';
       const root = String(io.root);
+      const record = recordWords(root);
       if (facts.refused) bad(facts.refused);
-      else if (facts.copy === 'unmerged') bad(`the copy (${COPY_FILE}) is not on origin/main yet: merge the install pull request, then git -C ${root} fetch origin, ${AGAIN}; ${until}`);
+      else if (facts.copy === 'unmerged') bad(`${record} is not on origin/main yet: merge the install pull request, then git -C ${root} fetch origin, ${AGAIN}; ${until}`);
       else if (facts.copy === 'open') {
-        bad(`the copy (${COPY_FILE}) is not on main yet, as the install pull request of ${facts.branch} is open: gh pr merge ${facts.number} (any merge method), or the command below on your yes, ${AGAIN}; ${until}`);
+        bad(`${record} is not on main yet, as the install pull request of ${facts.branch} is open: gh pr merge ${facts.number} (any merge method), or the command below on your yes, ${AGAIN}; ${until}`);
         commands.push({ id: 'install-merge', kind: 'yes', argv: ['gh', 'pr', 'merge', String(facts.number), '--repo', facts.repo, '--merge'], why: 'the install pull request, merged into main with a merge commit: a repository that takes none refuses it, then merge it on GitHub by its own method', timeoutMs: 120_000 });
         merging.add(facts);
       }
-      else if (facts.copy === 'closed') bad(`the copy (${COPY_FILE}) is not on main, as the install pull request of ${facts.branch} was closed unmerged: gh pr reopen ${facts.number} && gh pr merge ${facts.number}, ${AGAIN}; ${until}`);
-      else if (facts.copy === 'unread') bad(`whether the copy (${COPY_FILE}) is on origin/main could not be read: git -C ${root} fetch origin, ${AGAIN}; ${until}`);
+      else if (facts.copy === 'closed') bad(`${record} is not on main, as the install pull request of ${facts.branch} was closed unmerged: gh pr reopen ${facts.number} && gh pr merge ${facts.number}, ${AGAIN}; ${until}`);
+      else if (facts.copy === 'unread') bad(`whether ${record} is on origin/main could not be read: git -C ${root} fetch origin, ${AGAIN}; ${until}`);
       else if (facts.settings) bad(facts.settings);
       if (lines.length) return done();
       if (facts.copy === 'absent') none(`no ${COPY_FILE}: the system's own checkout, so no copy to wait for`);
-      else ok(facts.mergedAs ? `the copy (${COPY_FILE}) is on main: the install pull request of ${facts.branch} merged as ${facts.mergedAs}` : `the copy (${COPY_FILE}) is on origin/main`);
+      else ok(facts.mergedAs ? `${record} is on main: the install pull request of ${facts.branch} merged as ${facts.mergedAs}` : `${record} is on origin/main`);
       lines.push(...allowLines(io));
       const shared = onMain(io);
       lines.push(...shared.lines);

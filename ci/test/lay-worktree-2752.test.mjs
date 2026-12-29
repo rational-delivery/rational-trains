@@ -336,6 +336,7 @@ const EXEMPT = {
   'quality/bench/arm-b.mjs': 'a bench arm holds its own system',
   'quality/replay-selection.mjs': 'the first product alone, at its old commits',
   'train/activate.mjs': 'the activation lays its candidate itself (#2762)',
+  'train/pin-ready.mjs': 'the check only reads the tree (#2826)',
   'train/setup/rehearsal-repos.mjs': "clones of the candidate's own repository",
   'train/setup/rehearsal.mjs': 'a scratch product before its installation',
   'train/uninstall.mjs': 'a command for a person',

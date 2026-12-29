@@ -63,7 +63,7 @@ function machine({ state = 'running', alive = false } = {}) {
   for (const name of ['gh', 'tmux', 'signal', 'gate', 'ps', 'git', 'claude', 'notify']) fs.writeFileSync(path.join(bin, name), TOOL, { mode: 0o755 });
   const env = {
     ...process.env, HOME: home, [TEST_REAL_HOME]: home, RESUME_2376_FIXTURE: home,
-    PATH: `${bin}${path.delimiter}${process.env.PATH}`, RT_GCP_PROJECT: 'none', RT_QUALITY_OFF: '0',
+    RT_GCP_PROJECT: 'none', RT_QUALITY_OFF: '0',
     RT_CLAUDE_ACCESS: 'subscription',
     DISPATCH_CHECKOUT: checkout, DISPATCH_STATE_DIR: stateDir, DISPATCH_WORKTREE: path.join(home, 'absent-dispatcher'),
     DISPATCH_LOG: path.join(home, 'dispatcher.log'), DISPATCH_START_CHECK_MS: '0',

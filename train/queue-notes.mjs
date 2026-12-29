@@ -88,7 +88,7 @@ export function sideOfLabels(labels) {
 }
 
 /** The record this checkout holds the system by, where `copy` says it does. */
-const recordHere = () => (fs.existsSync(path.join(REPO_ROOT, PIN_FILE)) ? PIN_FILE : COPY_FILE);
+export const recordHere = () => (fs.existsSync(path.join(REPO_ROOT, PIN_FILE)) ? PIN_FILE : COPY_FILE);
 const folderHere = (record = recordHere()) => (record === PIN_FILE ? `the folder laid from the release ${PIN_FILE} names` : `the product's copy of the system (${COPY_FILE})`);
 const heldHere = (record = recordHere()) => heldAs(record);
 

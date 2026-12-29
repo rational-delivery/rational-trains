@@ -21,6 +21,7 @@ import { compareReleases } from '../lib/release.mjs';
 import { runtimeVerdict } from '../lib/runtime.mjs';
 import { entriesByRtNode } from '../lib/session-hook-install.mjs';
 import { ENV_FILE, localFilesOf, machinePath, NONE, ownVersion, parseEnvFile, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../lib/settings.mjs';
+import { installationOf } from '../lib/system-root.mjs';
 import { bridgedDown, bridgeRefusal, migrateText, namesIn, namesOut, rangeArgs, rollbackBridges, sessionsBack, valueBridges } from '../lib/update-migrations.mjs';
 import { quote } from '../lib/command-result.mjs';
 import { COPY_VERSION } from './copy-offer.mjs';
@@ -28,6 +29,7 @@ import { agentByLink } from './machine.mjs';
 import { ownedAt, withoutOwned } from './setup/claude-settings.mjs';
 import { CLAUDE_SETTINGS, readClaudeSettings, VERSIONS_ITEM, writeClaudeSettings } from '../lib/plugin-settings.mjs';
 import { ownRepository, rootAsked } from './update-changes.mjs';
+import { layPin } from './update-pin.mjs';
 
 const USAGE = 'node rational-trains/train/update-trial.mjs --to v<version> [--source <owner/repo>] [--keep] [--root DIR]';
 const TRIAL_FOLDER = 'rational-trains-update';
@@ -54,6 +56,8 @@ export const STEPS = Object.freeze({ worktree: 'the trial worktree', refresh: 'l
  * @typedef {keyof typeof STEPS} Step
  * @typedef {{ files: string[], localDir: string | null }} Migrated the tracked files the migration changed, and its copy of ~/.config/rt-train/
  * @typedef {{ ok: boolean, lines: string[], why?: string }} DryMachine
+ * @typedef {Pick<ReturnType<typeof refresh>, 'version' | 'before'> & Partial<Pick<import('./update-move.mjs').Laid, 'files' | 'left'>>} Refreshed
+ * @typedef {{ word: string, lay: (o: import('./update-move.mjs').LayOf) => import('./update-move.mjs').Laid }} Moving  a move's own word for the trial's place, and its lay (#2828)
  * @typedef {{ start: string, head: string, done: boolean }} Repair  a session's (#2678): the update's commit it began at; head: where it left the branch; done: it asked for the update to go on from there
  * @typedef {{ pr: string | null, url: string, head: string, checked: boolean, released: import('./update-release.mjs').Release | null, local: string | null, pin: boolean, back: boolean,
  *   before?: string[] | null, branch?: string, made?: boolean, mended?: boolean, repair?: Repair }} Kept
@@ -471,14 +475,15 @@ export function skillsStep(root, run = runCommand, env = {}) {
 const startOf = (repo, worktree, tag) => (ownRepository(repo) ? { at: tag, version: path.join(repo, 'VERSION'), checked: repo } : { at: undefined, version: path.join(worktree, COPY_VERSION), checked: worktree });
 
 /**
- * A product's trial lays the release as its copy, then syncs its skills (#755).
- * @param {{ worktree: string, tag: string, source?: string, from?: string, gh?: import('../ci/copy-refresh.mjs').Gh, run: Run, env: NodeJS.ProcessEnv, lines: string[] }} o
- * @returns {{ refreshed: ReturnType<typeof refresh> | null, skills: string[], step: Step | null, more: string[], refused?: boolean }}
+ * A product's trial lays the release as its copy, or by its pin where main has one, or as a move between the two does (#2828), then syncs its skills (#755).
+ * @param {{ worktree: string, tag: string, source?: string, from?: string, gh?: import('../ci/copy-refresh.mjs').Gh, move?: Moving, run: Run, env: NodeJS.ProcessEnv, lines: string[] }} o
+ * @returns {{ refreshed: Refreshed | null, skills: string[], step: Step | null, more: string[], refused?: boolean }}
  */
-function layCopy({ worktree, tag, source, from, gh, run, env, lines }) {
+function layRelease({ worktree, tag, source, from, gh, move, run, env, lines }) {
+  const log = (/** @type {string} */ line) => void lines.push(line);
   let refreshed;
   try {
-    refreshed = refresh({ root: worktree, tag, source, from, gh, log: (line) => lines.push(line) });
+    refreshed = move ? move.lay({ root: worktree, tag, from, gh, run, env, log }) : installationOf(worktree)?.kind === 'pin' ? layPin({ root: worktree, version: tag.slice(1), env, log }) : refresh({ root: worktree, tag, source, from, gh, log });
   } catch (error) {
     return { refreshed: null, skills: [], step: 'refresh', more: [messageOf(error)], refused: error instanceof Refused };
   }
@@ -512,18 +517,19 @@ export function prove({ worktree, from, to, before, bridges = [], deployment, ru
 /**
  * The trial: nothing committed or pushed, nothing touched outside its worktree and branch. At the system's own root (#949) its
  * worktree is the release tag itself, checked against this checkout: no copy is laid and no skill synced.
- * @param {{ repo: string, tag: string, source?: string, from?: string, gh?: import('../ci/copy-refresh.mjs').Gh, since?: string, deployment?: string | null, run?: Run, env?: NodeJS.ProcessEnv }} o
+ * @param {{ repo: string, tag: string, source?: string, from?: string, gh?: import('../ci/copy-refresh.mjs').Gh, since?: string, deployment?: string | null, move?: Moving, run?: Run, env?: NodeJS.ProcessEnv }} o
  *   `since`: the version the update migrates from, else the copy on origin/main (this checkout's own VERSION at the root)
- * @returns {{ ok: boolean, step: Step | null, worktree: string, branch: string, refreshed: ReturnType<typeof refresh> | null, migrated: Migrated, skills: string[], lines: string[], discard: string[], before: string[] | null, refused?: boolean }}
+ * @returns {{ ok: boolean, step: Step | null, worktree: string, branch: string, refreshed: Refreshed | null, migrated: Migrated, skills: string[], lines: string[], discard: string[], before: string[] | null, refused?: boolean }}
  */
-export function trial({ repo, tag, source, from, gh, since, deployment = null, run = runCommand, env = {} }) {
+export function trial({ repo, tag, source, from, gh, since, deployment = null, move, run = runCommand, env = {} }) {
   const version = TAG.exec(tag)?.[1];
   if (!version) throw new Refused(`--to takes a release tag of the system, v<major>.<minor>.<patch>: ${JSON.stringify(tag)}`);
-  const { worktree, branch, discard } = trialPlace({ repo, version, deployment });
+  const word = move?.word ?? version;
+  const { worktree, branch, discard } = trialPlace({ repo, version: word, deployment });
   const start = startOf(repo, worktree, tag);
   /** @type {string[]} */
   const lines = [];
-  /** @type {ReturnType<typeof refresh> | null} */
+  /** @type {Refreshed | null} */
   let refreshed = null;
   /** @type {Migrated} */
   let migrated = { files: [], localDir: null };
@@ -534,7 +540,7 @@ export function trial({ repo, tag, source, from, gh, since, deployment = null, r
   /** @param {Step | null} step @param {string[]} more */
   const end = (step, more, refused = false) => ({ ok: step == null, step, worktree, branch, refreshed, migrated, skills, lines: [...lines, ...more], discard, before: before && [...before.keys()], ...(refused ? { refused } : {}) });
   try {
-    trialWorktree({ repo, version, deployment, run, at: start.at });
+    trialWorktree({ repo, version: word, deployment, run, at: start.at });
   } catch (error) {
     return end('worktree', [messageOf(error)]);
   }
@@ -543,7 +549,7 @@ export function trial({ repo, tag, source, from, gh, since, deployment = null, r
   const onMain = ownVersion(start.version) ?? old;
   before = checkMarks(start.checked, run, env);
   if (!start.at) {
-    const laid = layCopy({ worktree, tag, source, from, gh, run, env, lines });
+    const laid = layRelease({ worktree, tag, source, from, gh, move, run, env, lines });
     ({ refreshed, skills } = laid);
     if (laid.step) return end(laid.step, laid.more, laid.refused);
   }
@@ -559,7 +565,7 @@ export function trial({ repo, tag, source, from, gh, since, deployment = null, r
   const allow = rollbackAllow({ worktree, at: start.at, from: onMain, to: version, run });
   lines.push(...bridged.lines, ...ownEnv, ...newer.lines, ...sessions.steps.map((l) => `the rollback's entry file: ${l}`), ...allow.lines);
   const proved = prove({ worktree, from: old, to: version, before, bridges: values, deployment, run, env });
-  migrated = { files: [...new Set([...proved.migrated.files, ...bridged.files, ...newer.files, ...sessions.files, ...allow.files])], localDir: proved.migrated.localDir };
+  migrated = { files: [...new Set([...proved.migrated.files, ...bridged.files, ...newer.files, ...sessions.files, ...allow.files, ...(refreshed?.files ?? [])])], localDir: proved.migrated.localDir };
   return end(proved.step, proved.lines, proved.refused);
 }
 

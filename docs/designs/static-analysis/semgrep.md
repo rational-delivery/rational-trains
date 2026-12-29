@@ -205,7 +205,7 @@ Each part is there for a reason that was measured:
   file, by the clock. On a busy machine a slow pair runs past it and its
   findings are dropped: in a scan with three times more jobs than cores, 5 of
   65 findings were gone. A count that depends on the load cannot be a baseline.
-  The stage's limit is the limit: Semgrep's own 300 seconds ([Time](#time)).
+  The stage's limit is the limit: Semgrep's own 600 seconds ([Time](#time)).
 - **Two scans beside each other,** the rules that parse code (2 jobs) and the
   rules that read any file as text (1 job). Semgrep's jobs are threads on one
   heap, and its help warns of long pauses when they outnumber the free cores;
@@ -214,16 +214,32 @@ Each part is there for a reason that was measured:
 
 ## Time
 
-**Semgrep has 300 seconds**, the most a tool may have (`MAX_LIMIT_MS`, #2709), where most
+**Semgrep has 600 seconds**, the most a tool may have (`MAX_LIMIT_MS`, #2810), where most
 other tools have the stage's 120 ([the four with their own](../static-analysis.md#a-tools-own-time-limit-1418)). Beside Vitest, on the cloud run's 32 CPUs of
 which Vitest has 28, the scan takes two and a half times as long as alone, and
 it moves with the run: a run whose Vitest is slow has a slow scan too.
 
-**Why 300.** The scan usually takes 175 to 234 s on the release's
+**Why 600** (#2810). Measured from the journal up to 2026-12-27, on
+`E2_HIGHCPU_32` the 34 runs since the limit was 300 s:
+
+| what was measured | value | its limit |
+|---|---|---|
+| the scans that ended | 174 to 276 s, one more 295 s | 300 s then, 600 s now |
+| the scans the limit ended | 6 of 34 | 300 s |
+| the scan ÷ the same run's rt-tsc | 2.0 to 2.4, 2.3 at the median | |
+| so the six would have needed (their rt-tsc: 141 to 225 s) | about 340 to 540 s | 600 s now |
+| on `E2_HIGHCPU_8` | 340 to 450 s | 1200 s then, 1290 s now |
+
+In a release into `main` a scan the limit ends is a failed run: on 2026-12-27
+one cost v0.8.11's release 14 minutes, and the rerun's scan took 188 s. What was changed: the
+cap and Semgrep's limit from 300 to 600 s, and the stage's from 330 to 630 s,
+which must end after it. A scan that ends in time takes no longer than before.
+
+**Why it was 300** (#2709). The scan usually takes 175 to 234 s on the release's
 `E2_HIGHCPU_32`, and on 2026-12-24 a release's build on a slow machine of
 that type passed the 250 s it had then and lost the run (#2453). 1.5 times
-234 s is 351 s, above the cap, so it has the cap; the cap stays, since the
-stage's own 330 s must end after it. On `E2_HIGHCPU_8`, where the limits
+234 s is 351 s, above the cap, so it had the cap, which stayed, since the
+stage's own 330 s had to end after it. On `E2_HIGHCPU_8`, where the limits
 are four times as long, a run of the same day took 349.7 s of its 1200.
 
 **Why it was 250, and not the shared 120** (#1418). At 120 s Semgrep did not run in a growing share of cloud runs
@@ -243,7 +259,7 @@ So the cost is the contention, not the scan, and the limit follows Vitest:
 0.75 of the slowest Vitest seen (217 s) is 163 s, and 1.5 times that is
 245 s. The times above have grown past that measure since. **It costs a run no time**: the scan ends at about three quarters of
 Vitest, and the run waits for Vitest anyway. Only a Semgrep that genuinely
-hangs holds a run, by at most 300 s less its Vitest.
+hangs holds a run, by at most 600 s less its Vitest.
 
 **Not chosen:** more jobs (beside Vitest no core is free, and 4 jobs were no
 faster than 2 there, [above](#how-semgrep-is-called)); Semgrep first and alone
@@ -260,7 +276,7 @@ The first runs, 2026-10-13, before the stage had a limit of its own per tool:
 | 4 | as it is now: two scans, five rules off | 63.9 s | 107 s |
 
 **If it starts to run out of time** it reads "did not run" in red, with
-"timed out after 300 s", and holds nothing for that run. First compare its
+"timed out after 600 s", and holds nothing for that run. First compare its
 seconds with the run's Vitest: above 0.75 of it, the scan itself has grown. The first things to
 cut are in `.semgrep.yml`: a rule folder whose library went away, then the
 slowest rule that finds nothing, with its reason. `semgrep scan --time --json`

@@ -57,7 +57,7 @@ const root = process.argv[process.argv.indexOf('--root') + 1];
 if (process.argv.includes('--plan')) console.log(JSON.stringify({ steps: [{ questions: [{ name: 'deployment.RT_DEPLOYMENT' }, { name: 'deployment.journal' }, { name: 'push', default: true }, { name: 'other', default: 'a' }] }] }));
 else fs.writeFileSync(root + '/rational-trains.env', process.env.STUB_CLOUD ? 'RT_GCP_PROJECT=p\\n' : 'RT_GCP_PROJECT=none\\n');
 `,
-    'rational-trains/train/deployment.mjs': "console.log(\"The product's file\\n  ✅ release files\\nThis machine\\n  ✅ node 24\\n  ✅ git\");\n",
+    'rational-trains/train/deployment.mjs': "console.log(\"The product's file\\n  ✅ release files\" + (process.env.STUB_ITEM ? '\\n  ' + process.env.STUB_ITEM : '') + \"\\nThis machine\\n  ✅ node 24\\n  ✅ git\");\n",
     'rational-trains/train/dispatch.sh': `#!/bin/bash\nexec ${node} "$(dirname "$0")/fake-dispatch.mjs" "$@"\n`,
     'rational-trains/train/fake-dispatch.mjs': `import fs from 'node:fs';
 import path from 'node:path';
@@ -138,7 +138,7 @@ test('#1172 the login stage', async () => {
   }
 });
 
-// protects: the install stage: a bootstrap that made no one commit, a failed integrity check, and the wizard's plan answered
+// protects: [2815-53ea78] the install stage: a ❌ of "The product's file" unnamed in the FAIL, a bootstrap that made no one commit, a failed integrity check, and the wizard's plan answered
 test('#1172 the install stage', async () => {
   const m = mac();
   try {
@@ -153,9 +153,15 @@ test('#1172 the install stage', async () => {
 
     delete m.ctx.env.STUB_INTEGRITY;
     const r = await stage('install')(m.ctx);
-    assert.deepEqual(r, { mark: 'PASS', text: 'bootstrap ✓ · wizard ✓ · local ✓ · release files ✓ · "This machine": ✅ node 24 · ✅ git' });
+    assert.deepEqual(r, { mark: 'PASS', text: 'bootstrap ✓ · wizard ✓ · local ✓ · "The product\'s file" ✓ · "This machine": ✅ node 24 · ✅ git' });
     const answers = JSON.parse(fs.readFileSync(path.join(m.ctx.scratch, 'answers.json'), 'utf8'));
     assert.deepEqual(answers, { 'deployment.RT_DEPLOYMENT': `rtcheck-${PID}`, 'deployment.journal': 'local', push: 'no' });
+    fs.rmSync(path.join(m.ctx.scratch, 'product'), { recursive: true });
+
+    m.ctx.env.STUB_ITEM = '❌ the version line: not given';
+    const bad = await stage('install')(m.ctx);
+    assert.deepEqual([bad.mark, bad.text.includes(`"The product's file" ✗ (❌ the version line: not given) · "This machine"`)], ['FAIL', true], bad.text);
+    delete m.ctx.env.STUB_ITEM;
     fs.rmSync(path.join(m.ctx.scratch, 'product'), { recursive: true });
 
     m.ctx.env.STUB_CLOUD = '1';

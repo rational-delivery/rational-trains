@@ -2,8 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { COPY_FILE, SYSTEM_DIR } from '../../../ci/copy-integrity.mjs';
-import { systemPrefix, systemRoot } from '../../../lib/system-root.mjs';
+import { SYSTEM_DIR } from '../../../ci/copy-integrity.mjs';
+import { sourceOf, systemPrefix, systemRoot } from '../../../lib/system-root.mjs';
 import { MARK } from '../../deployment.mjs';
 import { ignoringRule } from '../../wizard-changes.mjs';
 import { DEFAULT_SOURCE, localScope } from '../bootstrap.mjs';
@@ -39,8 +39,7 @@ function detect(io) {
     if (fs.realpathSync(io.root) === systemRoot()) return { own: true };
     const value = readClaudeSettings(io.root);
     const cat = catalog();
-    const copy = path.join(io.root, COPY_FILE);
-    const repo = (fs.existsSync(copy) && /^source (\S+)$/m.exec(fs.readFileSync(copy, 'utf8'))?.[1]) || DEFAULT_SOURCE;
+    const repo = sourceOf(io.root) ?? DEFAULT_SOURCE;
     return { on: registered(value, cat), ruled: !unruled(value, skillsIn(systemRoot()), cat).length, repo, local: localScope(io.root), user: !registered(value, cat) && userScope(io, cat) };
   } catch (error) {
     return { refused: `${String(/** @type {Error} */ (error).message)}, ${AGAIN}` };

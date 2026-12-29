@@ -115,7 +115,9 @@ The description reaches the report page beside its file and line by #751;
 
 ## The time limit
 
-`LIMIT_MS` is the stage's cap (300 s). The adapter keeps 20 s of it
+`LIMIT_MS` is 300 s, the adapter's own number below the stage's cap (600 s,
+#2810): it uses all it is given, 280 of 300 s in every coverage build, so a
+higher one would only make the run longer. The adapter keeps 20 s of it
 (`RESERVE_MS`) to stop the tests and return, and bounds each file's whole run,
 its baseline tests included (mutator gives a baseline no timeout), by what is
 left. Once it is reached:

@@ -362,7 +362,7 @@ hand. Now the check reads again every 5 s for up to 10 minutes, with one line
 when it begins to wait and one when it goes on
 (`train/queue-journal.mjs`). One read answers for every car it compares, so a
 car that went back to In Progress during the wait holds the queue. The queue
-holds the release lock meanwhile, which is why the wait ends: after the 10
+holds its target's release lock meanwhile, which is why the wait ends: after the 10
 minutes it stops as before, nothing released, and says how long it waited. Any
 other failure of the journal stops it at once. The gate's start check (above)
 waits the same way, so a gate run can take over 10 minutes; its limit on that
@@ -1086,7 +1086,7 @@ other way, with the same exits. The prompt carries, in this order:
   or P2 in it is fixed before the release (#1253); one still out does not
   hold the release (`train-review`). Then it runs
   `node rational-trains/train/release-queue.mjs --pr <PR> --train <T> --target train/<Version>`
-  from the lane's worktree. One car at a time under the machine-wide lock:
+  from the lane's worktree. One car at a time under its train branch's lock (#2824):
   **the reviews** (#1732), then the touches check (§2), then it brings the
   train branch in, runs the cloud tests
   on that tree, pushes, **waits until GitHub shows the PR at the pushed
@@ -1134,7 +1134,7 @@ other way, with the same exits. The prompt carries, in this order:
     (its reason named).
   - **Held, not refused**: a store that cannot be read while the other has no
     hand-over. The queue reads again every 10 s for a minute at most, since it
-    holds the machine's release lock, then stops at `start`; the next run
+    holds its target's release lock, then stops at `start`; the next run
     takes the car again.
   - With `RT_QUALITY_OFF=1` no hand-over is written, so none is asked for, and
     the queue says so. A release into `main` is no lane's work and needs none.
@@ -1651,7 +1651,7 @@ ended. `pkill -f <name>` from such a shell kills that shell the same way. So:
   step that must run there, so no `cd … &&` chains it):
   `lib/supervise.mjs` starts it in a process group of its own, registers the
   group for `car:<n>` in `~/.rational-trains/lane-groups/` with its start and
-  deadline, and arms the deadline, `RT_STEP_CEILING_MIN` (45 by default) or a
+  deadline, and arms the deadline, `RT_STEP_CEILING_MIN` (55 by default) or a
   shorter `--timeout`, as lane-run's own timer: TERM to the whole group and to
   every group its processes started (a `lib/timeout.mjs` inside it, read from
   the process tree as the deadline fires), KILL 5 seconds later, exit 124,
@@ -1669,7 +1669,7 @@ ended. `pkill -f <name>` from such a shell kills that shell the same way. So:
   stopped too, so nothing of a step outlives it. Foreground commands already
   end by the Bash tool's own limit. The lane watch reads the registry at every
   beat, prints each running step (`a step under lane-run.mjs (pid …) for 12 min
-  of its 45 min ceiling`) and flags a **step past its ceiling** (a minute past
+  of its 55 min ceiling`) and flags a **step past its ceiling** (a minute past
   its deadline: its supervisor is gone), which a second beat pushes as
   `⛔ BLOCK`.
 - **A lane's load is held to its budget** (#2340). A lane asked for a load with

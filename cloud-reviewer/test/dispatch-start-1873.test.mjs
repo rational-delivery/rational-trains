@@ -14,6 +14,7 @@ import { MAKE_UP } from '../../train/plan-check.mjs';
 import { ROLES_ASKED, rolesOf } from '../../train/snapshot.mjs';
 import { EXIT, signal, summaryOf, trainOf } from '../../train/signal.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
+import { stubsInto } from '../../ci/test/fixtures/stubs.mjs';
 
 const root = productRoot();
 const NOW = new Date('2026-10-29T09:00:00Z');
@@ -199,7 +200,7 @@ test('#1963 dispatch.sh --start holds the tick lock through the start, and refus
   const lockFile = path.join(state, 'dispatch-tick.lock');
   const calls = path.join(tmp, 'calls');
   const recorder = path.join(tmp, 'recorder');
-  fs.mkdirSync(path.join(tmp, 'home'));
+  stubsInto(path.join(tmp, 'home/.local/bin'));
   // Each call notes 1 when the tick lock is held (flock -n cannot take it), 0 when it is free, then fails.
   fs.writeFileSync(recorder, `#!/bin/bash\nflock -n ${JSON.stringify(lockFile)} true; echo "$? $*" >> ${JSON.stringify(calls)}\nexit 1\n`, { mode: 0o755 });
   const env = { HOME: path.join(tmp, 'home'), PATH: process.env.PATH, DISPATCH_STATE_DIR: state, DISPATCH_LOG: path.join(tmp, 'dispatcher.log'), DISPATCH_CHECKOUT: tmp, DISPATCH_SIGNAL: recorder, DISPATCH_GH: recorder, DISPATCH_TMUX: recorder, DISPATCH_GATE: recorder, DISPATCH_CLAUDE: recorder, DISPATCH_START_CHECK_MS: '0' };

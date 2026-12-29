@@ -107,8 +107,11 @@ mkdir -p "$tmp/extra/$rt/ci"
 node $rt/ci/flag-context.mjs --out "$tmp/extra/$rt/ci/flag-context.json" ||
   echo "== WARNING: the flag context could not be written: the flag guard (flagOwnership.test.js) will fail in the cloud"
 # The previous release's public paths, for the same reason: from 0.8.0 the public-paths check compares with them (#1168).
-node $rt/ci/public-paths.mjs --previous --out "$tmp/extra/$rt/ci/public-paths-previous.json" ||
-  echo "== WARNING: the previous release's public paths could not be read: from 0.8.0 the public-paths test fails in the cloud"
+# A release carries no test/ folder, so a product runs no such check (#2827).
+if [ -d "$rt/ci/test" ]; then
+  node $rt/ci/public-paths.mjs --previous --out "$tmp/extra/$rt/ci/public-paths-previous.json" ||
+    echo "== WARNING: the previous release's public paths could not be read: from 0.8.0 the public-paths test fails in the cloud"
+fi
 # The last release before the public source, which the factory-era update's test installs (#2089): no copy holds docs/.
 if [ "$rt" = . ] && [ -f ci/test/factory-era-update-1969.test.mjs ]; then
   { era=$(git for-each-ref --count=1 --sort=-v:refname --format='%(refname:short)' 'refs/tags/v0.7.*') && [ -n "$era" ] &&

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { readsThreeParts } from '../../lib/update-migrations.mjs';
 import { MARK } from '../deployment.mjs';
 import { OWN_MACHINE } from './rehearsal-machine.mjs';
+import { heldLine } from './rehearsal-pin.mjs';
 import { bad, ok, owedOf, ownerStep, WAIT, waiting } from './rehearsal-repos.mjs';
 
 /**
@@ -88,7 +89,7 @@ const channelOf = (c, repo) => `${viaOf(c, repo) === 'plugin' ? ', via the plugi
 
 /** @param {Ctx} c @param {Repo} repo */
 function repoReport(c, repo) {
-  const out = [`## ${repo.name} (${repo.mode ?? 'not installed yet'}${channelOf(c, repo)})`, '', '| rung | | at | the line |', '|---|---|---|---|'];
+  const out = [`## ${repo.name} (${repo.mode ?? 'not installed yet'}${channelOf(c, repo)})`, '', heldLine(c, repo), '', '| rung | | at | the line |', '|---|---|---|---|'];
   for (const [name, r] of Object.entries(repo.rungs)) out.push(`| ${name} | ${r.mark} | ${r.at.slice(11, 16)} | ${plain(c, r.text).replaceAll('|', '\\|')} |`);
   if (repo.rungs.machine?.mark === WAIT) out.push('', 'For your terminal:', '', '```', ...(repo.wait ?? []).map((l) => plain(c, l)), '```');
   for (const [what, lines] of Object.entries(repo.lines ?? {}).filter(([, l]) => l.length)) out.push('', `${what}:`, '', '```', ...lines.map((l) => plain(c, l)), '```');

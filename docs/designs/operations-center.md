@@ -715,6 +715,12 @@ The screen a person who writes no code updates from. From the top:
 | `failed` | the stage `failed`, why, the command and the log's path |
 | `stopped` | the stage `stopped`, and `rt upgrade --deployment <name>`, which goes on |
 | `updated` | every stage done, with the note where one was left. Hidden once a newer release is out |
+| `move`, with `waiting`, `failed` or `stopped` | the same stages, and the move's own command, never the button |
+
+**A move between a pin and a committed copy** ([`--pin`, `--unpin`](updating.md#back-to-a-committed-copy-2828)) is not the button's: `rt upgrade --all`
+and the hub leave a begun one as it is. So its line names `rt upgrade --pin --deployment <name>` or `rt upgrade --unpin --deployment <name>` in every
+state that a person goes on from: after the merge, once the run it waits for has ended, after a failure, and where it was cut short. A
+command the record names besides it, such as the ones that drop a closed pull request's trial, comes first (#2857).
 
 The five stages stand for the record's nine: `trial` and `pull-request` are Pull request; `node-link`, the journal's two and `catch-up`
 are Finishing. The updater gives the pull request's number at its end, so a line that still runs has no link yet.

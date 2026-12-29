@@ -13,6 +13,65 @@ entry here in the same commit.
 
 <!-- new entries go directly below this line -->
 
+## 0.8.13 — 2026-12-29
+
+- **One raw coverage file cut short no longer loses the whole lane's coverage** (#2798): `ci/v8-lcov.mjs` leaves it out and names it, its size, whether its process still runs and the scripts it still names; more than 5 such files, or no whole one, still fail. The build's log now shows these lines, and says when a lane's coverage was not written (PR #2833).
+- **No test reaches the machine's real service manager or crontab.** `systemctl`, `systemd-run`, `loginctl`, `launchctl` and `crontab` join the stubs every test and its children meet first on PATH; a call no stand-in answered is printed by name when the test file ends (#2808).
+- **`dispatch.sh` started by a test finds the test's stand-ins first**, ahead of `/usr/bin`; under cron, a kick or a person's shell its PATH is unchanged (#2808).
+- **The Mac acceptance run can pass its `install` stage again.** `ci/macos-check.mjs` puts what the wizard wrote on the scratch product's `origin/main` before it reads the check, so `agents` is no longer always skipped (#2815).
+- **A FAIL of "The product's file" names each item that failed**, in place of "release files ✗" (#2815).
+- **A release waits only for another release into the same branch of the same repository** (#2824): the release queue's lock is per repository and target, in place of one for the whole machine, so two products' releases run side by side. This changes the decision taken on train #1647.
+- A train's release into `main` holds its train branch's lock too, so no car is merged into that branch meanwhile (#2824).
+- On a machine where another product still runs an older release, the two run one after the other as before, and the wait's line says that an older release holds the lock (#2824).
+- The wait's line names the branch waited for and the PR that holds it; `--wait` and exit 75 stay as they were (#2824).
+- An update still waits while any release runs on the machine (#2824).
+- **A test run in Cloud Build stops itself 240 s before the build's limit**, so its report always goes up: the run is FAILED, and one line per lane or check says what was stopped, a system lane's with the test files that had not ended and the count of those not started (#2810).
+- **The build's limit is 3000 s, from 2400**, and the lane's step ceiling, `RT_STEP_CEILING_MIN`, is 55 minutes by default, from 45. A deployment that sets its own ceiling keeps it; one below 53 ends a slow run before the build does (#2810).
+- **semgrep has 600 s, from 300**, and the static stage 630, still at most 1320 s on a small machine; the mutator keeps its 300 s and `RT_STATIC_LIMIT_MS` its range (#2810).
+- Nothing is redeployed: the script and the build's config go up with each run, and the two scheduled builds keep their limits (#2810).
+- **An update or a rollback of a pinned product changes its pin, never the system's files** (#2825): `rt upgrade` on such a product used to fail and send the person back to `rt upgrade`. The trial now installs the target release, writes `rational-trains.pin` and lays the release from there; the pull request holds the pin and what an update of a copy holds beside the copy.
+- A rollback goes from one pinned release to the one before it. Below 0.8.11, the first release that reads a pin, it is refused before anything changes (#2825).
+- On a machine whose dispatcher runs a release from before 0.8.11, `rt upgrade` now activates a pin that another machine merged, where it said "pull main" and the ticks failed (#2825).
+- `copy-refresh.mjs` and a train's release name the pin of a pinned product, and never call it a copy (#2825).
+- **One read-only check says whether a product can move to a pin** (#2826): `node rational-trains/train/pin-ready.mjs [--root DIR]` lists every reason at once, each with the command that clears it: the schedule, the release of the dispatcher's worktree, `origin/main` and the primary checkout, the launcher and its Node, an unfinished update or activation, an edited copy, a CI call on `origin/main` with no lay step, and a nightly job saved before 0.8.11. It says what runs here, and always prints what other machines, clones, branches and CI need, since no command can check them. It changes nothing but a fetch of `origin/main`. Exit 0 ready, 1 refused, 2 usage or not read, 3 ready but something runs (PR #2837).
+- **`rt doctor` names that check** beside the CI calls that no lay step is proven to run before (#2826, PR #2837).
+- **A pinned product is read as installed everywhere in the setup** (#2827): the machine step waits until `rational-trains.pin` is on `origin/main` before it offers the schedule, and adds the missing allow rules; the plugin step names the pin's source.
+- A fresh clone that holds the pin and no `rational-trains/` yet is told to run `rt lay`, once, by the plugin's hint and by `rt-setup`, and never to install. The bootstrap refuses a pinned checkout before it changes anything, and names `rt setup` and `rt upgrade` (#2827).
+- The release, cloud-test, groom, polish and weekly-report rules for a product that holds a copy of the system now name the pin beside it (#2827).
+- A product's cloud run no longer warns about the previous release's public paths, which only the system's own tests read (#2827).
+- The setup's proof car writes where the system's version is held, not its number, which the first update made wrong. A page written before is left as it is (#2827).
+- **`rt upgrade --unpin` gives a pinned product its committed copy back, at the same release** (#2828): the pull request takes out the pin and its `.gitignore` line, and commits `rational-trains/` with its record. The merge follows the deployment's `RT_AUTOPILOT`, as an update's does.
+- Run again after a merge by hand, or after a run that was cut short, it finishes. A plain `rt upgrade`, `--all` and the Factory Center leave a begun one as it is and name the command that ends it (#2828).
+- It works for a product pinned at 0.8.11 or 0.8.12 too, since the newest installed release runs it (#2828).
+- A rollback below 0.8.11 and `copy-refresh.mjs` still refuse a pinned product, and now name this command (#2828).
+- In a car's worktree the release queue removes what the laid release left beside the committed copy; it stops on a file that release does not name (#2828).
+- The pages on updating say that an update holds the release lock of its own product's branch, no longer the whole machine's (#2828).
+- **`rt upgrade --pin` moves a product from its committed copy to a pin, at the release it is on** (#2829): the pull request takes `rational-trains/` and its record out of git and adds `rational-trains.pin`, the `.gitignore` line and `AGENTS.md`'s line on `rt lay`. `rt upgrade --unpin` takes the product back.
+- It begins only where the readiness check refuses nothing, and prints each refusal with its cure. It then asks once whether the product's other machines are ready; `--yes` answers that, and is no yes to the merge. `--dry-run` shows what it would do and what is in its way (#2829).
+- An edit of the copy that reaches `main` after the check is refused and kept, and so is a copy whose record is not the release installed here (#2829).
+- A failure before the pull request leaves everything as it was. A failed activation after the merge leaves the committed copy running, and names both ways on: the same command again, or `--unpin` (#2829).
+- Run again after a merge by hand, or where another machine made the move, it finishes and asks nothing (#2829).
+- The pull request opens with what other machines, clones, branches and CI need, then the way back (#2829).
+- A plain `rt upgrade` of a product on a committed copy at the newest release names the dry run in one line. Nothing starts the move by itself (#2829).
+- **A new product starts on a pin** (#2830): `rt setup` commits `rational-trains.pin`, the `.gitignore` line, the skills and `AGENTS.md`'s line on `rt lay`, and lays the release into `rational-trains/` on the machine, outside git. `rt setup --copy` commits the system's files, as before. A product already installed moves by `rt upgrade --pin` alone.
+- The first line of the run and of `--dry-run` says which of the two it is, and how to have the other. The pull request and the last lines name what each teammate's machine needs (#2830).
+- An older release, `--from`, and a release of another source that is not installed here, or is not shown to be that source's, still give a committed copy, and say why (#2830).
+- A machine with no `rt`, or with one from before the pin, and a product whose CI calls the system with no lay step before it, are refused before anything is written, with the repair and `--copy` (#2830).
+- On `main` before the pull, `rt setup` names the pull and says never to commit the laid folder (#2830).
+- The reinstall that a refused update, the release notice or an uninstall prints keeps a committed copy committed, with `--copy` (#2830).
+- **The close-out's rehearsal walks the pin** (#2832): the release check moves a real test product to a pin and back by `rt upgrade --pin` and `--unpin`, between its `health` and `rollback` rungs. From 0.8.14 on, its checkout repository starts, updates, rolls back and is removed on a pin.
+- A new last rung, `start`, sets the product up again with the candidate's own `rt setup`: its commit must hold the pin and no file of the system, and one tick must end well (#2832).
+- Each release a rung needs is laid on the repository's own test machine from its checked artifact, never under your `HOME`, and each pull of a pinned clone lays it. The `pin` rung via the plugin tries a teammate's fresh clone of the pinned product too (#2832).
+- A removal that leaves the pin or its `.gitignore` line is ❌, and the report says for each repository whether it ran on a copy or on a pin (#2832).
+- **The move to a pin is walked end to end with the real commands** (#2831): `ci/test/pin-move-walk-2831.test.mjs` takes a product with a committed copy through `rt upgrade --pin`, a car the release queue merges with the journal on, `rt upgrade`, a next release that fails its smoke, the rollback and `rt upgrade --unpin`, with a tick after each stage but the car's.
+- **The one-line smoke starts one product on a pin and one on a committed copy** (#2831), and a second clone of the pinned one lays the same release with `rt lay`.
+- **Two of the system's own tests no longer fail by timing**: the stopped lane's fixture keeps its slot until the test runner has ended, so its queued file never starts, and the catch-up's test reads what a started command wrote only once it is whole (#2844).
+- **After a rollback, an earlier update that failed no longer stops `rt upgrade --unpin` and `--pin`** (#2850): a product rolled back below the release that update started from owes it nothing, so `--unpin` runs and `--pin` goes on to its readiness check. Both used to name a command that failed the same way each time.
+- A trial of that update that still stands is named with the command that drops it, as before. An update a tick has activated and not ended, and an `origin/main` ahead of what runs here, still come first (#2850).
+- **The Factory Center names the command that goes on with a move** (#2857): a begun `rt upgrade --pin` or `--unpin` that waits, failed or was cut short now shows its own command. The page used to ask for the update button, which leaves a move as it is.
+- **A release never lands on a `main` it was not tested with** (#2857): where the target branch moved while the release waited for its checks, and another worktree had already fetched it, the release queue now stops before the tests and asks to be run again.
+- **A removal names every log of the plugin's refresh it keeps**: `plugin-refresh.log` in the deployment's state folder, which the session hook and `rt upgrade` write, beside the machine's own in `~/.rational-trains/`; a deployment with no name, where both are one file, names it once (#2860).
+
 ## 0.8.12 — 2026-12-27
 
 - **The dispatcher's schedule is read from a module of its own** (#2118): `lib/schedule.mjs` holds the schedule's minutes and the readers of the crontab and the LaunchAgents, and the conductors' tmux socket is named in `lib/files.mjs`. What writes the schedule stays in `train/dispatch-cron.mjs`.

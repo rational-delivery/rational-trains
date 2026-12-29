@@ -270,7 +270,7 @@ export function fileRows(vitest, run, extra = {}) {
 
 /**
  * #2223: a node --test lane's files as ci/lane-files.mjs wrote them, in a Vitest file row's shape, the lane its suite; counts the
- * reporter did not get are null, never 0.
+ * reporter did not get are null, never 0. A `started` or `ended` line (#2810) is no file's result.
  * @param {string | null | undefined} text @param {string} lane @param {{ runId: string, commit?: string | null }} run @param {{ recordedAt?: string, source?: string }} [extra]
  */
 export function laneFileRows(text, lane, run, extra = {}) {
@@ -282,7 +282,7 @@ export function laneFileRows(text, lane, run, extra = {}) {
       return [];
     }
   });
-  return parsed.filter((f) => typeof f?.path === 'string' && f.path).map(({ path: file, passed, ms, counts }) => {
+  return parsed.filter((f) => typeof f?.path === 'string' && f.path && !f.started && !f.ended).map(({ path: file, passed, ms, counts }) => {
     const n = (/** @type {string} */ key) => (Number.isInteger(counts?.[key]) && counts[key] >= 0 ? counts[key] : 0);
     const tests = Number.isInteger(counts?.tests) && counts.tests >= 0 ? counts.tests : null;
     const skipped = n('skipped') + n('todo');

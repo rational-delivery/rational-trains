@@ -23,8 +23,28 @@ export function runs(file) {
   }
 }
 
+/** The launcher under either name bin/install.sh lays it by. @param {string} home */
+const launchersIn = (home) => ['rt', 'rational-trains'].map((name) => path.join(home, '.local', 'bin', name));
+
 /** The installed launcher, by the line that tells it from another program named rt; null for none. @param {string} home */
-export const launcherOf = (home) => ['rt', 'rational-trains'].map((name) => path.join(home, '.local', 'bin', name)).find((file) => runs(file) && /^# @rt-launcher@$/m.test(fs.readFileSync(file, 'utf8'))) ?? null;
+export const launcherOf = (home) => launchersIn(home).find((file) => runs(file) && /^# @rt-launcher@$/m.test(fs.readFileSync(file, 'utf8'))) ?? null;
+
+/** A launcher's own number; null for a file that is not ours, a link among them, and for one that says none. @param {string} file */
+export function launcherAt(file) {
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return null;
+  const text = fs.readFileSync(file, 'utf8');
+  const number = /^# @rt-launcher@$/m.test(text) ? /^ *launcher=(\d+)$/m.exec(text) : null;
+  return number && Number(number[1]);
+}
+
+/** The installed launchers whose number is below that of `from`, a release's own bin/rt. @param {string} home @param {string} from @returns {{ file: string, has: number, next: number }[]} */
+export function olderLaunchers(home, from) {
+  const next = launcherAt(from);
+  return launchersIn(home).flatMap((file) => {
+    const has = launcherAt(file);
+    return next !== null && has !== null && has < next ? [{ file, has, next }] : [];
+  });
+}
 
 /** By its manifest, as bin/rt finds the release it runs; null with none. @param {string} home @returns {string | null} */
 export function newestInstalled(home) {

@@ -175,7 +175,7 @@ test('#2673 a branch moved on by a commit that is not the update\'s, an edit in 
   const p = product([QUEUED, DECIDED]);
   const g = forge(p);
   const stopped = await go(p, g, { queue: () => ({ status: 75 }) });
-  assert.deepEqual([stopped.code, stopped.outcome.state, stopped.outcome.why], [3, 'waiting', "PR #7: another release holds this machine's release lock"], stopped.text);
+  assert.deepEqual([stopped.code, stopped.outcome.state, stopped.outcome.why], [3, 'waiting', "PR #7: another release into this branch holds the release lock"], stopped.text);
   const left = async (why) => {
     const r = await go(p, g);
     assert.deepEqual([r.code, r.outcome.state, r.outcome.stage, r.ran.queued, g.state], [2, 'waiting', 'merge', 0, 'OPEN'], r.text);

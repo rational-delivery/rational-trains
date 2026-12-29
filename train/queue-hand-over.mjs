@@ -101,7 +101,7 @@ async function look(stores, at, limit) {
 
 /** @typedef {{ log: (line: string) => void, clock: () => number, sleep: (ms: number) => Promise<unknown> }} Wait */
 
-/** An unread store is read again for a minute at most, the machine's release lock being held. @param {Record<string, Read>} stores @param {At} at @param {Wait} o @returns {Promise<Seen>} */
+/** An unread store is read again for a minute at most, its target's release lock being held. @param {Record<string, Read>} stores @param {At} at @param {Wait} o @returns {Promise<Seen>} */
 async function settled(stores, at, { log, clock, sleep }) {
   let seen = await look(stores, at);
   const end = clock() + AGAIN_MS;

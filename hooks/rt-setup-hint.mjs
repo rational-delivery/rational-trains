@@ -1,7 +1,9 @@
 export const HINT =
   'Rational Trains is installed as a plugin: say "install Rational Trains here" (or run /rational-trains:rt-setup) to set it up in this repository.';
 
-const SETTLED = ['rational-trains', 'rational-trains.env', 'train/setup/wizard.mjs'];
+/** #2827: the pin is there and nothing is laid, as in a fresh clone. */
+export const LAY_HINT =
+  'This repository runs Rational Trains from its pin (rational-trains.pin), and its files are not laid here yet: run `rt lay`, or, with no `rt` on this machine, say "set up Rational Trains here".';
 
 /** @param {string} dir */
 const parentOf = (dir) => dir.replace(/[\\/]+$/, '').replace(/[\\/][^\\/]*$/, '') || dir.slice(0, 1);
@@ -28,9 +30,12 @@ export async function hint($, e) {
   if (!e?.isInteractive || !e.cwd) return;
   const root = await rootOf($, e.cwd);
   if (!root) return;
-  for (const mark of SETTLED) if (await $.fs.exists(`${root}/${mark}`)) return;
-  const key = `rt-setup-hint:${(await commonDir($, root)) ?? root}`;
+  const has = (/** @type {string} */ rel) => $.fs.exists(`${root}/${rel}`);
+  if ((await has('rational-trains')) || (await has('train/setup/wizard.mjs'))) return;
+  const pinned = await has('rational-trains.pin');
+  if (!pinned && (await has('rational-trains.env'))) return;
+  const key = `${pinned ? 'rt-lay-hint' : 'rt-setup-hint'}:${(await commonDir($, root)) ?? root}`;
   if (await $.store.get(key)) return;
   await $.store.set(key, true);
-  $.ui.log(HINT);
+  $.ui.log(pinned ? LAY_HINT : HINT);
 }

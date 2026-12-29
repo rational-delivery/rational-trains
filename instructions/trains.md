@@ -381,7 +381,7 @@ when asked".
   A command a lane starts in the background (the suite, a review) runs under
   `node rational-trains/train/lane-run.mjs --car <n> -- <command>` (#1588):
   its own process group, registered for the car, stopped with its children
-  by lane-run's own timer at `RT_STEP_CEILING_MIN` (45 by default, exit 124,
+  by lane-run's own timer at `RT_STEP_CEILING_MIN` (55 by default, exit 124,
   one `⛔ BLOCK` push), no heartbeat needed. The lane watch prints each such
   step by its ceiling and flags one past it. The conductor stops a lane's
   command only with `node train/lane-stop.mjs --car <n> --pid <p>

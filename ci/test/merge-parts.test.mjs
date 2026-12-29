@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { mergedStatus, mergeParts, partsOf, runAfterTests } from '../merge-parts.mjs';
-import { writeReport } from '../report.mjs';
+import { summaryLines, writeReport } from '../report.mjs';
 import { runStage } from '../static/run.mjs';
 import { v8Lcov } from '../v8-lcov.mjs';
 import { copySystem } from './fixtures/product.mjs';
@@ -140,6 +140,29 @@ test('[2225-d3dcb0] a missing part fails the merged verdict and names it; a part
   assert.deepEqual(partsOf([p1, p1, p3]).problems, [`part 1/3 arrived twice (${p1})`, 'part 2/3 is missing']);
   assert.deepEqual(partsOf([]).problems, ['no part arrived']);
   assert.deepEqual([mergedStatus(['0', '0']), mergedStatus(['skipped', 'skipped']), mergedStatus(['0', '3', '1']), mergedStatus(['0', '']), mergedStatus(['0', 'skipped'])], ['0', 'skipped', '3', '1', '1']);
+});
+
+// protects: a stopped part's explanation lost in the merge, or lost with a part kept out of it (integration)
+test('[2810-c44738] a stopped part and one that passed merge into FAILED, the part, the lane, the files and the count of those not started kept', async () => {
+  const f = fixture();
+  const parts = [];
+  for (const k of [1, 2, 3]) parts.push(await f.run(tmp(`rt-2810-p${k}-`), { ci: [], reviewer: [], part: k, owner: k === 1 }));
+  write(path.join(parts[1], 'ci.status'), '124\n');
+  const ci = { report: 'ci', name: 'ci lane', at: 2761, exit: 124, files: { unfinished: ['ci/test/a.test.mjs', 'ci/test/b.test.mjs'], notStarted: 41 } };
+  write(path.join(parts[1], 'unfinished.json'), JSON.stringify({ end: 2760, limit: 3000, stopped: [ci] }));
+  const said = "STOPPED part 2/3's ci lane at 2760 s, 240 s before the build's limit: 2 test files had not ended (ci/test/a.test.mjs, ci/test/b.test.mjs); 41 had not started";
+  const merge = async () => {
+    const out = path.join(tmp('rt-2810-out-'), 'merged');
+    const merged = await mergeParts(parts, out, { afterTests: () => {}, report: { ...f.options, baselineDir: tmp('rt-2810-none-') } });
+    assert.equal(merged.verdict, 'FAILED');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out, 'unfinished.json'), 'utf8')).stopped, [{ ...ci, part: '2/3' }]);
+    assert.deepEqual(summaryLines(merged).filter((l) => l.includes('STOPPED')), [`   ${said}`]);
+    assert.ok(fs.readFileSync(path.join(out, 'report.html'), 'utf8').includes(said.replaceAll("'", '&#39;')));
+    return merged.failedGates;
+  };
+  assert.deepEqual(await merge(), ['ci', 'deadline']);
+  fs.rmSync(path.join(parts[1], 'part-run.json'));
+  assert.deepEqual(await merge(), ['parts', 'deadline'], 'a part the merge leaves out is still explained');
 });
 
 test("a suite split by its files is merged by Vitest's own --merge-reports of the parts' blobs, their coverage with them, run as each part ran Vitest", async () => {

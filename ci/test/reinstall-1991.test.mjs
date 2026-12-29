@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { activationFile, INSTALL_FILE, markRemoved, tickLock, trainLock } from '../../lib/files.mjs';
-import { AFTER_LOG } from '../../lib/session-hook.mjs';
+import { AFTER_LOG, REFRESH_LOG } from '../../lib/session-hook.mjs';
 import { ENV_FILE, loadSettings, PENDING_NAMES, PRODUCT_FILE, stateFolder } from '../../lib/settings.mjs';
 import { LEDGER as UPDATE_LEDGER } from '../../lib/update-migrations.mjs';
 import { journalFile } from '../../quality/sqlite-schema.mjs';
@@ -33,13 +33,13 @@ const CODEX_CHOICE = 'codex-choice.json';
 
 const WRITERS = [
   ...[heartbeatFile(7, DIR), lanesFile(7, DIR), doorbellFile({ stateDir: DIR }, 7), ownerBellFile({ stateDir: DIR }, 7), pushedFile(7, DIR), laneWatchFile(7, DIR), clockFile(DIR), sleepLog(DIR), tickLock(DIR), trainLock(DIR), journalFile(DIR), signalFile(DIR), activationFile('/home', 'x')].map((f) => path.basename(f)),
-  PENDING_NAMES, UPDATE_LEDGER, PAUSED, HEALTH_MEMORY, LEGACY_FILE, WAITS_MEMORY, DISPATCH_STATE, INPUTS, LEDGER_FILE, PULL_RECORD, ATTEMPT_FILE, KEPT_ANSWERS, AFTER_LOG,
+  PENDING_NAMES, UPDATE_LEDGER, PAUSED, HEALTH_MEMORY, LEGACY_FILE, WAITS_MEMORY, DISPATCH_STATE, INPUTS, LEDGER_FILE, PULL_RECORD, ATTEMPT_FILE, KEPT_ANSWERS, AFTER_LOG, REFRESH_LOG,
   'test-reach.json', 'snapshot.json', 'snapshot.write.lock', 'train-inputs.read', 'go-config.json', 'health.json', 'settings-digest.json', 'review-rounds-active.json', 'session-hook-held.json', 'dispatch-pause.lock',
   'doorbell-7.lock', 'doorbell-7.read.json', 'ops-center.json', 'cloud-commands.sh', 'diagnostic-bundle-2026-12-04T10-00-00-000Z.json', CODEX_CHOICE, 'journal.db-wal',
 ];
 
 test('[1991-4b637d] every file the system writes into the state folder is disposable or kept by the uninstall', () => {
-  // protects: [1991-4b637d] a state file the uninstall neither removes nor keeps on purpose
+  // protects: [1991-4b637d] [2860-e96634] a state file the uninstall neither removes nor keeps on purpose
   const neither = WRITERS.filter((n) => !DISPOSABLE.test(n) && !KEPT.test(n));
   assert.deepEqual(neither, [], 'install.json is the one exception: the uninstall rewrites it, marked removed');
   assert.ok(DISPOSABLE.test('test-reach.json') && !KEPT.test('test-reach.json'), 'the reach trace is rebuilt by the next run');

@@ -14,7 +14,11 @@ import { checkDoneIds } from '../../train/queue-done-ids.mjs';
 import { evidenceOf } from '../lib/report-evidence.mjs';
 import { openDatabase } from '../../lib/sqlite.mjs';
 import { query, readyJournal } from '../../quality/sqlite-journal.mjs';
+import { releaseLock, stateRoot } from '../../lib/files.mjs';
+import { probe, tryHold } from '../../lib/lock.mjs';
 import { reviewsDir } from '../../lib/reviewers.mjs';
+import { REPO } from '../../lib/test-names.mjs';
+import { targetLock } from '../../train/release-lock.mjs';
 import { rideBars } from '../../quality/ride.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 import { oneSide } from '../../ci/test/fixtures/product.mjs';
@@ -250,23 +254,23 @@ test('versions, titles and notes', () => {
   assert.match(withWhatsNew(WHATSNEW([wn('0.1.11', 'Theirs.')]), wn('0.1.11', 'Ours.'), '0.1.11', '0.1.12'), /-->\n\n## 0\.1\.12\n\nOurs\.\n\n## 0\.1\.11/);
 });
 
-test('one release at a time: the lock, its holder, and its release on failure', async () => {
+test('one release at a time: the lock, its holder, and its release on failure', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-home-'));
   try {
-    const lock = path.join(home, '.rational-trains', 'release.lock');
+    const lock = targetLock(REPO, 'train/0.5.x', home);
+    const queue = (...more) => spawnSync(process.execPath, [QUEUE, '--pr', '42', '--target', 'train/0.5.x', '--dry-run', ...more], { env: { ...process.env, HOME: home }, encoding: 'utf8', cwd: home });
     fs.mkdirSync(path.dirname(lock), { recursive: true });
     fs.writeFileSync(`${lock}.json`, JSON.stringify({ pr: 41, cwd: '/x/acme-wt-41', since: '2026-10-08T21:00:00Z' }));
-    const holderProc = spawn('flock', [lock, 'sleep', '3']);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const waited = spawnSync(process.execPath, [QUEUE, '--pr', '42', '--wait', '1', '--dry-run'], { env: { ...process.env, HOME: home }, encoding: 'utf8', cwd: home });
-    assert.match(waited.stdout, /the release lock is held by PR #41 \(\/x\/acme-wt-41\) since 2026-10-08T21:00:00Z/);
+    const fd = tryHold(lock);
+    assert.notEqual(fd, null);
+    const waited = queue('--wait', '1');
+    assert.match(waited.stdout, /release lock \(train\/0\.5\.x of [^)]*\) is held by PR #41 \(\/x\/acme-wt-41\) since 2026-10-08T21:00:00Z/);
     assert.match(waited.stdout, /was not free in time; nothing was released/);
     assert.equal(waited.status, 75);
-    holderProc.kill();
-    await new Promise((resolve) => holderProc.on('exit', resolve));
-    const failed = spawnSync(process.execPath, [QUEUE, '--pr', '42', '--dry-run'], { env: { ...process.env, HOME: home }, encoding: 'utf8', cwd: home });
+    fs.closeSync(fd);
+    const failed = queue();
     assert.notEqual(failed.status, 0);
-    assert.equal(spawnSync('flock', ['-n', lock, 'true']).status, 0, 'the lock is free');
+    assert.deepEqual([probe(lock), probe(releaseLock(stateRoot(home)))], [true, true], 'both locks are free');
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }

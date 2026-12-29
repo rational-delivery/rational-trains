@@ -32,22 +32,31 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SELF = fileURLToPath(import.meta.url);
 const RT = systemPrefix();
 /** The most an adapter may set as its own limit: below the stage's `timeout` in run-tests.sh, so the tool is killed first. */
-export const MAX_LIMIT_MS = 300_000;
-/** A tool's limit unless its adapter sets its own: RT_STATIC_LIMIT_MS, never above MAX_LIMIT_MS. */
+export const MAX_LIMIT_MS = 600_000;
+/** The most RT_STATIC_LIMIT_MS may set, as lib/settings.mjs reads it. */
+const SETTING_MAX_MS = 300_000;
+/** A tool's limit unless its adapter sets its own: RT_STATIC_LIMIT_MS. */
 export const LIMIT_MS = (() => {
   const ms = Number(loadSettings().get('staticLimitMs'));
-  if (!Number.isInteger(ms) || ms <= 0 || ms > MAX_LIMIT_MS) throw new Error(`RT_STATIC_LIMIT_MS is not set, or is not a whole number of milliseconds from 1 to ${MAX_LIMIT_MS}: ${RT}settings.defaults.conf holds its default`);
+  if (!Number.isInteger(ms) || ms <= 0 || ms > SETTING_MAX_MS) throw new Error(`RT_STATIC_LIMIT_MS is not set, or is not a whole number of milliseconds from 1 to ${SETTING_MAX_MS}: ${RT}settings.defaults.conf holds its default`);
   return ms;
 })();
 /** The cores the limits above were set for: RT_TEST_MACHINE's E2_HIGHCPU_32 (#2220). */
 export const REFERENCE_CORES = 32;
-/** The most a slow machine stretches them: the first pass stays inside the shortest build's 1800 s; run-tests.sh gives the second what is left. */
+/** The most a slow machine stretches them. */
 export const MAX_SCALE = 4;
 /** The stage's `timeout` in run-tests.sh at a scale of 1: above MAX_LIMIT_MS, so a tool is stopped by its own timer first. */
-export const STAGE_MS = 330_000;
+export const STAGE_MS = 630_000;
+/** The most the stage has on any machine: the first pass stays inside the shortest build's 1800 s; run-tests.sh gives the second what is left (#2810). */
+export const MAX_STAGE_MS = 1_320_000;
+/** What the stage keeps past its longest tool, which its own timer stops first. */
+const STAGE_MARGIN_MS = 30_000;
 
 /** @param {number} [cores] */
 export const scaleOf = (cores = os.availableParallelism()) => Math.min(MAX_SCALE, Math.max(1, REFERENCE_CORES / Math.max(1, cores)));
+
+/** @param {number} scale */
+const stageMsAt = (scale) => Math.min(MAX_STAGE_MS, STAGE_MS * scale);
 
 /**
  * RT_STATIC_LIMIT_MS set above the system's level is kept as set, its default's value included (#2220).
@@ -57,7 +66,7 @@ export function stageLimits({ settings = loadSettings(), cores } = {}) {
   const scale = scaleOf(cores);
   const explicit = settings.sourceOf('staticLimitMs')?.level !== 'system';
   const ms = Number(settings.get('staticLimitMs'));
-  return { scale, explicit, limitMs: explicit ? ms : Math.round(ms * scale), stageSeconds: Math.ceil((STAGE_MS * scale) / 1000) };
+  return { scale, explicit, limitMs: explicit ? ms : Math.round(ms * scale), stageSeconds: Math.ceil(stageMsAt(scale) / 1000) };
 }
 
 /**
@@ -235,7 +244,7 @@ async function exportsOf(tool, { staticDir = HERE, adapters = null } = {}) {
   return fs.existsSync(file) ? { file: `${RT}ci/static/${tool}.mjs`, adapter: await import(pathToFileURL(file).href) } : null;
 }
 
-/** A tool's time limit, its adapter's LIMIT_MS times `scale` or `fallback`; throws on one the stage cannot use, never replacing it. */
+/** A tool's time limit, its adapter's LIMIT_MS times `scale`, inside the stage's, or `fallback`; throws on one the stage cannot use, never replacing it. */
 export async function limitOf(tool, { staticDir = HERE, fallback = LIMIT_MS, adapters = null, scale = 1 } = {}) {
   const found = await exportsOf(tool, { staticDir, adapters });
   if (found?.adapter.LIMIT_MS === undefined) return fallback;
@@ -243,7 +252,7 @@ export async function limitOf(tool, { staticDir = HERE, fallback = LIMIT_MS, ada
   if (!Number.isInteger(ms) || ms <= 0 || ms > MAX_LIMIT_MS) {
     throw new Error(`${found.file} sets LIMIT_MS ${JSON.stringify(ms)}: a whole number of milliseconds, above 0 and at most ${MAX_LIMIT_MS}`);
   }
-  return Math.round(ms * scale);
+  return Math.min(Math.round(ms * scale), Math.floor(stageMsAt(scale)) - STAGE_MARGIN_MS);
 }
 
 /**

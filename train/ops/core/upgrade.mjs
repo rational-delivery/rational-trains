@@ -181,10 +181,30 @@ function sessionOf(e) {
   return { live, since, attach, said };
 }
 
+/** A move's flags, as move-words.mjs has them, which this module cannot import. @type {Readonly<Record<import('../../upgrade-record.mjs').Move, string>>} */
+export const MOVE_FLAGS = Object.freeze({ copy: '--unpin', pin: '--pin' });
+
+/** @param {Entry} e */
+function moveSaid(e) {
+  if (e.state === 'stopped') return 'The move was cut short here. To go on with it, run:';
+  if (e.state === 'failed') return 'To try the move again, run:';
+  if (waitsForMerge(e)) return 'Merge the pull request, then run:';
+  return e.waits?.for === 'run' ? 'The move does not go on by itself. Once that has ended, run:' : 'After that, run:';
+}
+
+/** What goes on with a begun move, which the button and the hub leave as it is (#2857). @param {string} id @param {Entry} e @param {import('../../upgrade-record.mjs').Move} move @returns {{ next: string | null, command: string | null }} */
+function moveNext(id, e, move) {
+  if (!['stopped', 'failed', 'waiting'].includes(e.state)) return { next: null, command: null };
+  const own = `rt upgrade ${MOVE_FLAGS[move]} --deployment ${id}`;
+  const first = waitsForMerge(e) || e.waits?.for === 'run' ? null : e.command;
+  return first && first !== own ? { next: `Run this first, then go on with ${own}:`, command: first } : { next: moveSaid(e), command: own };
+}
+
 /** What goes on from here, and the command that does it without the button. @param {string} id @param {Entry} e @returns {{ next: string | null, command: string | null }} */
 function nextOf(id, e) {
   const resume = `rt upgrade --deployment ${id}`;
   if (inHand(e)) return { next: null, command: null };
+  if (e.move) return moveNext(id, e, e.move);
   if (e.state === 'stopped') return { next: 'The update was cut short here. Press the button to go on, or run:', command: resume };
   if (e.state === 'failed') return e.command && e.command !== resume ? { next: 'Run this first, then press the update button to go on:', command: e.command } : { next: 'Press the update button to try again, or run:', command: resume };
   if (e.state !== 'waiting') return { next: null, command: null };

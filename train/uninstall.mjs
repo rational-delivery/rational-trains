@@ -41,13 +41,14 @@ import { tryHold } from '../lib/lock.mjs';
 import { processCwds } from '../lib/platform.mjs';
 import { holdsPath, LOCKS, LOG as REFRESH_LOG } from '../lib/plugin-refresh.mjs';
 import { doorbellTrain, processesUnder } from '../lib/processes.mjs';
-import { AFTER_LOG } from '../lib/session-hook.mjs';
+import { AFTER_LOG, REFRESH_LOG as SESSION_REFRESH_LOG } from '../lib/session-hook.mjs';
 import { applyHook, hookPlan, MARK } from '../lib/session-hook-install.mjs';
 import { ENV_FILE, inboxSpec, LOCAL_FILES, loadSettings, localFilesOf, MACHINE_DIR, MACHINE_NAMES, machinePath, OLD_MACHINE_NAMES, parseRemote, primaryCheckout, PRODUCT_FILE, readIfThere } from '../lib/settings.mjs';
 import { applyPointers, configFolders, dispatcherSystems, MARKER, pointerPlan, writePointers } from '../lib/skill-pointers.mjs';
 import { skillOf, SKILLS_HOST } from '../lib/skills.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
 import { sourceOf, systemRoot } from '../lib/system-root.mjs';
+import { copyWord, rtVersion } from '../lib/version.mjs';
 import { nightlyScripts } from '../lib/test-executor/schedule.mjs';
 import { LOCK as JOURNAL_LOCK } from '../quality/journal-install.mjs';
 import { worktreePrefix } from '../quality/sessions.mjs';
@@ -57,10 +58,10 @@ export const ENV_EXAMPLE = 'rational-trains.env.example';
 export const BRANCH = `${SYSTEM_DIR}/uninstall`;
 /** #436 G1: the journal and the databases stay; only these, never the folder, go. */
 export const DISPOSABLE = /^(?:(?:heartbeat|lanes|doorbell)-\d+\.json|heartbeat-\d+\.done\.json|todo-written\.json|dispatch-(?:paused|state)\.json|dispatch-(?:tick|pause)\.lock|health\.json|host-clock\.json|host-sleeps\.jsonl|train-(?:signal|inputs)\.json|train-inputs\.read|go-config\.json|snapshot\.json|migration-ledger\.json|snapshot\.write\.lock|(?:waits|health)-told\.json|health-memory\.json|session-hook-held\.json|pending-names\.json|update-migrations(?:\.left)?\.json|activation\.json|setup-answers\.json|settings-digest\.json|review-rounds-active\.json|test-reach\.json|doorbell-\d+\.(?:owner\.json|read\.json|lock)|(?:lane-watch|reviewer-push)-\d+\.json|dispatch-lock\.json|journal-pull\.json|ops-center\.json|cloud-commands\.sh|self-wait-watch\.json|push-requests|upgrade(?:-run)?\.log)$/;
-/** What the state folder keeps on purpose: every database, the test runs' reports, the session hook's log, the person's diagnostic bundles, the lanes' briefs (#2340), and what a reinstall that keeps the records carries on with (#1991: a clean start drops the Codex answer). */
-export const KEPT = /^(?:.+\.db(?:-wal|-shm)?|reports|codex-choice\.json|board-attempt\.json|diagnostic-bundle-.+\.json|primary-after-move\.log|lane-briefs)$/;
+/** What the state folder keeps on purpose: every database, the test runs' reports, the session hook's logs, the person's diagnostic bundles, the lanes' briefs (#2340), and what a reinstall that keeps the records carries on with (#1991: a clean start drops the Codex answer). */
+export const KEPT = /^(?:.+\.db(?:-wal|-shm)?|reports|codex-choice\.json|board-attempt\.json|diagnostic-bundle-.+\.json|(?:primary-after-move|plugin-refresh)\.log|lane-briefs)$/;
 /** In the state root, every deployment's: named by the last one's removal (#668). */
-const MACHINE_OWN = /^(?:(?:leases|state)\.db(?:-wal|-shm)?|release\.lock(?:\.json)?|usage-cache\.json)$/;
+export const MACHINE_OWN = /^(?:(?:leases|state)\.db(?:-wal|-shm)?|release(?:-[a-z0-9._-]+-[0-9a-f]{16})?\.lock(?:\.json)?|usage-cache\.json)$/;
 /** A lane's sandbox (#680), which the uninstall's own clean-tree check leaves to the worktree step. */
 const SANDBOXES = '.claude/worktrees';
 /** How long a closed conductor's processes are given to end before their worktrees are judged (#670). */
@@ -221,7 +222,8 @@ function machineSide({ own, root, home, env, run, dry, say, system = systemRoot(
         [c.cronLog, 'its cron log '],
         [path.join(home, '.claude', 'logs', `${named('watchdog', deployment)}.log`), "the watchdog's log "],
         [path.join(state, AFTER_LOG), "the session hook's log "],
-        [path.join(stateRoot(home), REFRESH_LOG), "the plugin refresh's log "],
+        // One file, named once, for a deployment with no name.
+        ...[...new Set([path.join(state, SESSION_REFRESH_LOG), path.join(stateRoot(home), REFRESH_LOG)])].map((p) => [p, "the plugin refresh's log "]),
         ...LOCAL_FILES.filter((f) => localFilesOf(deployment).includes(f)).map((f) => [machinePath(home, f), '']),
       ].map(([p, what]) => [p, `${what}${p}`]),
     ]).filter(([p, what]) => what && fs.existsSync(p));
@@ -808,17 +810,20 @@ function commitRemoval(root, { removals, plugin, pinned }, say) {
   return git(root, ['rev-parse', '--short', 'HEAD']).out;
 }
 
+/** The bootstrap in `dir`, a folder still to clone included, with --copy where it knows the word (#2830). @param {string} dir @param {string} root @param {boolean} copied */
+const bootstrapOf = (dir, root, copied) => `node ${path.join(dir, 'train/setup/bootstrap.mjs')} --root ${root}${copied ? copyWord(rtVersion(path.join(dir, 'VERSION'))) : ''}`;
+
 /**
  * #671: the bootstrap of the system this command runs from, or, when that is the copy the removal takes, a clone of the copy's
  * source beside the product first; then, after an uninstall --keep-journal, the setup that keeps (#1982).
- * @param {string} root @param {string} system @param {string | null} source @param {string | null} [kept] @returns {string[]}
+ * @param {{ root: string, system: string, source: string | null, kept: string | null, copied: boolean }} o copied: a committed copy went, so one comes back @returns {string[]}
  */
-function reinstallLines(root, system, source, kept = null) {
+function reinstallLines({ root, system, source, kept, copied }) {
   const setup = kept ? [`then /rt-setup in ${root}: its start question reads keep, so ${kept}'s install id and journal carry on (#1982); clean would leave them unread`] : [];
-  if (!real(system).startsWith(real(root) + path.sep)) return [`node ${path.join(system, 'train/setup/bootstrap.mjs')} --root ${root}`, ...setup];
+  if (!real(system).startsWith(real(root) + path.sep)) return [bootstrapOf(system, root, copied), ...setup];
   const beside = path.join(path.dirname(root), path.basename(source ?? SYSTEM_DIR));
   const clone = fs.existsSync(path.join(beside, 'train/setup/bootstrap.mjs')) ? [] : [`git clone https://github.com/${source ?? '<owner>/<repository>'}.git ${beside}`];
-  return [...clone, `node ${path.join(beside, 'train/setup/bootstrap.mjs')} --root ${root}`, ...setup];
+  return [...clone, bootstrapOf(beside, root, copied), ...setup];
 }
 
 /** #1982: --keep-journal's mark, bound to the checkout's repository, else null. @param {string} root @param {boolean | undefined} asked */
@@ -1060,9 +1065,9 @@ function sayPluginEntry(plugin, say) {
 const saidMade = (made, say) => (made ? (say(`  committed on ${BRANCH}: ${made}`), made) : made);
 
 /** The way back, and the plugin's own removal. @param {Removal} x @param {any} own @param {ReturnType<typeof readsBefore>} r */
-function sayNext({ root, env, home, say, system, list }, own, { source, cat, accounts }) {
+function sayNext({ root, env, home, say, system, list }, own, { source, cat, accounts, pinned }) {
   say('Next, to reinstall:');
-  for (const line of reinstallLines(root, system, source, keptBy(home, own.deployment))) say(`  ${line}`);
+  for (const line of reinstallLines({ root, system, source, kept: keptBy(home, own.deployment), copied: !pinned })) say(`  ${line}`);
   say(`Or, to keep it removed: git -C ${root} push -u origin ${BRANCH}, and open its PR`);
   if (typeof cat === 'string') say(`The plugin: its name could not be read (${cat}): \`claude plugin list\` shows it, and \`claude plugin uninstall <it> --scope project\` from ${root} removes it`);
   else for (const line of [...pluginLines({ root, cat, env, list }), ...accountMarketplaces({ root, home, env, accounts, cat })]) say(line);

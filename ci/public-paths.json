@@ -181,6 +181,7 @@
     "train/ops/node/star-source.mjs": ["command"],
     "train/ops/server.mjs": ["command"],
     "train/ops/train-links.mjs": ["command"],
+    "train/pin-ready.mjs": ["command"],
     "train/plan-lint.mjs": ["command"],
     "train/preview-verify.mjs": ["bin"],
     "train/push-guard.mjs": ["command"],

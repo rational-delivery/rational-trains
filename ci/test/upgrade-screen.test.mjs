@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { formatRecord } from '../copy-integrity.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { activationStop, components, MOVES, partLine, partsBehind } from '../../train/ops/core/components.mjs';
-import { readAfter, STATE_SAID, upgradeOf } from '../../train/ops/core/upgrade.mjs';
+import { linesOf, readAfter, STATE_SAID, upgradeOf } from '../../train/ops/core/upgrade.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = systemRoot();
@@ -200,4 +200,24 @@ test('[2209-5f370d] the screen shows when a newer release is out, an activation 
   assert.deepEqual(readAfter({ hop: HOP, unread: null, runs: { update: { state: 'running' } } }, { hop: null, unread: 'gh: HTTP 503', runs: {} }), { hop: HOP, unread: 'gh: HTTP 503', runs: {} }, 'a failed re-read keeps the last hop, never the last runs');
   assert.ok(/<a id="upNarrow" class="upl up" href="#upgrade" hidden><\/a>/.test(PAGE) && /\$\('#upNarrow'\)\.hidden = !U;/.test(PAGE) && /@media \(max-width:1280px\)\{#upNarrow:not\(\[hidden\]\)\{display:inline-flex/.test(PAGE), 'a narrow window, whose header hides the version line, keeps the link');
   assert.match(PAGE, /<div class="view" id="v-upgrade"><div class="card" id="upgrade"><\/div><\/div>/);
+});
+
+// protects: an update's line that lost the button, or took a move's words or its flag (unit)
+test("[2857-90ab84] an update's own lines read as before beside a move's", () => {
+  const own = 'rt upgrade --deployment shop';
+  const said = (state, more = {}) => {
+    const e = { state, stage: 'merge', since: 'x', from: '0.8.1', to: '0.8.5', by: 'person', waits: null, pr: null, why: null, command: null, note: null, log: '/log', tail: null, trial: null, session: null, move: null, ...more };
+    const [{ next, command }] = linesOf({ run: { deployments: { shop: e } }, deployments: [] });
+    return [next, command];
+  };
+  const waits = (who, what) => ({ for: who, what, train: null });
+  assert.deepEqual(said('stopped'), ['The update was cut short here. Press the button to go on, or run:', own]);
+  assert.deepEqual(said('failed', { command: own }), ['Press the update button to try again, or run:', own]);
+  assert.deepEqual(said('failed', { command: 'git branch -D x' }), ['Run this first, then press the update button to go on:', 'git branch -D x']);
+  assert.deepEqual(said('waiting', { waits: waits('owner', 'your merge of PR #7'), command: own }), ['Merge the pull request, then press the button to go on', null]);
+  assert.deepEqual(said('waiting', { waits: waits('run', 'train #12'), command: own }), ['It goes on by itself once that has ended', null]);
+  assert.deepEqual(said('waiting', { waits: waits('run', 'train #12'), command: own, by: 'hub' }), ['Press the button to go on once that has ended', null]);
+  assert.deepEqual(said('waiting', { waits: waits('other', 'the tick'), command: own }), ['Then press the button to go on', null]);
+  assert.deepEqual(said('waiting', { waits: waits('owner', 'PR #7 is closed'), command: 'git branch -D x' }), ['Do this first, then press the button to go on', 'git branch -D x']);
+  for (const state of ['queued', 'running', 'updated']) assert.deepEqual(said(state), [null, null], state);
 });

@@ -417,7 +417,7 @@ where the last run stopped ([Run it again](#run-it-again-2673)). In order, it:
    [With nobody at the terminal](#with-nobody-at-the-terminal-2673)) and runs
    `rational-trains/train/release-queue.mjs --pr <n>` in the trial folder: the queue takes the next free version,
    runs the release's cloud tests, merges, and waits for production, as for any release of yours. It holds the
-   machine's release lock for 10 to 40 minutes. The update never merges the PR itself. Under
+   release lock of your product's `main` for 10 to 40 minutes, so another product's release runs beside it (#2824). The update never merges the PR itself. Under
    `RT_COPY_UPDATE_RELEASE=none` the queue takes no version: it checks that the PR is a copy update, then runs the
    same cloud tests, merges, and verifies the copy at the merge commit. A product with no version
    file (`RT_VERSION_FILE=none`, or no such file in the tree) and `version` gets the PR as before: no version, no
@@ -477,6 +477,111 @@ An update that finished also says how far your trains run on their own (`RT_AUTO
 the owner's choice is recorded, else under what is left for you, with the command that asks for it. While `RT_TEST_ONE` is
 unset, what is left for you says that the [locked tests' A/B](locked-tests.md#an-empty-arm-speaks-2598) has an empty arm.
 The commands to run later start with `cd <your checkout> &&`, so each runs as printed from any folder.
+
+### A pinned product (#2825)
+
+A product on a [pin](../glossary.md#pin) is updated and rolled back by the same commands and the same steps. What differs:
+
+- **The trial moves the pin, never the system's files.** It installs the target under `~/.local` where it is not there
+  yet, writes `rational-trains.pin` (the release, its manifest's sha256, the source it had) and lays that release in the
+  trial folder. A release that is not installed, from a source other than the public one, is refused with exit 2: the
+  installer reads the public one alone.
+- **The pull request holds** the pin, and what an update of a copy holds beside the copy: the skill copies,
+  `.claude/settings.json`, the product file a migration rewrites, the issue templates, and your product's version and
+  notes. Nothing under `rational-trains/`, which git ignores.
+- **A session's repair** ([below](#a-failed-stage-handed-to-a-session-2678)) is checked again on the release laid anew, since git
+  shows no edit of a laid folder.
+- **A machine whose dispatcher runs a release from before 0.8.11** reads no system in a commit that holds only a pin, so
+  its ticks fail and never take the merged update. Run the update there, or `rt upgrade`: where `origin/main` is pinned
+  at the target already, it goes straight to step 7 with its own code. A dispatcher from 0.8.11 on takes the pin at its next tick, and
+  the update says `pull main`, as for a copy.
+- **A rollback below 0.8.11** is refused with exit 2, nothing changed. The refusal names the way there: back to a committed copy
+  first, by the command below, then the rollback ([Roll back](#roll-back-953), 1).
+
+### To a pin (#2829)
+
+```bash
+rt upgrade --pin --deployment shop
+```
+
+It moves one product from its committed copy to a [pin](../glossary.md#pin), **at the release it is on**. Update first: a product behind the newest
+release installed here is refused, and the refusal names `rt upgrade`. In a product's checkout `--deployment` may be left out, and `--dry-run` says what
+it would do and what is in its way. A plain `rt upgrade` that ends with your product on a committed copy at the newest release names the dry run in one
+line. No update, hub or button starts the move for you.
+
+1. **It checks the product.** Each reason it cannot move is printed with its cure
+   ([What the move to a pin refuses](binary-install.md#what-the-move-to-a-pin-refuses-2829)), and it exits 2 with nothing changed. Where something runs
+   here it exits 3: run it again later.
+2. **It says what it cannot see**, and asks once: `Every other machine of this product is ready? [y/N]`. `--yes` answers that. Any other answer, or no
+   terminal and no `--yes`, exits 2 with nothing changed. The answer is about the machines and is no yes to the merge.
+
+   | Who | What they need |
+   |---|---|
+   | another machine whose dispatcher runs this product | `rt upgrade` there before the merge. A dispatcher from before 0.8.11 fails at each tick until then, and stays on its old release |
+   | a teammate's clone | nothing where its session hook is from 0.8.11 or later. After a plain `git pull` the folder is gone: `rt lay` brings it back |
+   | an open branch or worktree from before the move | nothing until it merges `main`, then `rt lay` |
+   | a CI that the repository's files do not show | [the lay step](binary-install.md#the-step-a-products-ci-needs) before its first call |
+
+3. **The trial**, in a worktree of `origin/main` on the branch `rational-trains/v0.8.13-pin`: that commit is judged again, before anything is written
+   over it. Then the pin and the line `/rational-trains/` at the end of `.gitignore`, the release laid in the folder and checked against its manifest,
+   the folder and `rational-trains.copy` out of git, and the line on `rt lay` in `AGENTS.md`. The checks of any update's trial follow.
+4. **The pull request**, `Rational Trains 0.8.13: the system's files leave the repository`, opens with the list above and the way back. It holds the
+   deletions, the pin, `.gitignore`, `AGENTS.md` (and `CLAUDE.md`'s import of it where there was none), and your product's version and notes. The queue takes
+   exactly these.
+5. **The merge** is permitted as any update's ([below](#with-nobody-at-the-terminal-2673)): `RT_AUTOPILOT=full` with the owner's recorded decision merges, and
+   anything else leaves the pull request open. Merge it, then run the same command again: it goes on from there and asks nothing.
+6. **The activation and the catch-up.** The dispatcher's worktree and the primary checkout get the laid release, and the schedule runs `rt tick`.
+
+**If it fails.** Before the pull request is open, the trial is removed, and `main`, both checkouts and the schedule are as they were. After that the pull request stays open. An
+activation that fails after the merge puts the dispatcher back on the commit with the copy, which goes on running; the pin stays on `main`. The summary
+names both ways on: the same command again, once what it names is put right, or `--unpin`.
+
+**The way back** is [`rt upgrade --unpin`](#back-to-a-committed-copy-2828), at any time after the merge.
+
+Run once more after it has ended, it changes nothing. With `--all`, `--to` or `--unpin` it is a usage error (exit 2), and so is `--yes` with no `--pin`.
+What the next section says of `--unpin` holds for `--pin` too: no other run starts or ends it, and an update this machine has begun comes first.
+
+### Back to a committed copy (#2828)
+
+```bash
+rt upgrade --unpin --deployment shop
+```
+
+It gives a pinned product its committed `rational-trains/` and `rational-trains.copy` back, **at the release its pin names**,
+whatever newer release this machine has. In a product's checkout `--deployment` may be left out, and `--dry-run` says what it would do.
+
+It is the update's own path, with the same trial, checks, pull request, queue and machine step. What differs:
+
+- **It goes by `origin/main`,** never by your checkout, which may be behind.
+- **The trial** takes out the pin, the line `/rational-trains/` of `.gitignore` and the laid folder, then lays the release's committed
+  copy with its record, from the source the pin names. Every other byte of `.gitignore` stays.
+- **The pull request** is `Rational Trains 0.8.13: back to a committed copy`. Nothing of the release changes, so it lists no changes,
+  and no migration or journal step is due.
+- **`AGENTS.md`'s line on `rt lay`** goes, where a move to a pin has put it there. The queue takes exactly that line and no
+  other change to the file. A release before 0.8.13 has no such rule in its queue: there the line stays, and the summary says to
+  take it out by hand after the merge.
+- **The merge** is permitted as any update's ([below](#with-nobody-at-the-terminal-2673)): `RT_AUTOPILOT=full` with the owner's recorded decision
+  merges, and anything else leaves the pull request open. Merge it, then run the same command again: it goes on from there.
+- **A failed trial is removed**, never kept for a session. `main`, both checkouts and the schedule stay as they were.
+- **At its end** it says which of the dispatcher's worktree and the primary checkout hold the copy, and names the command for one that does
+  not yet.
+
+Run again, it finishes what an earlier run left: a pull request merged by hand, or a run stopped between the merge and the
+activation. Run once more, it changes nothing.
+
+**No other run starts or ends it.** A plain `rt upgrade`, `--all`, the hub and the Factory Center's button leave a begun one as it is, run nothing for
+that deployment and name the command that ends it. With `--all`, `--to` or `--pin` it is a usage error (exit 2). While another run is live, its
+`--dry-run` names that run and exits 3: a trial that stands there then is that run's.
+
+**An update this machine has begun and not ended comes first**: `--unpin` runs nothing over one, leaves its record and its trial as they are, exits
+3 and names the command that ends it. A deployment rolled back below the release that update started from, with `origin/main` on the release it runs,
+owes that update nothing, and the move goes on to its own checks (#2850). An update whose trial stands there, with its
+pull request or kept by a failure, is named with the commands that drop it too.
+
+**In the other checkouts of the product**, a session's start takes the merged copy by itself, and so does the release queue
+in a car's worktree. What the laid release left beside the copy, its `manifest.json` and any file git does not track, goes with it. A file the
+laid release does not name is somebody's own: it stays, and the queue stops on it by name. After a pull by hand, delete
+`rational-trains/manifest.json` where git shows it.
 
 ### With nobody at the terminal (#2673)
 
@@ -602,6 +707,8 @@ It ends with one line per deployment:
 | The line | What to do |
 |---|---|
 | `updated, on 0.8.10` | nothing |
+| `on a committed copy of 0.8.13` | nothing: `--unpin` has ended ([Back to a committed copy](#back-to-a-committed-copy-2828)) |
+| `on a pin of 0.8.13` | nothing here: `--pin` has ended ([To a pin](#to-a-pin-2829)) |
 | `waiting for train #12` | nothing: a running hub goes on once the train has ended. Or run the command yourself |
 | `waiting for your merge of PR #7 (<link>)` | merge it, then run the command it names |
 | `waiting: <why>` | what it says, then the command |
@@ -704,16 +811,17 @@ An entry:
 |---|---|
 | `state`, `stage`, `since` | below; `since` is when this state and stage began |
 | `from`, `to` | the release that ran before, which the journal's steps count from, and the one it goes to |
+| `move` | `copy` for `rt upgrade --unpin`, whose release stays the same ([Back to a committed copy](#back-to-a-committed-copy-2828)), `pin` for `rt upgrade --pin` ([To a pin](#to-a-pin-2829)), `null` for an update |
 | `by` | who started the run that wrote this entry |
-| `waits` | while `waiting`: `{ for, what, train }`. `for` is `run` (a tick, a train, a release), `owner` (a merge) or `other`; `train` is the train's number, or `null` |
+| `waits` | while `waiting`: `{ for, what, train }`. `for` is `run` (a tick, a train, a release), `owner` (a merge) or `other`; `train` is the train's number, or `null`. A move's is `other` while something runs too, so no hub goes on with it |
 | `pr` | its pull request, `{ number, url }`, or `null`; `url` is `null` where the updater printed none |
-| `why`, `command` | why it waits or failed, in one line, and the command that comes first; after it, `rt upgrade --deployment <name>` |
+| `why`, `command` | why it waits or failed, in one line, and the command that comes first; after it, `rt upgrade --deployment <name>`, with the move's flag for a move |
 | `note` | what was left to another deployment: a shared journal's views |
 | `log`, `tail` | the log's path, `upgrade.log` in the deployment's state folder, and its last lines at the last change |
 | `trial` | the trial a failure kept for a repair, `{ path, branch }`, else `null` (#2678) |
 | `session` | the Claude session that has it, or the last one's words: `{ id, since, pid, start, attach, said, endedAt }`, else `null`. `live` is the reader's own, as above; `said` is `null` until it ends, and `attach` is the command that shows it (#2678) |
 
-A record written before 0.8.9 has neither of the last two, and reads as `null`. `session` is the one field that changes outside a run: the
+A record written before 0.8.9 has neither of the last two, and one from before 0.8.13 has no `move`: each reads as `null`. `session` is the one field that changes outside a run: the
 session's start and its end write it, each holding `upgrade.lock`.
 
 The stages, in order: `trial`, `pull-request`, `checks`, `merge`, `activation` (the updater's, as it says them), then
@@ -783,7 +891,8 @@ node <that checkout>/train/setup/bootstrap.mjs --root <your product> --source <s
 
 Then merge the bootstrap's branch as it says, and run `/rt-setup` in your product. The bootstrap names the source and the
 release: without them it installs the public repository's latest. The remedy the update prints is this sequence,
-filled in.
+filled in; for a target from 0.8.13 on it adds `--copy` where your product holds a committed copy, which only
+[`rt upgrade --pin`](#to-a-pin-2829) moves to a pin (#2830).
 
 - **An installation from before #674**, with no `install.json`, is bound by `--keep-journal` to the checkout's
   repository, its id still none, so its records read as they did.
@@ -1250,7 +1359,7 @@ release laid from a [pin](binary-install.md#the-pin-replaces-the-committed-copy-
 | `copy-integrity` compares | the files git tracks or does not ignore, with the sha256 the record has of each | every file in the folder, with the release's own `manifest.json` there, whose sha256 must be the pin's; git is never asked |
 | it fails on | a file changed, added or missing | the same, a folder that is not laid, a manifest that is not the pin's, and a pin that does not read |
 | what puts it right | the edit moved to the system's repository, the copy's file restored | `rt lay`, which lays the release's files again |
-| `copy-integrity.mjs --write` and `copy-refresh.mjs` | write the record, and lay a newer release | refused, with nothing written: the pin is the record, and `rt upgrade` moves it |
+| `copy-integrity.mjs --write` and `copy-refresh.mjs` | write the record, and lay a newer release | refused, with nothing written: the pin is the record, and `rt upgrade` takes it to a newer release |
 | `system-smoke`, with no `rational-trains/` | runs against a made-up copy: the system is not installed yet | fails: `rational-trains/ is not laid: rt lay` |
 
 The files the run itself adds under `rational-trains/ci/`, and `node_modules`, are left out of both. A product with neither
@@ -1482,7 +1591,7 @@ again ([Run it again](#run-it-again-2673)).
 - **The smoke fails** (exit 1, `FAILED at the smoke`, `the new copy does not start`): report it, with the lines
   it printed, as an issue in the system's repository. Keep working on the old version.
 - **You said no, the merge was withheld, or the queue stopped before the merge** (exit 0 or 1, or 3 where another release
-  held the release lock): the PR stays open and the trial folder
+  into your product's `main` held its release lock): the PR stays open and the trial folder
   stays. Run the update again to go on with that PR, or do it by hand: the summary names what is left: `cd <the trial folder> && GH_REPO=<owner/repo>
   node rational-trains/train/release-queue.mjs --pr <n>`, your product's repository pinned, then `node rational-trains/train/update.mjs --machine`. The queue's own lines above say why it
   stopped. Fix what its `release stopped at` line names on the PR's branch, in the trial folder, first, as the
@@ -1514,7 +1623,7 @@ again ([Run it again](#run-it-again-2673)).
 
 ## What it never does
 
-- It touches nothing of your product outside `rational-trains/`, `rational-trains.copy`, the system's skill
+- It touches nothing of your product outside `rational-trains/`, `rational-trains.copy` or `rational-trains.pin`, the system's skill
   copies in `.claude/skills/`, the release files
   your queue reads (the version file and its manifest, the two notes, and the static baselines it lowers), and
   `rational-trains.product.conf` where a release's migration renames or removes a key in it. Beside those it
@@ -1557,6 +1666,10 @@ It is the update's own path, downward, and ends with the same summary, its head 
    changed`), one older than 0.7.23, which has no artifact (`v<x> has no artifact to lay, …`), or 0.7.23, older than
    the bridge whose controller a rollback hands the machine to. `update-changes.mjs --to` reads the same way. A `--to`
    of the installed release still reads `Nothing to update`.
+   **A pinned product goes no further back than 0.8.11** (#2825), the first release that reads a pin. A `--to`
+   below it is refused with exit 2 before anything changes. Under `none` the older release's own queue would judge the
+   rollback's pull request, and it takes neither the pin nor `.gitignore`'s line out. The refusal names `rt upgrade --unpin`, which gives the
+   product its [committed copy](#back-to-a-committed-copy-2828) back at 0.8.11; the rollback then runs as any copy's.
 2. **The installed release's names are recorded** in `pending-names.json` (#560), with its version: the older loader
    then takes a key the newer release added, in the trial's check, the candidate's, and every tick after the rollback,
    with a notice (`<NAME>: known to <from>, read once this deployment runs it`), until an update installs a release that

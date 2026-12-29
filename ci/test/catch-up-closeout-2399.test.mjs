@@ -136,7 +136,7 @@ test('[2399-3c3f58] what the catch-up starts in the primary checkout runs as tha
   execFileSync('git', ['clone', '-q', origin, primary], { stdio: 'ignore' });
   commit('v0.8.5');
   const said = (/** @type {string} */ name) => path.join(base, `${name}-root`);
-  for (const [name, code] of [['busy', 1], ['after', 0]]) write(path.join(base, 'bin', `${name}.cjs`), `require('node:fs').writeFileSync(${JSON.stringify(said(name))}, process.env.RT_PRODUCT_ROOT ?? '');\nprocess.exit(${code});\n`);
+  for (const [name, code] of [['busy', 1], ['after', 0]]) write(path.join(base, 'bin', `${name}.cjs`), `const fs = require('node:fs');\nconst said = ${JSON.stringify(said(name))};\nfs.writeFileSync(said + '.next', process.env.RT_PRODUCT_ROOT ?? '');\nfs.renameSync(said + '.next', said);\nprocess.exit(${code});\n`);
   write(path.join(primary, 'rational-trains.env'), `RT_PRIMARY_FOLLOWS_MAIN=no\nRT_PRIMARY_BUSY_COMMAND=${process.execPath} ${path.join(base, 'bin', 'busy.cjs')}\nRT_PRIMARY_AFTER_MOVE_COMMAND=${process.execPath} ${path.join(base, 'bin', 'after.cjs')}\n`);
   fs.appendFileSync(path.join(primary, '.git', 'info', 'exclude'), 'rational-trains.env\n');
   const home = path.join(base, 'home');

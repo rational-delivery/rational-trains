@@ -167,7 +167,7 @@ test('[2751-ba7a24] --write and a refresh are refused in a pinned product, laid,
     /** @type {string[][]} */
     const asked = [];
     const gh = (/** @type {string[]} */ args) => (asked.push(args), '');
-    const refused = (/** @type {any} */ e) => e instanceof Refused && /^rational-trains\.pin names the release this product runs, .*nothing is fetched: rt upgrade/.test(e.message);
+    const refused = (/** @type {any} */ e) => e instanceof Refused && /^this product is pinned \(rational-trains\.pin\) and holds no copy to refresh, .*nothing is fetched or written: rt upgrade takes it to a newer release, and rt upgrade --unpin back to a committed copy$/.test(e.message);
     assert.throws(() => refresh({ root, tag: 'v0.9.2', source: PUBLIC_SOURCE, gh, log: () => {} }), refused, name);
     assert.deepEqual([asked, tree(root)], [[], before], name);
   }

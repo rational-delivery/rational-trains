@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import { MARK, testEnv } from '../static/mutator.mjs';
 import { surveyStatic } from '../survey.mjs';
-import { LIMIT_MS, MAX_LIMIT_MS, MAX_SCALE, REFERENCE_CORES, STAGE_MS, limitOf, runStage, scaleOf, stageLimits } from '../static/run.mjs';
+import { LIMIT_MS, MAX_LIMIT_MS, MAX_SCALE, MAX_STAGE_MS, REFERENCE_CORES, STAGE_MS, limitOf, runStage, scaleOf, stageLimits } from '../static/run.mjs';
 import { MISSING_FAILS, NO_RESULT_AT_RELEASE, brief, logLines, oneLine, verdict } from '../static/ratchet.mjs';
 import { summarise, summaryLines } from '../report.mjs';
 import { loadSettings } from '../../lib/settings.mjs';
@@ -102,6 +102,7 @@ test('[2220-e29ead] on a machine with half the cores, the stage\'s and each tool
   assert.deepEqual([scaleOf(REFERENCE_CORES), scaleOf(REFERENCE_CORES / 2), scaleOf(REFERENCE_CORES * 2), scaleOf(1)], [1, 2, 1, MAX_SCALE]);
   assert.deepEqual(stageLimits({ settings: worker(), cores: REFERENCE_CORES }), { scale: 1, explicit: false, limitMs: LIMIT_MS, stageSeconds: STAGE_MS / 1000 });
   assert.deepEqual(stageLimits({ settings: worker(), cores: REFERENCE_CORES / 2 }), { scale: 2, explicit: false, limitMs: 2 * LIMIT_MS, stageSeconds: (2 * STAGE_MS) / 1000 });
+  assert.equal(stageLimits({ settings: worker(), cores: 8 }).stageSeconds, MAX_STAGE_MS / 1000);
 
   const s = stage({ plain: { mode: 'report' }, slow: { mode: 'report', limit: 200_000 } });
   const half = stageLimits({ settings: worker(), cores: REFERENCE_CORES / 2 });
@@ -120,22 +121,22 @@ test('[2220-e29ead] run-tests.sh works out the stage\'s seconds as stageLimits()
   for (const cores of [1, 3, 8, 12, 16, 31, 32, 64]) assert.equal(seconds(cores), stageLimits({ settings: worker(), cores }).stageSeconds, `${cores} cores`);
 });
 
-test('[2220-e29ead] at the most stretch the first pass fits the build, and the pass after the tests gets what is left, its report kept', () => {
+test('[2810-b32e6d] [2220-e29ead] at the most stretch the first pass fits the build, and the pass after the tests gets what is left, its report kept', () => {
   // protects: R1 S1 and C1, two scaled passes in a row outliving cloudbuild-tests.yaml's timeout and losing the run's report; R2 S1, a local run cut by it
   const build = Number(/^timeout: (\d+)s$/m.exec(read('ci/cloudbuild-tests.yaml'))?.[1]);
   const runner = read('ci/run-tests.sh').split('\n');
   const from = runner.indexOf('after_seconds=$static_seconds');
   const lines = runner.slice(from, runner.indexOf('fi', from) + 1);
-  assert.deepEqual([build, lines.length, lines[2].trim()], [2400, 7, 'after_seconds=$((2400 - 240 - SECONDS))']);
+  assert.deepEqual([build, lines.length, lines[2].trim()], [3000, 7, 'after_seconds=$((3000 - 240 - SECONDS))']);
   const request = read('ci/nightly-train-build.json');
   const nightly = Number(JSON.parse(request).timeout.slice(0, -1));
   const labels = [request, read('ci/coverage-daily-build.json')].map((text) => /RUN_LABEL=[\w-]+/.exec(text)?.[0]);
   assert.deepEqual(labels, ['RUN_LABEL=nightly-train', 'RUN_LABEL=coverage-daily']);
-  assert.ok((STAGE_MS * MAX_SCALE) / 1000 + 240 <= nightly, 'the first pass at its most, and the report, inside the shortest build');
-  const most = (STAGE_MS * MAX_SCALE) / 1000;
+  const most = MAX_STAGE_MS / 1000;
+  assert.ok(most + 240 <= nightly, 'the first pass at its most, and the report, inside the shortest build');
   const left = (elapsed, localRun = 0, given = 'RUN_LABEL=car-1') => Number(spawnSync('bash', ['-c', `${given}\nlocal_run=${localRun}\nstatic_seconds=${most}\nSECONDS=${elapsed}\n${lines.join('\n')}\necho "$after_seconds"`], { encoding: 'utf8' }).stdout.trim());
-  assert.deepEqual([left(100), left(1000), left(1700), left(2200)], [most, 1160, 460, 30]);
-  for (const elapsed of [100, 600, 1000, 1500, 2100]) assert.ok(elapsed + left(elapsed) <= build - 240, `${elapsed} s in`);
+  assert.deepEqual([left(100), left(1000), left(1700), left(2300), left(2800)], [most, most, 1060, 460, 30]);
+  for (const elapsed of [100, 600, 1500, 2100, 2700]) assert.ok(elapsed + left(elapsed) <= build - 240, `${elapsed} s in`);
   for (const label of labels) assert.deepEqual([left(1000, 0, label), left(1700, 0, label)], [nightly - 240 - 1000, 30], `#2628: ${label}: a scheduled build keeps its shorter budget`);
   assert.deepEqual([left(1000, 1), left(1700, 1)], [most, most], 'R2 S1: a local run has no build limit, and its pass keeps the whole budget');
 });
@@ -150,10 +151,10 @@ test('[2220-e29ead] a survey\'s static stage takes the machine\'s limits too', a
   assert.match(read('ci/static/run.mjs'), /surveyStatic\(\{ [^}]*limitMs: limits\.limitMs, scale: limits\.scale \}\)/);
 });
 
-test('[2220-1cff17] semgrep\'s own limit and the cap grow by the measured factor', async () => {
+test('[2220-1cff17] semgrep\'s own limit and the cap grow by the measured factor, and stop 30 s before the stage\'s most', async () => {
   const semgrep = await limitOf('semgrep');
-  assert.deepEqual([await limitOf('semgrep', { scale: 2 }), await limitOf('semgrep', { scale: MAX_SCALE })], [2 * semgrep, MAX_SCALE * semgrep]);
-  assert.ok(MAX_SCALE * semgrep > MAX_LIMIT_MS, 'scaled past the unscaled cap, and not refused');
+  assert.deepEqual([await limitOf('semgrep', { scale: 2 }), await limitOf('semgrep', { scale: MAX_SCALE })], [2 * semgrep, MAX_STAGE_MS - 30_000]);
+  assert.ok(MAX_STAGE_MS - 30_000 > MAX_LIMIT_MS, 'scaled past the unscaled cap, and not refused');
   const dir = scratch('rt-2220-cap-');
   fs.writeFileSync(path.join(dir, 'capped.mjs'), `export const LIMIT_MS = ${MAX_LIMIT_MS};\nexport async function run() { return { findings: [] }; }\n`);
   fs.writeFileSync(path.join(dir, 'over.mjs'), `export const LIMIT_MS = ${MAX_LIMIT_MS + 1};\nexport async function run() { return { findings: [] }; }\n`);

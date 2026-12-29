@@ -51,7 +51,7 @@ import { armOf, resolve } from './settings.mjs';
 const EXIT = Object.freeze({ locked: 0, revised: 0, kept: 0, ruled: 0, none: 3, skipped: 3, unanswered: 3, refused: 2, unrecorded: 2, blocked: 4, usage: 64 });
 const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
 const RUN_MS = 15 * 60_000;
-// Under lane-run.mjs's 45-minute ceiling, so the none row is written before the step is stopped.
+// Under lane-run.mjs's 55-minute ceiling, so the none row is written before the step is stopped.
 const BUDGET_MS = 40 * 60_000;
 const CLAUDE_TOOLS = ['Read', 'Grep', 'Glob', 'Write', 'Bash'];
 // Every file is locked; only a test a runner takes alone is run, so a fixture beside it is held and never run (rt#2412).

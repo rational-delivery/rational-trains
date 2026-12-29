@@ -38,7 +38,7 @@ const skip = notHeld(OLD_RELEASE_FILES.versionManifest, OLD_RELEASE_FILES.notesC
 
 const RUN_TESTS = read(`${systemPrefix()}ci/run-tests.sh`);
 const OLD_SUITE = (() => {
-  const m = RUN_TESTS.match(/if \[ -z "\$suite_command" \] && \[ -z "\$suite_report" \]; then\n\s*\(cd "\$app" && "\$pm" run (\S+) && (?:\$\{limit\[@\]\+"\$\{limit\[@\]\}"\} )?"\$\{vitest_bin\[@\]\}" "\$\{vitest_mode\[@\]\}" "\$\{vitest_args\[@\]\}"\)/);
+  const m = RUN_TESTS.match(/if \[ -z "\$suite_command" \] && \[ -z "\$suite_report" \]; then\n\s*\(cd "\$app" && (?:\$\{tests_end:\+by_end [^}]+\} )?"\$pm" run (\S+) && (?:\$\{limit\[@\]\+"\$\{limit\[@\]\}"\} )?"\$\{vitest_bin\[@\]\}" "\$\{vitest_mode\[@\]\}" "\$\{vitest_args\[@\]\}"\)/);
   assert.ok(m, "run-tests.sh's unset branch is found: its pretest, then Vitest given the run's arguments");
   const mode = RUN_TESTS.match(/^vitest_mode=\(([^)]+)\)$/m);
   assert.ok(mode, "run-tests.sh sets a full run's Vitest command");

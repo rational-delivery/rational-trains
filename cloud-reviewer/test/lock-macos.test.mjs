@@ -8,7 +8,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { isWsl, jobEnv, kernelOf, platformOf, PlatformError } from '../../lib/platform.mjs';
-import { hold, lockCommand, O_EXLOCK, probe, tryHold } from '../../lib/lock.mjs';
+import { hold, lockCommand, O_EXLOCK, O_SHLOCK, probe, tryHold } from '../../lib/lock.mjs';
 import { whatRuns } from '../../lib/files.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { copySystem } from '../../ci/test/fixtures/product.mjs';
@@ -130,6 +130,37 @@ test("tryHold's darwin primitive opens with O_EXLOCK and reads EAGAIN as held", 
   assert.throws(() => tryHold('/scratch/x.lock', { kernel: 'darwin', open: missing }), /ENOENT/);
   assert.deepEqual(lockCommand('linux'), ['flock']);
   assert.deepEqual(lockCommand('darwin'), [process.execPath, LOCK]);
+});
+
+// protects: [2824-5a1a06] a shared hold that keeps its like out, or lets an exclusive one in (integration)
+test('[2824-5a1a06] a shared hold lets a second shared one in and keeps an exclusive one out', { skip: LOCKS_HERE }, () => {
+  const file = path.join(scratch(), 'x.lock');
+  const [one, two] = [tryHold(file, { shared: true }), tryHold(file, { shared: true })];
+  assert.ok(one != null && two != null, 'two shared holds stand together');
+  assert.equal(lockRun('-n', '-s', file, 'true').status, 0, "the command's -s joins them");
+  fs.closeSync(one);
+  assert.equal(tryHold(file), null, 'one shared hold left keeps an exclusive one out');
+  assert.equal(lockRun('-n', '-E', '75', file, 'true').status, 75);
+  fs.closeSync(two);
+  const alone = tryHold(file);
+  assert.notEqual(alone, null);
+  assert.equal(tryHold(file, { shared: true }), null, 'an exclusive hold keeps a shared one out');
+  assert.equal(lockRun('-n', '-s', '-E', '75', file, 'true').status, 75);
+  fs.closeSync(/** @type {number} */ (alone));
+});
+
+// protects: [2824-5a1a06] macOS asked for an exclusive lock where a shared one is meant (unit)
+test('[2824-5a1a06] with a stood-in darwin the shared hold opens with O_SHLOCK alone, and EAGAIN is held', () => {
+  const asked = [];
+  const open = (answer) => (file, flags) => {
+    asked.push(flags & (O_SHLOCK | O_EXLOCK | fs.constants.O_NONBLOCK));
+    return answer();
+  };
+  const refused = () => { throw Object.assign(new Error('EAGAIN'), { code: 'EAGAIN' }); };
+  assert.equal(tryHold('/scratch/x.lock', { shared: true, kernel: 'darwin', open: open(() => 7) }), 7);
+  assert.equal(tryHold('/scratch/x.lock', { shared: true, kernel: 'darwin', open: open(refused) }), null);
+  assert.equal(tryHold('/scratch/x.lock', { kernel: 'darwin', open: open(() => 8) }), 8);
+  assert.deepEqual(asked, [O_SHLOCK, O_SHLOCK, O_EXLOCK].map((f) => f | fs.constants.O_NONBLOCK));
 });
 
 test('the CLI: -n exits with -E while another holds the file, -w waits and wins after the holder ends', { skip: LOCKS_HERE }, async () => {

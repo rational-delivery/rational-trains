@@ -52,7 +52,7 @@ const COMMANDS = Object.freeze({
   // The person's own --root comes later, so it wins.
   doctor: { about: 'checks that this machine can run the trains, and says what fixes it', argv: (checkout, args) => ['doctor.mjs', ...(checkout ? ['--root', checkout] : []), ...args] },
   check: { about: 'fetches the next release, checked, beside the installed ones; no deployment changes', argv: (_checkout, args) => ['release-fetch.mjs', ...args] },
-  upgrade: { about: 'moves this checkout\'s deployment, or with --all every one on this machine, to the newest release', argv: (checkout, args) => ['upgrade.mjs', ...(checkout ? ['--checkout', checkout] : []), ...args] },
+  upgrade: { about: 'moves this checkout\'s deployment, or with --all every one on this machine, to the newest release; --pin moves one from its committed copy to a pin, and --unpin back', argv: (checkout, args) => ['upgrade.mjs', ...(checkout ? ['--checkout', checkout] : []), ...args] },
   lay: { about: 'lays the release this checkout\'s pin names into its rational-trains/, and does nothing else', argv: (checkout, args) => ['../lib/lay.mjs', ...(checkout ? ['--root', checkout] : []), ...args] },
   tick: { about: 'runs the dispatcher\'s tick in the worktree --checkout names, its pinned release laid first: the schedule\'s command', argv: (_checkout, args) => ['rt-tick.mjs', ...args] },
   prune: { about: 'removes the installed releases and Nodes that nothing on this machine uses', argv: (_checkout, args) => ['release-prune.mjs', ...args] },

@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const RAW = /^coverage-\d+-\d+-\d+\.json$/;
+const RAW = /^coverage-(\d+)-\d+-\d+\.json$/;
+const MAX_LEFT_OUT = 5;
+const NAMED_SCRIPTS = 3;
 const TEST_FILE = /(?:^|\/)(?:tests?|specs?|__tests__|fixtures)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const outerFirst = (a, b) => a.start - b.start || b.end - a.end;
 /** @param {[string, unknown]} a @param {[string, unknown]} b */
@@ -64,16 +66,53 @@ function addFunctions(fns, functions) {
   }
 }
 
-function collect(dir) {
+function stillRuns(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === 'EPERM';
+  }
+}
+
+/** The raw file's scripts, or `null` where its text is no whole JSON. @param {string} text */
+function scriptsOf(text) {
+  try {
+    return JSON.parse(text).result ?? [];
+  } catch (e) {
+    if (e instanceof SyntaxError) return null;
+    throw e;
+  }
+}
+
+function leftOut(name, raw, cwd) {
+  const urls = [...raw.toString('utf8').matchAll(/"url":\s*"(file:[^"]+)"/gu)].map((m) => m[1]).filter((url) => !url.includes('/node_modules/'));
+  const scripts = [...new Set(urls)].slice(0, NAMED_SCRIPTS).map((url) => path.relative(cwd, fileURLToPath(url)));
+  const state = stillRuns(Number(RAW.exec(name)?.[1])) ? 'still running' : 'ended';
+  return `v8-lcov: ${name} left out, cut short at ${raw.length} bytes, its process ${state}: ${scripts.join(', ') || 'it names no script'}`;
+}
+
+function collect(dir, cwd) {
   const files = new Map();
-  for (const name of fs.readdirSync(dir).filter((n) => RAW.test(n)).sort()) {
-    for (const script of JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')).result ?? []) {
+  const names = fs.readdirSync(dir).filter((n) => RAW.test(n)).sort();
+  let short = 0;
+  for (const name of names) {
+    const raw = fs.readFileSync(path.join(dir, name));
+    const scripts = scriptsOf(raw.toString('utf8'));
+    if (!scripts) {
+      short += 1;
+      console.error(leftOut(name, raw, cwd));
+      continue;
+    }
+    for (const script of scripts) {
       if (!measured(script.url)) continue;
       const file = fileURLToPath(script.url);
       if (!files.has(file)) files.set(file, new Map());
       addFunctions(files.get(file), script.functions);
     }
   }
+  if (short) console.error(`v8-lcov: ${short} of ${names.length} raw files left out`);
+  if (short > MAX_LEFT_OUT || (short && short === names.length)) throw new Error(`no LCOV: at most ${MAX_LEFT_OUT} raw files may be left out, and never all of them`);
   return files;
 }
 
@@ -117,7 +156,7 @@ function countLines(lines, views) {
  */
 export function v8Lcov(dir, cwd = process.cwd()) {
   const out = ['TN:'];
-  for (const [file, fns] of [...collect(dir)].sort(byPath)) {
+  for (const [file, fns] of [...collect(dir, cwd)].sort(byPath)) {
     let source;
     try {
       source = fs.readFileSync(file, 'utf8');

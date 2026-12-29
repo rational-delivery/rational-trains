@@ -12,6 +12,8 @@ import { NONE, placeOf, productFact, REPO_ROOT } from '../lib/product.mjs';
 import { issueOfBranch, issueOfTitle } from '../lib/car-issue.mjs';
 import { isCopy, releaseLines, releaseSection } from '../ci/static/ratchet.mjs';
 import { COPY_FILE } from '../ci/copy-integrity.mjs';
+import { heldAs } from '../lib/boundary.mjs';
+import { PIN_FILE } from '../lib/pin.mjs';
 import { kindOf, noVersionNote, readTrain, shortNameOf } from '../quality/project-fields.mjs';
 import { local } from '../quality/ride.mjs';
 import { moveStatus } from '../quality/statuses.mjs';
@@ -22,7 +24,7 @@ import { MANIFEST, TEXTS, withTemplates } from './setup/templates.mjs';
 import { TEMPLATE_DIR, TEMPLATES } from '../lib/issue-templates.mjs';
 import { noVersionFile, releaseFiles, shortName, withManifestVersion } from './release-files.mjs';
 import { bumpSystem, compare, display, full, hasNoLine, isTrainLine, manifest, next, nextSystem, parse, SYSTEM_BUMPS, trainLine, versionToken } from './versions.mjs';
-import { changeKind } from './queue-notes.mjs';
+import { changeKind, recordHere } from './queue-notes.mjs';
 import { cumulativeChanges, HOP_NOTES, notesOn, shortOf } from './update-changes.mjs';
 import { releaseBaselines } from './queue-crap.mjs';
 import { tagName } from './release-tag.mjs';
@@ -384,8 +386,14 @@ function systemRelease({ files, date, readFile, bump = 'patch', sys = SYSTEM, ho
   return { from, version, bump, entry, paths, writes };
 }
 
-/** @param {string} what */
-const copyRefusal = (what) => `${what} asks for a system release, and this product holds the system as a copy (${COPY_FILE}): the system is released in its own repository, never from the copy`;
+/** @param {string} what @param {string} heldBy the file this product holds the system by */
+const copyRefusal = (what, heldBy) => `${what} asks for a system release, and this product holds the system as ${heldAs(heldBy)}: the system is released in its own repository, never from the ${heldBy === PIN_FILE ? 'laid release' : 'copy'}`;
+
+/** @param {string} heldBy @param {string} folder @param {string[]} found the notes in it */
+function copyLine(heldBy, folder, found) {
+  const [held, whose] = heldBy === PIN_FILE ? [`the release ${PIN_FILE} names`, "that release's, never this one's"] : [`the product's copy (${COPY_FILE})`, "the copy's, never this release's"];
+  return `== the system here is ${held}: no system release, and ${folder}/ is left as it is${found.length ? ` (${found.join(', ')}: ${whose})` : ''}`;
+}
 
 const namesIn = (listDir, dir) => {
   try {
@@ -582,11 +590,11 @@ function firstWrites({ oneSide, system, baselines, release, readFile, entry, sho
   ];
 }
 
-export function trainRelease({ train, phase = null, manual = false, dryRun = false, systemBump = 'patch', sh, lowerImpl = releaseBaselines, readFile = (f) => fs.readFileSync(f, 'utf8'), writeFile = (f, t) => fs.writeFileSync(f, t), listDir = (d) => fs.readdirSync(d), readTrainImpl = (t) => readTrain(t), today = () => local(new Date().toISOString()).slice(0, 10), log = (l) => process.stdout.write(`${l}\n`), release = releaseFiles(), textCheck = DOCTRINE_TEXT_CHECK, prefix = RT, copy = isCopy(), line = /** @type {import('./versions.mjs').Line | null} */ (null), ...recording }) {
+export function trainRelease({ train, phase = null, manual = false, dryRun = false, systemBump = 'patch', sh, lowerImpl = releaseBaselines, readFile = (f) => fs.readFileSync(f, 'utf8'), writeFile = (f, t) => fs.writeFileSync(f, t), listDir = (d) => fs.readdirSync(d), readTrainImpl = (t) => readTrain(t), today = () => local(new Date().toISOString()).slice(0, 10), log = (l) => process.stdout.write(`${l}\n`), release = releaseFiles(), textCheck = DOCTRINE_TEXT_CHECK, prefix = RT, copy = isCopy(), heldBy = recordHere(), line = /** @type {import('./versions.mjs').Line | null} */ (null), ...recording }) {
   // At the root the system's notes, VERSION and CHANGELOG.md are the product's: one side, read and written once.
   const oneSide = prefix === '';
   const side = systemPaths(prefix);
-  if (copy && systemBump !== 'patch') throw new Error(copyRefusal(`--system-bump ${systemBump}`));
+  if (copy && systemBump !== 'patch') throw new Error(copyRefusal(`--system-bump ${systemBump}`, heldBy));
   if (sh('git', ['status', '--porcelain', '--untracked-files=all']).trim()) throw new Error('the worktree has uncommitted changes');
   const branch = sh('git', ['rev-parse', '--abbrev-ref', 'HEAD']).trim();
   if (!/^train\//.test(branch)) throw new Error(`run this from the train branch's worktree, not ${branch}`);
@@ -615,7 +623,7 @@ export function trainRelease({ train, phase = null, manual = false, dryRun = fal
   const files = oneSide ? [] : fragmentOrder(namesIn(listDir, FRAGMENTS), plan);
   const found = fragmentOrder(namesIn(listDir, side.fragments), plan);
   const systemFiles = copy ? [] : found;
-  if (copy) log(`== the system here is the product's copy (${COPY_FILE}): no system release, and ${side.fragments}/ is left as it is${found.length ? ` (${found.join(', ')}: the copy's, never this release's)` : ''}`);
+  if (copy) log(copyLine(heldBy, side.fragments, found));
   const where = copy ? `${FRAGMENTS}/` : `${oneSide ? '' : `${FRAGMENTS}/ or `}${side.fragments}/`;
   const prior = priorReleases(sh, { version, train, side, copy });
   if (![...files, ...systemFiles, ...prior].length) throw new Error(`no fragments in ${where}: every car brings its note as ${FRAGMENTS}/<issue>.md${copy ? '' : `, a system car as ${side.fragments}/<issue>.md`}`);
@@ -681,8 +689,8 @@ export function trainRelease({ train, phase = null, manual = false, dryRun = fal
 }
 
 /** For a hotfix outside a train: written into the tree, nothing committed. Null with no system fragment. @param {Record<string, any>} [o] @param {typeof HOP_NOTES} [hopNotes] */
-export function writeSystemRelease({ dryRun = false, bump = 'patch', readFile = (f) => fs.readFileSync(f, 'utf8'), writeFile = (f, t) => fs.writeFileSync(f, t), listDir = (d) => fs.readdirSync(d), remove = (f) => fs.rmSync(f), today = () => local(new Date().toISOString()).slice(0, 10), log = (l) => process.stdout.write(`${l}\n`), copy = isCopy() } = {}, hopNotes) {
-  if (copy) throw new Error(copyRefusal('--system'));
+export function writeSystemRelease({ dryRun = false, bump = 'patch', readFile = (f) => fs.readFileSync(f, 'utf8'), writeFile = (f, t) => fs.writeFileSync(f, t), listDir = (d) => fs.readdirSync(d), remove = (f) => fs.rmSync(f), today = () => local(new Date().toISOString()).slice(0, 10), log = (l) => process.stdout.write(`${l}\n`), copy = isCopy(), heldBy = recordHere() } = {}, hopNotes) {
+  if (copy) throw new Error(copyRefusal('--system', heldBy));
   const system = systemRelease({ files: fragmentOrder(namesIn(listDir, SYSTEM.fragments), []), date: today(), readFile, bump, hopNotes });
   if (!system) {
     log(`== no fragment in ${SYSTEM.fragments}/: no system release, Rational Trains stays as it is`);

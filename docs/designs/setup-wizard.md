@@ -66,7 +66,7 @@ from the wizard without a terminal, and a `yes` command only on its relayed
 
 ## Install into your product
 
-1. **The first copy, from the installed release** (#2672). One line installs
+1. **The first install, from the installed release** (#2672). One line installs
    the release on the machine ([The install](binary-install.md#how-to-install-2669)):
 
    ```sh
@@ -80,29 +80,36 @@ from the wizard without a terminal, and a `yes` command only on its relayed
    rt setup
    ```
 
-   With no copy there it runs `train/setup/bootstrap.mjs` (#198), which
-   puts `rational-trains/` into the product on a branch of its own
-   (`rational-trains/install-v<version>`), with the skills in
+   With no system there it runs `train/setup/bootstrap.mjs` (#198), which
+   starts the product **on a pin** (#2830): on a branch of its own
+   (`rational-trains/install-v<version>`) it commits `rational-trains.pin`,
+   the line `/rational-trains/` in `.gitignore` and `AGENTS.md`'s line on
+   `rt lay`, with the skills in
    `.claude/skills/` (`rt-setup` among them), the train templates, a starter
    `rational-trains.product.conf`, `rational-trains.env` in `.gitignore`, and
-   a `VERSION` and a `CHANGELOG.md` where the product has none. It pushes
+   a `VERSION` and a `CHANGELOG.md` where the product has none. The release
+   itself is laid into `rational-trains/` on this machine, and git ignores it.
+   Each teammate's machine needs the install line once, and then, after a
+   clone, `rt lay`, or a session's start. **`rt setup --copy`** commits the
+   system's files instead ([which of the two](#a-pin-or-a-committed-copy-2830)).
+   It pushes
    nothing: the push and the pull request are printed for you (the
    conversation offers them, and the merge, two ways: [above](#the-persons-steps-two-ways-1178)), then, once
    it is merged, the way back to `main` (#656):
    `git -C <product> checkout main` and
    `git -C <product> pull --ff-only origin main`, so the wizard's files land
    on `main` and the session hook, which moves only a checkout on `main`,
-   follows it. Its last line is `rt setup` again, which then starts the wizard
-   from the copy ([what it does by what is there](binary-install.md#rt-setup-2672)).
+   follows it. Its last line is `rt setup` again, which then starts the
+   product's own wizard ([what it does by what is there](binary-install.md#rt-setup-2672)).
 
-   **The other ways to the same copy** are the plugin, whose `rt-setup` skill
+   **The other ways to the same commit** are the plugin, whose `rt-setup` skill
    runs the plugin's own bootstrap (#764), and a checkout of the system:
 
    ```
    rt setup [the options below]
    node <system>/train/setup/bootstrap.mjs --root <product> [--to v<version>]
-     [--source <owner/repo>] [--from <url|path>] [--label <side label>]
-     [--yes labels] [--dry-run]
+     [--source <owner/repo>] [--from <url|path>] [--copy]
+     [--label <side label>] [--yes labels] [--dry-run]
    ```
 
    Exit 0 made, 1 a step failed, 2 refused with nothing written, 64 usage.
@@ -114,11 +121,17 @@ from the wizard without a terminal, and a `yes` command only on its relayed
      plugin's project-scope install alone (`pluginChangeAlone` against `HEAD`,
      #1099), which the dry run names and the commit carries; a run that fails
      puts that file's bytes and index entry back as they were;
+     it holds a `rational-trains.pin`, laid or not, so it is installed: `rt
+     setup` lays its release and goes on, `rt upgrade` moves it (#2827);
+     it holds a laid release and no pin, as `main` does between a pinned
+     start's merge and the pull: the line names the pull, and says never to
+     commit the folder (#2830);
      it already holds `rational-trains/` or `rational-trains.copy` (update with
      `rational-trains/train/update.mjs`); the install branch is there already
      (the line names the way back to `main` once its pull request has merged);
-     or its git ignores a file the commit would hold.
-   - **The copy** is `ci/copy-refresh.mjs`'s, at `--to` (`rt setup` names
+     or its git ignores a file the commit would hold; and what a pin cannot
+     start with ([below](#a-pin-or-a-committed-copy-2830)).
+   - **The committed copy** is `ci/copy-refresh.mjs`'s, at `--to` (`rt setup` names
      the installed release's) or the newest `v<x.y.z>` tag of `--source` (default `rational-delivery/rational-trains`);
      `--from` fetches it from another URL or path. A fetch refused for
      credentials reads "the system's repository is private: gh auth
@@ -153,10 +166,12 @@ from the wizard without a terminal, and a `yes` command only on its relayed
      writes under). `rational-trains.env` goes into `.gitignore` when git does
      not ignore it already.
    - **One commit** on `rational-trains/install-v<version>`, cut from the
-     current `HEAD`. A commit hook that rewrites `rational-trains/` or
-     `rational-trains.copy` fails the run, named. A step that fails after the
+     current `HEAD`. A commit hook that rewrites the copy or its record, or
+     the pin, or that adds a laid file, fails the run, named. A step that fails after the
      branch is made puts the tracked files back, removes only the paths
-     bootstrap created (never a `git clean`) and deletes the branch. A URL's
+     bootstrap created, the laid folder and the pin among them (never a
+     `git clean`), and deletes the branch. The installed releases stay as they
+     are. A URL's
      user and password are never printed.
    - **The labels and the first milestone** (`train/deployment.mjs`'s
      commands, for the repository the origin names) are printed and made only
@@ -164,7 +179,9 @@ from the wizard without a terminal, and a `yes` command only on its relayed
    - `--dry-run` prints the plan and writes nothing.
 
    Its tests are `cloud-reviewer/test/setup-bootstrap.test.mjs`, on scratch
-   repositories with a local tag as `--from` and a stand-in `gh`.
+   repositories with a local tag as `--from` and a stand-in `gh`, and for the
+   pinned start `ci/test/pin-start-2830.test.mjs` and
+   `ci/test/pin-start-refused-2830.test.mjs`.
 2. **Then talk to your agent in the product**: open `claude` at the product's
    root (Claude Code asks once to trust the folder: accept) and say "install
    Rational Trains here", or run `/rt-setup`. The skill runs the wizard below,
@@ -175,6 +192,33 @@ from the wizard without a terminal, and a `yes` command only on its relayed
 The wizard never asks for a key and never takes one. A key it needs is a line
 of `rational-trains.env` you fill in yourself (the line and where to get the
 key are printed); then run the wizard again.
+
+### A pin or a committed copy (#2830)
+
+A new product starts on a [pin](../glossary.md#pin); a product already
+installed is moved to one by `rt upgrade --pin` alone
+([To a pin](updating.md#to-a-pin-2829)). The first line of the run, and of its
+dry run, says which of the two it is, and how to have the other.
+
+**A committed copy** is what `--copy` asks for. It is also what a product gets
+where no pin can be, and then the first line and the pull request say why:
+
+| Where | How to have a pin |
+|---|---|
+| the release is older than 0.8.13: its wizard does not know a pinned product | a newer `--to` |
+| `--from` is given: the copy is fetched from there, and a pin is laid from an installed release | leave `--from` out |
+| `--source` is not `rational-delivery/rational-trains`, and that release is not installed on this machine: the installer reads no other source | install it, then the same command |
+| `--source` is not `rational-delivery/rational-trains`, and its tag names another commit than the release of that number installed here, or could not be read: that release may be another source's | install that source's own release, then the same command |
+
+**Refused, with nothing written**, the dry run included. Each line names its
+repair, and `--copy` as the way round it:
+
+- this machine has no `rt`, or one from before the pin: the schedule and `rt
+  lay` go through it, so the install line comes first;
+- the product's CI calls `rational-trains/` with no lay step proven to run
+  before it: the step to commit is printed
+  ([Who calls the folder from outside](binary-install.md#who-calls-the-folder-from-outside-2759));
+- `.gitignore` is a link, which git does not read.
 
 ## The runner
 
@@ -518,12 +562,12 @@ shown, since it may quote a value. A `--yes` id no step returned is ❌ too.
 | `25-claude-access.mjs` | claude-access | the keys step's Claude (the subscription, the API key or none), `RT_CLAUDE_ACCESS`, and whether `ANTHROPIC_API_KEY` is in `rational-trains.env` | nothing | `RT_CLAUDE_ACCESS=api-key` where the keys step found the key in that file and no subscription | none | #206 |
 | `30-deployment.mjs` | deployment | the origin, the Google Cloud project, the Gemini job | the deployment's name, its trains' display name (#470), cloud or local journal, the board (or a new one, #1104), the reviewers the keys allow | `rational-trains.env`, the product file's display name (#1415) and reviewer lines | none | #200 |
 | `40-product.mjs` | product | the product's tree: its package, scripts, version, changelog, migrations | the version line, where a release is served, the test script | `rational-trains.product.conf`, every project key a value or `none` | none | #199 |
-| `45-plugin.mjs` | plugin | `.claude/settings.json` (a file that does not parse is ❌, never written over), whether it enables `rational-trains@rational-delivery` with the rule's overrides, the copy's source repository | the plugin for the whole team, default yes, a quick start asks it; asked again only under `--only plugin` once registered; it names a teammate's one install command and the access it needs (#871) | `.claude/settings.json`, merged: the marketplace, the plugin, the skill-loading rule's overrides, every other key kept, in Claude Code's order (`enabledPlugins`, then `extraKnownMarketplaces`, last); a new file is marked for git (`add --intent-to-add`) | none; the teammates' install command as a Next steps item | #763 |
+| `45-plugin.mjs` | plugin | `.claude/settings.json` (a file that does not parse is ❌, never written over), whether it enables `rational-trains@rational-delivery` with the rule's overrides, the source the pin names, else the copy's record (#2827) | the plugin for the whole team, default yes, a quick start asks it; asked again only under `--only plugin` once registered; it names a teammate's one install command and the access it needs (#871) | `.claude/settings.json`, merged: the marketplace, the plugin, the skill-loading rule's overrides, every other key kept, in Claude Code's order (`enabledPlugins`, then `extraKnownMarketplaces`, last); a new file is marked for git (`add --intent-to-add`) | none; the teammates' install command as a Next steps item | #763 |
 | `50-cloud.mjs` | cloud | the project, billing, APIs, the dataset, its tables and views, the three buckets, the runner's Docker repository (`RT_RUNNER_REPOSITORY`, `rt-tools` for a new install, #609), the two service accounts and their roles (cloud mode only) | nothing | nothing | `terminal`: the APIs, the creates and `setup.sh`; `person`: the project, billing, the dataset (unless gcloud's account may make it, #591), the image repository (the same, #675), the accounts and a key, every grant | #201 |
-| `60-machine-install.mjs` | machine-install | the copy merged into `main` (the same blob, else the install pull request's state), the wizard's product file and anchor on `origin/main` (#592), and `.claude/settings.json` where the plugin's entries are its only change (#763), Claude Code's folder trust in every account, the push topic in `notify.env`; after its commands, `dispatch.sh --status`, the check's "This machine" items and `push-guard.mjs --status` (#1870) | the push, default yes, of every deployment without its own `WATCHDOG_NOTIFY_CMD` (#661) | `WATCHDOG_NOTIFY_CMD` (a path it builds) in `dispatch[-<deployment>].env`; the push guard's `pre-push` in the primary checkout's hooks folder, by the checkout's own `push-guard.mjs --install` (#1870) | `terminal`: `dispatch.sh --install`, the watchdog; `yes`: the install pull request's merge while it is open (#1178), `machine.mjs --tw` until installed (#732), `notify.sh --test`, and the commit and the push of the wizard's files while `origin/main` lacks them, on a branch with its pull request once the push guard is installed (#1870) | #202 |
+| `60-machine-install.mjs` | machine-install | the pin, else the copy, merged into `main` (the same blob, else the install pull request's state), the wizard's product file and anchor on `origin/main` (#592), and `.claude/settings.json` where the plugin's entries are its only change (#763), Claude Code's folder trust in every account, the push topic in `notify.env`; after its commands, `dispatch.sh --status`, the check's "This machine" items and `push-guard.mjs --status` (#1870) | the push, default yes, of every deployment without its own `WATCHDOG_NOTIFY_CMD` (#661) | `WATCHDOG_NOTIFY_CMD` (a path it builds) in `dispatch[-<deployment>].env`; the push guard's `pre-push` in the primary checkout's hooks folder, by the checkout's own `push-guard.mjs --install` (#1870) | `terminal`: `dispatch.sh --install`, the watchdog; `yes`: the install pull request's merge while it is open (#1178), `machine.mjs --tw` until installed (#732), `notify.sh --test`, and the commit and the push of the wizard's files while `origin/main` lacks them, on a branch with its pull request once the push guard is installed (#1870) | #202 |
 | `70-telemetry.mjs` | telemetry | `RT_TELEMETRY` in the local files, whether this machine's token file is there (registered), cloud or local | anonymous run data to Omicron, default yes, with an example; asked again only under `--only telemetry` once set | `RT_TELEMETRY`; on a yes, registers this machine with the receiver (`RT_TELEMETRY_URL`), its token in `~/.config/rt-train/`, unless the environment's `RT_TELEMETRY` says otherwise | none | #205 |
 | `90-check.mjs` | check | nothing | nothing | nothing | none | #194 |
-| `95-proof.mjs` | proof | nothing (`apply` reads the check's verdict, then the proof train in the journal, and while it is `draft` the train issue's go boxes through `gh`, ahead of the dispatcher's next tick; #400) | one small real car, default yes | nothing | `yes`: the car's and the train's issues (`proof.file`), with `plan-lint.mjs --train <N> --json`'s verdict and each ⚠️ under it, each saying whether a proof train expects it ("What's new" is the conductor's; no ⚠️ holds the go, and a proof train is never "not grilled yet", #595); before the go is asked, there and at each reading of a go not given yet, the schedule's tick run and waited for (`dispatch.sh --kick --wait`), so the go binds to the configuration as it stands, its failure a ⚠️ with the next tick's time (#1855); then `signal.mjs --set-state <train> ready` once its go is ticked, which reads the go into the journal first, and on the train read `ready` the go the journal holds, ✅ or ⚠️ with what to do (#1855) (`proof.ready`; ticking the go's **Authority** box hands the car's merge and the train's release to the conductor, which asks no further yes, #601, and a person who keeps the merges leaves it unticked and leads the train by hand), with the question "start it now, or let the schedule pick it up?": the dispatcher's checks an hour, the time now and its next tick (`SCHEDULE`, the same for cron and the LaunchAgent), asked again while the train reads `ready` (#1183); `person`: `dispatch.sh --kick`, a tick now, the answer "now", which starts a train on a green signal where `--start` refuses it (#1105); the filing and every reading before the arrival end with how to watch it (#1181): `tw`, the train issue's link, and Train Guard's board's link, read from GitHub (`gh project view`, its `--web` command when unread), only when `RT_BOARD_NUMBER` names a board; the arrival ends the install with the finale (#1187): the train and its version from the journal, what now runs (the schedule, the watchdog, `tw`), the code analysers as the next step, the checks that are off, those the owner decided on a line of their own (`checksHere`, `lib/seams/check-decisions.mjs`, [the checks off](doctor.md#the-deployment-checks-checks-off-2602)), with the break-in car the first train puts first and what lifts the hold on the others (#2104, #2602), the phrases to say (`train-groom`, `train-polish`), the [glossary](../glossary.md) (#1573), a new session for the trains' chat tools, the page, the update and the removal, the switches still off (board, reviewers beyond Sonnet), the pushes-off line (`pushesOff`, `train/push-verdict.mjs`, #2104), and "Enjoy building!"; a no to the proof car ends the install with the same finale once the check is green, "installed and checked", with no train or version (#2104) | #207 |
+| `95-proof.mjs` | proof | nothing (`apply` reads the check's verdict, then the proof train in the journal, and while it is `draft` the train issue's go boxes through `gh`, ahead of the dispatcher's next tick; #400) | one small real car, default yes | nothing | `yes`: the car's and the train's issues (`proof.file`), the car's facts naming where the system's version is held, never its number (#2827), with `plan-lint.mjs --train <N> --json`'s verdict and each ⚠️ under it, each saying whether a proof train expects it ("What's new" is the conductor's; no ⚠️ holds the go, and a proof train is never "not grilled yet", #595); before the go is asked, there and at each reading of a go not given yet, the schedule's tick run and waited for (`dispatch.sh --kick --wait`), so the go binds to the configuration as it stands, its failure a ⚠️ with the next tick's time (#1855); then `signal.mjs --set-state <train> ready` once its go is ticked, which reads the go into the journal first, and on the train read `ready` the go the journal holds, ✅ or ⚠️ with what to do (#1855) (`proof.ready`; ticking the go's **Authority** box hands the car's merge and the train's release to the conductor, which asks no further yes, #601, and a person who keeps the merges leaves it unticked and leads the train by hand), with the question "start it now, or let the schedule pick it up?": the dispatcher's checks an hour, the time now and its next tick (`SCHEDULE`, the same for cron and the LaunchAgent), asked again while the train reads `ready` (#1183); `person`: `dispatch.sh --kick`, a tick now, the answer "now", which starts a train on a green signal where `--start` refuses it (#1105); the filing and every reading before the arrival end with how to watch it (#1181): `tw`, the train issue's link, and Train Guard's board's link, read from GitHub (`gh project view`, its `--web` command when unread), only when `RT_BOARD_NUMBER` names a board; the arrival ends the install with the finale (#1187): the train and its version from the journal, what now runs (the schedule, the watchdog, `tw`), the code analysers as the next step, the checks that are off, those the owner decided on a line of their own (`checksHere`, `lib/seams/check-decisions.mjs`, [the checks off](doctor.md#the-deployment-checks-checks-off-2602)), with the break-in car the first train puts first and what lifts the hold on the others (#2104, #2602), the phrases to say (`train-groom`, `train-polish`), the [glossary](../glossary.md) (#1573), a new session for the trains' chat tools, the page, the update and the removal, the switches still off (board, reviewers beyond Sonnet), the pushes-off line (`pushesOff`, `train/push-verdict.mjs`, #2104), and "Enjoy building!"; a no to the proof car ends the install with the same finale once the check is green, "installed and checked", with no train or version (#2104) | #207 |
 
 Each step's file comes with its car; until then the wizard runs the steps it
 finds. The settings writer every writing step goes through is
@@ -1276,8 +1320,9 @@ before each ([two ways](#the-persons-steps-two-ways-1178)).
    on GitHub), after which the step reads the pull request again; closed
    unmerged is ❌ "gh pr reopen <branch> && gh pr merge <branch>"; none yet is
    ❌ "merge the install pull request, then git -C <checkout> fetch origin".
-   Until it is ✅ nothing below is offered. A checkout with no
-   `rational-trains.copy` is the system's own: ➖, and the step goes on.
+   Until it is ✅ nothing below is offered. In a pinned product the same is
+   asked of `rational-trains.pin`, and the lines name the pin (#2827). A
+   checkout with neither file is the system's own: ➖, and the step goes on.
    **Then the wizard's own files on `main`** (#592): the dispatcher's
    worktree reads `origin/main`, so `rational-trains.product.conf` as the
    product step wrote it, and the notes file's anchor line if it added one,
@@ -1737,13 +1782,14 @@ On both channels four rungs follow the last, N to N+1 and back to N:
 | update | via the plugin, from a pinned install (#838: the clone's `.claude/settings.json` pins `rational-delivery` at its repository's `v<N>`, no `autoUpdate`, else ❌ before anything moves); first the deployment's settings files are read by their digests, never a value (#958: the clone's `rational-trains.env` and `.claude/settings.json`, and the deployment's `dispatch-<name>.env` and `notify.env` under the `HOME` update.mjs keeps them on, yours via the plugin from an N of 0.7.36 or later (#1484), else the one it runs on; not the product file, which rides the PRs and stays as `main` has it after a rollback, #953's expand, then contract); then the copy's own `train/update.mjs --to v<N+1> --source <its repository> --yes`, which opens its PR, merges it and runs the machine step itself; the plugin follows through `lib/plugin-refresh.mjs` in that machine step (#950), never through the rung. Any line under its "What is left for you" is ❌, each listed in the report: a step left for a person is what the rung finds. The lines under "What your teammates do", steps on each teammate's own machine and never this one's, are listed too and never ❌ (#2073). A failed update also lists the lines its updater printed above the summary, the last 30 but the items that block nothing, each setting's value out, then the summary's FAILED step (#2073). Only the two lines an N from before #1032 leaves for what the session hook takes over since, the pull (`pull main into your checkout, …`) and, via the plugin, each person's refresh (`once main is pulled, each person's plugin to v<N+1>, …`), are listed and never ❌ (#1052): the rung makes the pull and reads the plugin itself, below. Then the clone moves to `origin/main` fast-forward, as the session hook moves it at the next session start (#1032) | update.mjs exit 0 with nothing left, the clone on `origin/main` with its copy on N+1 and the machine's ledger closed; via the plugin also the pin at `v<N+1>`, the plugin at N+1 in the profile, the plugin and the copy read equal, and a session listing each skill once; and the check with no ❌ |
 | health | reads the verdict the update's health check (#948) kept, `health.json` in the deployment's state folder (via the plugin: your own `HOME` from an N of 0.7.36 or later, the profile's before it, #1484) | `health_passed` for N+1 and the dispatcher not paused; a failure is ❌ with its check, its push and the health check's hold, an unknown verdict or a missing one ❌ too |
 | rollback | #958: the same command one release back, `train/update.mjs --to v<N> --source <its repository> --yes`, #953's rollback: its PR restores N's copy and the pin, and the newer updater's controller restores the settings records newer than N, activates N and moves the plugin down. Any line left for a person is ❌, as in the update, and the teammates' steps and a failed trial's lines are listed as there (#2073); then the clone follows `origin/main` again | as the update's, at N: nothing left, the copy, and via the plugin the pin and the plugin, at N, the ledger closed, the check green; and each settings file the update rung read byte for byte as before the update, the values the rollback restored included (a file not so is ❌, named; while N predates #1064, a `.claude/settings.json` with the same parsed content in another key order is listed, #1092). Outside #950's window (an N before 0.7.26, or on another minor line than N+1's), the rollback names each teammate's plugin refresh under "What your teammates do", a step on their own machines: the rung lists it and says so in its ✅ once every check above passes, and a step left on this machine beside it is still ❌ (#2073) |
-| remove | from the rehearsal's own N+1, which outlives the copy the uninstall's commit takes away: `train/uninstall.mjs --root` on the clone, on your `HOME` (via the plugin: on the profile's, then on yours, #828), until its machine side reads back as gone; via the plugin then on the teammate's clone, and in each profile `claude plugin uninstall … --scope project` and `claude plugin marketplace remove rational-delivery`, each only while there. Each stage is kept in the state once done, so `--resume` goes on from the one that failed | nothing of the system left: in the clones the copy, `rational-trains.copy`, the env example, the skills' folders and the two keys of `.claude/settings.json`; in both profiles the marketplace, the installation, the plugin's cache and data folders and the skill pointers; on the machine the crontab line, the timer or LaunchAgents, the watchdog's copies, telemetry and any state file, `health.json`, the pause and its lock among them, and in the profile's `HOME` the plugin refresh's locks. What the uninstall keeps on purpose (every database, `reports`, the session hook's log, the install's receipt once marked removed, the dispatcher's and watchdog's logs, and in the profile's `HOME` the plugin refresh's `plugin-refresh.log`) is listed apart in the report, each with its path, and anything else is a ❌ naming it |
+| remove | from the rehearsal's own N+1, which outlives the copy the uninstall's commit takes away: `train/uninstall.mjs --root` on the clone, on your `HOME` (via the plugin: on the profile's, then on yours, #828), until its machine side reads back as gone; via the plugin then on the teammate's clone, and in each profile `claude plugin uninstall … --scope project` and `claude plugin marketplace remove rational-delivery`, each only while there. Each stage is kept in the state once done, so `--resume` goes on from the one that failed | nothing of the system left: in the clones the copy, `rational-trains.copy`, the pin and its `.gitignore` line (#2832), the env example, the skills' folders and the two keys of `.claude/settings.json`; in both profiles the marketplace, the installation, the plugin's cache and data folders and the skill pointers; on the machine the crontab line, the timer or LaunchAgents, the watchdog's copies, telemetry and any state file, `health.json`, the pause and its lock among them, and in the profile's `HOME` the plugin refresh's locks. What the uninstall keeps on purpose (every database, `reports`, the session hook's log, the install's receipt once marked removed, the dispatcher's and watchdog's logs, and in the profile's `HOME` the plugin refresh's `plugin-refresh.log`) is listed apart in the report, each with its path, and anything else is a ❌ naming it |
 
 **`--release-check`** (#957) is the system's own close-out's: from a
 product's copy (`rational-trains.copy` beside it) it is refused, exit 2,
 before it reads `gh` or makes the scratch folder, and a product's close-out
 template carries its 2c as not needed (#1100). It runs create, install, update,
-health, rollback (#958), remove and delete, on both channels, and the bridge
+health, rollback (#958), remove and delete, on both channels, the moves to a pin
+and back and a start on one ([below](#a-release-check-on-a-pin-2832)), and the bridge
 walk (below), with no proof, canary or ride-check, the rungs that need your
 ticks or a ride. Its first run makes the
 rehearsal (the owner `gh`'s login without `--owner`; N+1 the candidate's
@@ -1996,6 +2042,37 @@ Polish train's colleague path on it, one step per car, the release check
 make-up check, which the stand-in GitHub cannot answer (the proof train's go
 is `signal.mjs --set-state <train> ready --force`), and the kick the proof
 offers, whose tick runs in cron's environment, outside the stand-ins.
+
+### A release check on a pin (#2832)
+
+`train/setup/rehearsal-pin.mjs` takes the check's two repositories between N and
+N+1 to a [pin](binary-install.md#the-pin-replaces-the-committed-copy-step-3-2444) and back, so that
+no release's own move is walked first on a real product. What each does follows from the two
+versions and `PINNED_START_SINCE` (0.8.13, `lib/pin.mjs`), the first release that starts a product on a pin:
+
+| N → N+1 | the checkout's repository | the plugin's |
+|---|---|---|
+| N+1 older than 0.8.13 | a committed copy, the rungs above alone | the same |
+| N+1 from 0.8.13 on, N before it | a copy: `update`, `health`, `pin`, `unpin`, `rollback`, `remove`, `start` | the same, with no `start` |
+| both from 0.8.13 on | installed on a pin: `update`, `health`, `rollback`, `remove`, all on it, then `start` | installed with `--copy`: as in the row above |
+
+The bridge walk's repository, the line before's and every `--install` stay on a copy, with no rung of
+these. The report says in one line per repository which of the two it ran on.
+
+- **Releases laid first.** Before a rung that needs one, the release is put under `versions/` of the
+  repository's own `HOME` (its profile's, or the teammate's), from the artifact of the rehearsal's own
+  system once that checks (`fetchRelease`), with its `manifest.json`, the launcher in `~/.local/bin` and this
+  Node as the release's. It is whole or not there. A `HOME` outside the scratch folder, yours among them, is refused.
+- **A pull lays too.** Where a clone holds a pin, each pull is followed by `rt lay --no-fetch`; a lay that
+  fails is the rung's ❌ in its own words.
+- **A teammate's clone of a pinned product** has no `rational-trains/`. The plugin's repository starts on a copy,
+  so its `pin` rung runs the teammate rung again: a fresh clone lays its release, then shows what it shows on a copy.
+
+| rung | what it runs | ✅ when |
+|---|---|---|
+| pin | `rt upgrade --pin --deployment <name> --yes` with `RT_VERSION` naming N+1, so GitHub is not asked for the newest release. Where the command waits for the owner's merge of its pull request, the rung merges it on GitHub as a person does, then runs the same command again. No choice of the owner's (`RT_AUTOPILOT`) is made for that | it ends on a pin; git tracks no file under `rational-trains/` (one that it does is named), the tree is clean, `ci/copy-integrity.mjs --check` passes, and the dispatcher's worktree holds the pin; via the plugin the teammate rung passes again, on a fresh clone of the pinned product |
+| unpin | `rt upgrade --unpin`, the same way | no pin and no ignore line is left, the tree is clean, and the committed copy is file for file the one the release holds |
+| start | after `remove`: the removal's commit merged into `main`, so the product holds no system; then `rt setup` at N+1 as a stranger runs it, its commit merged and pulled; `dispatch.sh --install` and one `rt tick`; then the `remove` rung again. Each stage is kept in the state once done | the setup's commit holds the pin and no file of the system (one it does is named), the release is laid whole, the tick exits 0 and read the product as idle, and the second removal leaves nothing |
 
 ## macOS, for the testers
 

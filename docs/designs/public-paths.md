@@ -94,7 +94,8 @@ A rename is an entry under `"renamed"`, written by hand beside `"paths"`, in pla
 From 0.8.0 it compares the tree with **the previous release's manifest**: `ci/public-paths.json` and `VERSION` at the
 merge base of `HEAD` and `origin/main`, which no car's commit can change. The cloud build has no `.git`, so
 `ci/cloud-test.sh` writes it (`--previous`) into the upload as `ci/public-paths-previous.json`, as it does the flag
-context; a checkout reads it from git. A previous manifest that is missing or unreadable fails the check. It fails,
+context, and only where the system has its `ci/test/` folder: a release carries none, so a product's run writes no
+such file and says nothing of it (#2827); a checkout reads it from git. A previous manifest that is missing or unreadable fails the check. It fails,
 naming the path, when:
 
 1. a path the previous release listed is in neither `"paths"` nor `"renamed"`, or lost a recorded kind;

@@ -2,7 +2,7 @@
 
 > **Status:** approved · **Issue:** #2441
 >
-> **Built so far:** steps 1 and 2, whole. Step 1: what the installer reads from a release (#2667), the installer, `install.sh` (#2669), the launcher, `rt` (#2670), the installed Node for everything a host starts (#2671), and `rt setup` (#2672). Step 2: an update that merges with nobody at the terminal, where the owner allowed it (#2673), `rt check` (#2674), `rt upgrade` (#2675), the hub from the installed release (#2676), the one-button upgrade screen (#2677), a failed stage handed to a session (#2678), the launcher's own update and `rt prune` (#2679). `ci/test/one-line-smoke-2680.test.mjs` walks both, from an empty home to two updated deployments (#2680). Step 3's first half, 0.8.11 (#2454): the system reads, lays, checks and follows a pin, and no product runs from one yet. Its second half, 0.8.12 (#2767), moves a product to its pin. Steps 4 and 5 are not built. Approved by the owner on 2026-12-14 after the grill of that day; built in steps #2442 to #2446.
+> **Built so far:** steps 1 and 2, whole. Step 1: what the installer reads from a release (#2667), the installer, `install.sh` (#2669), the launcher, `rt` (#2670), the installed Node for everything a host starts (#2671), and `rt setup` (#2672). Step 2: an update that merges with nobody at the terminal, where the owner allowed it (#2673), `rt check` (#2674), `rt upgrade` (#2675), the hub from the installed release (#2676), the one-button upgrade screen (#2677), a failed stage handed to a session (#2678), the launcher's own update and `rt prune` (#2679). `ci/test/one-line-smoke-2680.test.mjs` walks both, from an empty home to two updated deployments (#2680). Step 3's first half, 0.8.11 (#2454): the system reads, lays, checks and follows a pin, and no product runs from one yet. Its second half, 0.8.13 (#2767), moves a product to its pin, and starts a new one on it (#2830). Two walks prove it with the real commands (#2831): `ci/test/pin-move-walk-2831.test.mjs` takes a product from its committed copy to a pin, through a car, an update, a rollback and back to the copy; `ci/test/one-line-smoke-2680.test.mjs` starts a new product on a pin, and lays the same release in its second clone. Steps 4 and 5 are not built. Approved by the owner on 2026-12-14 after the grill of that day; built in steps #2442 to #2446.
 
 The owner's direction of 2026-12-14: installing and updating the factory becomes one command, read from the
 release, with no administrator rights, as Orca installs and updates itself. It covers Linux and macOS, Claude Code
@@ -208,9 +208,10 @@ cd <your product> && rt setup
 - **`--dry-run`** prints every step and writes nothing. A second run is a no-op.
 - **What the factory needs beyond that stays as it is:** `git`, `gh`, `tmux`, bash 4 on a Mac, and `claude` or
   `codex`. `rt doctor` checks them and prints each one's install line ([The doctor](doctor.md)).
-- **`rt setup`** runs `bootstrap.mjs` from the installed release, then the wizard from the copy it laid
-  ([as built](#rt-setup-2672)). In step 1 the copy is still committed into the product, as today; only the checkout of the system goes
-  away. The `rt-setup` skill offers `rt setup` where it finds neither a copy nor the plugin's bootstrap.
+- **`rt setup`** runs `bootstrap.mjs` from the installed release, then the wizard of the release it laid
+  ([as built](#rt-setup-2672)). In step 1 the copy was still committed into the product; from 0.8.13 on a new product starts on a
+  [pin](#the-pin-replaces-the-committed-copy-step-3-2444), and `--copy` commits the copy (#2830). The `rt-setup` skill offers
+  `rt setup` where it finds neither a copy nor the plugin's bootstrap.
 - **On macOS**, a file `curl` downloads carries no quarantine mark, and Node's official binaries are signed and
   notarized by their authors. So nothing needs our own notarization while we ship no compiled code.
 
@@ -282,17 +283,18 @@ It takes the next step by what the checkout holds, so it can be run again at any
 
 | What is there | What it does |
 |---|---|
-| no copy | runs the installed release's `bootstrap.mjs` on this checkout, with `--to` that release: the first copy, in one commit on a branch of its own. It prints the push, the pull request and the way back to `main`, and ends with `rt setup` |
+| neither a pin nor a copy | runs the installed release's `bootstrap.mjs` on this checkout, with `--to` that release: a pin to it, or with `--copy` a committed copy of it, in one commit on a branch of its own ([which of the two](setup-wizard.md#a-pin-or-a-committed-copy-2830)). It prints the push, the pull request and the way back to `main`, and ends with `rt setup` |
 | a copy | starts the wizard from that copy, whichever release it is of |
 | a pin | lays the pinned release, then starts the wizard from it, with `--dry-run` too ([A pinned checkout](#a-pinned-checkout-2750)) |
 | the install branch, still checked out after its pull request merged | the same: the wizard's own first line offers the way back to `main` (#656) |
-| `main`, not pulled since the merge, with that release's install branch still here | refuses, and names the pull |
+| `main`, not pulled since the merge, with that release's install branch still here, or with the release a pinned start laid | refuses, and names the pull |
 | the system's own checkout, or no git checkout | says why in one sentence, exits 2 and writes nothing |
 
-- **Its options are those of what it starts**: `--dry-run` for both, `--label <name>`, `--yes labels`, `--to` and `--source`
-  for the first copy ([Install into your product](setup-wizard.md#install-into-your-product)), `--quick` and `--only <step>`
+- **Its options are those of what it starts**: `--dry-run` for both, `--copy`, `--label <name>`, `--yes labels`, `--to` and
+  `--source` for the first install ([Install into your product](setup-wizard.md#install-into-your-product)), `--quick` and `--only <step>`
   for the wizard. `--root <dir>` names another checkout than the one it is called in, and the line to go on with names it too.
-- **The first copy is fetched from the release source through `gh`** and checked, as every copy is, so `gh` is signed in first.
+- **A committed copy is fetched from the release source through `gh`** and checked, as every copy is, so `gh` is signed in first.
+  A pin is laid from the installed release, which the installer fetches where it is missing.
 - **No line it prints, and no file it lays, names a path in the releases' folder**, since `rt prune` may remove that release.
   Where a copy is too old for the wizard and must be reinstalled, the line clones the system beside the product.
 
@@ -452,13 +454,18 @@ blog: waiting for train #12; once it has ended a running hub goes on by itself, 
 - **`rt upgrade [--deployment <name> | --all] [--to v<version>] [--dry-run]`** moves the deployments the schedule names to
   the newest release, or to the one `--to` names, one after another. In a product's checkout with neither flag it takes that
   deployment; anywhere else it asks for one of the two. The first deployment's name is `first`.
+- **`rt upgrade --unpin [--deployment <name>] [--dry-run]`** takes one pinned deployment back to a committed copy, at the release its pin
+  names (#2828, [Back to a committed copy](updating.md#back-to-a-committed-copy-2828)). It runs by the newest installed release, 0.8.13 or later, so it also
+  serves a product pinned at a release whose own code does not know the word.
+- **`rt upgrade --pin [--deployment <name>] [--yes] [--dry-run]`** takes one deployment from its committed copy to a pin, at the release it is
+  on (#2829, [To a pin](updating.md#to-a-pin-2829)). `--yes` answers its question about your other machines, never the merge.
 - **The release does the work, not the copy it replaces.** Where the release is not installed it is fetched first, by
   `bin/install.sh --release-only`. An older `rt upgrade` then hands over to that release's own, through its launcher.
 - **The terminal and the page run the same command.** A server starts it with `startUpgrade()` (`train/upgrade-start.mjs`):
   detached, and under systemd in a scope of its own, because a unit's restart ends every process of its control group. The
   run moves the hub at its end, which restarts it, and the run goes on.
 - **It exits** 0 when no deployment failed (one that waits is no failure), 1 when one failed, the hub's move did, or the run could not start, 2
-  on a wrong option, and 3 where another run is live.
+  on a wrong option or a `--pin` that was refused or not agreed to, and 3 where another run is live or `--pin` finds something running.
 
 What it does for each deployment, what it leaves for you, and the record it keeps are in
 [Every deployment of this machine](updating.md#every-deployment-of-this-machine-2675).
@@ -522,14 +529,18 @@ with its `bin/node`) are looked at. Anything else there, a link included, stays 
 ## The pin replaces the committed copy (step 3, #2444)
 
 **Step 3 takes two releases.** 0.8.11 (#2454) is built: every tool of the system knows a [pin](../glossary.md#pin), and every product with a
-committed copy runs as before. 0.8.12 (#2767) brings the command that moves a product, `rt upgrade --pin`. A dispatcher from before
+committed copy runs as before. 0.8.13 (#2767) brings the command that moves a product, `rt upgrade --pin`
+([What it refuses](#what-the-move-to-a-pin-refuses-2829)), and starts every new product on a pin
+([A pin or a committed copy](setup-wizard.md#a-pin-or-a-committed-copy-2830)). A dispatcher from before
 0.8.11 stops at a commit that holds only a pin, so 0.8.11 has to be on every machine first.
 
 The repository only needs to say **which** release it runs, as `packageManager` or `.nvmrc` do for their tools.
 
 - **`rational-trains.pin`** at the product's root holds the release (`v<x>`), its artifact digest
   (`sha256:<manifest>`) and its source. An update's pull request changes the pin, the settings migrations and the
-  train templates. It becomes small enough for an [operator](../glossary.md#operator) to read.
+  train templates. It becomes small enough for an [operator](../glossary.md#operator) to read. An update and a rollback of a
+  pinned product work this way from 0.8.13 on (#2825, [A pinned product](updating.md#a-pinned-product-2825)); `pinFor` in
+  `train/update-pin.mjs` makes the pin from an installed release.
   - **Three keys, each once** (#2747), written in this order:
 
     | key | shape | what it names |
@@ -569,10 +580,13 @@ The repository only needs to say **which** release it runs, as `packageManager` 
   (`train/watch/schedule-line.mjs`) read both the legacy line and the launcher's, with the checkout named on it, and
   the readers installed on their own (the hub's deployment discovery, the watchdog) move in the same migration,
   keeping the deployment, environment, cadence and log paths. Tested on Linux and macOS (G6). <!-- the grill of 2026-12-14, verified -->
-- **The move off the committed copy** is one update, 0.8.12's. Its pull request runs `git rm -r --cached rational-trains/` and
-  adds the pin and the ignore line, and `rt` lays the folder before the merge, so nothing runs without it. It refuses
-  while a CI call is a blocker ([below](#who-calls-the-folder-from-outside-2759)).
+- **The move off the committed copy** is one pull request, made by `rt upgrade --pin` from 0.8.13 on (#2829,
+  [To a pin](updating.md#to-a-pin-2829)). It takes `rational-trains/` out of git, adds the pin and the ignore line, and lays the
+  folder before the merge, so nothing runs without it. It refuses while a CI call is a blocker
+  ([below](#who-calls-the-folder-from-outside-2759)), and for each reason in [What the move to a pin refuses](#what-the-move-to-a-pin-refuses-2829).
   `rational-trains.copy` stays readable for one release window, then goes.
+- **The way back** is `rt upgrade --unpin` (#2828): the committed copy and its record again, at the release the pin names
+  ([Back to a committed copy](updating.md#back-to-a-committed-copy-2828)).
 - **`rt prune` keeps every release a pin names** (#2755), in any worktree of a deployment's checkout, and removes nothing
   where a pin or the list of worktrees cannot be read.
 - **The readers of the copy move first (G8).** Before the copy is ignored, the installation, source and integrity
@@ -670,7 +684,7 @@ caller of the paths in `ci/public-paths.json`, by [kind](public-paths.md), and w
 | the dispatcher's schedule | `unit` | the launcher, `rt tick --checkout <worktree>` (#2763, #2765); a worktree that pins a release older than 0.8.11 keeps its `dispatch.sh` line |
 | the pre-push hook | `command` | the pushing worktree's laid folder, else that of the checkout which installed the hook |
 | the plugin's MCP server | `spawn`, `command` | the primary checkout's laid folder; it says to run `rt lay` where nothing is laid (#2755) |
-| an agent session on another machine, with no `rt` | `command` | a line in the product's `AGENTS.md`, which 0.8.12's move adds |
+| an agent session on another machine, with no `rt` | `command` | a line in the product's `AGENTS.md`, which 0.8.13's move adds |
 
 ### The step a product's CI needs
 
@@ -730,7 +744,35 @@ in `.gitlab-ci.yml`, where the job's `before_script` runs first in the same shel
 **What it cannot see**: a CI job that runs a `package.json` script which calls the folder, a path built from variables, a file another one
 includes from elsewhere, and what an action does inside. Look for these by hand.
 
-`rt doctor` shows the blockers as a warning while the product holds a committed copy. The move to a pin, 0.8.12's, refuses while one is left.
+`rt doctor` shows the blockers as a warning while the product holds a committed copy. The move to a pin, 0.8.13's, refuses while one is left.
+
+### What the move to a pin refuses (#2829)
+
+`rt upgrade --pin` asks all of this before it begins, and changes nothing where one is refused. It prints every refusal at once, each with the
+command that clears it. `node rational-trains/train/pin-ready.mjs`, in the product's checkout, prints the same list at any time and changes
+nothing (#2826).
+
+| It refuses | What clears it |
+|---|---|
+| a product that is pinned already, or the system's own checkout | nothing to move. A pin goes from release to release by `rt upgrade` |
+| a deployment that this machine's schedule does not run | `dispatch.sh --install` in the primary checkout, or run the command on the machine that runs it |
+| a schedule that could not start `rt tick`: no launcher, or no Node on its `PATH` | what the line names |
+| an installed launcher older than the release's | `rt upgrade`, or the release's installer |
+| `origin/main`, the dispatcher's worktree or the primary checkout on another release than the one that asks | the one command it names: `rt upgrade`, the update, or the catch-up |
+| an update's machine step, or an activation, that has not ended | the update's `--machine` step |
+| a copy on `origin/main` that differs from its record | take each edit out of `main`, or into the system, by a pull request |
+| a copy from another source than the public one, its release not installed here | the release's installer |
+| a copy whose record names other files than the release installed here: a fork's of the same number, or an edit that was recorded | the copy's own release put in the folder the line names, or the difference taken out of `main` by a pull request |
+| a CI call on `origin/main` that no lay step is proven to run before | [the step above](#the-step-a-products-ci-needs), merged first |
+| a nightly job in Google Cloud whose saved build lays nothing, or that could not be read | save the job again, or sign in to Google Cloud |
+
+Where something runs here, a train or a tick, the product is ready but the move waits: the command exits 3, and is run again later.
+
+The copy, its source, its release and the CI calls are judged a second time, on the commit the trial starts from. An edit that reached
+`main` in between is refused there and stays as it was.
+
+**A move that is begun is asked none of this.** Its open pull request, or a pin that is on `main` already, is gone on with, so a pin that is there
+never keeps the command from finishing.
 
 ## One channel for the skills (step 4, #2445)
 
@@ -804,7 +846,7 @@ the setup, the update and the executors. The owner judged that wording wrong on 
 - the system installs on the machine from its release, with one command and no administrator rights;
 - a product's repository records which release it runs, and the update moves that record by a pull request.
 
-Until 0.8.12 moves a product to its pin, its record is still the committed copy.
+Until 0.8.13 moves a product to its pin, its record is still the committed copy.
 
 ## The steps, cheapest first
 

@@ -1,6 +1,6 @@
-// One Line walked whole (#2680): an empty home with no Node on its PATH, the published install line, rt setup in two products,
-// rt check, rt upgrade --all with one deployment allowed to merge and one not, the Factory Center's hub and rt prune, over two
-// releases built from local tags. What it does not run:
+// One Line walked whole (#2680): an empty home with no Node on its PATH, the published install line, rt setup in two products, one
+// on a pin, whose second clone lays its release, and one on a committed copy (#2831), rt check, rt upgrade --all with one deployment
+// allowed to merge and one not, the Factory Center's hub and rt prune, over two releases built from local tags. What it does not run:
 // - nodejs.org and GitHub: curl and gh are stand-ins over local folders and repositories, and Node's archive is this test's own Node;
 // - a real queue and its cloud run: neither product has a version file, so each update merges its pull request as it is;
 // - a service manager, cron and tmux: the schedule is a file, its line is run once by sh, and the hub is started by hand;
@@ -15,14 +15,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { stateDir } from '../../lib/files.mjs';
+import { readPin } from '../../lib/pin.mjs';
 import { pollUntil } from '../../lib/supervise.mjs';
-import { PUBLIC_SOURCE, SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
+import { installationOf, PUBLIC_SOURCE, SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
 import { readRecord } from '../../train/fetched-release.mjs';
 import { addressFile, hubAddress, runningHub } from '../../train/ops/hub-address.mjs';
 import { prune } from '../../train/release-prune.mjs';
 import { readUpgrade } from '../../train/upgrade-record.mjs';
 import { NODE, nameNode, nodeArchive, toolsWithoutNode } from './fixtures/node-archive.mjs';
 import { N, N1, SOURCE, world } from './fixtures/seamless/world.mjs';
+import { stubbedPath } from './fixtures/stubs.mjs';
 
 const LIMIT_MS = 10 * 60_000;
 // Never a number a release, a tag or another test has: rt prune keeps a release that any live process names (#2716).
@@ -126,8 +128,8 @@ const holds = (name) => [path.join(home, 'code', `rt-dispatcher-${name}`), check
 const entry = (/** @type {string} */ name) => /** @type {import('../../train/upgrade-record.mjs').Shown} */ (readUpgrade(home)?.deployments[name]);
 const installed = () => ['versions', 'runtimes'].flatMap((dir) => fs.readdirSync(path.join(data, dir)).sort());
 
-/** What a person does for one product: its repository, rt setup, the lines that prints, rt setup again, and the schedule. @param {string} name @param {string} conf its own lines of the product's file */
-async function setUp(name, conf) {
+/** What a person does for one product: its repository, rt setup, the lines that prints, rt setup again, and the schedule. @param {string} name @param {string} conf its own lines of the product's file @param {...string} how rt setup's own words */
+async function setUp(name, conf, ...how) {
   const [root, bare] = [checkout(name), path.join(w.hub, 'example-owner', `${name}.git`)];
   const at = { cwd: root };
   await sh(`git init -q --bare -b main '${bare}' && git clone -q 'https://github.com/example-owner/${name}.git' '${root}' 2>&1`);
@@ -136,7 +138,7 @@ async function setUp(name, conf) {
   await sh('git switch -q -C main && git add -A && git commit -qm "the product" && git push -q -u origin main', at);
 
   const more = { GIT_CONFIG_GLOBAL: PLAIN_GIT };
-  const said = await passes(['rt', 'setup'], { ...at, more });
+  const said = await passes(['rt', 'setup', ...how], { ...at, more });
   const next = said.slice(said.indexOf('\nNext:\n')).split('\n').map((l) => l.trim());
   const steps = [/^git -C \S+ push /, /^gh pr create /, /^git -C \S+ checkout main$/, /^git -C \S+ pull /].map((what) => String(next.find((l) => what.test(l)) ?? assert.fail(said)));
   assert.equal(next.filter(Boolean).at(-1), 'rt setup');
@@ -154,6 +156,16 @@ async function setUp(name, conf) {
   assert.deepEqual(holds(name), [N, N]);
 }
 
+/** A teammate's clone of a pinned product, which rt lay makes whole and leaves clean. @param {string} name */
+async function laidInSecondClone(name) {
+  const second = checkout(`${name}-second`);
+  await sh(`git clone -q 'https://github.com/example-owner/${name}.git' '${second}' 2>&1`);
+  assert.ok(!fs.existsSync(path.join(second, SYSTEM_FOLDER)), 'git holds no file of the system');
+  await passes(['rt', 'lay'], { cwd: second });
+  assert.match(await passes([path.join(linked, 'bin/node'), path.join(second, SYSTEM_FOLDER, 'ci/copy-integrity.mjs'), '--check', '--root', second]), /^copy integrity: ok, /);
+  assert.deepEqual([readPin(second), read(path.join(second, SYSTEM_FOLDER, 'VERSION')).trim(), await sh('git status --porcelain', { cwd: second })], [readPin(checkout(name)), N, '']);
+}
+
 const NOTED = path.join(w.dir, 'noted.mjs');
 const RAN = path.join(w.dir, 'nodes.log');
 write(NOTED, `import fs from 'node:fs';\nif (process.argv[1] !== ${JSON.stringify(FAKES)}) fs.appendFileSync(${JSON.stringify(RAN)}, process.execPath + '\\n');\n`);
@@ -166,7 +178,7 @@ async function onNodes(words, { PATH, input }) {
 /** The schedule's own line, as cron starts it. @param {string} name */
 function tick(name) {
   const line = String(read(CRONTAB).split('\n').find((l) => l.endsWith(`, deployment ${name}`)));
-  return onNodes(['sh', '-c', line.replace(/^(?:\S+ ){5}/, '')], { PATH: '/usr/bin:/bin' });
+  return onNodes(['sh', '-c', line.replace(/^(?:\S+ ){5}/, '')], { PATH: stubbedPath('/usr/bin:/bin') });
 }
 /** The plugin's server, as a host with no Node on its PATH starts it. @param {string} version @param {string} name */
 function mcp(version, name) {
@@ -216,7 +228,7 @@ after(async () => {
   fs.rmSync(w.dir, { recursive: true, force: true, maxRetries: 5 });
 });
 
-// protects: [2680-a2b15b] a step of the path that passes alone and breaks where the one before it ends (end to end)
+// protects: [2680-a2b15b] [2831-03fd78] a step of the path that passes alone and breaks where the one before it ends (end to end)
 test('[2680-a2b15b] an empty home to two updated deployments: the install, rt setup, rt check, rt upgrade, the hub and rt prune', async (t) => {
   publish(N);
   assert.notEqual((await run(['sh', '-c', 'command -v node'])).code, 0, 'no Node on this PATH');
@@ -227,8 +239,10 @@ test('[2680-a2b15b] an empty home to two updated deployments: the install, rt se
   assert.doesNotMatch(await signedIn(home, () => passes(['rt', 'doctor'])), /^FAIL/m);
 
   await setUp('shop', 'RT_AUTOPILOT_DECIDED=full 2026-12-01\n');
-  await setUp('blog', 'RT_AUTOPILOT=soft\n');
+  await setUp('blog', 'RT_AUTOPILOT=soft\n', '--copy');
+  assert.deepEqual(['shop', 'blog'].map((name) => installationOf(checkout(name))?.kind), ['pin', 'copy']);
   tickReached(await tick('shop'));
+  await laidInSecondClone('shop');
   mcpReached(await mcp(N, 'shop'));
 
   // What an earlier upgrade of this machine would have left.
@@ -292,14 +306,14 @@ test('[2680-0af55c] with the installed Node\'s link gone neither the tick nor th
   const kept = fs.readlinkSync(linked);
   fs.unlinkSync(linked);
   try {
-    const [ticked, served] = [await tick('shop'), await mcp(N1, 'shop')];
+    const [ticked, served] = [await tick('blog'), await mcp(N1, 'blog')];
     assert.throws(() => tickReached(ticked), /the tick/);
     assert.throws(() => mcpReached(served), /the MCP server/);
     assert.ok(![...ticked.nodes, ...served.nodes].includes(runtime));
   } finally {
     fs.symlinkSync(kept, linked);
   }
-  tickReached(await tick('shop'));
+  for (const name of ['shop', 'blog']) tickReached(await tick(name));
 });
 
 // protects: [2716-c12adc] the walk's old release held by any process that names this repository's own release (process)

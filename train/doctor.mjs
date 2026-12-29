@@ -47,7 +47,7 @@ const CI_LAYS = {
     const { blockers, ready } = callersOf(root);
     if (!blockers.length) return ready.length ? { level: 'ok', found: `${ready.length} calls` } : null;
     const more = blockers.length > NAMED ? ` and ${blockers.length - NAMED} more` : '';
-    return { level: 'warn', found: `not proven for ${blockers.slice(0, NAMED).map((b) => `${b.file}:${b.line}`).join(', ')}${more}; nothing breaks while the copy is committed`, fix: `node ${SYSTEM_FOLDER}/ci/pin-callers.mjs says why for each and prints the step to add, before the product moves to a pin` };
+    return { level: 'warn', found: `not proven for ${blockers.slice(0, NAMED).map((b) => `${b.file}:${b.line}`).join(', ')}${more}; nothing breaks while the copy is committed`, fix: `node ${SYSTEM_FOLDER}/ci/pin-callers.mjs says why for each and prints the step to add, before the product moves to a pin; node ${SYSTEM_FOLDER}/train/pin-ready.mjs says whether the whole move can start` };
   },
 };
 

@@ -243,7 +243,7 @@ function removeFile(folder, file) {
 /** The copy as a refresh finds it, or absent; Refused where one would lose an edit, or lay over a folder that is no recorded copy. @param {string} root @param {string} folder */
 function standing(root, folder) {
   const state = check(root);
-  if (state.pinned) throw new Refused(`${PIN_FILE} names the release this product runs, so no copy is laid over ${SYSTEM_DIR}/ and nothing is fetched: rt upgrade moves the pin to another release`);
+  if (state.pinned) throw new Refused(`this product is pinned (${PIN_FILE}) and holds no copy to refresh, so nothing is fetched or written: rt upgrade takes it to a newer release, and rt upgrade --unpin back to a committed copy`);
   if (state.state === 'failed') throw new Refused([`${SYSTEM_DIR}/ differs from ${COPY_FILE}, so a refresh would lose it: put the edit in the system's repository, keep a note beside the folder, never in it`, ...integrityLines(state)].join('\n'));
   if (state.state === 'absent' && fs.existsSync(folder)) throw new Refused(`${SYSTEM_DIR}/ is there with no ${COPY_FILE}: record it first (copy-integrity.mjs --write), or move it away for a first copy`);
   return state;

@@ -14,7 +14,7 @@ import { reviewsDir as checkoutReviewsDir } from '../lib/pr-checkout.mjs';
 import { storeFile } from '../../quality/train-reviews.mjs';
 import { dashboardUrl } from '../../quality/dashboard-link.mjs';
 import { renderReport, summarise } from '../../ci/report.mjs';
-import { LOCK } from '../../train/release-queue.mjs';
+import { targetLock } from '../../train/release-lock.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { unnamedCopy } from '../../ci/test/fixtures/product.mjs';
 
@@ -158,9 +158,16 @@ test("#1637 #470: the titles the owner reads carry the display name, else the de
   assert.match(fs.readFileSync(path.join(RT, 'ci/cloudbuild-tests.yaml'), 'utf8'), /- 'RUN_DEPLOYMENT=\$\{_DEPLOYMENT\}'[\s\S]*\n {2}_DEPLOYMENT: ''\n/);
 });
 
-test("#1637: the release queue's lock stays shared, the docs say why", () => {
-  assert.equal(LOCK, path.join(os.homedir(), '.rational-trains', 'release.lock'));
-  assert.match(fs.readFileSync(path.join(root, 'docs/designs/train-dispatcher.md'), 'utf8'), /release queue's lock[^\n]*\n?[^\n]*shared/i);
+test("#1637, #2824: the release queue's lock is the machine's, named by repository and target, never by the deployment", () => {
+  const plain = targetLock('acme/shop', 'main');
+  assert.equal(path.dirname(plain), path.join(os.homedir(), '.rational-trains'));
+  assert.match(path.basename(plain), /^release-acme-shop-main-[0-9a-f]{16}\.lock$/);
+  process.env.RT_DEPLOYMENT = D;
+  try {
+    assert.equal(targetLock('acme/shop', 'main'), plain);
+  } finally {
+    delete process.env.RT_DEPLOYMENT;
+  }
 });
 
 function standInCurl(dir) {

@@ -565,7 +565,7 @@ itself, with each verdict, and the stop when espree is nowhere.
 
 1. **`rational-trains/ci/run-tests.sh`** starts `node rational-trains/ci/static/run.mjs --report <report>` in
    the background, beside Vitest, lint, the type check and the node lanes, and
-   waits for it after Vitest. The stage has 330 seconds in all (`timeout`),
+   waits for it after Vitest. The stage has 630 seconds in all (`timeout`),
    above the largest limit a tool may set, so a stage that hangs cannot hold
    the run; on a machine of fewer cores the seconds grow with every tool's
    limit ([Limits that follow the machine](#limits-that-follow-the-machine-2220)).
@@ -1066,7 +1066,7 @@ through is this section's.
 
   ```
   == static analysis: FAILED: 1 did not run (1 enforced, which fails a release), 8 ran
-  !! semgrep did not run (300.0 s): timed out after 300 s, and a release into main does not open without every enforced tool's result
+  !! semgrep did not run (600.0 s): timed out after 600 s, and a release into main does not open without every enforced tool's result
   ```
 
   The wrapper's lines say `STATIC semgrep did not run (which fails the run)`,
@@ -1105,7 +1105,7 @@ next cars were held for its findings. So, into a train branch:
   tool's result, or that failed for that alone under `RT_STATIC_MISSING=fail`,
   is run once more. A second such run holds the car, merging nothing:
   `the queue's run into train/0.8.10 has no result of semgrep (timed out after
-  300 s) twice`. A run whose summary could not be read has no tool's result,
+  600 s) twice`. A run whose summary could not be read has no tool's result,
   and is held the same way.
 - **What never holds a car:** a tool only not installed, which a second run
   would not install, one not applicable, one in `report` or `off`, and one the
@@ -1340,7 +1340,7 @@ three optional exports of its adapter, files only, never running the tool:
   nothing it started is left running beside Vitest. Once it has returned, its
   process ends, whatever it left open. The 120 seconds are the setting
   `RT_STATIC_LIMIT_MS` (#1442), whose default is in
-  `rational-trains/settings.defaults.conf`, at most `MAX_LIMIT_MS`.
+  `rational-trains/settings.defaults.conf`, at most 300 seconds.
 
 ### What an adapter says of itself (#1756)
 
@@ -1430,7 +1430,7 @@ seconds are not enough for it. `run.mjs` reads it before it starts the tool.
   120 seconds; a global limit would hand the same slack to it.
 - **Argued on the tool's page, from its measured times**: at least 1.5 times
   the worst usual one (the repository's rule for a budget), or the cap where
-  that is above it, as for Semgrep.
+  that is above it.
 - **Four tools have one.** Every other tool has the 120 seconds of
   `RT_STATIC_LIMIT_MS`, or what a deployment sets there; the setting never
   changes these four:
@@ -1438,12 +1438,13 @@ seconds are not enough for it. `run.mjs` reads it before it starts the tool.
 | tool | its limit | set from |
 |---|---|---|
 | [eslint](static-analysis/eslint.md#time) | 240 s | 61 to 80 s in the cloud when measured; 193.2 s on 8 cores (#2709) |
-| [mutator](static-analysis/mutator.md#the-time-limit) | 300 s | the cap: it uses the time it is given |
+| [mutator](static-analysis/mutator.md#the-time-limit) | 300 s | its own, below the cap: it uses the time it is given (#2810) |
 | [rt-tsc](static-analysis/rt-tsc.md#time) | 240 s | 69 to 110 s usually, over 120 s on a slow machine (#2709) |
-| [semgrep](static-analysis/semgrep.md#time) | 300 s | the cap: 175 to 234 s usually, over 250 s on a slow machine (#2709) |
+| [semgrep](static-analysis/semgrep.md#time) | 600 s | the cap: 174 to 276 s usually, about 340 to 540 s on a slow machine (#2810) |
 
-- **At most `MAX_LIMIT_MS`, 300 seconds.** The stage's own `timeout` in
-  `run-tests.sh` (330 s) is above it, so a tool at its limit is killed by its
+- **At most `MAX_LIMIT_MS`, 600 seconds** (300 until #2810; `RT_STATIC_LIMIT_MS`
+  keeps its own most, 300). The stage's own `timeout` in
+  `run-tests.sh` (630 s) is above it, so a tool at its limit is killed by its
   own timer and its "did not run" is written before the stage is stopped.
   `static.test.mjs` holds both.
 - **One the stage cannot use** (not a whole number, 0 or less, above the most)
@@ -1455,13 +1456,15 @@ seconds are not enough for it. `run.mjs` reads it before it starts the tool.
 ### Limits that follow the machine (#2220)
 
 The 120 seconds, an adapter's own `LIMIT_MS`, `MAX_LIMIT_MS` and the stage's
-330 seconds were set on 32 cores (`RT_TEST_MACHINE`'s `E2_HIGHCPU_32`). A
+630 seconds were set on 32 cores (`RT_TEST_MACHINE`'s `E2_HIGHCPU_32`). A
 machine of fewer stretches them all by the same factor, its cores against 32
 (`os.availableParallelism()`, `REFERENCE_CORES` in `run.mjs`), at least 1 and at
-most `MAX_SCALE`, 4, so the first pass stays inside the shortest build's 1800 seconds: an
-`E2_HIGHCPU_8` car run gives a tool 480 seconds, rt-tsc and eslint 960, semgrep 1200, the stage 1320.
+most `MAX_SCALE`, 4. The stage has at most `MAX_STAGE_MS`, 1320 seconds, on any
+machine, so the first pass stays inside the shortest build's 1800 seconds, and
+a tool at most the stage's seconds less 30, so its own timer stops it first (#2810): an
+`E2_HIGHCPU_8` car run gives a tool 480 seconds, rt-tsc and eslint 960, the mutator 1200, semgrep 1290, the stage 1320.
 The pass after the tests takes the first pass's seconds at most, and only
-what is left of the build's 2400 seconds (of 1800 in the nightly train's build,
+what is left of the build's 3000 seconds (of 1800 in the nightly train's build,
 which ends there, and the daily coverage's, which has steps of its own before
 the tests, #2628) less 240 for the report and its upload, so a run
 never loses its report; a tool it stops reads as did not run.

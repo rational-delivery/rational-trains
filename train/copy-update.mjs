@@ -5,7 +5,7 @@ import path from 'node:path';
 import { parseRecord } from '../ci/copy-integrity.mjs';
 import { compareVersions } from '../ci/copy-refresh.mjs';
 import { BASELINE_DIR } from '../ci/static/ratchet.mjs';
-import { DIRECTION_SINCE, DIRECTION_STRENGTHS_SINCE, directionFiles, placesOf, SESSIONS_RULE_SINCE, sessionsOutFiles, sessionsRuleFiles, strengthsFiles, TODO_RULE_SINCE, todoRuleFiles } from '../lib/instructions.mjs';
+import { DIRECTION_SINCE, DIRECTION_STRENGTHS_SINCE, directionFiles, layOutFiles, layRuleFiles, placesOf, SESSIONS_RULE_SINCE, sessionsOutFiles, sessionsRuleFiles, strengthsFiles, TODO_RULE_SINCE, todoRuleFiles } from '../lib/instructions.mjs';
 import { IGNORE_LINE, PIN_FILE } from '../lib/pin.mjs';
 import { NONE, PRODUCT_FILE, REPO_ROOT } from '../lib/product.mjs';
 import { loadSettings, parseEnvFile } from '../lib/settings.mjs';
@@ -73,7 +73,7 @@ const moves = ({ was, now }) => isPinned(was) !== isPinned(now);
 /** Whether a .gitignore gains IGNORE_LINE, and nothing else, beside the pin. @param {string | null} pinned @param {string | null} other */
 function ignoreLineAlone(pinned, other) {
   const [has, lacks] = [pinned, other].map((text) => (text ? text.replace(/\n$/, '').split('\n') : []));
-  return has.some((line, i) => line === IGNORE_LINE && has.toSpliced(i, 1).join('\n') === lacks.join('\n'));
+  return has.some((line, i) => line.replace(/\r$/, '') === IGNORE_LINE && has.toSpliced(i, 1).join('\n') === lacks.join('\n'));
 }
 
 /**
@@ -137,7 +137,8 @@ const ENTRY_FILES = ['AGENTS.md', 'CLAUDE.md'];
  * #1432: a root entry file, or the file its link names, exactly as the update crossing TODO_RULE_SINCE lays the to-do pointer in it;
  * #1578: and the direction's drafts and pointer as the update crossing DIRECTION_SINCE lays them over it, at the places head's files give;
  * #2326: and that pointer's line as the update crossing DIRECTION_STRENGTHS_SINCE refreshes it;
- * #2139: and the session rules' pointer as the update crossing SESSIONS_RULE_SINCE lays it, or as a rollback below it takes it out.
+ * #2139: and the session rules' pointer as the update crossing SESSIONS_RULE_SINCE lays it, or as a rollback below it takes it out;
+ * #2828: and the line on `rt lay` as a move to a pin lays it, or as a move back to a copy takes it out.
  * @param {Sh} sh @param {{ base: string, head: string }} o @returns {(file: string) => boolean}
  */
 export function todoPointerAlone(sh, { base, head }) {
@@ -149,7 +150,8 @@ export function todoPointerAlone(sh, { base, head }) {
     const [from, to] = [was?.release, now?.release];
     const crosses = (/** @type {string} */ since) => Boolean(from && to) && compareVersions(String(from), since) < 0 && compareVersions(String(to), since) >= 0;
     const below = Boolean(from && to) && compareVersions(String(to), SESSIONS_RULE_SINCE) < 0 && compareVersions(String(from), SESSIONS_RULE_SINCE) >= 0;
-    if (![TODO_RULE_SINCE, DIRECTION_SINCE, DIRECTION_STRENGTHS_SINCE, SESSIONS_RULE_SINCE].some(crosses) && !below) return {};
+    const moved = moves({ base, head, was, now });
+    if (![TODO_RULE_SINCE, DIRECTION_SINCE, DIRECTION_STRENGTHS_SINCE, SESSIONS_RULE_SINCE].some(crosses) && !below && !moved) return {};
     const links = new Map(sh('git', ['ls-tree', base, '--', ...ENTRY_FILES]).split('\n').filter((l) => l.startsWith('120000 ')).map((l) => l.split('\t')[1]).map((rel) => [rel, path.posix.normalize(show(base, rel) ?? '')]));
     const real = (/** @type {string} */ rel) => links.get(rel) ?? rel;
     /** @type {Record<string, string>} */
@@ -163,6 +165,7 @@ export function todoPointerAlone(sh, { base, head }) {
     if (crosses(DIRECTION_STRENGTHS_SINCE)) keep(strengthsFiles(read, places));
     if (crosses(SESSIONS_RULE_SINCE)) keep(sessionsRuleFiles(read, oneFile));
     if (below) keep(sessionsOutFiles(read));
+    if (moved) keep(isPinned(now) ? layRuleFiles(read, oneFile) : layOutFiles(read));
     return out;
   };
   return (file) => {

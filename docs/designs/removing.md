@@ -197,12 +197,13 @@ when it is there (#759).
   and every file of your product.
 - The logs, each named where it is (#668): the dispatcher's log in `~/.claude/logs/` and its cron log beside it, the
   watchdog's log there on macOS, the session hook's `primary-after-move.log` in the state folder, and the plugin
-  refresh's `plugin-refresh.log` in `~/.rational-trains/` (#957).
+  refresh's `plugin-refresh.log` in the state folder (#2860) and in `~/.rational-trains/` (#957): one file, named once,
+  for a deployment with no name.
 - `~/.config/rt-train/notify.env`, which every deployment here shares, and the first deployment's `dispatch.env`
   (or the same files under the folder's old name, `OLD_MACHINE_NAMES.dir`).
 - With **no deployment left** on this machine, the files every deployment here shared, on a line of their own:
-  `leases.db`, `state.db`, `release.lock` and `usage-cache.json` in `~/.rational-trains/`, and each deployment's
-  journal under `deployments/`; the empty `telemetry/` goes.
+  `leases.db`, `state.db`, `release.lock`, the locks of the release queue's targets (`release-….lock`) and
+  `usage-cache.json` in `~/.rational-trains/`, and each deployment's journal under `deployments/`; the empty `telemetry/` goes.
 - A worktree, a conductor's session, a socket, a token or an inbox the steps above kept, each on its own line with
   the command that removes it.
 - **Claude Code's trust of the conductors' folder** (`hasTrustDialogAccepted` in `~/.claude.json`, or in each
@@ -277,7 +278,9 @@ The command prints the bootstrap to run next. Run it from the same checkout of t
 node <system>/train/setup/bootstrap.mjs --root <product>
 ```
 
-It lays the release's copy on a branch of its own, keeping your product file. Then `/rt-setup` installs this
+It installs the release on a branch of its own, keeping your product file. Where a committed copy was removed,
+the printed command ends in `--copy`, so a copy comes back; without that word the product starts on a pin
+([which of the two](setup-wizard.md#a-pin-or-a-committed-copy-2830)). Then `/rt-setup` installs this
 machine's side again ([The setup wizard](setup-wizard.md)).
 
 Run from the copy in your product (`node rational-trains/train/uninstall.mjs --root .`), the command has just

@@ -1,4 +1,4 @@
-import '../../lib/test-names.mjs';
+import { REPO } from '../../lib/test-names.mjs';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { stateRoot } from '../../lib/files.mjs';
 import { tryHold } from '../../lib/lock.mjs';
 import { pollUntil } from '../../lib/supervise.mjs';
+import { targetLock } from '../../train/release-lock.mjs';
 import { BRANCH, copyOn, DECIDED, elsewhere, git, HEALTH, product, PRODUCT, QUEUED, SYSTEM } from './fixtures/updated-product.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'update-permission-2710-'));
@@ -89,19 +90,15 @@ process.exitCode = await update({
 const moduleAt = (rel) => new URL(rel, import.meta.url).href;
 
 /**
- * An update whose release queue waits for the machine's lock, which the test holds while `meanwhile` changes main.
+ * An update whose release queue waits for its target's lock, which the test holds while `meanwhile` changes main.
  * @param {import('node:test').TestContext} t @param {object} answer @param {(p: ReturnType<typeof product>) => void} [meanwhile]
  */
 async function heldAtTheLock(t, answer, meanwhile = () => {}) {
   const p = product([QUEUED, DECIDED]);
   const bin = fs.mkdtempSync(path.join(dir, 'bin-'));
-  const [gh, updater, atMerge, lockHeld, waiting, opened] = ['gh', 'updater.mjs', 'at-merge', 'lock-held', 'waiting', 'opened'].map((n) => path.join(bin, n));
+  const [gh, updater, atMerge, lockHeld, opened] = ['gh', 'updater.mjs', 'at-merge', 'lock-held', 'opened'].map((n) => path.join(bin, n));
   fs.writeFileSync(gh, GH, { mode: 0o755 });
   fs.writeFileSync(updater, UPDATER);
-  if (process.platform === 'linux') {
-    const flock = execFileSync('sh', ['-c', 'command -v flock'], { encoding: 'utf8' }).trim();
-    fs.writeFileSync(path.join(bin, 'flock'), `#!/bin/sh\ncase "$*" in *release.lock*--locked*) : > '${waiting}' ;; esac\nexec '${flock}' "$@"\n`, { mode: 0o755 });
-  }
   const standIn = {
     origin: p.origin, system: SYSTEM, repo: PRODUCT, branch: BRANCH, root: p.repo, gh, opened, atMerge, lockHeld, answer, health: HEALTH.passed,
     tmp: path.join(p.base, 'merge-'), update: moduleAt('../../train/update.mjs'), trial: moduleAt('../../train/update-trial.mjs'),
@@ -129,10 +126,10 @@ async function heldAtTheLock(t, answer, meanwhile = () => {}) {
   };
   await reached('the merge', () => fs.existsSync(atMerge));
   fs.mkdirSync(stateRoot(p.home), { recursive: true });
-  fd = tryHold(path.join(stateRoot(p.home), 'release.lock'));
+  fd = tryHold(targetLock(REPO, 'main', p.home));
   assert.notEqual(fd, null, 'the release lock is free for the test to take');
   fs.writeFileSync(lockHeld, '');
-  await reached("the queue's wait for its lock", () => fs.existsSync(waiting) || out.includes('the release lock is held'));
+  await reached("the queue's wait for its lock", () => out.includes("this target's release lock (main of"));
   meanwhile(p);
   release();
   await pollUntil(async () => code, { timeoutMs: 180_000, everyMs: 20 });

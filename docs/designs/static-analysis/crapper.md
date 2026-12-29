@@ -160,6 +160,18 @@ process's raw file into the lane's `system-<lane>.lcov`, then deletes them:
 No order of processes or of lanes changes the result, nor which lane a
 process ran in; only what the tests ran does.
 
+**A raw file cut short is left out, never the lane** (#2798). Node writes the
+file as it exits, so a process killed at that moment leaves a part of it. The
+converter skips a file whose text is no whole JSON and prints a `v8-lcov: `
+line with its name, its size, whether its process still runs and the first
+three scripts its text still names outside `node_modules`, then one with the
+count (`v8-lcov: 1 of 2143 raw files left out`). Only that process's hits are
+lost, which can raise CRAP and never hide an excess. More than 5 files left
+out, or no whole one beside them, is another fault (a full disk): no LCOV is
+written and it exits 1. The build's log repeats these lines under the lane's
+own, with `!! <lane>: its coverage was not written` where the converter
+failed; the queue's check of an incomplete build (#2342) stands behind it.
+
 ## Where it is on
 
 - **The system's own repository**: `ci/static/system-baseline/crapper.json`
@@ -329,7 +341,8 @@ product; two lanes that each cover half of one function (built by
 `v8-lcov.mjs` from real runs) merged into one fully covered record, each
 block once, in either order; three processes' raw coverage turned into one
 LCOV in three orders, byte for byte the same, and a lane apart merging to
-what one lane gives (#981); two processes whose ranges cross, one lane
+what one lane gives (#981); a raw file cut short left out and named, too many
+failing the lane (#2798, `ci/test/v8-lcov-2798.test.mjs`); two processes whose ranges cross, one lane
 merging to what the two lanes give, in either order, a line counted only by
 the process that ran it, and a block one lane listed whole and another in
 parts keeping its own count (#1083); a namespace back to its file; the adapter with a stand-in `crapper` on the

@@ -13,7 +13,7 @@ import { coveringTests } from '../covering-tests.mjs';
 import { measuredSources } from '../static/crapper.mjs';
 import { AFTER_TESTS, FROM_PATH, LIMIT_MS, MARK, REPORT_ONLY, RESERVE_MS, RULE, changedPaths, copyTree, main, nightOf, reachFor, readSnapshots, run, testCommand, tonight } from '../static/mutator.mjs';
 import { night } from '../mutation-nightly.mjs';
-import { MAX_LIMIT_MS, NO_COVERAGE, context, runStage, runTool } from '../static/run.mjs';
+import { NO_COVERAGE, context, runStage, runTool } from '../static/run.mjs';
 import { verdict, withoutPlaces } from '../static/ratchet.mjs';
 import { renderReport, summarise } from '../report.mjs';
 import { staticRows } from '../../quality/testRuns.mjs';
@@ -113,11 +113,11 @@ const marked = () =>
     }
   });
 
-// protects: the adapter's contract with the stage: after the tests, report-only, mutator from the PATH, the stage's cap
-test('#744 mutator waits for the tests, is report-only, names its binary and takes the whole cap', () => {
+// protects: the adapter's contract with the stage: after the tests, report-only, mutator from the PATH, a limit of its own below the cap
+test('#744 mutator waits for the tests, is report-only, names its binary and takes 300 s', () => {
   assert.match(AFTER_TESTS, /LCOV/);
   assert.match(REPORT_ONLY, /rt#690/);
-  assert.deepEqual([FROM_PATH, LIMIT_MS, RULE], [['mutator'], MAX_LIMIT_MS, 'mutant-survived']);
+  assert.deepEqual([FROM_PATH, LIMIT_MS, RULE], [['mutator'], 300_000, 'mutant-survived']);
   assert.deepEqual(changedPaths({ files: { 'a.mjs': [[1, 1]] } }), ['a.mjs'], 'an older context, without paths, by its line ranges');
   assert.deepEqual(changedPaths({ files: { 'a.mjs': [[1, 1]] }, paths: ['a.mjs', 'b.mjs'] }), ['a.mjs', 'b.mjs']);
 });

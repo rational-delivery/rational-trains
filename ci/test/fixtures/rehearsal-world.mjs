@@ -9,7 +9,8 @@ import path from 'node:path';
 
 import { copySystem } from './product.mjs';
 import { alias } from '../../reach-trace.mjs';
-import { OLD_MACHINE_NAMES, STATE_HOME } from '../../../lib/settings.mjs';
+import { MACHINE_NAMES, OLD_MACHINE_NAMES, STATE_HOME } from '../../../lib/settings.mjs';
+import { IGNORE_LINE, PINNED_START_SINCE } from '../../../lib/pin.mjs';
 import { systemRoot } from '../../../lib/system-root.mjs';
 import { buildArtifact } from '../../../train/release-artifact.mjs';
 import { CHANGELOG_START } from '../../../train/setup/bootstrap.mjs';
@@ -197,7 +198,11 @@ fs.appendFileSync(path.join(hub, 'homes.log'), rel + (a.includes('--only') ? ' -
 const name = path.basename(process.cwd()); const say = (o) => console.log(typeof o === 'string' ? o : JSON.stringify(o, null, 2));
 const root = path.join(process.env.HOME, process.env.STANDIN_STATE_HOME); const stateOf = (n) => path.join(root, 'deployments', n);
 const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
-const cron = () => spawnSync('crontab', ['-l'], { encoding: 'utf8' }).stdout.includes('${OLD_MACHINE_NAMES.dispatcher}-' + name + '/');
+const scheduled = (tab, n) => ['${OLD_MACHINE_NAMES.dispatcher}-' + n + '/', '${MACHINE_NAMES.dispatcher}-' + n + ' '].some((x) => tab.includes(x));
+const cron = () => scheduled(spawnSync('crontab', ['-l'], { encoding: 'utf8' }).stdout, name);
+// The product's rational-trains.pin, and what it names.
+const pinned = (key) => (fs.existsSync('rational-trains.pin') ? new RegExp('^' + key + '=(?:v|sha256:)?(.*)$', 'm').exec(fs.readFileSync('rational-trains.pin', 'utf8'))[1] : null);
+const hubGit = { ...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'url.file://' + hub + '/.insteadOf', GIT_CONFIG_VALUE_0: 'https://github.com/' };
 const timer = () => spawnSync('systemctl', ['--user', 'is-enabled', '${OLD_MACHINE_NAMES.watchdog}@' + name + '.timer']).status === 0;
 const isolated = fs.existsSync(path.join(process.env.HOME, '.local', 'bin', 'crontab'));
 const json =(f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return {}; } };
@@ -226,7 +231,7 @@ if (rel === 'train/setup/wizard.mjs' && a.includes('--plan')) {
   if (register === 'yes' && !w.noRegister) {
     const fresh = !fs.existsSync('.claude/settings.json'); if (fresh) { fs.mkdirSync('.claude', { recursive: true }); fs.writeFileSync('.claude/settings.json', '{}'); execFileSync('git', ['add', '--intent-to-add', '--', '.claude/settings.json']); }
     const s = JSON.parse(fs.readFileSync('.claude/settings.json', 'utf8')); const skills = fs.readdirSync('rational-trains/skills').filter((n) => fs.existsSync('rational-trains/skills/' + n + '/SKILL.md'));
-    const ref = 'v' + fs.readFileSync('rational-trains/VERSION', 'utf8').trim(); const repo = /^source (\\S+)$/m.exec(fs.readFileSync('rational-trains.copy', 'utf8'))[1];
+    const ref = 'v' + fs.readFileSync('rational-trains/VERSION', 'utf8').trim(); const repo = pinned('RT_PIN_SOURCE') ?? /^source (\\S+)$/m.exec(fs.readFileSync('rational-trains.copy', 'utf8'))[1];
     s.extraKnownMarketplaces = { 'rational-delivery': w.unpinned ? { source: { source: 'github', repo }, autoUpdate: true } : { source: { source: 'github', repo, ref } } };
     s.skillOverrides = Object.fromEntries(skills.flatMap((n) => [[n, 'off'], ['rational-trains:' + n, 'on']]));
     if (w.dropOverrides) delete s.skillOverrides;
@@ -245,7 +250,9 @@ if (rel === 'train/setup/wizard.mjs' && a.includes('--plan')) {
 } else if (rel === 'train/dispatch.sh' && a[0] === '--install') {
   if (w.installFails) { console.error('dispatch: nothing installed'); process.exit(1); }
   const tab = spawnSync('crontab', ['-l'], { encoding: 'utf8' });
-  const line = '* * * * * ' + path.dirname(process.cwd()) + '/${OLD_MACHINE_NAMES.dispatcher}-' + name + '/rational-trains/train/dispatch.sh --tick\\n';
+  const wt = path.join(path.dirname(process.cwd()), '${MACHINE_NAMES.dispatcher}-' + name);
+  if (pinned('RT_PIN_RELEASE')) execFileSync('git', fs.existsSync(wt) ? ['-C', wt, 'checkout', '-q', '--detach', 'origin/main'] : ['worktree', 'add', '-q', '--detach', wt, 'origin/main']);
+  const line = '* * * * * ' + (pinned('RT_PIN_RELEASE') ? path.join(process.env.HOME, '.local/bin/rt') + ' tick --checkout ' + wt + ' >> /dev/null' : path.dirname(process.cwd()) + '/${OLD_MACHINE_NAMES.dispatcher}-' + name + '/rational-trains/train/dispatch.sh --tick') + '\\n';
   if (spawnSync('crontab', ['-'], { input: (tab.status === 0 ? tab.stdout : '') + line }).status !== 0) { console.error('crontab - failed'); process.exit(1); }
   say('== added to the crontab:'); say(line.trim());
 } else if (rel === 'train/dispatch.sh') say(cron() ? '== installed: crontab' : '== not installed (dispatch.sh --install)');
@@ -283,6 +290,8 @@ else if (rel === 'train/ride-check.mjs') {
     const verified = !w.unverified && names.every((n) => fs.existsSync(path.join(d, n)) && sums.includes(sha(path.join(d, n)) + '  ' + n));
     say(verified ? '== the release ' + tag + ' is verified: digest sha256:' + sha(path.join(d, 'manifest.json')) : '!! the release ' + tag + ' does not match its artifact'); process.exit(verified ? 0 : 1);
   }
+  // From the release that can start on a pin on, the artifact is laid and compared file by file, so it is the real one.
+  if (v.localeCompare('${PINNED_START_SINCE}', 'en', { numeric: true }) >= 0) process.exit(spawnSync(process.execPath, [path.join(process.env.STANDIN_SYSTEM, rel), ...a], { stdio: 'inherit' }).status);
   const out = a[a.indexOf('--out') + 1]; const from = a[a.indexOf('--from') + 1]; fs.mkdirSync(out, { recursive: true });
   for (const n of names.slice(0, 2)) fs.writeFileSync(path.join(out, n), n);
   fs.writeFileSync(path.join(out, 'manifest.json'), JSON.stringify({ name: 'rational-trains', version: v, tag, commit: execFileSync('git', ['-C', from, 'rev-parse', tag + '^{commit}'], { encoding: 'utf8' }).trim() }));
@@ -290,14 +299,16 @@ else if (rel === 'train/ride-check.mjs') {
 } else if (rel === 'train/update.mjs') {
   const to = a[a.indexOf('--to') + 1].slice(1); const branch = 'rational-trains/update-' + to;
   const left = (lines) => { say('What is left for you:'); for (const l of lines.length ? lines : ['nothing']) say('  ' + l); };
-  const was = fs.readFileSync('rational-trains/VERSION', 'utf8').trim(); const down = was.localeCompare(to, 'en', { numeric: true }) > 0;
+  const was = pinned('RT_PIN_RELEASE') ?? fs.readFileSync('rational-trains/VERSION', 'utf8').trim(); const down = was.localeCompare(to, 'en', { numeric: true }) > 0;
   if (was === to) { say('What it did:'); say('  nothing to update'); left([]); process.exit(0); }
   if (w.updateFails || w.updateFailsFrom === was) { console.error('update: the trial stopped'); process.exit(1); }
   if (down && w.trialDown) { for (const l of w.trialDown) say(l); say('== Rational Trains update: ' + was + ' → ' + to + ' (rollback)'); say('What needs your action (breaking, oldest first):'); say('  none'); say('What it did:'); say('  the trial: FAILED at the settings check (step 4); the old version is in place'); left(['do what the lines above name, then: node rational-trains/train/update.mjs']); process.exit(1); }
-  const env = { ...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'url.file://' + hub + '/.insteadOf', GIT_CONFIG_VALUE_0: 'https://github.com/' };
-  const g = (...x) => execFileSync('git', x, { env, stdio: 'pipe' });
+  const g = (...x) => execFileSync('git', x, { env: hubGit, stdio: 'pipe' });
   const settings = '.claude/settings.json'; const s = fs.existsSync(settings) ? JSON.parse(fs.readFileSync(settings, 'utf8')) : null; const pin = s?.extraKnownMarketplaces?.['rational-delivery']?.source;
-  g('switch', '-q', '-c', branch); fs.writeFileSync('rational-trains/VERSION', to + '\\n');
+  g('switch', '-q', '-c', branch);
+  if (pinned('RT_PIN_RELEASE')) fs.writeFileSync('rational-trains.pin', fs.readFileSync('rational-trains.pin', 'utf8').replace('=v' + was, '=v' + to).replace(/sha256:.*/, 'sha256:' + sha(path.join(hub, pinned('RT_PIN_SOURCE') + '.releases', 'v' + to, 'manifest.json'))));
+  else fs.writeFileSync('rational-trains/VERSION', to + '\\n');
+  if (w.losesRelease) fs.rmSync(path.join(process.env.HOME, '.local/share/rational-trains/versions', to), { recursive: true, force: true });
   if (pin && !w.noPin) { pin.ref = 'v' + to; fs.writeFileSync(settings, JSON.stringify(s, null, 2) + '\\n'); }
   if (down && s && (w.reorder || w.reword)) fs.writeFileSync(settings, JSON.stringify(w.reword ? { ...s, reworded: true } : Object.fromEntries(Object.entries(s).reverse()), null, 2) + '\\n');
   g('commit', '-qam', 'the update to ' + to); g('push', '-q', 'origin', 'HEAD:refs/heads/' + branch, 'HEAD:main'); g('switch', '-q', 'main');
@@ -328,10 +339,13 @@ else if (rel === 'train/ride-check.mjs') {
 else if (rel === 'train/uninstall.mjs') {
   const at = a[a.indexOf('--root') + 1]; const teammate = at.endsWith('.teammate'); const own = path.basename(at).replace(/\\.teammate$/, '');
   const skills = fs.existsSync(path.join(at, 'rational-trains', 'skills')) ? fs.readdirSync(path.join(at, 'rational-trains', 'skills')) : [];
-  for (const p of ['rational-trains', 'rational-trains.copy', 'rational-trains.env.example', ...skills.map((n) => '.claude/skills/' + n)]) fs.rmSync(path.join(at, p), { recursive: true, force: true });
+  for (const p of ['rational-trains', 'rational-trains.copy', ...(w.keepsPin && !teammate ? [] : ['rational-trains.pin']), 'rational-trains.env.example', ...skills.map((n) => '.claude/skills/' + n)]) fs.rmSync(path.join(at, p), { recursive: true, force: true });
   if (process.env.CLAUDE_CONFIG_DIR?.startsWith(path.dirname(hub) + '/')) for (const n of skills) fs.rmSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'skills', n), { recursive: true, force: true });
   const f = path.join(at, '.claude', 'settings.json');
   if (fs.existsSync(f)) { const s = JSON.parse(fs.readFileSync(f, 'utf8')); delete s.extraKnownMarketplaces; delete s.enabledPlugins; delete s.skillOverrides; fs.writeFileSync(f, JSON.stringify(s)); }
+  const ignore = path.join(at, '.gitignore'); const wt = path.join(path.dirname(at), '${MACHINE_NAMES.dispatcher}-' + own);
+  if (fs.existsSync(ignore) && !(w.keepsPin && !teammate)) fs.writeFileSync(ignore, fs.readFileSync(ignore, 'utf8').split('\\n').filter((l) => l !== '${IGNORE_LINE}').join('\\n'));
+  if (w.commits && !teammate) for (const x of [...(fs.existsSync(wt) ? [['worktree', 'remove', '--force', wt]] : []), ['switch', '-q', '-C', 'rational-trains/uninstall'], ['add', '-A'], ['commit', '-q', '--allow-empty', '-m', 'removed']]) execFileSync('git', ['-C', at, ...x]);
   for (const t of w.ticks ?? []) if (t.startsWith(process.env.HOME + '/')) fs.rmSync(t, { force: true });
   const account = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME, '.claude');
   if (w.pointers && !teammate) { fs.mkdirSync(path.join(account, 'skills', own), { recursive: true }); fs.writeFileSync(path.join(account, 'skills', own, 'SKILL.md'), 'the pointers, reconciled\\n'); }
@@ -341,9 +355,53 @@ else if (rel === 'train/uninstall.mjs') {
   if (!w.keepsLock) fs.rmSync(path.join(root, 'plugin-refresh'), { recursive: true, force: true });
   if (w.uninstallFails && !teammate) { say('FAILED: the watchdog'); process.exit(1); }
   const tab = teammate ? null : spawnSync('crontab', ['-l'], { encoding: 'utf8' });
-  if (tab?.status === 0) spawnSync('crontab', ['-'], { input: tab.stdout.split('\\n').filter((l) => l && !l.includes('${OLD_MACHINE_NAMES.dispatcher}-' + own + '/')).map((l) => l + '\\n').join('') });
+  if (tab?.status === 0 && !w.keepsSchedule) spawnSync('crontab', ['-'], { input: tab.stdout.split('\\n').filter((l) => l && !scheduled(l, own)).map((l) => l + '\\n').join('') });
   if (!teammate) spawnSync('systemctl', ['--user', 'disable', '--now', '${OLD_MACHINE_NAMES.watchdog}@' + own + '.timer']);
 } else if (rel !== 'quality/telemetry.mjs') { console.error('no stand-in for ' + rel); process.exit(1); }
+`;
+
+// `rt upgrade --pin` and `--unpin`, and `rt tick`, as this system's own launcher runs them; every other word of rt is the real one's.
+const RT = `import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process'; import { pathToFileURL } from 'node:url';
+const [word, ...a] = process.argv.slice(2); const hub = process.env.STANDIN_HUB; const version = process.env.RT_VERSION; const home = process.env.HOME;
+const from = (rel) => import(pathToFileURL(path.join(process.env.STANDIN_SYSTEM, rel)).href);
+const w = JSON.parse(fs.readFileSync(path.join(hub, 'world.json'), 'utf8')); fs.appendFileSync(path.join(hub, 'calls.log'), 'rt ' + [word, ...a].join(' ') + ' at ' + version + '\\n');
+const { PIN_FILE, IGNORE_LINE, pinText, readPin } = await from('lib/pin.mjs'); const { lay } = await from('lib/lay.mjs');
+const root = process.cwd(); const name = path.basename(root); const wt = path.join(path.dirname(root), '${MACHINE_NAMES.dispatcher}-' + name); const system = 'rational-trains';
+if (word === 'tick') {
+  const at = a[a.indexOf('--checkout') + 1]; if (!w.tickSkips) lay(at, undefined, { home });
+  console.log('2026-11-06T09:30:00Z | - | - | - | ' + (w.tickSkips ? 'skipped: the previous tick still runs' : fs.existsSync(path.join(at, system, 'train/dispatch.sh')) ? 'idle: no ready train' : 'FAILED: no release there')); process.exit(0);
+}
+const { beginUpgrade, endUpgrade, setEntry } = await from('train/upgrade-record.mjs'); const { sourceOf, releasesDir, COPY_FILE } = await from('lib/system-root.mjs'); const { sha256 } = await from('lib/laid.mjs');
+const env = { ...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'url.file://' + hub + '/.insteadOf', GIT_CONFIG_VALUE_0: 'https://github.com/' };
+const g = (at, ...x) => execFileSync('git', ['-C', at, ...x], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const move = a.includes('--pin') ? 'pin' : 'copy'; const id = a[a.indexOf('--deployment') + 1]; const release = path.join(releasesDir(home), version);
+const entry = { state: 'queued', stage: null, from: version, to: version, by: 'person', waits: null, pr: null, why: null, command: null, note: null, log: '', tail: null, trial: null, session: null, move };
+const end = (more, code, line) => { setEntry(home, id, { ...entry, ...more }); endUpgrade(home); console.log(id + ': ' + line); process.exit(code); };
+beginUpgrade(home, { to: version, by: 'person', queued: { [id]: entry }, kept: [] });
+if (w.moveFails) end({ state: 'failed', stage: 'checks', why: 'the checks of the move failed' }, 1, 'failed at checks');
+g(root, 'fetch', '-q', 'origin');
+if ((readPin(root, { ref: 'origin/main' }) ? 'pin' : 'copy') !== move) {
+  const trial = path.join(path.dirname(root), name + '-trial'); const branch = system + '/update-' + version + '-' + move; const source = sourceOf(root); const ignore = path.join(trial, '.gitignore');
+  g(root, 'worktree', 'add', '-q', '-b', branch, trial, 'origin/main');
+  if (move === 'pin') {
+    fs.writeFileSync(path.join(trial, PIN_FILE), pinText({ release: version, manifest: sha256(fs.readFileSync(path.join(release, 'manifest.json'))), source })); fs.appendFileSync(ignore, IGNORE_LINE + '\\n');
+    fs.rmSync(path.join(trial, COPY_FILE)); g(trial, 'rm', '-r', '-q', '--cached', system); g(trial, 'add', '-A'); if (w.leavesTracked) g(trial, 'add', '-f', system + '/VERSION');
+  } else {
+    fs.rmSync(path.join(trial, PIN_FILE)); fs.writeFileSync(ignore, fs.readFileSync(ignore, 'utf8').replace(IGNORE_LINE + '\\n', ''));
+    execFileSync(process.execPath, [path.join(release, system, 'ci/copy-refresh.mjs'), '--root', trial, '--to', 'v' + version, '--source', source], { env, stdio: 'pipe' });
+    if (w.editsCopy) { fs.appendFileSync(path.join(trial, system, 'README.md'), 'An edit.\\n'); execFileSync(process.execPath, [path.join(release, system, 'ci/copy-integrity.mjs'), '--write', '--source', source, '--commit', 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe', '--root', trial], { env, stdio: 'pipe' }); }
+    g(trial, 'add', '-A');
+  }
+  g(trial, 'commit', '-q', '-m', 'the move'); g(trial, 'push', '-q', 'origin', branch);
+  const repo = process.env.STANDIN_OWNER + '/' + name; const url = execFileSync('gh', ['pr', 'create', '--repo', repo, '--head', branch], { encoding: 'utf8' }).trim();
+  g(root, 'worktree', 'remove', '--force', trial); const number = Number(url.split('/').at(-1));
+  end({ state: 'waiting', stage: 'merge', waits: { for: 'owner', what: 'your merge of PR #' + number, train: null }, pr: { number, url } }, 0, 'waiting for your merge of PR #' + number);
+}
+if (move === 'copy') for (const at of [root, wt]) if (!g(at, 'ls-files', '--', system)) fs.rmSync(path.join(at, system), { recursive: true, force: true });
+g(root, 'merge', '-q', '--ff-only', 'origin/main');
+g(wt, 'checkout', '-q', '--detach', 'origin/main');
+if (move === 'pin' && !g(root, 'ls-files', '--', system)) for (const at of [root, wt]) lay(at, undefined, { home });
+end({ state: 'updated', to: version }, 0, 'on ' + (move === 'pin' ? 'a pin' : 'a committed copy') + ' of ' + version);
 `;
 
 export function world() {
@@ -354,10 +412,10 @@ export function world() {
   for (const d of [hub, path.join(hub, OWNER), bin, home]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(hub, 'world.json'), JSON.stringify({ proof: 'none', canary: 'riding', go: false, checkRed: false }));
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', path.join(hub, OWNER, 'my-product.git')]);
-  for (const [name, text] of [['gh', GH], ['claude', CLAUDE], ['crontab', CRONTAB], ['systemctl', SYSTEMCTL], ['launchctl', LAUNCHCTL], ['tools.cjs', TOOLS]]) fs.writeFileSync(path.join(bin, name), text, { mode: 0o755 });
+  for (const [name, text] of [['gh', GH], ['claude', CLAUDE], ['crontab', CRONTAB], ['systemctl', SYSTEMCTL], ['launchctl', LAUNCHCTL], ['tools.cjs', TOOLS], ['rt.mjs', RT]]) fs.writeFileSync(path.join(bin, name), text, { mode: 0o755 });
   const gitconfig = path.join(root, 'gitconfig');
   fs.writeFileSync(gitconfig, '[user]\n\tname = t\n\temail = t@t\n[protocol "file"]\n\tallow = always\n');
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:CLAUDE|ANTHROPIC)/.test(k))), PATH: `${bin}${path.delimiter}${process.env.PATH}`, GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: '1', STANDIN_HUB: hub, STANDIN_OWNER: OWNER, STANDIN_STATE_HOME: STATE_HOME, STANDIN_DISPOSABLE: DISPOSABLE.source, HOME: home };
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:CLAUDE|ANTHROPIC)/.test(k))), PATH: `${bin}${path.delimiter}${process.env.PATH}`, GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: '1', STANDIN_HUB: hub, STANDIN_SYSTEM: systemRoot(), STANDIN_OWNER: OWNER, STANDIN_STATE_HOME: STATE_HOME, STANDIN_DISPOSABLE: DISPOSABLE.source, HOME: home };
   // The rehearsal's own clone and pushes reach the hub; bootstrap still reads a GitHub origin (git remote get-url expands insteadOf).
   const insteadOf = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.file://${hub}/.insteadOf`, GIT_CONFIG_VALUE_0: 'https://github.com/' };
   /** @type {string[]} */
@@ -371,7 +429,8 @@ export function world() {
   const io = {
     ...rehearsalIo(),
     run: (/** @type {string} */ file, /** @type {string[]} */ args, /** @type {any} */ o = {}) => {
-      const r = spawnSync(file, args, { cwd: o.cwd, input: o.input, env: { ...(o.env ?? env), ...(file === 'git' ? insteadOf : {}) }, encoding: 'utf8', timeout: 120_000 });
+      const stood = path.basename(file) === 'rt' && ['upgrade', 'tick'].includes(args[0]);
+      const r = spawnSync(stood ? process.execPath : file, stood ? [path.join(bin, 'rt.mjs'), ...args] : args, { cwd: o.cwd, input: o.input, env: { ...(o.env ?? env), ...(file === 'git' ? insteadOf : {}) }, encoding: 'utf8', timeout: 120_000 });
       return { status: r.error ? null : r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
     },
     env,
@@ -382,7 +441,7 @@ export function world() {
     now: () => new Date(`${DATE}T09:30:00Z`),
     home,
     platform: 'linux',
-    tool: (/** @type {string} */ system, /** @type {string} */ rel) => (tools.push([system, rel]), rel === 'lib/plugin-version.mjs' ? [process.execPath, path.join(system, rel)] : [process.execPath, path.join(bin, 'tools.cjs'), rel]),
+    tool: (/** @type {string} */ system, /** @type {string} */ rel) => (tools.push([system, rel]), ['lib/plugin-version.mjs', 'ci/copy-integrity.mjs'].includes(rel) ? [process.execPath, path.join(system, rel)] : [process.execPath, path.join(bin, 'tools.cjs'), rel]),
     /** The system's own checkout, even where a product's lanes run these tests (#1100). @type {() => string | null} */
     copy: () => null,
     /** Never the machine's own journal (#2334). */

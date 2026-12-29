@@ -12,9 +12,9 @@ import { loadFacts, productLabel } from '../../../lib/product.mjs';
 import { githubApprovals } from '../../../lib/code-host/github/owners.mjs';
 import { minutesOf } from '../../../lib/launchd.mjs';
 import { CAR_GATING_REVIEWER, ENV_FILE, googleCloudOff, isMainModule, loadSettings, localFilesOf, MACHINE_DIR, PRODUCT_FILE, REGISTRY, REPO_ROOT } from '../../../lib/settings.mjs';
-import { PUBLIC_SOURCE, SYSTEM_FOLDER, systemPrefix, systemRoot } from '../../../lib/system-root.mjs';
+import { PIN_FILE } from '../../../lib/pin.mjs';
+import { PUBLIC_SOURCE, SYSTEM_FOLDER, systemFolderOf, systemPrefix, systemRoot } from '../../../lib/system-root.mjs';
 import { bqMs } from '../../../lib/time.mjs';
-import { rtVersion } from '../../../lib/version.mjs';
 import { ghText } from '../../../quality/gh.mjs';
 import { projectView } from '../../../lib/code-host/github/board.mjs';
 import { ofRepo } from '../../../quality/journal.mjs';
@@ -60,11 +60,11 @@ export const RUNGS = Object.freeze([
 /** @param {string | null} root */
 const systemIn = (root) => (root ? ([path.join(root, SYSTEM_FOLDER), root].find((dir) => fs.existsSync(path.join(dir, 'train', 'dispatch.sh'))) ?? null) : null);
 
-/** Names, places and switches only: never a secret's value. @param {import('../../../lib/settings.mjs').Settings} s */
-function installationFacts(s) {
+/** Names, places and switches only: never a secret's value. @param {import('../../../lib/settings.mjs').Settings} s @param {string} [root] */
+function installationFacts(s, root = REPO_ROOT) {
   const deployment = s.get('deployment') ?? null;
   return {
-    version: rtVersion(),
+    version: fs.existsSync(path.join(root, PIN_FILE)) ? `the release that \`${PIN_FILE}\` names` : `the one in \`${path.posix.join(systemFolderOf(root), 'VERSION')}\``,
     deployment: deployment ?? 'the first deployment (RT_DEPLOYMENT unset)',
     journal: googleCloudOff(s) ? 'local: the journal in SQLite and the tests on this machine (RT_GCP_PROJECT=none)' : `cloud: the journal in BigQuery (project ${s.get('project')}, dataset ${s.get('dataset')}), the tests in Cloud Build`,
     carReviewers: s.get('carReviewers') ?? CAR_GATING_REVIEWER,
@@ -91,7 +91,7 @@ export const carBody = (f, rt = systemPrefix()) =>
     '',
     `A page \`${PAGE}\` that describes this installation, from these facts (the setup wizard read them; no secret's value is among them):`,
     '',
-    `- the system's version: ${f.version}`,
+    `- the system's version: ${f.version} (the page says where it is held, never the number, which the next update changes)`,
     `- the deployment: ${f.deployment}`,
     `- cloud or local: ${f.journal}`,
     `- the reviewers: per car \`${f.carReviewers}\` (RT_CAR_REVIEWERS), per train \`${f.closeoutReviewers}\` (RT_CLOSEOUT_REVIEWERS)`,
@@ -219,7 +219,7 @@ const warningLine = (warning) =>
 /** @param {FileOptions} [o] @param {{ car?: number, train?: number, lint?: { ok: boolean, line: string, warnings?: string[] } }} [got] */
 export function fileProof(o = {}, got = {}) {
   return fileTrain(o, got, (settings) => {
-    const body = carBody(installationFacts(settings));
+    const body = carBody(installationFacts(settings, o.root));
     return {
       shape: PROOF,
       bodies: [body],

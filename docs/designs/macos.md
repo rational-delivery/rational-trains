@@ -184,9 +184,12 @@ login, the checkout's folder, sleep on AC, and both agents
 
 ### `ci/macos-check.mjs`: the one acceptance run on a real Mac
 
-The owner runs it once on his own Mac, from a clean checkout of the train branch:
-`node ci/macos-check.mjs`, about 15 minutes, in a logged-in desktop session
-(the `gui/<uid>` domain, not ssh alone), on power. Off macOS it refuses before
+A session runs it, over SSH, on the home lab's Mac (`air-andy`, the factory's macOS
+runner) and nowhere else (the owner's decision, 2026-12-27, #2815). It is never a step
+the owner does by hand, so no close-out lists it among the owner's manual steps. It runs
+from a clean checkout of the train branch: `node ci/macos-check.mjs`, about 15 minutes,
+on power, while the runner's user is logged in to its desktop (the `gui/<uid>` domain,
+which an SSH login alone does not make). Off macOS it refuses before
 any stage, a platform stand-in included, and it reads no flag but `--help`.
 Each stage is one line, `PASS`, `FAIL <reason>` or `SKIP <reason>`, and a
 FAIL stops only the stages that need it:
@@ -204,12 +207,16 @@ FAIL stops only the stages that need it:
   dialog can be answered), and one `claude -p` in the reviewer's environment.
   It runs on the same filtered environment as every other stage (#314): a
   shell's `GATE_USAGE_URL` would point the usage read at a stand-in.
+  On the lab's Mac it is a FAIL until the owner decides otherwise: that user
+  also runs CI jobs, which could read a Claude login, so it has none.
 - `install`: #198's bootstrap into a scratch product from a bare clone tagged
   at `HEAD`; the product is switched back to `main` and fast-forwarded to
   bootstrap's one commit (#339), so the scratch origin `agents` clones carries
   the dispatcher. Then the wizard by an answers file (local mode, every yes/no
-  answered no), and the read-back: `RT_GCP_PROJECT=none`, "The product's file"
-  complete, and `--check`'s "This machine" lines.
+  answered no), whose files are committed and put on `origin/main` as a person
+  would (#2815), and the read-back: `RT_GCP_PROJECT=none`, "The product's file"
+  with no ❌ (a FAIL names each item that has one), and `--check`'s "This
+  machine" lines.
 - `agents`, under a scratch HOME: `dispatch.sh --install` for the scratch
   deployment, its LaunchAgent loaded, linted and kicked into one tick line,
   the watchdog loaded, both listed. Then the scratch product pins its own
@@ -225,9 +232,10 @@ FAIL stops only the stages that need it:
   that ran is the installed one.
 - `local`: SKIP until #208's rehearsal (0.7.13).
 
-**The `release` stage has not been run on a Mac.** It was written on Linux, where its test runs its commands with a local
-folder in place of nodejs.org. Its first run on a Mac is the owner's, at the close-out of train #2453. Nor has the move
-to `rt tick` in `agents` (#2765), whose test puts a stand-in in place of launchd.
+**The `release` stage and the move to `rt tick` in `agents` (#2765) have both run on a Mac**, on 2026-12-27, on v0.8.11
+([the report on #193](https://github.com/omicron-soft/rational-trains/issues/193#issuecomment-8119085976)): `release` passed
+in the standard run, and `agents` in a second run that passed over #2815's false FAIL of `install`. On Linux, `release`'s
+test puts a local folder in place of nodejs.org, and the move's test a stand-in in place of launchd.
 
 **It never touches** an existing LaunchAgent (it loads, kicks and boots out
 only labels ending in `rtcheck-<pid>`), a Keychain item (read only: attributes and exit
@@ -269,3 +277,5 @@ three: the scratch product on `main` after bootstrap, the login stage's
 filtered environment, and a smoke label the `tests` stage left loaded booted
 out, one loaded before it kept. #2680's runs the `release` stage whole on Linux, on
 a release of this tree, and again on one whose Node reaches nothing, which fails.
+`ci/test/macos-check-install-2815.test.mjs` runs the `install` stage alone, in a
+scratch folder, with the real bootstrap, wizard and `deployment.mjs --check`.

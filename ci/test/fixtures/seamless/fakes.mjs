@@ -93,11 +93,13 @@ function pullRequest() {
   if (a[1] === 'view') fail(`no pull requests found for branch "${a[2]}"`);
 }
 
-/** The hub's issues.json: each number's body. */
+/** The hub's issues.json: each number's body, or its fields. */
 function issue() {
-  const body = json(path.join(hub, 'issues.json'), {})[String(a[2])];
+  const kept = json(path.join(hub, 'issues.json'), {})[String(a[2])];
   if (a[1] === 'comment') done();
-  if (a[1] === 'view' && body != null) opt('--json') === 'body' ? answer({ body }) : done();
+  if (a[1] !== 'view' || kept == null) return;
+  const fields = typeof kept === 'string' ? { body: kept } : kept;
+  opt('--json') in fields ? answer(fields) : done();
 }
 
 function gh() {

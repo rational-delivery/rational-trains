@@ -103,6 +103,17 @@ function unmarked(was, { head, before }) {
   return sha === head ? null : { ...was.failed, from: { version, sha }, migrated: version, commands: [] };
 }
 
+/** The activation this deployment's worktree is left in, by its record, a release's from before the mark included; null for none. @param {{ home: string, deployment: string | null, wt: string, run?: Run }} o @returns {Unfinished | null} */
+export function unfinishedAt({ home, deployment, wt, run = runCommand }) {
+  const git = (/** @type {string[]} */ args) => run('git', ['-C', wt, ...args]);
+  const before = () => {
+    const sha = git(['rev-parse', '-q', '--verify', 'HEAD@{1}']).stdout.trim();
+    return { version: installedAt(git, sha).version, sha };
+  };
+  const migrated = readLedger(ledgerFile(home, deployment)).migrated ?? null;
+  return openAt(readActivation(home, deployment), { head: git(['rev-parse', 'HEAD']).stdout.trim(), version: installedAt(git).version, migrated, before });
+}
+
 /** @param {string} text */
 const firstLine = (text) => String(text ?? '').trim().split('\n')[0];
 /** @param {unknown} error */
@@ -317,12 +328,7 @@ function passOf(given, env) {
   const ticks = { ...env, HOME: home, RT_DEPLOYMENT: deployment ?? '' };
   const inWorktree = (/** @type {string[]} */ args) => git(wt, args);
   const { version, pinned } = installedAt(inWorktree);
-  const ledger = ledgerFile(home, deployment);
-  const before = () => {
-    const sha = inWorktree(['rev-parse', '-q', '--verify', 'HEAD@{1}']).stdout.trim();
-    return { version: installedAt(inWorktree, sha).version, sha };
-  };
-  const open = openAt(readActivation(home, deployment), { head, version, migrated: readLedger(ledger).migrated ?? null, before });
+  const open = unfinishedAt(given);
   return {
     ...given,
     git,
@@ -339,7 +345,7 @@ function passOf(given, env) {
     state,
     record: activationFile(home, deployment),
     cand: path.join(state, CANDIDATE),
-    ledger,
+    ledger: ledgerFile(home, deployment),
     target: { version: null, sha: null },
     step: 'fetch',
     saved: [],

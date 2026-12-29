@@ -72,9 +72,12 @@ each name came from. What the name changes, each built in one place and each the
   ([Quality metrics](quality-metrics.md#the-worktree-prefix-per-deployment-1644), #1644);
 - the Gemini job's `REPO` for each of its runs (#1645, [Cloud reviewer](cloud-reviewer.md#each-run-names-its-repository-1645)).
 
-**Shared on purpose**: the usage cache (the one subscription's windows) and the release queue's lock
-`~/.rational-trains/release.lock`, or `~/.gstack/release.lock` as the state folder above (the owner's decision on train
-#1647: two repositories' releases run one at a time on one box).
+**Shared on purpose**: the usage cache (the one subscription's windows).
+
+**The release queue's lock is per repository and target** (#2824), so two deployments' releases run side by side. Until
+then one lock served the whole machine, the owner's decision on train #1647. A deployment still on an older release takes
+`~/.rational-trains/release.lock` alone, and its releases and every other one here run one after the other until it
+updates ([Train dispatcher](train-dispatcher.md#two-dispatchers-on-one-machine-1636)).
 
 ## 2. The product's file
 

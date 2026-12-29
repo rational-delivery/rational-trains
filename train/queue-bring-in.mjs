@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { layWorktree } from '../lib/lay-worktree.mjs';
+import { clearLaid, layWorktree } from '../lib/lay-worktree.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
 import { loadSettings, ownSettings, PRODUCT_FILE, REGISTRY, useRegistry } from '../lib/settings.mjs';
 import { SYSTEM_FOLDER, systemPrefix, systemRoot } from '../lib/system-root.mjs';
@@ -51,13 +51,15 @@ async function settingsCodeOf(root) {
 /**
  * The merged tree's own code judges its settings files, throwing on a name it does not know, and every loader made from then
  * on reads by its registry, beside the entries only this older code asks for. A pin the merge moved is laid first: git holds
- * none of its files. Nothing is read when the merge moved none of it.
+ * none of its files; and where the merge took the pin out, what the lay left beside the copy goes (#2828). Nothing is read when the
+ * merge moved none of it.
  * @param {{ sh: Sh, from: string, root?: string, repoRoot?: string }} o @returns {Promise<boolean>} whether it moved
  */
 export async function readMergedSettings({ sh, from, root = systemRoot(), repoRoot = process.cwd() }) {
   const paths = [`${systemPrefix()}lib`, `${systemPrefix()}settings.defaults.conf`, PRODUCT_FILE, PIN_FILE];
   const moved = sh('git', ['diff', '--name-only', from, 'HEAD', '--', ...paths]).split('\n').filter(Boolean);
   if (!moved.length) return false;
+  if (moved.includes(PIN_FILE)) clearLaid(repoRoot);
   const system = moved.includes(PIN_FILE) && layWorktree(repoRoot) ? path.join(repoRoot, SYSTEM_FOLDER) : root;
   const merged = await settingsCodeOf(system);
   loadSettings({ registry: merged.REGISTRY, retired: merged.RETIRED, systemFile: path.join(system, 'settings.defaults.conf'), repoRoot }).check();

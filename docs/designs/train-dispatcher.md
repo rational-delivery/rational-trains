@@ -868,7 +868,7 @@ the car for the owner when it:
   (`RT_MIGRATIONS_DIR`);
 - changes the merge and review policy: `instructions/release.md`,
   `instructions/reviews.md`, `lib/reviewers.mjs`, the queue and its checks
-  (`train/release-queue.mjs`, `train/queue-*.mjs`, `train/locked-reports.mjs`,
+  (`train/release-queue.mjs`, `train/release-lock.mjs`, `train/queue-*.mjs`, `train/locked-reports.mjs`,
   `lib/car-issue.mjs`, `lib/paths-of-tests.mjs`), the tripwire itself
   (`train/tripwire.mjs`, `train/tripwire-scope.mjs`), its matcher
   (`lib/glob.mjs`) and the comparison that clears a cosmetic change
@@ -3096,14 +3096,35 @@ a dispatcher finds it; a kicked tick passes one set in the environment on).
   `~/.rational-trains/usage-cache.json` is the reading of the 5-hour and weekly
   windows, which are the one subscription's whichever deployment's gate reads
   them (`usage.mjs`).
-- **The release queue's lock stays shared, on purpose** (#1637, the owner's
-  decision on the go of train #1647, option 1): `~/.rational-trains/release.lock`
-  never takes the deployment's name, so two repositories' releases run one at
-  a time on one box. Each release runs the cloud tests, a merge and a
-  production check; two at once would compete for the same machine, the same
-  Google Cloud project and the same GitHub limits, and a second deployment's
-  car only waits its turn, as a parallel car of one train does. The reason is
-  written beside `LOCK` in `release-queue.mjs`, and a test holds the path.
+- **The release queue's lock is per repository and target** (#2824,
+  `train/release-lock.mjs`). It protects one branch's order: the queue brings
+  the target in, tests that tree and merges, so two releases into one branch
+  of one repository never interleave. Releases into two repositories, or into
+  two branches of one, run side by side.
+  - **The file** is `release-<owner>-<repo>-<target>-<digest>.lock` in the
+    state root, its holder's note beside it with `.json`. The deployment's name
+    is not in it, so two deployments of one repository share it.
+  - **A train's own release holds two**: `main`'s, then its train branch's,
+    since a car merged into that branch meanwhile would change the tree under
+    test. A car's release holds its train branch's alone.
+  - **Beside an older release.** A queue from before #2824 knows
+    `release.lock` alone and takes it exclusively. A new one holds it too, but
+    shared, for as long as it runs: new ones never wait on each other there,
+    an older one and a new one still run one after the other, and
+    `--what-runs` sees a release as before. An older queue starts only once no
+    new one runs, so on a busy machine it can reach its wait's limit (exit 75,
+    nothing released): run it again.
+  - **The order is the same in every queue**: the target's lock, the train
+    branch's, then `release.lock`. So two never wait on each other in a ring.
+    One limit, `--wait`, covers all three, and the wait's line says which one
+    it waits for and who holds it.
+  - **This changed the owner's decision** on the go of train #1647 (#1637,
+    option 1), which kept one lock for the machine so that two repositories'
+    releases would not compete for it, for the Google Cloud project and for
+    GitHub's limits. Lanes already run their tests side by side, and a run on
+    this machine has its own one-at-a-time slot (`ci/local-run.sh`). On
+    2026-12-27 a release waited behind another product's for nothing, and the
+    owner asked for this. How many releases run at once has no limit.
 - **The state folder is the system's own, `~/.rational-trains`** (#110), no
   longer gstack's `~/.gstack`, which is gstack's own clone on a machine that
   has it. Where an older system kept its state in `~/.gstack` (one of
@@ -3864,11 +3885,15 @@ folder to the checkout's root (the first folder with a `.git`) and stays
 silent outside a repository, under `-p`, and where the root holds
 `rational-trains/`, `rational-trains.env` or `train/setup/wizard.mjs` (the
 system's own repository); `$.store` keeps the repositories already told, by
-their common git dir, so a linked worktree of one is not told again (#1816). A
+their common git dir, so a linked worktree of one is not told again (#1816).
+Where the root holds `rational-trains.pin` and no `rational-trains/`, as a fresh
+clone does, the product is installed: whatever `rational-trains.env` is there,
+the line says `rt lay` instead, once, under a key of its own (#2827). A
 `hooks.json` names one module per plugin (`claude plugin validate`, 2.1.325),
 so `trains-status.mjs` calls it. Claude Code raises no event at a plugin's
 install, so the plugin's catalog description carries the same line. Tests:
-`cloud-reviewer/test/plugin-hint-1177.test.mjs`.
+`cloud-reviewer/test/plugin-hint-1177.test.mjs`,
+`ci/test/pinned-clone-2827.test.mjs`.
 
 **The check** (Claude Code 2.1.319, 2026-11-09): a plugin's own
 `settings.json` with a `statusLine` was tried in a session started with
@@ -4664,7 +4689,7 @@ dispatcher's reads and comments, and the make-up lint.
   - the release queue (`liveSh`): each `gh` call with its own limit and
     `SIGKILL` (#1258), its reads still tried again after a failure, but never
     after a rate limit the wrapper has already waited out, which would hold
-    the machine-wide lock for another back-off. A call the queue never
+    the release lock for another back-off. A call the queue never
     repeats (`retrySafe` false: the merge, a comment, an edit) gets
     `waits: []`, made once with no wait and no REST twin (#1961): a merge
     slept on and made again would land on whatever the target became during
@@ -5133,7 +5158,7 @@ and exits 0. It checks this deployment's tick (`dispatch-tick.lock` held),
 this deployment's train (`dispatch-lock.json` there, its train and
 `startedAt` named; `--status` tells a stale one), both in
 `DISPATCH_STATE_DIR` when it is set, as `dispatch.sh` keeps them, and the
-machine's release (`release.lock` held). A `flock` that cannot run is "not known" and exits 1
+machine's releases (`release.lock` held, by any of them). A `flock` that cannot run is "not known" and exits 1
 too; nothing is guessed. `whatRuns()` is the function behind it, and
 `--move-state` reads its locks through the same helpers. `dispatcherStep()`
 in `train/dispatch-cron.mjs` moves the dispatcher's worktree to the fetched

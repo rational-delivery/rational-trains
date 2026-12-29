@@ -61,6 +61,7 @@ test('[2742-5820af] the queue own step message and train comment preserve the ne
     assert.equal(cmd, 'git', 'all commands stay in the fixture');
     if (args[0] === 'rev-parse') {
       if (args.includes('MERGE_HEAD') || args.includes('--git-path')) return '';
+      if (args.includes('origin/train/0.5.x')) return 'b'.repeat(40);
       return args.includes('--abbrev-ref') ? branch : head;
     }
     if (args[0] === 'branch') return branch;

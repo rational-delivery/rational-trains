@@ -28,7 +28,7 @@ const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8',
 const RELEASES = ['0.6.4', '0.6.9', '0.7.16', '0.7.17', '0.7.30', '0.7.47', '0.8.0', '0.8.2', '0.8.5', '0.9.0', '0.9.1', '1.0.0', '1.0.3', '1.1.0'];
 const CHANGELOG = (versions) => `# Changelog\n\n${[...versions].reverse().map((v) => `## ${v} — 2026-12-01\n\n- **Release ${v}** (#1).\n`).join('\n')}`;
 const SOURCE = 'example-owner/example-system';
-const KEEP = /reinstall, keeping the journal: .*train\/uninstall\.mjs --root \S+ --keep-journal, then node .*train\/setup\/bootstrap\.mjs --root \S+(?: --source \S+)? --to v[\d.]+, then \/rt-setup/;
+const KEEP = /reinstall, keeping the journal: .*train\/uninstall\.mjs --root \S+ --keep-journal, then node .*train\/setup\/bootstrap\.mjs --root \S+(?: --source \S+)? --to v[\d.]+(?: --copy)?, then \/rt-setup/;
 
 const TRIAL = path.join(dir, 'trial');
 copySystem(path.join(TRIAL, SYSTEM_FOLDER), { tests: false });
@@ -66,6 +66,7 @@ test('[1982-ae85c9] within the line and from the last of the line before are acc
     else assert.ok(why?.startsWith(`${from} → ${to} is outside the releases ${to} updates from (any ${to.split('.').slice(0, 2).join('.')} release`) && KEEP.test(why), `${from} → ${to}: ${why}`);
   }
   assert.match(String(outsideRange({ from: '0.8.2', to: '0.9.1' }, TRIAL, changelog)), /\(any 0\.9 release, or 0\.8\.5, the last of 0\.8\)/);
+  for (const [from, to, copy] of [['0.8.2', '0.9.1', true], ['0.7.16', '0.8.0', false]]) assert.equal(outsideRange({ from, to }, TRIAL, changelog)?.includes(`--to v${to} --copy, then`), copy, `a committed copy stays one, by a word that ${to} knows`);
   assert.equal(supportedRange('0.7.47', RELEASES), null, 'a target before 0.8.0 declares no range');
   assert.equal(outsideRange({ from: '0.9.1', to: '0.8.5' }, TRIAL, changelog), null, "a rollback is #953's");
 
@@ -198,9 +199,9 @@ test("[1982-759c56] the release notice says when the copy is outside the newest 
   fs.mkdirSync(path.join(at, 'plugin/.claude-plugin'), { recursive: true });
   fs.copyFileSync(path.join(systemRoot(), '.claude-plugin/marketplace.json'), path.join(at, 'plugin/.claude-plugin/marketplace.json'));
   const adapter = { name: 'https://github.com/acme/rt.git', repo: 'acme/rt', pinned: null, tags: async () => RELEASES.slice(0, 8).map((v, i) => `${String(i).padStart(40, '0')}\trefs/tags/v${v}`).join('\n'), changelog: async () => null };
-  const read = async (running, now) => {
+  const read = async (running, now, { adapter: of = adapter, root = at } = {}) => {
     fs.writeFileSync(path.join(at, 'plugin/.claude-plugin/plugin.json'), JSON.stringify({ name: 'rational-trains', version: running }));
-    return check({ pluginRoot: path.join(at, 'plugin'), home: path.join(at, 'home'), account: path.join(at, 'account'), now, adapter });
+    return check({ pluginRoot: path.join(at, 'plugin'), home: path.join(at, 'home'), account: path.join(at, 'account'), now, adapter: of, root });
   };
   const outside = await read('0.7.16', new Date('2026-12-04T12:00:00.000Z'));
   assert.equal(outside.latest, '0.8.2');
@@ -211,6 +212,11 @@ test("[1982-759c56] the release notice says when the copy is outside the newest 
   const other = /** @type {any} */ ({ name: 'x', repo: null, pinned: null });
   const reading = readingOf({ running: '0.8.2', cache: { source: sourceKey(other), latest: '0.9.1', range: supportedRange('0.9.1', RELEASES) }, adapter: other, cat: { marketplace: 'm', key: 'k' } });
   assert.match(String(reading.outside), /^0\.8\.2 → 0\.9\.1 is outside the releases 0\.9\.1 updates from \(any 0\.9 release, or 0\.8\.5, the last of 0\.8\)/);
+  const newer = { ...adapter, name: 'https://github.com/acme/newer.git', tags: async () => RELEASES.slice(0, 11).map((v, i) => `${String(i).padStart(40, '0')}\trefs/tags/v${v}`).join('\n') };
+  const remedy = async () => String((await read('0.8.2', new Date('2026-12-04T12:02:00.000Z'), { adapter: newer })).outside).includes('--to v0.9.1 --copy, then');
+  assert.equal(await remedy(), true, 'a committed copy stays one');
+  fs.writeFileSync(path.join(at, 'rational-trains.pin'), '');
+  assert.equal(await remedy(), false, 'a pinned product stays on its pin');
   const E = new Proxy({}, { get: (_, type) => (props) => ({ type, props }) });
   const texts = (n) => (n == null || typeof n !== 'object' ? (n == null ? [] : [String(n)]) : Array.isArray(n) ? n.flatMap(texts) : texts(n.props?.children));
   assert.ok(texts(releaseBox(E, { data: outside })).includes(`⚠ ${outside.outside}`), 'the pane says it');

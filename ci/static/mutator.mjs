@@ -15,7 +15,7 @@ import { changesSince, gitIn } from '../select-tests.mjs';
 import { measuredSources, stage } from './crapper.mjs';
 import { parseEdn } from './edn.mjs';
 import { ROOT, SYSTEM_DIR } from './ratchet.mjs';
-import { GROUPS, MAX_LIMIT_MS, lcovFiles } from './run.mjs';
+import { GROUPS, lcovFiles } from './run.mjs';
 import { stateDir } from '../../lib/files.mjs';
 import { product, testTiers } from '../../lib/product.mjs';
 import { profileSaid, SCORE, scoreOf } from '../../lib/seams/mutation.mjs';
@@ -32,7 +32,7 @@ export const CLASSES = Object.freeze([
   { class: 'mutation', metric: 'mutant-survived', unit: 'findings', direction: 'lower' },
   { class: 'mutation', metric: 'uncovered', unit: 'uncovered sites', direction: 'lower' },
 ]);
-export const LIMIT_MS = MAX_LIMIT_MS;
+export const LIMIT_MS = 300_000;
 export const RULE = 'mutant-survived';
 /** The part of the limit kept to stop the tests and return the files that finished. */
 export const RESERVE_MS = 20_000;

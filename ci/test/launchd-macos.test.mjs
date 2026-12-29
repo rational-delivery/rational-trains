@@ -10,6 +10,7 @@ import path from 'node:path';
 import { agentFile, agentState, agentsOf, LABEL_PREFIX, labelOf, loadAgent, minutesOf, NOT_OURS, readAgent, renderAgent, unloadAgent } from '../../lib/launchd.mjs';
 import { ConfigError, RESERVED_DEPLOYMENTS } from '../../lib/settings.mjs';
 import { SCHEDULE } from '../../lib/schedule.mjs';
+import { unlessReal } from './fixtures/stubs.mjs';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'rt-189-'));
 const ODD = "/Users/a b/it's & <co>";
@@ -260,7 +261,7 @@ test('plutil -lint passes both rendered agents', DARWIN, () => {
   }
 });
 
-test('a throwaway agent loads, reads as loaded, unloads and leaves no file', DARWIN, () => {
+test('a throwaway agent loads, reads as loaded, unloads and leaves no file', { skip: DARWIN.skip || unlessReal('launchctl') }, () => {
   const label = `${LABEL_PREFIX}.smoke-${process.pid}`;
   const home = os.homedir();
   const text = renderAgent({ label, program: ['/usr/bin/true'], interval: 3600 });

@@ -24,6 +24,7 @@ import { keepRun, keptRun } from '../../train/update-trial.mjs';
 import { planOf } from '../../train/upgrade.mjs';
 import { readUpgrade, SESSION_MARK, setSession } from '../../train/upgrade-record.mjs';
 import { DISPOSABLE } from '../../train/uninstall.mjs';
+import { stubbedPath } from './fixtures/stubs.mjs';
 
 const ROOT = systemRoot();
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'upgrade-2675-')));
@@ -220,7 +221,7 @@ test('[2675-a2bd27] --all takes three deployments past one with a train and one 
 
   const { since, tail, ...blog } = m.entry('blog');
   assert.deepEqual(blog, {
-    state: 'failed', stage: 'checks', from: N, to: N1, by: 'person', waits: null, pr: { number: 7, url: 'https://example.test/example/blog/pull/7' },
+    state: 'failed', stage: 'checks', from: N, to: N1, move: null, by: 'person', waits: null, pr: { number: 7, url: 'https://example.test/example/blog/pull/7' },
     why: 'the cloud tests failed', command: merge, note: null, log: path.join(m.state('blog'), 'upgrade.log'), trial: null, session: null,
   });
   assert.ok(Date.parse(since) && tail.includes('stage: checks\n'));
@@ -542,7 +543,7 @@ test('a fetch and a failed activation leave the Node link as it is, and an activ
   };
   fs.rmSync(starts, { force: true });
   const { PATH } = jobEnv({ home: m.home, platform: 'linux' });
-  const scheduled = spawnSync('bash', [path.join(ROOT, 'train/dispatch.sh'), '--tick'], { env: { ...env, PATH, RT_DEPLOYMENT: 'shop', RT_PLATFORM_STANDIN: 'linux' }, encoding: 'utf8' });
+  const scheduled = spawnSync('bash', [path.join(ROOT, 'train/dispatch.sh'), '--tick'], { env: { ...env, PATH: stubbedPath(PATH), RT_DEPLOYMENT: 'shop', RT_PLATFORM_STANDIN: 'linux' }, encoding: 'utf8' });
   assert.match(tick('the tick', scheduled), /tick: skipped, this deployment is obsolete/);
   const hello = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } };
   const mcp = spawnSync('sh', [path.join(ROOT, 'bin/rt-node'), path.join(ROOT, 'train/status/mcp-server.mjs'), '--product', ROOT], { env, encoding: 'utf8', input: `${JSON.stringify(hello)}\n` });

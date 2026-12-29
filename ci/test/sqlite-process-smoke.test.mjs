@@ -214,9 +214,9 @@ test('deployment.mjs --check opens the same journal.db: "the journal opens" ✅'
   const line = r.out.split('\n').find((l) => l.includes('the journal opens'));
   assert.match(String(line), /^ {2}✅ the journal opens \(SQLite, on this Node\): SQLite 3\.\d+\.\d+ on Node v\d+/, r.out);
   assert.deepEqual(
-    stubCalls(CHECK_LOG).filter((c) => !c.startsWith('gh ') && c !== 'codex --version'),
+    stubCalls(CHECK_LOG).filter((c) => !c.startsWith('gh ') && !['codex --version', 'crontab -l'].includes(c)),
     [],
-    "its GitHub items and Codex's version alone ask a stand-in",
+    "its GitHub items, Codex's version and the schedule alone ask a stand-in",
   );
 });
 

@@ -104,7 +104,8 @@ The reasons are the product's Release Process page
     version). Once the train has ended, run
     `node <a checkout of the release>/train/activate.mjs --check` on it.
 - **Where the product holds the system as a copy** (`rational-trains.copy`
-  at its root, #86), the copy is the product's own: it is refreshed from the
+  at its root, #86) or as the release its pin names (`rational-trains.pin`),
+  that copy is the product's own: it is refreshed from the
   system's repository, which alone releases and tags the system. Nothing in
   the product makes a system release. `train-release.mjs` reads no fragment
   in the copy's `changelog.d/` and writes none of the copy's files, and
@@ -139,7 +140,7 @@ The reasons are the product's Release Process page
 - **Every merge into `main` takes the product's next version, with one
   exception** (#599): a copy update under `RT_COPY_UPDATE_RELEASE=none`, there
   and on `main`, whose every path is the copy's (`rational-trains/`,
-  `rational-trains.copy`, the shipped issue templates, the product file, the
+  `rational-trains.copy` or `rational-trains.pin`, the shipped issue templates, the product file, the
   lowered baselines, and the root `AGENTS.md` and `CLAUDE.md` exactly as the
   update crossing 0.7.33 lays the to-do pointer in them, #1432) and whose copy
   `VERSION` moves. The queue takes no

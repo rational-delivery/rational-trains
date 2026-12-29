@@ -100,6 +100,11 @@ test('the report is written', (t) => {
 - **The home folder is shared:** give a child process a `HOME` inside the
   test's folder. The system's own tests get theirs from `lib/test-names.mjs`
   (#1348).
+- **The service manager and the crontab are the machine's, whatever the
+  `HOME`:** a test that needs `systemctl`, `launchctl` or `crontab` puts a
+  stand-in of its own ahead of them on `PATH`. In the system's own tests all
+  of them are stubs, and a call no stand-in answered is printed when the file
+  ends: `reached the stand-in of systemctl: …` (#2808).
 
 ## Keep a file small
 

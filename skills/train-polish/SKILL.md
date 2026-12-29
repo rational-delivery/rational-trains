@@ -224,7 +224,7 @@ system car (label `rational-trains`) writes
 `**Change:** breaking`, `feature` or `fix` (#1747,
 `rational-trains/changelog.d/README.md`); the queue holds a car whose note is
 in the wrong folder or has no kind. Where the product holds the system as
-a copy (`rational-trains.copy`), there is no system car: every note goes in
+a copy (`rational-trains.copy`) or by its pin (`rational-trains.pin`), there is no system car: every note goes in
 `changelog.d/`, and a change to the system is made in its own repository. A
 `0.5.N.y` release carries a version and both notes, and no fragment. Never
 a fragment and a version together, and never neither.
@@ -328,7 +328,7 @@ a fragment and a version together, and never neither.
    writes `rational-trains/VERSION`, `plugin.json` and the entry on top of
    `rational-trains/CHANGELOG.md` and removes the fragment: all of it goes
    into the bump's commit, and the queue tags the merge `rt-v<version>`.
-   Where the product holds the system as a copy (`rational-trains.copy`),
+   Where the product holds the system as a copy (`rational-trains.copy`) or by its pin (`rational-trains.pin`),
    `--system` refuses: the hotfix leaves `rational-trains/` alone, and the
    system's fix is made and released in the system's own repository.
 4. **The cloud test run** (`rational-trains/ci/cloud-test.sh`), `gh pr

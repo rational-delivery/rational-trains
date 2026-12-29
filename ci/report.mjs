@@ -24,6 +24,7 @@ import { lanesOf } from '../lib/seams/lanes.mjs';
 import { NOT_RUN } from '../lib/test-executor/port.mjs';
 import { readJson } from '../lib/files.mjs';
 import { isMain } from '../lib/main.mjs';
+import { endGate, readUnfinished, stoppedLines, stoppedSection } from './unfinished.mjs';
 import { integrityLines } from './copy-integrity.mjs';
 import { profileOf, readJunit, RETRIED_NAMED } from './junit.mjs';
 import { minSec } from '../lib/time.mjs';
@@ -315,6 +316,7 @@ function gateLines(s) {
   if (s.cpu) out.push(`   CPU ${cpuText(s.cpu)}`);
   if (s.failedGates?.length) out.push(`   FAILED GATES ${s.failedGates.join(', ')}`);
   for (const problem of [...(s.parts?.problems ?? []), ...(s.parts?.expired ?? [])]) out.push(`   PARTS ${problem}`);
+  out.push(...stoppedLines(s.unfinished).map((line) => `   ${line}`));
   if (s.systemSmoke && s.systemSmoke.status !== 0) out.push(`   SMOKE the system did not start here (smoke.txt has why): ${s.systemSmoke.failed.join(', ') || 'no check named'}`);
   if (s.copyIntegrity && !copyGreen(s.copyIntegrity)) for (const line of copyIntegrityLines(s.copyIntegrity)) out.push(`   COPY ${line.trim()}`);
   return out;
@@ -430,7 +432,8 @@ export function summarise(dir, env = process.env, options = {}) {
   const staticAnalysis = staticOf(dir, env, options, { survey, gates, checks: { lint, typecheck } });
   const parts = partsOf(dir);
   const run = { suite, vitestStatus, wroteReport, failedInReport, lint, format, typecheck, typing, reviewer, ci, productLanes, staticAnalysis, ...system };
-  const { failedGates, verdict } = judged(run, gates, parts);
+  const unfinished = readUnfinished(dir);
+  const { failedGates, verdict } = judged(run, gates, { ...parts, failed: [...parts.failed, ...endGate(unfinished)] });
   // Null when coverage was not taken; never part of the verdict.
   const coverageSummary = readCoverage(dir, { measured: options.measured ?? (() => measuredSources(ROOT)) });
   const cpu = readCpu(dir);
@@ -453,6 +456,7 @@ export function summarise(dir, env = process.env, options = {}) {
     ...(suite ? { suite } : {}),
     ...(productLanes ? { productLanes } : {}),
     ...parts.fields,
+    ...(unfinished ? { unfinished } : {}),
     lint,
     format,
     typecheck,
@@ -901,6 +905,7 @@ function resultSections(s) {
     .join('\n');
   const brokenRows = s.brokenFiles.map((f) => failureRow(f, 'did not run')).join('\n');
   return [
+    stoppedSection(s.unfinished),
     s.parts?.problems.length ? '<h2>The parts</h2><p class="bad">' + escape(`The merge of ${s.parts.count ?? '?'} parts is not this run's whole result, which fails the run:`) + '</p><pre>' + escape(s.parts.problems.join('\n')) + '</pre>' : '',
     suiteSection(s),
     s.failures.length ? `<h2>Failed tests (${s.failures.length}${s.failures.length > MAX_FAILURES ? `, first ${MAX_FAILURES}` : ''})</h2>\n${failureRows}` : '',

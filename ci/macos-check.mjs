@@ -168,7 +168,7 @@ async function tests(ctx) {
   const files = (await run(ctx, 'git', ['ls-files', '*-macos.test.mjs'])).out.split('\n').filter(Boolean);
   const names = pathToFileURL(path.join(ROOT, 'lib/test-names.mjs')).href;
   ctx.smokeBefore = new Set((await listed(ctx)).filter(isSmoke));
-  const r = await run(ctx, process.execPath, ['--import', names, '--test', '--test-reporter=tap', ...files, 'ci/test/macos-portability.test.mjs'], { env: { PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin` } });
+  const r = await run(ctx, process.execPath, ['--import', names, '--test', '--test-reporter=tap', ...files, 'ci/test/macos-portability.test.mjs'], { env: { PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, RT_TEST_REAL_TOOLS: 'launchctl' } });
   const n = (/** @type {string} */ k) => r.out.match(new RegExp(`^# ${k} (\\d+)$`, 'm'))?.[1] ?? '?';
   const counts = `${n('pass')} passed, ${n('fail')} failed, ${n('skipped')} skipped`;
   const failed = [...r.out.matchAll(/^\s*not ok \d+ - (.+)$/gm)].map((m) => m[1]);
@@ -230,6 +230,21 @@ export function noOneCommit(branch, out) {
   return `bootstrap: no one commit on ${branch}${last ? `; ${last}` : ''}`;
 }
 
+/** What the wizard wrote, committed on main and origin/main, where the check and `agents`' clone read it. @param {Ctx} ctx @param {string} product */
+async function wizardOnMain(ctx, product) {
+  const git = (/** @type {string[]} */ ...args) => run(ctx, 'git', ['-C', product, ...args], { env: { HOME: ctx.scratchHome } });
+  await must("the wizard's files", git('add', '-A'));
+  await must("the wizard's commit", git('commit', '-qm', "rtcheck: the wizard's files"));
+  await must('origin/main', git('update-ref', 'refs/remotes/origin/main', 'HEAD'));
+}
+
+/** The group's mark, with each item that failed. @param {string[]} items */
+function groupSaid(items) {
+  const bad = items.filter((l) => l.startsWith('❌'));
+  const ok = items.length > 0 && !bad.length;
+  return { ok, text: ok ? '✓' : `✗ (${bad.join(' · ') || 'no item read'})` };
+}
+
 /** #198's bootstrap from a bare clone tagged at HEAD, then #194's wizard by an answers file, into a scratch product. @param {Ctx} ctx */
 async function install(ctx) {
   const tag = `v${fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim()}`;
@@ -258,11 +273,12 @@ async function install(ctx) {
   const file = path.join(ctx.scratch, 'answers.json');
   fs.writeFileSync(file, JSON.stringify(answers));
   const wizard = (await node('train/setup/wizard.mjs', '--root', product, '--answers', file)).status;
+  if (wizard === 0 || wizard === 1) await wizardOnMain(ctx, product);
   const local = /^RT_GCP_PROJECT=none$/m.test(fs.readFileSync(path.join(product, 'rational-trains.env'), 'utf8'));
   const groups = groupsOf((await node('train/deployment.mjs', '--check', '--root', product)).out);
-  const productFile = (groups["The product's file"] ?? []).length > 0 && !groups["The product's file"].some((l) => l.startsWith('❌'));
-  const text = `bootstrap ✓ · wizard ${mark(wizard === 0 || wizard === 1)} · local ${mark(local)} · release files ${mark(productFile)} · "This machine": ${(groups['This machine'] ?? []).join(' · ')}`;
-  return (wizard === 0 || wizard === 1) && local && productFile ? pass(text) : fail(text);
+  const productFile = groupSaid(groups["The product's file"] ?? []);
+  const text = `bootstrap ✓ · wizard ${mark(wizard === 0 || wizard === 1)} · local ${mark(local)} · "The product's file" ${productFile.text} · "This machine": ${(groups['This machine'] ?? []).join(' · ')}`;
+  return (wizard === 0 || wizard === 1) && local && productFile.ok ? pass(text) : fail(text);
 }
 
 /** A tick's own line, past what the lay and the launcher say. */

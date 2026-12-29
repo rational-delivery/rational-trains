@@ -16,6 +16,7 @@ import { mergeLaneLcov } from './lcov.mjs';
 import { summaryLines, writeReport } from './report.mjs';
 import { CLASS_TOOLS_FILE } from './static/classes.mjs';
 import { stageLimits } from './static/run.mjs';
+import { mergeUnfinished } from './unfinished.mjs';
 import { isMain } from '../lib/main.mjs';
 import { readJson } from '../lib/files.mjs';
 import { productFact } from '../lib/product.mjs';
@@ -179,6 +180,7 @@ export async function mergeParts(dirs, into, { afterTests = runAfterTests, repor
   for (const name of ['static', 'static.txt', CLASS_TOOLS_FILE]) copy(owner('static'), name);
   if (problems.length || expired.length) fs.appendFileSync(path.join(out, 'static.txt'), 'the pass after the tests did not run: the parts are not whole (parts.json)\n');
   else await afterTests(out, settings);
+  mergeUnfinished(dirs, out);
   const neverRan = expired.map((k) => `part ${k}/${count} never ran: ${NOT_RUN.words}`);
   fs.writeFileSync(path.join(out, 'parts.json'), `${JSON.stringify({ count, inputs: parts[0]?.plan.inputs ?? null, parts: parts.map((p) => ({ part: p.plan.part, dir: p.dir })), problems: [...problems, ...failed], ...(neverRan.length ? { expired: neverRan } : {}) }, null, 2)}\n`);
   const short = writeReport(out, reportEnv(out, parts, settings), { gates: settings.RT_GATES || productFact('gates'), ...report });

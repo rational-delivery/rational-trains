@@ -64,6 +64,14 @@ static analysis and Vitest, at the run's tier (below), with a one-page report: i
   and the PR: it waits for the required checks on the PR head and records
   them where a cloud run's record goes; never `cloud-test.sh` by hand
   ([The car's test step](/docs/designs/product-seams.md#the-cars-test-step-1198)).
+- **A run in Cloud Build stops itself before the build's limit** (#2810): its
+  tests end 240 s before the build's 3000 s, and the report still goes up,
+  FAILED, with a line per lane or check stopped: `STOPPED the ci lane at 2760 s,
+  240 s before the build's limit: 1 test file had not ended (…); 41 had not
+  started`. Read the files it names first: a hang names the same one again, a
+  slow machine others. A log with no `== tests started` line is a build whose
+  script never began
+  ([The run stops itself](/docs/designs/cloud-reviewer.md#the-run-stops-itself-before-the-builds-limit-2810)).
 - **A failed test is flaky only on the same commit's evidence** (#1482, rt Discussion #1138):
   - The evidence is a `test_files_flaky` row whose `commit` is the failing
     commit (full runs only, no dirty, coverage or affected ones), or a failed
@@ -141,7 +149,8 @@ static analysis and Vitest, at the run's tier (below), with a one-page report: i
   `gate.sh`) and **the copy's integrity**
   (`rational-trains/ci/copy-integrity.mjs --check`: every file under
   `rational-trains/` against the record `--write` made in
-  `rational-trains.copy`; no record is `absent`). A run that keeps the lanes
+  `rational-trains.copy`, or against the release `rational-trains.pin` names;
+  neither is `absent`). A run that keeps the lanes
   runs neither and is as it was
   ([A second deployment](/docs/designs/second-deployment.md#7-what-a-products-cloud-run-checks-of-the-system-1810)).
 - **What a product must provide** (#1694): `RT_APP_DIR` and its

@@ -101,7 +101,7 @@ Google Cloud). The gate takes it, the heartbeat renews it, the car's end
 releases it, and it runs out by itself if the session dies. More:
 [Train dispatcher](designs/train-dispatcher.md).
 
-**Avoid:** "lock" alone: the queue's machine-wide lock and the dispatcher's
+**Avoid:** "lock" alone: the release queue's locks and the dispatcher's
 are other locks.
 
 ### gate

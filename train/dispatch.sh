@@ -20,7 +20,8 @@ main() {
   fallback="$HOME/.local/bin$installed:/usr/local/bin$brew:/usr/bin:/bin"
   export PATH="$fallback${incoming:+:$incoming}"
   # macOS: the LaunchAgent's or the kick's PATH (jobEnv's, node's folder before Homebrew) leads, the probe's node included (#332).
-  if [ "$(uname -s)" = Darwin ]; then export PATH="${incoming:+$incoming:}$fallback"; fi
+  # Under a test too, so its stand-in of crontab or systemctl comes before /usr/bin's own (#2808).
+  if [ "$(uname -s)" = Darwin ] || [ -n "${RT_TEST_REAL_HOME:-}" ]; then export PATH="${incoming:+$incoming:}$fallback"; fi
   local here platform
   here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
   platform=$(node "$here/../lib/platform.mjs" --name) || return $?

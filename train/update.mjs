@@ -1,21 +1,22 @@
 #!/usr/bin/env node
 // @ts-check
-//   node rational-trains/train/update.mjs [--check] [--to v<version>] [--source <owner/repo>] [--yes | --unattended] [--machine] [--json] [--root DIR]
+//   node rational-trains/train/update.mjs [--check] [--to v<version> | --move pin|copy] [--source <owner/repo>] [--yes | --unattended] [--machine] [--json] [--root DIR]
 // From the product's checkout: the copy to a release through its own PR, then this machine's dispatcher, watchdog and state.
 // From an installed release (#2668): the same, for the product --root or RT_PRODUCT_ROOT names.
 // From the system's own checkout (#949): no PR and no queue, its release tag activated in this machine's dispatcher worktree.
 // A --to of the release before the installed one rolls it back the same way, the settings its migrations rewrote put back (#953).
 // Run again, it takes up its own open or merged pull request (#2673). --unattended asks nobody: the deployment's recorded
 // RT_AUTOPILOT=full merges, anything else leaves the pull request open. --json: one last line, { state, stage, pr, why, command }.
+// --move takes the product to a pin, or back to a committed copy, at the release origin/main holds: `rt upgrade --pin` and `--unpin` alone give it (#2828).
 // 0 done or nothing to do, 1 a step failed (the old version in place), 2 usage or refused, 3 something runs.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 
 import { SYNC_LIMIT_MS } from '../cloud-reviewer/job-sync.mjs';
+import { askTerminal } from '../lib/ask.mjs';
 import { isMain } from '../lib/main.mjs';
 import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { compareVersions, Refused, SOURCE, TAG } from '../ci/copy-refresh.mjs';
@@ -24,24 +25,27 @@ import { clearPendingNames, deploymentOf, stateDir } from '../lib/files.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { obsoleteOf, skipLine } from '../lib/deployment-obsolete.mjs';
 import { isRelease } from '../lib/release.mjs';
-import { PIN_FILE } from '../lib/pin.mjs';
-import { isNewer, parseRemote, primaryCheckout } from '../lib/settings.mjs';
+import { PIN_FILE, PIN_SINCE } from '../lib/pin.mjs';
+import { isNewer, ownVersion, parseRemote, primaryCheckout } from '../lib/settings.mjs';
 import { releaseAt } from '../lib/system-at.mjs';
 import { FACTORY_REPO } from '../lib/system-root.mjs';
 import { keepUpdate, ledgerFile, moveSources, readLedger, readsThreeParts, sourceMoves } from '../lib/update-migrations.mjs';
 import { ghText } from '../quality/gh.mjs';
 import { activate as activateRelease } from './activate.mjs';
 import { quote } from '../lib/command-result.mjs';
+import { config } from './dispatch-kick.mjs';
 import { CALL_LIMIT_MS } from './release-queue.mjs';
 import { breakingOf, changesMarkdown, contextOf, MARKDOWN_CAP, rootAsked, shortOf, standLines, whereItStands } from './update-changes.mjs';
 import { CLAUDE_SETTINGS } from '../lib/plugin-settings.mjs';
 import { commitOwn, dropKept, keptTrial, remoteGone, repaired, retained, sinceOf, titleOf } from './update-kept.mjs';
+import { isMove } from './move-words.mjs';
+import { idOf, moveCommand, movedAlready, movedMarkdown, movedNotes, moveStand, moveStands, othersOf, stepSaysMove, trialMove, wordOf } from './update-move.mjs';
 import { dropCommands, dropRemote, keptRun, LOCAL_SETTINGS, onOrigin, runCommand, STEPS, trial, trialOf, trialPlace } from './update-trial.mjs';
-import { begins, beyond, earlierRun, end, firstOf, gitSteps, holdRefused, hookFollows, JOB_SYNC, keepHead, keepNewerNames, keptAfter, lastJson, logDiscard, machine, machineStep, mayMerge, newOutcome, NO_REPO, notDeployedHere, outcome, outcomeLine, outsideScopes, ownCheck, ownGh, pinUnwritten, pinWritten, prOf, pushOwn, QUEUE, queueCommand, reasonOf, recordNames, refuseIfRuns, RELEASE_STEP, releaseStep, releaseThroughQueue, runtimeRefused, settle, standing, startRefused, stateOf, teammatesDown, toCheck, trialSaid, unfinished, unmoved, untaken } from './update-run.mjs';
+import { begins, behindMain, beyond, earlierRun, end, firstOf, gitSteps, holdRefused, hookFollows, JOB_SYNC, keepHead, keepNewerNames, keptAfter, lastJson, logDiscard, machine, machineStep, mayMerge, newOutcome, NO_REPO, notDeployedHere, outcome, outcomeLine, outsideScopes, ownCheck, ownGh, pinUnwritten, pinWritten, prOf, pushOwn, QUEUE, queueCommand, reasonOf, recordNames, refuseIfRuns, RELEASE_STEP, releaseStep, releaseThroughQueue, runtimeRefused, settle, standing, startRefused, stateOf, teammatesDown, toCheck, trialSaid, unfinished, unmoved, untaken, versionOf } from './update-run.mjs';
 
 export { BRIDGE, NO_REPO } from './update-run.mjs';
 
-const USAGE = 'node rational-trains/train/update.mjs [--check] [--to v<version>] [--source <owner/repo>] [--yes | --unattended] [--machine] [--json] [--root DIR]';
+const USAGE = 'node rational-trains/train/update.mjs [--check] [--to v<version> | --move pin|copy] [--source <owner/repo>] [--yes | --unattended] [--machine] [--json] [--root DIR]';
 export const MACHINE_AGAIN = `node ${SYSTEM_DIR}/train/update.mjs --machine`;
 export const PRODUCTS_OWN = "A version bump or changelog line the product's own process asks for is the product's to add.";
 const TELEMETRY = 'quality/telemetry.mjs';
@@ -190,17 +194,6 @@ function productRepo(git, root) {
   return null;
 }
 
-/** @param {string} question @returns {Promise<boolean>} */
-async function askTerminal(question) {
-  if (!process.stdin.isTTY) return false;
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    return /^y(es)?$/i.test((await rl.question(question)).trim());
-  } finally {
-    rl.close();
-  }
-}
-
 /**
  * #1484: RT_TICKS_HOME, the ticks' HOME, holds the ledger, the records, the state and the trial's loader; Claude's accounts stay on
  * the env's own HOME. @param {string | undefined} given @param {NodeJS.ProcessEnv} env
@@ -225,7 +218,7 @@ function sourceBack(worktree, stand, files, log) {
 }
 
 /**
- * @param {{ root: string, check?: boolean, to?: string, source?: string, yes?: boolean, unattended?: boolean, machine?: boolean, json?: boolean, gh?: (args: string[]) => string,
+ * @param {{ root: string, check?: boolean, to?: string, move?: import('./upgrade-record.mjs').Move, source?: string, yes?: boolean, unattended?: boolean, machine?: boolean, json?: boolean, gh?: (args: string[]) => string,
  *   run?: Run, env?: NodeJS.ProcessEnv, home?: string, deployment?: string | null, from?: string, ask?: (q: string) => Promise<boolean>,
  *   log?: (line: string) => void, tests?: Child, queue?: Child, activate?: typeof activateRelease, sync?: Sync, receiver?: Receiver }} o `from` fetches the release from a local repository, as copy-refresh.mjs --from does
  * @returns {Promise<number>}
@@ -277,7 +270,7 @@ function hereOf(o, out) {
   const open = readLedger(ledger()).update ?? null;
   // The update the machine step migrates: #561
   const pending = o.machine ? open : null;
-  return { o, root, gh, run, env, log, ask, tests, queue, activate, sync, receiver, home, ticks, claudeHome, deployment, git, base, repo, ledger, open, pending, runtime: null, stand: null, atRoot: false, again: '', from: '', s: null, refresh: '', stepped: null, t: null, local: null, since: '', recorded: false, pinned: repo ? `GH_REPO=${quote(repo)}` : '', hasStep: false, settingsBack: false, out, begun: '', kept: null, withheld: '', unhealthy: '', held: false };
+  return { o, root, gh, run, env, log, ask, tests, queue, activate, sync, receiver, home, ticks, claudeHome, deployment, git, base, repo, ledger, open, pending, runtime: null, stand: null, atRoot: false, again: o.move ? moveCommand(o.move, idOf(deployment)) : '', back: o.move === 'pin' ? moveCommand('copy', idOf(deployment)) : null, from: '', s: null, refresh: '', stepped: null, t: null, local: null, since: '', recorded: false, pinned: repo ? `GH_REPO=${quote(repo)}` : '', hasStep: false, settingsBack: false, out, begun: '', kept: null, withheld: '', unhealthy: '', held: false, move: o.move ?? null, mainKind: null };
 }
 
 /** @param {Here} u */
@@ -286,7 +279,7 @@ const targetOf = (u) => u.pending?.to ?? (u.o.to ? TAG.exec(u.o.to)?.[1] : undef
 /** Where the copy stands, read into u; the exit where it cannot be read. @param {Here} u @returns {number | null} */
 function standOf(u) {
   try {
-    u.stand = whereItStands({ root: u.root, gh: u.gh, to: targetOf(u), back: !u.pending || compareVersions(u.pending.to, u.pending.from) < 0, source: u.o.source, home: u.home, deployment: u.deployment, env: u.env });
+    u.stand = u.move ? moveStand(u) : whereItStands({ root: u.root, gh: u.gh, to: targetOf(u), back: !u.pending || compareVersions(u.pending.to, u.pending.from) < 0, source: u.o.source, home: u.home, deployment: u.deployment, env: u.env });
     return null;
   } catch (error) {
     u.log(`update: ${firstOf(error)}`);
@@ -297,7 +290,10 @@ function standOf(u) {
 }
 
 /** #1045 C19: the root keeps no ledger range, so its rollback's retry names the target; a forward one pinned would roll back once a tick passed it. @param {Here} u */
-const againOf = (u) => `cd ${quote(u.base)} && ${u.atRoot ? `node train/update.mjs --machine${u.stand.down ? ` --to v${u.stand.to}` : ''}` : MACHINE_AGAIN}${u.o.source ? ` --source ${u.o.source}` : ''}`;
+const againOf = (u) => (u.move ? u.again : `cd ${quote(u.base)} && ${u.atRoot ? `node train/update.mjs --machine${u.stand.down ? ` --to v${u.stand.to}` : ''}` : MACHINE_AGAIN}${u.o.source ? ` --source ${u.o.source}` : ''}`);
+
+/** This run again, before its trial. @param {Here} u */
+const startAgain = (u) => (u.move ? u.again : `node ${SYSTEM_DIR}/train/update.mjs`);
 
 /** @param {any} stand */
 const standWords = (stand) => (stand.current ? `already on ${stand.to}` : stand.down ? `a rollback to ${stand.to}, the release before ${stand.from}` : `${stand.changes.releases.length} release(s) behind`);
@@ -306,13 +302,13 @@ const standWords = (stand) => (stand.current ? `already on ${stand.to}` : stand.
 function begin(u) {
   const { stand } = u;
   const ctx = contextOf(u.root, u.o.source, u.env);
-  for (const line of standLines(stand, { ctx })) u.log(line);
+  for (const line of u.move ? [moveStands(u)] : standLines(stand, { ctx })) u.log(line);
   u.atRoot = stand.copy.state === 'own';
   u.again = againOf(u);
   u.from = stand.copy.state === 'before-releases' ? "a copy from before the system's releases" : stand.from;
   const { actions, changed } = breakingOf(stand, ctx);
-  u.s = { from: u.from, to: stand.to, down: stand.down, actions, changed: changed.map((c) => `${c.version} ${shortOf(c.line)}`), did: [], left: [], teammates: [] };
-  u.s.did.push(`where it stands: ${standWords(stand)}`);
+  u.s = { ...(u.move ? { title: titleOf(u) } : {}), from: u.from, to: stand.to, down: stand.down, actions, changed: changed.map((c) => `${c.version} ${shortOf(c.line)}`), did: [], left: [], teammates: [] };
+  u.s.did.push(`where it stands: ${u.move ? moveStands(u) : standWords(stand)}`);
 }
 
 /** @param {Here} u @returns {Promise<number>} */
@@ -326,7 +322,7 @@ async function routeOf(u) {
 /** --machine: the machine step alone, the factory's at once, a product's once its update's PR is merged. @param {Here} u */
 function machineRoute(u) {
   if (u.atRoot) return (keepNewerNames(u), machine(u, null));
-  const place = trialPlace({ repo: u.root, version: u.stand.to, deployment: u.deployment });
+  const place = trialPlace({ repo: u.root, version: wordOf(u), deployment: u.deployment });
   const worktree = trialOf(place, u.run);
   if (!worktree || keptRun(worktree, u.run)?.pr === null) return machineStep(u, null);
   const branch = u.git(worktree, ['rev-parse', '--abbrev-ref', 'HEAD']).stdout.trim();
@@ -362,7 +358,7 @@ const mainCopy = (u) => (u.git(u.base, ['fetch', '-q', 'origin', '+refs/heads/ma
  */
 async function resumeRoute(u) {
   if (u.atRoot || u.o.check || !u.repo) return null;
-  const found = earlierRun(u, u.stand.to);
+  const found = earlierRun(u, wordOf(u));
   if (!found) return mergedBefore(u) ?? keptRoute(u);
   const { worktree, branch, kept, pr } = found;
   u.out.pr = pr.number;
@@ -390,7 +386,7 @@ async function keptRoute(u) {
   if (theirs) return keptLeft(u, theirs);
   if (!at.mine) return keptLeft(u, `the trial of another release's update, ${at.branch}, holds a session's repair: drop it, or finish that update first`);
   if (!refuseIfRuns(u, `its trial stays in ${at.worktree}`)) return end(u, 3);
-  const unrun = runtimeRefused(u, `node ${SYSTEM_DIR}/train/update.mjs`);
+  const unrun = runtimeRefused(u, startAgain(u));
   if (unrun != null) return end(u, unrun);
   const stop = repaired(u, onOrigin(at.worktree, at.branch, u.run));
   if (stop) return keptLeft(u, stop.why);
@@ -419,6 +415,7 @@ function trialTaken(u, at, kept) {
 
 /** An earlier update merged, its trial gone with it, and only its machine step left. @param {Here} u @returns {number | null} */
 function mergedBefore(u) {
+  if (u.move) return movedAlready(u);
   if (!rangeOpen(u) || !onMainNewer(mainCopy(u), u.stand)) return null;
   u.pending = u.open;
   return merged(u, 'the PR of an earlier run', null);
@@ -426,7 +423,7 @@ function mergedBefore(u) {
 
 /** An earlier run's pull request, merged: its machine step, or none where this machine has done it and someone's work keeps the trial here (#2703). @param {Here} u @param {string} n */
 function mergedRoute(u, n) {
-  if (keptAfter(u, u.t)) return end(u, currentHere(u));
+  if (keptAfter(u, u.t)) return movedAlready(u) ?? end(u, currentHere(u));
   othersSaid(u, n);
   return merged(u, `PR #${n} of an earlier run`, u.t);
 }
@@ -461,7 +458,7 @@ function leftAlone(u, { number, url }, stop) {
 async function takeUp(u, pr) {
   const n = String(pr.number);
   if (!refuseIfRuns(u, `PR #${n} stays open`)) return end(u, 3);
-  const unrun = runtimeRefused(u, `node ${SYSTEM_DIR}/train/update.mjs`);
+  const unrun = runtimeRefused(u, startAgain(u));
   if (unrun != null) return end(u, unrun);
   const unpushed = leftAlone(u, pr, pushOwn(u, pr.headRefOid));
   if (unpushed != null) return unpushed;
@@ -476,7 +473,8 @@ async function takeUp(u, pr) {
 async function updateRoute(u) {
   const resumed = await resumeRoute(u);
   if (resumed != null) return resumed;
-  if (u.stand.current) return end(u, currentHere(u));
+  if (u.move) return movedAlready(u) ?? (u.repo ? trialRoute(u) : end(u, noRepo(u)));
+  if (u.stand.current) return end(u, tickReadsNoPin(u) && onMainNewer(pinnedMain(u), u.stand) ? activatedByHand(u) : currentHere(u));
   if (u.atRoot) return u.o.check ? ownCheck(u) : (keepNewerNames(u), end(u, machine(u, null)));
   if (!u.repo) return end(u, noRepo(u));
   return trialRoute(u);
@@ -495,17 +493,18 @@ function currentHere(u) {
 function noRepo(u) {
   outcome(u, 'failed', NO_REPO, null);
   u.s.did.push(`refused: ${NO_REPO}; nothing was changed`);
-  u.s.left.push(`point origin at the product's GitHub repository (git -C ${quote(u.root)} remote set-url origin <its URL>), then: node ${SYSTEM_DIR}/train/update.mjs`);
+  u.s.left.push(`point origin at the product's GitHub repository (git -C ${quote(u.root)} remote set-url origin <its URL>), then: ${startAgain(u)}`);
   return 2;
 }
 
 /** A product's update: what runs, the runtime, then the trial. @param {Here} u @returns {Promise<number>} */
 async function trialRoute(u) {
   begins(u, 'trial');
-  if (pinnedAlready(u)) return end(u, 0);
+  const answered = pinnedFirst(u);
+  if (answered != null) return end(u, answered);
   if (!refuseIfRuns(u, 'nothing was changed')) return end(u, 3);
   u.s.did.push('nothing runs here');
-  const unrun = await startRefused(u, `node ${SYSTEM_DIR}/train/update.mjs`);
+  const unrun = await startRefused(u, startAgain(u));
   if (unrun != null) return end(u, unrun);
   const t = trialRun(u);
   if (!t.ok) return end(u, trialFailed(u));
@@ -517,7 +516,7 @@ function trialRun(u) {
   const { stand } = u;
   u.since = sinceOf(u);
   u.recorded = keepNewerNames(u);
-  u.t = trial({ repo: u.root, tag: `v${stand.to}`, source: stand.source, from: u.o.from, since: u.since, deployment: u.deployment, run: u.run, env: u.ticks });
+  u.t = trial({ repo: u.root, tag: `v${stand.to}`, source: stand.source, from: u.o.from, since: u.since, deployment: u.deployment, move: trialMove(u), run: u.run, env: u.ticks });
   for (const line of u.t.lines) u.log(line);
   u.local = u.t.migrated.localDir;
   return u.t;
@@ -535,15 +534,21 @@ function drop(u) {
   unrecord(u);
 }
 
+/** A move's outcome names why its lay stopped, the one step that judges the commit it starts from. @param {Here} u @param {any} t */
+function layStopped(u, t) {
+  if (u.move && t.step === 'refresh') outcome(u, 'failed', `${u.out.why}: ${firstOf(t.lines.at(-1))}`);
+}
+
 /** @param {Here} u */
 function trialFailed(u) {
   const { t, s } = u;
   if (t.step === 'worktree' || (t.refreshed && !t.refused && retained(u))) unrecord(u);
   else drop(u);
   s.did.push(`the trial: FAILED at ${STEPS[/** @type {import('./update-trial.mjs').Step} */ (t.step)]}; the old version is in place`);
-  s.left.push(`do what the lines above name, then: node ${SYSTEM_DIR}/train/update.mjs`);
+  s.left.push(`do what the lines above name, then: ${startAgain(u)}`);
   if (t.step === 'worktree') s.left.push(`if an earlier update's PR is open: merge it, then ${u.again}`);
   trialSaid(u, t);
+  layStopped(u, t);
   if (t.step === 'worktree') takenSaid(u, t.lines);
   return t.refused ? 2 : 1;
 }
@@ -551,7 +556,7 @@ function trialFailed(u) {
 /** The folder an earlier trial holds, with the commands that remove it, its branch on origin too where a person closed its pull request: an open one may be a colleague's. @param {Here} u @param {string[]} lines */
 function takenSaid(u, lines) {
   const [why, ...commands] = lines[0].split('\n').map((l) => l.trim());
-  const { primary, branch } = trialPlace({ repo: u.root, version: u.stand.to, deployment: u.deployment });
+  const { primary, branch } = trialPlace({ repo: u.root, version: wordOf(u), deployment: u.deployment });
   if (commands.length && prOf(u, branch)?.state === 'CLOSED' && onOrigin(primary, branch, u.run)) {
     commands.push(dropRemote(primary, branch));
     u.s.left.push(`its pull request is closed, so its branch goes from origin too: ${commands.at(-1)}`);
@@ -565,6 +570,7 @@ const stepIn = (u) => fs.existsSync(path.join(u.t.worktree, SYSTEM_DIR, RELEASE_
 /** @param {Here} u @returns {Promise<number>} */
 async function trialPassed(u) {
   if (onMainAlready(u)) return end(u, 0);
+  u.s.left.push(...(u.t.refreshed?.left ?? []));
   u.settingsBack = sourceBack(u.t.worktree, u.stand, u.t.migrated.files, u.log);
   u.hasStep = stepIn(u);
   if (u.o.check) return end(u, checked(u));
@@ -577,18 +583,59 @@ const onMainNewer = (onMain, stand) => isRelease(onMain) && (stand.down ? onMain
 
 /** origin/main already carries the target: the trial discarded, and main to pull. @param {Here} u */
 function onMainAlready(u) {
+  if (u.move) return false;
   const onMain = releaseAt(showIn(u, u.t.worktree), 'HEAD');
   if (!onMainNewer(onMain, u.stand)) return false;
   pullMain(u, onMain);
   return true;
 }
 
-/** The same of a pinned origin/main, asked before the trial, which lays no copy over a pin. @param {Here} u */
-function pinnedAlready(u) {
+/** The release origin/main pins; null where it has no pin, or it is not read. @param {Here} u */
+const pinnedMain = (u) => {
   const onMain = mainCopy(u);
-  if (!onMainNewer(onMain, u.stand) || showIn(u, u.base)('origin/main', PIN_FILE) === null) return false;
+  return showIn(u, u.base)('origin/main', PIN_FILE) === null ? null : onMain;
+};
+
+/** What a pinned origin/main answers before any trial: the run's exit, or null where the trial goes on. @param {Here} u @returns {number | null} */
+function pinnedFirst(u) {
+  if (u.move) return null;
+  const onMain = pinnedMain(u);
+  if (onMain === null) return null;
+  if (u.stand.down && compareVersions(u.stand.to, PIN_SINCE) < 0) return belowPins(u);
+  if (!onMainNewer(onMain, u.stand)) return null;
+  if (tickReadsNoPin(u)) return activatedByHand(u);
   pullMain(u, onMain);
-  return true;
+  return 0;
+}
+
+/** A rollback to a release that knows no pin. @param {Here} u */
+function belowPins(u) {
+  const why = `v${u.stand.to} is older than v${PIN_SINCE}, the first release that reads ${PIN_FILE}, and this product is pinned`;
+  const unpin = moveCommand('copy', idOf(u.deployment));
+  outcome(u, 'failed', why, unpin);
+  u.s.did.push(`refused: ${why}; nothing was changed`);
+  u.s.left.push(`take the product back to a committed copy first: ${unpin}`, `then this rollback again: node ${SYSTEM_DIR}/train/update.mjs --to v${u.stand.to}`);
+  return 2;
+}
+
+/** Whether this machine's own tick can never take a pinned main: its dispatcher runs a release from before PIN_SINCE. @param {Here} u */
+function tickReadsNoPin(u) {
+  if (u.o.check || u.atRoot || notDeployedHere(u)) return false;
+  try {
+    const wt = config(u.env).worktree;
+    const runs = ownVersion(path.join(wt, systemFolderOf(wt), 'VERSION'));
+    return runs !== null && compareVersions(runs, PIN_SINCE) < 0;
+  } catch {
+    return false;
+  }
+}
+
+/** The machine step of a pinned main, by this release's code. @param {Here} u */
+function activatedByHand(u) {
+  u.s.did.push(`origin/main is pinned already, and the dispatcher here runs a release from before v${PIN_SINCE}, whose tick reads no pin: the machine step is what is left`);
+  const code = machineStep(u, null);
+  if (versionOf(u.base) !== u.stand.to) behindMain(u, u.s.left, code);
+  return code;
 }
 
 /** @param {Here} u @param {string | null} onMain */
@@ -604,7 +651,7 @@ function pullMain(u, onMain) {
 }
 
 /** @param {Here} u */
-const releaseArgs = (u) => ['--from', u.stand.from, '--to', u.stand.to, '--source', u.stand.source];
+const releaseArgs = (u) => ['--from', u.stand.from, '--to', u.stand.to, '--source', u.stand.source, ...(stepSaysMove(u) ? ['--move', String(u.move)] : [])];
 
 /** Where the installed copy stands in the trial while its release step runs there: a tool reads the product that holds it. */
 const INSTALLED_DIR = '.rational-trains-installed';
@@ -636,16 +683,22 @@ function checked(u) {
   drop(u);
   u.s.did.push('the trial: passed, then discarded (--check): nothing was changed');
   u.s.did.push(wouldLine(would));
-  u.s.left.push(toLine(u));
+  u.s.left.push(u.move ? `to move it: ${u.again}` : toLine(u));
   trialSaid(u, { ok: true });
-  if (would?.why) outcome(u, 'failed', `the release step would stop: ${would.why}`);
-  return would?.why ? 1 : 0;
+  return wouldStop(u, would?.why);
 }
 
-/** The update's range kept in the ledger until the machine step passes. @param {Here} u */
+/** The exit of a dry run whose release step would stop, `why` said; 0 where it would not. @param {Here} u @param {string | null | undefined} why */
+function wouldStop(u, why) {
+  if (!why) return 0;
+  outcome(u, 'failed', `the release step would stop: ${why}`);
+  return 1;
+}
+
+/** The update's range kept in the ledger until the machine step passes; a move owes no migration. @param {Here} u */
 function keptRange(u) {
   u.s.did.push(`the trial: passed in ${u.t.worktree}`);
-  if (notDeployedHere(u)) return;
+  if (u.move || notDeployedHere(u)) return;
   if (!u.stand.down) u.recorded = recordNames(u, u.t.worktree, u.stand.to);
   u.pending = { from: u.since, to: u.stand.to };
   keepUpdate(u.ledger(), u.pending);
@@ -676,6 +729,7 @@ function releaseMade(u) {
   if (!u.hasStep) return { released: null, staged: [], why: null };
   const r = notesStep(u);
   if (!r.out) return { released: null, staged: [], why: `the release step failed: ${r.why}` };
+  movedNotes(u, r.out.files ?? []);
   const released = releasedOf(r.out);
   u.s.did.push(releaseLine(r.out, released));
   u.s.did.push(...(r.out.templates ?? []).map((/** @type {string} */ l) => `the issue templates: ${l}`));
@@ -698,7 +752,7 @@ function openPr(u, title, released) {
   const tail = trialTail(u.t, released);
   let url;
   try {
-    url = ownGh(u, ['pr', 'create', '--base', 'main', '--head', u.t.branch, '--title', title, '--body', `${changesMarkdown(u.stand, MARKDOWN_CAP - tail.length, contextOf(u.root, u.o.source, u.env))}${tail}`]).trim().split('\n').at(-1) ?? '';
+    url = ownGh(u, ['pr', 'create', '--base', 'main', '--head', u.t.branch, '--title', title, '--body', `${u.move ? movedMarkdown(u) : changesMarkdown(u.stand, MARKDOWN_CAP - tail.length, contextOf(u.root, u.o.source, u.env))}${tail}`]).trim().split('\n').at(-1) ?? '';
   } catch (error) {
     return { url: '', why: `gh pr create failed: ${reasonOf(error)}` };
   }
@@ -720,6 +774,7 @@ function pinSaid(u, n) {
 function othersSaid(u, n) {
   u.s.did.push(...pinUnwritten(u, u.t.worktree));
   u.s.left.push(...outsideScopes(u, u.t.worktree));
+  u.s.teammates.push(...othersOf(u.move));
   if (u.kept?.pin) pinSaid(u, n);
 }
 
@@ -787,19 +842,19 @@ function rootSaid({ root, json }) {
 }
 
 if (isMain(import.meta.url)) {
-  /** @type {{ check?: boolean, to?: string, source?: string, yes?: boolean, unattended?: boolean, machine?: boolean, json?: boolean, root?: string } | null} */
+  /** @type {{ check?: boolean, to?: string, move?: string, source?: string, yes?: boolean, unattended?: boolean, machine?: boolean, json?: boolean, root?: string } | null} */
   let a;
   try {
-    ({ values: a } = parseArgs({ options: { check: { type: 'boolean' }, to: { type: 'string' }, source: { type: 'string' }, yes: { type: 'boolean' }, unattended: { type: 'boolean' }, machine: { type: 'boolean' }, json: { type: 'boolean' }, root: { type: 'string' } } }));
+    ({ values: a } = parseArgs({ options: { check: { type: 'boolean' }, to: { type: 'string' }, move: { type: 'string' }, source: { type: 'string' }, yes: { type: 'boolean' }, unattended: { type: 'boolean' }, machine: { type: 'boolean' }, json: { type: 'boolean' }, root: { type: 'string' } } }));
   } catch {
     a = null;
   }
-  if (!a || (a.to !== undefined && !TAG.test(a.to)) || (a.source !== undefined && !SOURCE.test(a.source)) || (a.check && a.machine) || (a.yes && a.unattended)) {
+  if (!a || (a.to !== undefined && !TAG.test(a.to)) || (a.source !== undefined && !SOURCE.test(a.source)) || (a.check && a.machine) || (a.yes && a.unattended) || (a.move !== undefined && (!isMove(a.move) || a.to !== undefined))) {
     console.error(USAGE);
     process.exit(2);
   }
   try {
-    process.exitCode = await update({ ...a, root: rootSaid(a) });
+    process.exitCode = await update({ ...a, move: isMove(a.move) ? a.move : undefined, root: rootSaid(a) });
   } catch (error) {
     console.error(`update: ${firstOf(error)}`);
     process.exitCode = error instanceof Refused ? 2 : 1;

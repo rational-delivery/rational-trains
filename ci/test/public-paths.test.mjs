@@ -225,3 +225,22 @@ test('the command prints the manifest for a person', () => {
   assert.match(r.stdout, /^train\/gate\.sh {2}\[command\]/m);
   assert.match(r.stdout, /paths outside the system's own calls; ci\/public-paths\.json holds \d+/);
 });
+
+// protects: a product's cloud run warning of a test that no product has, or the system's own run without the file that test reads (integration)
+test('[2827-75fde8] cloud-test.sh asks for the previous public paths only where the system has its ci/test/ folder', () => {
+  const script = fs.readFileSync(path.join(ROOT, 'ci/cloud-test.sh'), 'utf8');
+  const block = script.slice(script.indexOf("# The previous release's public paths"), script.indexOf('# The last release before the public source'));
+  assert.match(block, /--previous/);
+  /** `node` stands in, and fails as an unreadable merge base does. @param {string} rt @param {Record<string, string>} files */
+  const run = (rt, files) => {
+    const root = tree(files);
+    const r = spawnSync('bash', ['-c', `set -euo pipefail\nrt=${rt}\ntmp=out\nnode() { echo "node $*"; return 1; }\n${block}\necho went on`], { cwd: root, encoding: 'utf8' });
+    fs.rmSync(root, { recursive: true, force: true });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim().split('\n');
+  };
+  for (const record of ['rational-trains.pin', 'rational-trains.copy']) assert.deepEqual(run('rational-trains', { [record]: '', 'rational-trains/ci/public-paths.mjs': '', 'ci/test/own.test.mjs': '' }), ['went on'], record);
+  const own = run('.', { 'ci/test/public-paths.test.mjs': '' });
+  assert.equal(own[0], `node ./ci/public-paths.mjs --previous --out out/extra/./${PREVIOUS}`);
+  assert.match(own[1], /^== WARNING: the previous release's public paths could not be read/);
+});

@@ -10,7 +10,8 @@ import path from 'node:path';
 import { isMain } from '../../lib/main.mjs';
 import { readJson } from '../../lib/files.mjs';
 import { sourceIn } from '../../lib/plugin-refresh.mjs';
-import { systemRoot } from '../../lib/system-root.mjs';
+import { PIN_FILE } from '../../lib/pin.mjs';
+import { checkoutRoot, systemRoot } from '../../lib/system-root.mjs';
 import { inRange, outsideLine, reinstallLine, supportedRange } from '../../lib/version.mjs';
 import { catalog } from '../../lib/plugin-settings.mjs';
 import { readyRelease } from '../fetched-release.mjs';
@@ -153,9 +154,9 @@ function tryWrite(file, value) {
 const updateOf = (cat) => `claude plugin marketplace update ${cat.marketplace} && claude plugin update ${cat.key}`;
 
 /**
- * @param {{ running: string | null, cache: Cache, adapter: Adapter | null, cat: { marketplace: string, key: string } }} o @returns {Reading}
+ * @param {{ running: string | null, cache: Cache, adapter: Adapter | null, cat: { marketplace: string, key: string }, copy?: boolean }} o copy: the product is on no pin, so a reinstall keeps its committed copy (#2830) @returns {Reading}
  */
-export function readingOf({ running, cache, adapter, cat }) {
+export function readingOf({ running, cache, adapter, cat, copy = true }) {
   const none = { running, latest: null, summary: null, whatsNew: null, update: null, pinned: null };
   if (!adapter) return { state: 'unsourced', ...none };
   const latest = cache.source === sourceKey(adapter) ? cache.latest ?? null : null;
@@ -163,18 +164,18 @@ export function readingOf({ running, cache, adapter, cat }) {
   if (compare(latest, running) <= 0) return { state: 'current', ...none, latest };
   const summary = cache.summary?.version === latest ? cache.summary.line : null;
   const whatsNew = adapter.repo ? `https://github.com/${adapter.repo}/blob/v${latest}/CHANGELOG.md` : null;
-  const outside = cache.range && !inRange(running, cache.range) ? `${outsideLine(running, latest, cache.range)}: ${reinstallLine({ to: latest })}` : null;
+  const outside = cache.range && !inRange(running, cache.range) ? `${outsideLine(running, latest, cache.range)}: ${reinstallLine({ to: latest, copy })}` : null;
   return { state: 'newer', running, latest, summary, whatsNew, update: adapter.pinned ? null : updateOf(cat), pinned: adapter.pinned, ...(outside ? { outside } : {}) };
 }
 
-/** @param {{ pluginRoot: string, home?: string, account?: string, now?: Date, adapter?: Adapter | null }} o @returns {Promise<Reading>} */
-export async function check({ pluginRoot, home = os.homedir(), account = process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(home, '.claude'), now = new Date(), adapter }) {
+/** @param {{ pluginRoot: string, home?: string, account?: string, now?: Date, adapter?: Adapter | null, root?: string | null }} o root: the product's checkout @returns {Promise<Reading>} */
+export async function check({ pluginRoot, home = os.homedir(), account = process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(home, '.claude'), now = new Date(), adapter, root = checkoutRoot(process.cwd()) }) {
   const cat = catalog(pluginRoot);
   const source = adapter === undefined ? adapterOf(sourceIn(account, cat.marketplace)) : adapter;
   const running = readObject(path.join(pluginRoot, '.claude-plugin/plugin.json')).version ?? null;
   const cache = source ? await refresh({ file: cacheFile(home, source), adapter: source, now }) : {};
   const ready = readyRelease(home);
-  return { ...readingOf({ running: typeof running === 'string' ? running : null, cache, adapter: source, cat }), ...(ready ? { ready } : {}) };
+  return { ...readingOf({ running: typeof running === 'string' ? running : null, cache, adapter: source, cat, copy: !(root && fs.existsSync(path.join(root, PIN_FILE))) }), ...(ready ? { ready } : {}) };
 }
 
 if (isMain(import.meta.url)) {

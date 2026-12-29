@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // @ts-check
 // node <a checkout of the system, or the plugin folder>/train/setup/bootstrap.mjs --root <product> [--to v<version>] [--source <owner/repo>]
-//   [--from <url|path>] [--label <side label>] [--yes labels] [--dry-run]   the first copy into a product, one commit on a branch of its own; an
-//   installed release runs it as rt setup (train/rt.mjs); exit 0 made, 1 a step failed (nothing kept), 2 refused (nothing written),
-//   3 committed, yet a label not read or not made, 64 usage
+//   [--from <url|path>] [--copy] [--label <side label>] [--yes labels] [--dry-run]   a product's first install, on a pin or with --copy on a
+//   committed copy (bootstrap-pin.mjs), one commit on a branch of its own; an installed release runs it as rt setup (train/rt.mjs);
+//   exit 0 made, 1 a step failed (nothing kept), 2 refused (nothing written), 3 committed, yet a label not read or not made, 64 usage
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
@@ -13,15 +14,18 @@ import { parseArgs } from 'node:util';
 import { isMain } from '../../lib/main.mjs';
 import { check, COPY_FILE, ignoredFiles, integrityLines, SYSTEM_DIR } from '../../ci/copy-integrity.mjs';
 import { compareVersions, FLOOR, refresh, Refused, SOURCE, TAG } from '../../ci/copy-refresh.mjs';
-import { entryFilesAt, SESSIONS_RULE_SINCE, uncarried } from '../../lib/instructions.mjs';
+import { entryFilesAt, LAY_POINTER, SESSIONS_RULE_SINCE, uncarried } from '../../lib/instructions.mjs';
+import { LAID_MANIFEST } from '../../lib/laid.mjs';
 import { OLD_PRODUCT_LABEL } from '../../lib/product.mjs';
 import { ENV_FILE, isProductLabel, ownVersion, parseEnvFile, parseEnvLines, parseRemote, PRODUCT_FILE, REGISTRY } from '../../lib/settings.mjs';
+import { PIN_FILE } from '../../lib/pin.mjs';
 import { filesUnder, SKILLS_HOST } from '../../lib/skills.mjs';
 import { installedRelease, PUBLIC_SOURCE, systemFolderOf, systemRoot } from '../../lib/system-root.mjs';
 import { inRange, outsideLine, reinstallLine, supportedRange } from '../../lib/version.mjs';
 import { ghText } from '../../quality/gh.mjs';
 import { latestRelease, releasesOf } from '../copy-offer.mjs';
 import { defaultIo, labelCommands } from '../deployment.mjs';
+import { appendLine, pinnedStart, pinRefusal, startOf } from './bootstrap-pin.mjs';
 import { ALLOW_SINCE, withRules } from './claude-settings.mjs';
 import { catalog, CLAUDE_SETTINGS, enables, pluginChangeAlone, readClaudeSettings, settingsText, teammateInstall } from '../../lib/plugin-settings.mjs';
 import { gitignored } from '../../lib/settings-file.mjs';
@@ -41,10 +45,11 @@ const INSTALLED = installedRelease();
 const SELF = INSTALLED ? 'rt setup' : 'bootstrap';
 const RUNNER = INSTALLED ? null : systemRoot();
 const UPDATE = `installed: update with node ${SYSTEM_DIR}/train/update.mjs`;
+const PINNED = `installed, as ${PIN_FILE} says: rt setup lays the release it names and goes on, rt upgrade moves it to another`;
 /** A copy older than 0.7.9 has no update.mjs, and no uninstall.mjs either: both commands run from a checkout of the system (#436). @param {string} root @param {string} source */
 const oldCopy = (root, source) =>
-  `installed, a copy older than update.mjs (0.7.9): ${RUNNER ? `node ${path.join(RUNNER, 'train/uninstall.mjs')} --root ${root}, then bootstrap again; or update it in place: node ${path.join(RUNNER, 'ci/copy-refresh.mjs')} --root ${root} --to v<version>` : reinstallLine({ to: ownVersion() ?? '<version>', root, source })}`;
-const USAGE = ['usage:', INSTALLED ? SELF : 'node <a checkout of the system, or the plugin folder>/train/setup/bootstrap.mjs --root <product>', '[--to v<version>] [--source <owner/repo>] [--from <url|path>] [--label <side label>] [--yes labels] [--dry-run]'].join(' ');
+  `installed, a copy older than update.mjs (0.7.9): ${RUNNER ? `node ${path.join(RUNNER, 'train/uninstall.mjs')} --root ${root}, then bootstrap again with --copy; or update it in place: node ${path.join(RUNNER, 'ci/copy-refresh.mjs')} --root ${root} --to v<version>` : reinstallLine({ to: ownVersion() ?? '<version>', root, source, copy: true })}`;
+const USAGE = ['usage:', INSTALLED ? SELF : 'node <a checkout of the system, or the plugin folder>/train/setup/bootstrap.mjs --root <product>', '[--to v<version>] [--source <owner/repo>] [--from <url|path>] [--copy] [--label <side label>] [--yes labels] [--dry-run]'].join(' ');
 const OWN_CHECKOUT = `it is the system's own checkout: ${INSTALLED ? "run rt setup in your product's" : "--root names the product's"}`;
 const LABEL_RULE = REGISTRY.find((e) => e.variable === 'RT_PRODUCT_LABEL')?.invalid ?? 'is no side label';
 const REFUSED_FETCH = /could not read Username|Authentication failed|Repository not found|Permission denied \(publickey\)|terminal prompts disabled|returned error: 40[13]/i;
@@ -118,6 +123,9 @@ function goOn(root) {
 }
 
 /** @param {string} root */
+const afterMerge = (root) => `once its pull request has merged, git -C ${root} checkout main, then git -C ${root} pull --ff-only origin main, then ${goOn(root)}`;
+
+/** @param {string} root */
 const lastStep = (root) =>
   INSTALLED
     ? `  then set it up, once that is merged and pulled: open claude there and run /rt-setup, or answer the wizard in this terminal:\n  ${goOn(root)}`
@@ -126,11 +134,20 @@ const lastStep = (root) =>
 /** @param {string} root */
 const notCheckout = (root) => `${root} is not a git checkout's root${INSTALLED ? ": run rt setup in your product's checkout" : ''}`;
 
+/** Why a checkout on a pin takes no first install, or one with a laid release whose pin is on the install branch alone (#2830); null for neither. @param {string} root */
+function pinnedAlready(root) {
+  if (fs.existsSync(path.join(root, PIN_FILE))) return PINNED;
+  if (!fs.existsSync(path.join(root, LAID_MANIFEST)) || git(root, ['ls-files', '--', SYSTEM_DIR]).out) return null;
+  return `${SYSTEM_DIR}/ is a release that an install laid here, and this branch lacks that install's pull request. Never commit the folder: ${afterMerge(root)}. With no such pull request, delete ${path.join(root, SYSTEM_DIR)} and run ${SELF} again`;
+}
+
 /** @param {string} root @param {string} source */
 function refusal(root, source) {
   const top = git(root, ['rev-parse', '--show-toplevel']);
   if (!top.ok || fs.realpathSync(top.out) !== fs.realpathSync(root)) return { why: notCheckout(root) };
   if (!systemFolderOf(root)) return { why: OWN_CHECKOUT };
+  const pinned = pinnedAlready(root);
+  if (pinned) return { why: pinned };
   const origin = parseRemote(git(root, ['remote', 'get-url', 'origin']).out);
   if (!origin) return { why: "its origin is not a GitHub repository: the system installs into GitHub products only" };
   if (`${origin.owner}/${origin.name}`.toLowerCase() === source.toLowerCase()) return { why: OWN_CHECKOUT };
@@ -156,7 +173,7 @@ function installedWay(why, { root, source, to, io }) {
     const releases = releasesOf(io.gh, source);
     const target = to === undefined ? releases.at(-1) : TAG.exec(to)?.[1];
     const range = copy && target ? supportedRange(target, releases) : null;
-    return copy && target && range && !inRange(copy, range) ? `installed ${copy}, and ${outsideLine(copy, target, range)}: ${reinstallLine({ to: target, root, source, system: RUNNER })}` : UPDATE;
+    return copy && target && range && !inRange(copy, range) ? `installed ${copy}, and ${outsideLine(copy, target, range)}: ${reinstallLine({ to: target, root, source, system: RUNNER, copy: true })}` : UPDATE;
   } catch {
     return UPDATE;
   }
@@ -234,7 +251,10 @@ const withSystemRepo = (text) => {
  * @param {string | null} [version] the release laid; null: the runner's own
  * @returns {{ add: Record<string, string | null>, templates: import('./templates.mjs').Templates }} null: the system's template
  */
-export function productFiles(root, label = OLD_PRODUCT_LABEL, manifest = readManifest(systemRoot()), version = null) {
+export const productFiles = (root, label, manifest, version) => filesToAdd({ root, label, manifest, version });
+
+/** @param {{ root: string, label?: string, manifest?: import('./templates.mjs').Manifest | null, version?: string | null, pinned?: boolean }} o pinned: it starts on a pin */
+function filesToAdd({ root, label = OLD_PRODUCT_LABEL, manifest = readManifest(systemRoot()), version = null, pinned = false }) {
   /** @type {Record<string, string | null>} */
   const add = {};
   const has = (/** @type {string} */ rel) => fs.existsSync(path.join(root, rel));
@@ -248,7 +268,7 @@ export function productFiles(root, label = OLD_PRODUCT_LABEL, manifest = readMan
   }
   if (!has('VERSION')) add.VERSION = `${productVersion(root)}\n`;
   if (!has('CHANGELOG.md')) add['CHANGELOG.md'] = CHANGELOG_START;
-  const todo = entryFilesAt(root, version == null || compareVersions(version, SESSIONS_RULE_SINCE) >= 0);
+  const todo = entryFilesAt(root, version == null || compareVersions(version, SESSIONS_RULE_SINCE) >= 0, pinned);
   // A product whose git ignores its entry file keeps it its own: the commit could not carry it.
   for (const rel of uncarried(Object.keys(todo), (paths) => ignoredFiles(root, paths))) delete todo[rel];
   Object.assign(add, todo);
@@ -278,7 +298,8 @@ const prettierSkips = (root) => {
 const WORKTREES = '.claude/worktrees/';
 /** @type {Record<string, string>} */
 const TODO_LINE = { 'AGENTS.md': "the to-do rule's and the direction's pointers, below its own lines", 'CLAUDE.md': '@AGENTS.md, below its own lines' };
-const PR_BODY = `The first copy of Rational Trains. Read: ${COPY_FILE}, ${PRODUCT_FILE}, .claude/skills/, VERSION, CHANGELOG.md, AGENTS.md, CLAUDE.md, .gitignore.`;
+/** What the pull request of either start is read by, after the start's own files. */
+const READ = `${PRODUCT_FILE}, .claude/skills/, VERSION, CHANGELOG.md, AGENTS.md, CLAUDE.md, .gitignore.`;
 
 /** What the plan says of a file it adds. @param {{ root: string, rel: string, text: string | null, over?: string, label: string | null }} o */
 function addedLine({ root, rel, text, over, label }) {
@@ -286,15 +307,9 @@ function addedLine({ root, rel, text, over, label }) {
   if (rel === 'VERSION') return text.trim();
   if (rel === CLAUDE_SETTINGS) return `the factory's allow rules, every other rule and key kept`;
   if (rel === PRODUCT_FILE && fs.existsSync(path.join(root, rel))) return [...(label === null ? [] : [`RT_PRODUCT_LABEL=${label}`]), ...(systemRepoUnset(fs.readFileSync(path.join(root, rel), 'utf8')) ? [REPO_KEPT] : [])].join(', ');
-  return TODO_LINE[rel] && fs.existsSync(path.join(root, rel)) ? TODO_LINE[rel] : 'new';
+  const said = TODO_LINE[rel] && fs.existsSync(path.join(root, rel)) ? TODO_LINE[rel] : 'new';
+  return text.includes(LAY_POINTER) ? `${said}, with the line on \`rt lay\`` : said;
 }
-
-/** @param {string} root @param {string} rel @param {string} line */
-const appendLine = (root, rel, line) => {
-  const file = path.join(root, rel);
-  const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-  fs.writeFileSync(file, `${before}${before && !before.endsWith('\n') ? '\n' : ''}${line}\n`);
-};
 
 /** Up to the last `@` before the host's path, query or fragment: a password may hold an unencoded `@` (#314). @param {string} text @returns {string} */
 export const withoutUserinfo = (text) => text.replace(/\b([a-z][\w+.-]*:\/\/)[^/?#\s]*@/gi, '$1');
@@ -308,6 +323,41 @@ const commitHooks = (root) => {
   const dir = path.resolve(root, git(root, ['rev-parse', '--git-path', 'hooks']).out);
   return ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit'].map((name) => path.join(dir, name)).filter((file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile());
 };
+
+/** The committed copy (#198), as an install made it before a product could start on a pin. @param {{ root: string, tag: string, source: string, from?: string }} o @returns {import('./bootstrap-pin.mjs').Start} */
+function copiedStart({ root, tag, source, from }) {
+  return {
+    plan: `${SYSTEM_DIR}/ and ${COPY_FILE}: ${source} ${tag}${from ? ` from ${withoutUserinfo(from)}` : ''}`,
+    files: [COPY_FILE],
+    ignore: [],
+    others: [],
+    commit: 'the first copy',
+    body: `The first copy of Rational Trains. Read: ${COPY_FILE}`,
+    lay(log) {
+      try {
+        refresh({ root, tag, source, from, log });
+      } catch (error) {
+        if (error instanceof Refused) throw error;
+        throw new Error(fetchFailure(/** @type {Error} */ (error).message));
+      }
+    },
+    broken() {
+      const committed = check(root);
+      if (committed.state !== 'ok') return integrityLines(committed);
+      return git(root, ['status', '--porcelain', '--untracked-files=all', '--', SYSTEM_DIR, COPY_FILE]).out.split('\n').filter(Boolean).map((line) => `   ${line}`);
+    },
+    broke: `the commit's copy no longer matches ${COPY_FILE}`,
+    keep: `${SYSTEM_DIR}/ and ${COPY_FILE}`,
+  };
+}
+
+/** A commit that does not hold what was written ends the run: a hook of the product's is what rewrites one. @param {string} root @param {import('./bootstrap-pin.mjs').Start} start */
+function proveCommit(root, start) {
+  const broken = start.broken();
+  if (!broken.length) return;
+  const hooks = commitHooks(root);
+  throw new Error([`${start.broke}: ${hooks.length ? `a commit hook rewrote it (${hooks.join(', ')})` : 'something in the commit rewrote it'}; let the hook leave ${start.keep} alone, then run ${SELF} again`, ...broken].join('\n'));
+}
 
 /** @param {string} root @param {string} branch @param {string[]} back @param {string} start @param {Set<string>} made */
 function rollBack(root, branch, back, start, made) {
@@ -330,7 +380,7 @@ export async function main(argv, o = {}) {
   const io = o.io ?? bootstrapIo();
   let a;
   try {
-    ({ values: a } = parseArgs({ args: argv, options: { root: { type: 'string' }, to: { type: 'string' }, source: { type: 'string' }, from: { type: 'string' }, label: { type: 'string' }, yes: { type: 'string' }, 'dry-run': { type: 'boolean' } } }));
+    ({ values: a } = parseArgs({ args: argv, options: { root: { type: 'string' }, to: { type: 'string' }, source: { type: 'string' }, from: { type: 'string' }, copy: { type: 'boolean' }, label: { type: 'string' }, yes: { type: 'string' }, 'dry-run': { type: 'boolean' } } }));
   } catch {
     a = {};
   }
@@ -354,34 +404,41 @@ export async function main(argv, o = {}) {
   }
   if (!TAG.test(tag)) return refuse(tag === 'v' ? `${source} has no v<x.y.z> release: give --to` : `--to takes a release tag, v<major>.<minor>.<patch>: ${JSON.stringify(tag)}`);
   const branch = `${SYSTEM_DIR}/install-${tag}`;
-  if (git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).ok) return refuse(`the branch ${branch} is there already: once its pull request has merged, git -C ${root} checkout main, then git -C ${root} pull --ff-only origin main, then ${goOn(root)}; one that an earlier installation left, delete it first`);
+  if (git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).ok) return refuse(`the branch ${branch} is there already: ${afterMerge(root)}; one that an earlier installation left, delete it first`);
   const named = namedLabel(root);
   if (named && a.label !== undefined && a.label !== named) return refuse(`${PRODUCT_FILE} says RT_PRODUCT_LABEL=${named}, and --label ${a.label} would change it: leave --label out, or change that line first`);
   // #866: a product file with no label line reads the core's fallback, as the wizard's sideLabel does, so its issues keep theirs.
   const label = named ?? a.label ?? (named === null ? OLD_PRODUCT_LABEL : proposedLabel(found.origin.name));
   if (!isProductLabel(label)) return refuse(named ? `${PRODUCT_FILE} says RT_PRODUCT_LABEL=${JSON.stringify(label)}, which is no side label: name the product's own, or remove the line` : `--label ${JSON.stringify(label)} ${LABEL_RULE}: give another`);
-  const { add, templates } = productFiles(root, label, undefined, tag.slice(1));
+  const asked = { root, source, version: tag.slice(1), home: os.homedir(), copy: a.copy, from: a.from, gh: io.gh, git: (/** @type {string[]} */ args) => git(root, args) };
+  const { pinned, first, note } = startOf(asked);
+  const unready = pinned ? pinRefusal(asked, SELF) : null;
+  if (unready) return refuse(unready);
+  const way = pinned ? pinnedStart(asked) : copiedStart({ root, tag, source, from: a.from });
+  const { add, templates } = filesToAdd({ root, label, version: asked.version, pinned });
   const ignore = [ENV_FILE, WORKTREES].filter((entry) => !gitignored(root, entry));
   const unformatted = prettierSkips(root) ? [] : [PRETTIER_IGNORE];
-  const ignored = ignoredFiles(root, [COPY_FILE, '.claude/skills/rt-setup/SKILL.md', ...Object.keys(add), ...unformatted]);
+  const ignored = ignoredFiles(root, [...way.files, '.claude/skills/rt-setup/SKILL.md', ...Object.keys(add), ...unformatted]);
   if (ignored.length) return refuse(`the product's git ignores ${ignored.join(', ')}, so the commit would lack them: un-ignore them first`);
 
   const over = Object.fromEntries(templates.stale.map((s) => [s.rel, s.from]));
   const plan = [
-    `${SYSTEM_DIR}/ and ${COPY_FILE}: ${source} ${tag}${a.from ? ` from ${withoutUserinfo(a.from)}` : ''}`,
+    way.plan,
     `.claude/skills/: the system's skills, rt-setup among them (${SYSTEM_DIR}/lib/skills.mjs --sync)`,
     `the side label ${label}: ${named ? `${PRODUCT_FILE} names it` : a.label !== undefined ? 'yours' : named === null ? `${PRODUCT_FILE} names none, so the core's fallback, the label its issues carry; --label <name> chooses another, once` : `from the repository's name; --label <name> chooses another, once`}`,
     ...Object.entries(add).map(([rel, text]) => `${rel}: ${addedLine({ root, rel, text, over: over[rel], label: named === null ? label : null })}`),
-    ...ignore.map((entry) => `.gitignore: + ${entry}`),
+    ...[...way.ignore, ...ignore].map((entry) => `.gitignore: + ${entry}`),
     ...unformatted.map(() => `${PRETTIER_IGNORE}: + ${SYSTEM_DIR}/`),
-    ...(found.settings ? [`${CLAUDE_SETTINGS}: the plugin's own entries, as its project-scope install left them, committed with the copy`] : []),
+    ...(found.settings ? [`${CLAUDE_SETTINGS}: the plugin's own entries, as its project-scope install left them, in the same commit`] : []),
   ];
+  io.say(`${SELF}: this product starts ${first}`);
   io.say(`${SELF}: ${repo} (${root}), one commit on ${branch}, from its HEAD; nothing is pushed`);
   for (const line of plan) io.say(`  + ${line}`);
   if (named === null && label !== OLD_PRODUCT_LABEL) io.say(`  ! ${PRODUCT_FILE} names no label, so its issues carry ${OLD_PRODUCT_LABEL}: under ${label} they will no longer be found`);
   for (const rel of templates.kept) io.say(keptLine(rel, label));
   for (const rel of templates.unknown) io.say(unknownLine(rel));
   if (a['dry-run']) {
+    way.others.forEach((line) => io.say(line));
     io.say(`a dry run: nothing written. The label commands for ${repo} are printed after a real run; none runs without your yes (--yes labels).`);
     return 0;
   }
@@ -396,19 +453,14 @@ export async function main(argv, o = {}) {
   const made = new Set();
   const willWrite = (/** @type {string[]} */ rels) => notThere(root, rels).forEach((rel) => made.add(rel));
   try {
-    willWrite([SYSTEM_DIR, COPY_FILE]);
-    try {
-      refresh({ root, tag, source, from: a.from, log: io.say });
-    } catch (error) {
-      if (error instanceof Refused) throw error;
-      throw new Error(fetchFailure(/** @type {Error} */ (error).message));
-    }
+    willWrite([SYSTEM_DIR, ...way.files]);
+    way.lay(io.say);
     willWrite(filesUnder(root, `${SYSTEM_DIR}/skills/`).map((rel) => `${SKILLS_HOST}${rel.slice(`${SYSTEM_DIR}/skills/`.length)}`));
     const skills = spawnSync(process.execPath, [path.join(root, SYSTEM_DIR, 'lib/skills.mjs'), '--sync', root], { encoding: 'utf8', env: { ...process.env, RT_PRODUCT_ROOT: root } });
     for (const line of `${skills.stdout ?? ''}`.trim().split('\n').filter(Boolean)) io.say(`  ${line}`);
     if (!fs.existsSync(path.join(root, '.claude/skills/rt-setup/SKILL.md'))) throw new Error(`the skills were not synced: ${String(skills.stderr ?? skills.error ?? '').trim().split('\n')[0]}`);
     const fetched = readManifest(path.join(root, SYSTEM_DIR));
-    const laid = fetched ? productFiles(root, label, fetched, tag.slice(1)) : { add, templates };
+    const laid = fetched ? filesToAdd({ root, label, manifest: fetched, version: asked.version, pinned }) : { add, templates };
     if (fetched) for (const s of laid.templates.stale) io.say(staleLine(s));
     willWrite([...Object.keys(laid.add), ...(ignore.length ? ['.gitignore'] : []), ...unformatted]);
     for (const [rel, text] of Object.entries(laid.add)) {
@@ -419,21 +471,11 @@ export async function main(argv, o = {}) {
     }
     for (const entry of ignore) appendLine(root, '.gitignore', entry);
     if (unformatted.length) appendLine(root, PRETTIER_IGNORE, `${SYSTEM_DIR}/`);
-    for (const step of [['add', '-A'], ['commit', '-q', '-m', `Rational Trains ${tag}: the first copy (bootstrap)`]]) {
+    for (const step of [['add', '-A'], ['commit', '-q', '-m', `Rational Trains ${tag}: ${way.commit} (bootstrap)`]]) {
       const r = git(root, step);
       if (!r.ok) throw new Error(`git ${step[0]} failed: ${r.err}`);
     }
-    const committed = check(root);
-    const rewritten = git(root, ['status', '--porcelain', '--untracked-files=all', '--', SYSTEM_DIR, COPY_FILE]).out;
-    if (committed.state !== 'ok' || rewritten) {
-      const hooks = commitHooks(root);
-      throw new Error(
-        [
-          `the commit's copy no longer matches ${COPY_FILE}: ${hooks.length ? `a commit hook rewrote it (${hooks.join(', ')})` : 'something in the commit rewrote it'}; let the hook leave ${SYSTEM_DIR}/ and ${COPY_FILE} alone, then run ${SELF} again`,
-          ...(committed.state === 'ok' ? rewritten.split('\n').map((line) => `   ${line}`) : integrityLines(committed)),
-        ].join('\n'),
-      );
-    }
+    proveCommit(root, way);
   } catch (error) {
     rollBack(root, branch, back, start, made);
     restore();
@@ -455,9 +497,10 @@ export async function main(argv, o = {}) {
     }
   } else if (commands.length) io.say('Not run: they wait for your yes (run them yourself, as printed).');
 
+  way.others.forEach((line) => io.say(line));
   io.say('Next:');
   io.say(`  git -C ${root} push -u origin ${branch}`);
-  io.say(`  gh pr create --repo ${repo} --head ${branch} --title "Rational Trains ${tag}" --body "${PR_BODY}"`);
+  io.say(`  gh pr create --repo ${repo} --head ${branch} --title "Rational Trains ${tag}" --body "${way.body}, ${READ}${note}"`);
   io.say('  merge it into main (any merge method), then go back to main, so the wizard writes there:');
   io.say(`  git -C ${root} checkout main`);
   io.say(`  git -C ${root} pull --ff-only origin main`);

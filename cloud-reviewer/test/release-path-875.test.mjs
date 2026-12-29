@@ -1,5 +1,5 @@
 // Imported first: the made-up names, before the code it tests.
-import '../../lib/test-names.mjs';
+import { REPO } from '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -9,7 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { announcement, conflictBlocks, hasConflictMarkers, heldBy, holder, interruptedState, releaseCar, resolveToTarget, running, stopHint, PR_HEAD_FIELDS } from '../../train/release-queue.mjs';
+import { announcement, conflictBlocks, hasConflictMarkers, interruptedState, releaseCar, resolveToTarget, stopHint, PR_HEAD_FIELDS } from '../../train/release-queue.mjs';
+import { heldBy, holder, running, targetLock } from '../../train/release-lock.mjs';
 import { releaseVersion } from '../../train/versions.mjs';
 import { carsMerged, mergesOf, trainRelease, unmergedPrs } from '../../train/train-release.mjs';
 import { issueOfTitle } from '../../lib/car-issue.mjs';
@@ -222,22 +223,23 @@ test("the lock's note: a holder that is gone is said to be gone", async () => {
   assert.equal(heldBy(null), '');
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-home-875-'));
   try {
-    const lock = path.join(home, '.rational-trains', 'release.lock');
+    const lock = targetLock(REPO, 'train/0.5.x', home);
+    const queue = (...more) => spawnSync(process.execPath, [QUEUE, '--pr', '42', '--target', 'train/0.5.x', '--dry-run', ...more], { env: { ...process.env, HOME: home }, encoding: 'utf8', cwd: home });
     fs.mkdirSync(path.dirname(lock), { recursive: true });
     fs.writeFileSync(`${lock}.json`, JSON.stringify({ pr: 41, cwd: '/x/acme-wt-41', since: '2026-10-08T21:00:00Z', pid: dead }));
     assert.deepEqual(holder(lock), { pr: 41, cwd: '/x/acme-wt-41', since: '2026-10-08T21:00:00Z', pid: dead, gone: true });
     const holderProc = spawn('flock', [lock, 'sh', '-c', 'echo held; exec sleep 30'], { detached: true });
     await once(holderProc.stdout, 'data', { signal: AbortSignal.timeout(60_000) });
-    const waited = spawnSync(process.execPath, [QUEUE, '--pr', '42', '--wait', '1', '--dry-run'], { env: { ...process.env, HOME: home }, encoding: 'utf8', cwd: home });
-    assert.match(waited.stdout, new RegExp(`== the release lock is held; its note names PR #41 \\(pid ${dead}, since 2026-10-08T21:00:00Z\\), a run that has ended, so the note is stale and the holder unnamed; waiting up to 1 s`));
+    const waited = queue('--wait', '1');
+    assert.match(waited.stdout, new RegExp(`== this target's release lock \\(train/0\\.5\\.x of ${REPO}\\) is held; its note names PR #41 \\(pid ${dead}, since 2026-10-08T21:00:00Z\\), a run that has ended, so the note is stale and the holder unnamed; waiting up to \\d+ s`));
     fs.writeFileSync(`${lock}.json`, JSON.stringify({ pr: 43, cwd: '/x/acme-wt-43', since: '2026-10-08T22:00:00Z', pid: holderProc.pid }));
-    const named = spawnSync(process.execPath, [QUEUE, '--pr', '42', '--wait', '1', '--dry-run'], { env: { ...process.env, HOME: home }, encoding: 'utf8', cwd: home });
-    assert.match(named.stdout, /== the release lock is held by PR #43 \(\/x\/acme-wt-43\) since 2026-10-08T22:00:00Z; waiting up to 1 s/);
+    const named = queue('--wait', '1');
+    assert.match(named.stdout, / is held by PR #43 \(\/x\/acme-wt-43\) since 2026-10-08T22:00:00Z; waiting up to \d+ s/);
     // flock's child holds the lock too: the whole group goes (#1225).
     process.kill(-holderProc.pid);
     await new Promise((resolve) => holderProc.on('exit', resolve));
     fs.writeFileSync(`${lock}.json`, JSON.stringify({ pr: 41, cwd: '/x/acme-wt-41', since: '2026-10-08T21:00:00Z', pid: dead }));
-    const next = spawnSync(process.execPath, [QUEUE, '--pr', '42', '--dry-run'], { env: { ...process.env, HOME: home }, encoding: 'utf8', cwd: home });
+    const next = queue();
     assert.match(next.stdout, new RegExp(`== a stale lock note from PR #41 \\(pid ${dead}, since 2026-10-08T21:00:00Z\\) is replaced: that run ended without removing it`));
     assert.equal(fs.existsSync(`${lock}.json`), false);
   } finally {

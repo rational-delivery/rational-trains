@@ -17,6 +17,7 @@ import { conductorsDir, INSTALL_FILE, installOf, named, readJson, stateDir, stat
 import { labelOf } from '../../lib/launchd.mjs';
 import { platformOf } from '../../lib/platform.mjs';
 import { LOCKS, LOG as REFRESH_LOG } from '../../lib/plugin-refresh.mjs';
+import { PIN_FILE, PINNED_START_SINCE } from '../../lib/pin.mjs';
 import { pluginVersion } from '../../lib/plugin-version.mjs';
 import { AFTER_LOG } from '../../lib/session-hook.mjs';
 import { ENV_FILE, isMainModule, localFilesOf, MACHINE_NAMES, machinePath, OLD_MACHINE_NAMES, PRODUCT_FILE } from '../../lib/settings.mjs';
@@ -35,7 +36,8 @@ import { HEALTH_FILE, VERDICTS } from '../update-health.mjs';
 import { catalog, CLAUDE_SETTINGS, copyRelease, enables, pinnedSource, readClaudeSettings, ruledIn, skillsIn, teammateSteps } from '../../lib/plugin-settings.mjs';
 import { argsOf, misused, modeRefusal, stateRefusal, tagOf, USAGE, versionRefusal, VIAS, walkOf, walkRefusal } from './rehearsal-args.mjs';
 import { changedIn, checkRed, contentOf, digestOf, inside, layMachines, LOGIN, MACHINE_MARK, OWN_MACHINE, profileEnv, rulesLeft, SIGN_IN, ticksLines, trustOn, untouched, updateApart, updateEnv, updateWhere } from './rehearsal-machine.mjs';
-import { bad, carried, carryOn, create, deleteOf, deleteReleases, failedWhole, follow, gh, lastLine, leftBefore, leftIn, NAME, notesMoved, ok, otherOwner, OWED, owedOf, PREFIX, recordOwed, rehearses, repoAct, runTool, sayOwed, TEAMMATES, TO_MAIN, tried, urlOf, WAIT, waiting, wizardCommits } from './rehearsal-repos.mjs';
+import { bad, carried, carryOn, create, deleteOf, deleteReleases, failedWhole, follow, gh, lastLine, leftBefore, leftIn, NAME, notesMoved, ok, otherOwner, OWED, owedOf, PREFIX, recordOwed, rehearses, repoAct, runTool, sayOwed, TEAMMATES, staged, toMain, tried, urlOf, WAIT, waiting, wizardCommits } from './rehearsal-repos.mjs';
+import { laidForMate, lastRungsOf, moveRung, offPin, pinLeft, releaseToReach, releaseToStart, startRung, startsPinned } from './rehearsal-pin.mjs';
 import { pathsOf, reportOf, standInOf, writeReport } from './rehearsal-report.mjs';
 import { installedIn, sessionOf, trust } from './rehearsal-session.mjs';
 import { BRIDGE_WALK, HOOKS, WALK, WALK_RUNGS } from './rehearsal-walk.mjs';
@@ -47,7 +49,6 @@ const LOCAL_RUNGS = Object.freeze(['canary', 'telemetry', 'ride-check']);
 const NAMES = [MACHINE_NAMES, OLD_MACHINE_NAMES];
 const RUNGS = Object.freeze(['clone', 'bootstrap', 'merge', 'wizard', 'conf', 'machine', 'check', 'proof', ...LOCAL_RUNGS]);
 const PLUGIN_RUNGS = Object.freeze(['clone', 'plugin', 'bootstrap', 'merge', 'wizard', 'conf', 'teammate', 'machine', 'check', 'proof', ...LOCAL_RUNGS]);
-const LAST_RUNGS = Object.freeze(['update', 'health', 'rollback', 'remove']);
 const LINE_RUNGS = Object.freeze(['update', 'health', 'remove']);
 /** #957: what needs a person's ticks or a ride, left out of --release-check. */
 const UNCHECKED = Object.freeze(['proof', 'canary', 'ride-check']);
@@ -67,7 +68,7 @@ const NODE = /^node(?:\.exe)?$/;
  * @typedef {{ mark: string, at: string, text: string, took?: number }} Rung took: its seconds (#1983)
  * @typedef {'checkout' | 'plugin'} Via
  * @typedef {{ name: string, tasks: { number: number, touches: string }[], mode?: 'local' | 'cloud', via?: Via, rungs: Record<string, Rung>, wait?: string[], presented?: boolean,
- *   canary?: number, ready?: boolean, lines?: Record<string, string[]>, plugin?: { root: string, version: string }, removal?: { done: string[] },
+ *   canary?: number, ready?: boolean, lines?: Record<string, string[]>, plugin?: { root: string, version: string }, removal?: { done: string[] }, start?: { done: string[] },
  *   settings?: Record<string, string>, parsed?: string | null, walk?: boolean, line?: boolean, injected?: { sha: string, over: string }, trusted?: string[] }} Repo line: installed at the last of the line before (#1983); settings: its settings files' digests before the update, parsed: its .claude/settings.json's content then (#1092); walk: the bridge walk's (#958); trusted: the folders its own machine's account trusts (#1063)
  * @typedef {{ from?: string, why?: string, same?: boolean }} Line the last of the line before, which a repository walks, or why none does (#1983)
  * @typedef {{ name: string, repo: string, dir: string, initial: string, target: string, real?: string, commit?: string, built?: string, walk?: string[], line?: Line, deleted?: string, owed?: string, uncommitted?: string }} System the rehearsal's own N and N+1 of the system (#781, #957), and the bridge walk's releases (#958); real: the candidate's own version where target, the number it is rehearsed under, is another (#2561); commit: the candidate's head (#1247); built: the commit N+1 was built from, once the candidate moved in its notes alone (#1422); owed: why the check could not delete it, left for the owner (#1095); uncommitted: what of the candidate's checkout N+1 left out (#1813)
@@ -164,6 +165,7 @@ function checkoutLeft(dir, skills, cat) {
   const settings = tried(() => readClaudeSettings(dir));
   const keys = /** @type {[string, string][]} */ ([['extraKnownMarketplaces', cat.marketplace], ['enabledPlugins', cat.key]]).filter(([k, v]) => settings?.[k] && Object.hasOwn(settings[k], v));
   return [
+    ...pinLeft(dir),
     ...[SYSTEM_DIR, COPY_FILE, ENV_EXAMPLE, ...skills.map((n) => `${SKILLS_HOST}${n}`)].filter((rel) => fs.lstatSync(path.join(dir, rel), { throwIfNoEntry: false })),
     ...keys.map(([k, v]) => `${CLAUDE_SETTINGS}'s ${k}.${v}`),
     ...(settings ? ruledIn(settings, cat) : []).map((n) => `${CLAUDE_SETTINGS}'s skillOverrides.${n} and ${cat.plugin}:${n}`),
@@ -251,18 +253,18 @@ const STEPS = {
     const plugin = viaOf(c, repo) === 'plugin';
     const from = plugin ? repo.plugin?.root : systemRoot();
     if (!from || !fs.existsSync(path.join(from, 'train', 'setup', 'bootstrap.mjs'))) return bad(`the installed plugin's folder holds no train/setup/bootstrap.mjs (${from ?? 'the plugin rung has not run'})`);
+    const missing = releaseToStart(c, repo);
+    if (missing) return bad(missing);
     const r = boot(c, repo, from);
-    const by = plugin ? ", by the installed plugin's bootstrap" : '';
-    return r.status === 0 ? ok(`${r.stdout.match(/^committed on .*$/m)?.[0] ?? 'committed'}, the labels made${by}`) : failedWhole(c, repo, r, 'bootstrap.mjs');
+    if (r.status !== 0) return failedWhole(c, repo, r, 'bootstrap.mjs');
+    const off = offPin(c, repo, String(fromOf(c, repo)));
+    return off ? bad(off) : ok(`${r.stdout.match(/^committed on .*$/m)?.[0] ?? 'committed'}, the labels made${plugin ? ", by the installed plugin's bootstrap" : ''}${startsPinned(c, repo) ? ', on a pin' : ''}`);
   },
   merge: (c, repo) => {
     const branch = git(c, repo, ['branch', '--list', `${SYSTEM_DIR}/install-*`, '--format=%(refname:short)']).stdout.trim().split('\n')[0];
     if (!branch) return bad("the clone has no bootstrap's install branch");
-    for (const args of [['push', '-q', '-u', 'origin', branch], ['switch', '-q', 'main'], ['merge', '-q', '--ff-only', branch], TO_MAIN]) {
-      const r = git(c, repo, args);
-      if (r.status !== 0) return bad(`git ${args.slice(0, 2).join(' ')}: ${lastLine(r)}`);
-    }
-    return ok(`${branch} merged into main, pushed`);
+    const why = toMain((args) => git(c, repo, args), branch);
+    return why ? bad(why) : ok(`${branch} merged into main, pushed`);
   },
   wizard: (c, repo) => {
     const dir = path.join(c.scratch, repo.name);
@@ -325,7 +327,8 @@ const STEPS = {
     for (const d of [dir, String(env.HOME)]) fs.rmSync(d, { recursive: true, force: true });
     fs.mkdirSync(config, { recursive: true, mode: 0o700 });
     const cloned = c.io.run('git', ['clone', '-q', urlOf(c.state, repo), dir], { env });
-    if (cloned.status !== 0) return bad(`git clone: ${lastLine(cloned)}`);
+    const unlaid = cloned.status === 0 ? laidForMate(c, dir, env) : `git clone: ${lastLine(cloned)}`;
+    if (unlaid) return bad(unlaid);
     const cat = catalog();
     let settings;
     try {
@@ -348,8 +351,9 @@ const STEPS = {
     const session = sessionOf(c, dir, env);
     if (typeof session === 'string') return bad(session);
     const copy = tried(() => copyRelease(path.join(dir, SYSTEM_DIR)));
-    if (session.version !== copy) return bad(`the teammate's plugin is ${session.version || 'of no version'}, the clone's copy ${copy ?? 'of no release'}: the plugin outruns the copy`);
-    return ok(`a fresh clone in a second, empty profile, its folder trusted, then the teammate's two commands, ${steps.map((s) => s.join(' ')).join(' and ')}: ${cat.key} ${session.version}, the copy's, loaded, each of its ${session.skills} skills listed once, ${tree}`);
+    const held = fs.existsSync(path.join(dir, PIN_FILE)) ? 'laid release' : 'copy';
+    if (session.version !== copy) return bad(`the teammate's plugin is ${session.version || 'of no version'}, the clone's ${held} ${copy ?? 'of no release'}: the plugin outruns the ${held}`);
+    return ok(`a fresh clone in a second, empty profile, its folder trusted, then the teammate's two commands, ${steps.map((s) => s.join(' ')).join(' and ')}: ${cat.key} ${session.version}, the ${held}'s, loaded, each of its ${session.skills} skills listed once, ${tree}`);
   },
   machine: (c, repo) => {
     const mine = c.state.check ? yourPart(c, repo) : null;
@@ -443,7 +447,7 @@ const STEPS = {
     const r = reach(c, repo, sys.target, 'update');
     if ('mark' in r) return r;
     const hooked = r.hooks ? ' but the lines the session hook takes over, which the rung made and read, listed below' : '';
-    return ok(`update.mjs --yes from ${plugin ? 'a pin' : 'the copy'} at v${fromOf(c, repo)}, the system's own release${repo.line ? ', the last of the line before' : ''}: the copy${plugin ? ', the pin and the plugin, which the machine step refreshed,' : ''} at v${sys.target}, nothing left for a person${hooked}${matesOf(r)}, the check green${r.skills ? `, each of its ${r.skills} skills listed once` : ''}${updateWhere(c, ticksApart(c, repo))}`);
+    return ok(`update.mjs --yes from ${plugin ? 'a pin' : `the ${heldAs(c, repo)}`} at v${fromOf(c, repo)}, the system's own release${repo.line ? ', the last of the line before' : ''}: the ${heldAs(c, repo)}${plugin ? ', the pin and the plugin, which the machine step refreshed,' : ''} at v${sys.target}, nothing left for a person${hooked}${matesOf(r)}, the check green${r.skills ? `, each of its ${r.skills} skills listed once` : ''}${updateWhere(c, ticksApart(c, repo))}`);
   },
   rollback: (c, repo) => {
     const sys = /** @type {System} */ (c.state.system);
@@ -460,7 +464,7 @@ const STEPS = {
     if (reordered) (repo.lines ??= {}).rollback.push(`${CLAUDE_SETTINGS}: the same content as before the update, its keys in another order, as N's code (v${sys.initial}) from before #1064 writes them`);
     if (kept) (repo.lines ??= {}).rollback.push(`${CLAUDE_SETTINGS}: skillOverrides keeps the rule of ${kept.join(', ')}, which v${sys.target} ships and v${sys.initial} does not, as N's code keeps a newer copy's rule (#827 L3); every other key as before the update`);
     const same = reordered ? `as before the update, byte for byte but ${CLAUDE_SETTINGS}'s key order, listed below` : kept ? `as before the update but the rule ${CLAUDE_SETTINGS} keeps for v${sys.target}'s newer skills, listed below` : 'byte for byte as before the update';
-    return ok(`update.mjs --to v${sys.initial} --yes, the release before v${sys.target}: the copy${viaOf(c, repo) === 'plugin' ? ', the pin and the plugin, which the machine step moved down,' : ''} at v${sys.initial}, each settings file ${same}, nothing left for a person${matesOf(r)}, the check green${r.skills ? `, each of its ${r.skills} skills listed once` : ''}`);
+    return ok(`update.mjs --to v${sys.initial} --yes, the release before v${sys.target}: the ${heldAs(c, repo)}${viaOf(c, repo) === 'plugin' ? ', the pin and the plugin, which the machine step moved down,' : ''} at v${sys.initial}, each settings file ${same}, nothing left for a person${matesOf(r)}, the check green${r.skills ? `, each of its ${r.skills} skills listed once` : ''}`);
   },
   health: (c, repo) => {
     const { target } = /** @type {System} */ (c.state.system);
@@ -519,12 +523,8 @@ const STEPS = {
         ])),
       ] : []),
     ];
-    for (const [id, act] of stages.filter(([id]) => !r.done.includes(id))) {
-      const why = act();
-      if (why) return bad(`${id}: ${why}`);
-      r.done.push(id);
-      c.save();
-    }
+    const why = staged(c, r, stages);
+    if (why) return bad(why);
     if (own && repo.trusted) {
       trustOn(String(own.HOME), [], repo.trusted);
       delete repo.trusted;
@@ -535,6 +535,9 @@ const STEPS = {
     if (left.length) return bad(`left behind: ${left.join('; ')}`);
     return ok(`nothing of the system is left in ${plugin ? 'both checkouts, both profiles' : 'the checkout'} or ${own ? "its own machine (its crontab, timers, LaunchAgents and HOME), the trust it was given taken back" : 'this machine'}${machine.kept.length ? `; ${machine.kept.length} record(s) kept on purpose, listed below` : ''}`);
   },
+  pin: moveRung('pin', (c, repo) => STEPS.teammate(c, repo)),
+  unpin: moveRung('copy'),
+  start: (c, repo) => startRung(c, repo, () => STEPS.remove(c, repo)),
   delete: (c, repo) => {
     const got = deleteOf(c, repo.name);
     return got.why ? { mark: OWED, text: `left for the owner to delete, every rung before it ✅: ${got.why}` } : ok(got.text);
@@ -545,7 +548,9 @@ const STEPS = {
 /** The bootstrap rung's command, from the system's checkout or the installed plugin. @param {Ctx} c @param {Repo} repo @param {string} from @param {string[]} [more] */
 function boot(c, repo, from, more = []) {
   const to = repo.walk || repo.line ? `v${fromOf(c, repo)}` : c.to;
-  const args = ['--root', path.join(c.scratch, repo.name), '--yes', 'labels', ...(c.from ? ['--from', c.from] : []), ...(to ? ['--to', to] : []), ...(c.state.system ? ['--source', c.state.system.repo] : []), ...more];
+  // An older bootstrap makes a committed copy alone, and does not know the word (#2830).
+  const copy = !startsPinned(c, repo) && compareVersions(versionAt(path.join(from, 'VERSION')) ?? '0.0.0', PINNED_START_SINCE) >= 0 ? ['--copy'] : [];
+  const args = ['--root', path.join(c.scratch, repo.name), '--yes', 'labels', ...copy, ...(c.from ? ['--from', c.from] : []), ...(to ? ['--to', to] : []), ...(c.state.system ? ['--source', c.state.system.repo] : []), ...more];
   return c.io.run(process.execPath, [path.join(from, 'train', 'setup', 'bootstrap.mjs'), ...args], { env: envOf(c, repo) });
 }
 
@@ -597,6 +602,8 @@ function treeOf(c, repo, dir, env) {
 }
 
 /** @param {Ctx} c @param {Repo} repo */
+const heldAs = (c, repo) => (startsPinned(c, repo) ? 'laid release' : 'copy');
+/** @param {Ctx} c @param {Repo} repo */
 const copyIn = (c, repo) => versionAt(path.join(c.scratch, repo.name, SYSTEM_DIR, 'VERSION'));
 
 /** The clone's registration pinned at `v`, or why not. @param {Ctx} c @param {Repo} repo @param {string} v @returns {string | null} */
@@ -623,10 +630,12 @@ const settingsOf = (c, repo, dir = path.join(c.scratch, repo.name)) =>
 function reach(c, repo, to, rung) {
   const dir = path.join(c.scratch, repo.name);
   const plugin = viaOf(c, repo) === 'plugin';
+  const missing = releaseToReach(c, repo, to);
+  if (missing) return bad(missing);
   const r = tool(c, repo, 'train/update.mjs', ['--to', `v${to}`, '--source', String(c.state.system?.repo), '--yes'], { timeoutMs: 3 * 60 * 60_000, env: updateEnv(c, envOf(c, repo), ticksApart(c, repo)) });
   const said = updateSaid(repo, rung, r);
   if ('mark' in said) return said;
-  const moved = follow(c, dir, envOf(c, repo)) ?? (copyIn(c, repo) === to ? plugin && pinOf(c, repo, to) : `the checkout's copy reads ${copyIn(c, repo) ?? 'no version'}, not ${to}`);
+  const moved = follow(c, dir, envOf(c, repo)) ?? offPin(c, repo, to) ?? (copyIn(c, repo) === to ? plugin && pinOf(c, repo, to) : `the checkout's ${heldAs(c, repo)} reads ${copyIn(c, repo) ?? 'no version'}, not ${to}`);
   if (moved) return bad(`update.mjs left nothing, and still: ${moved}`);
   if (readLedger(ledgerFile(homeOf(c, repo, true), repo.name)).update) return bad("update.mjs left nothing, and the machine's ledger still holds the update's range: its machine step did not pass");
   const session = plugin ? refreshed(c, repo, dir, to) : null;
@@ -717,7 +726,7 @@ const stops = (name, r) => r.mark !== MARK.ok && !(name === 'delete' && r.mark =
 const endOf = (repo) => (repo.rungs.delete?.mark === OWED ? 4 : 0);
 
 /** @param {Ctx} c @param {Repo} repo */
-const lastRungs = (c, repo) => (c.state.system ? (repo.walk ? WALK_RUNGS : repo.line ? LINE_RUNGS : LAST_RUNGS) : []);
+const lastRungs = (c, repo) => (c.state.system ? (repo.walk ? WALK_RUNGS : repo.line ? LINE_RUNGS : lastRungsOf(c, repo)) : []);
 /** @param {Ctx} c @param {Repo} repo */
 const rungsOf = (c, repo) =>
   [...(viaOf(c, repo) === 'plugin' ? PLUGIN_RUNGS : RUNGS), ...lastRungs(c, repo), ...(c.state.check ? ['delete'] : [])].filter((r) => (repo.mode === 'local' || !LOCAL_RUNGS.includes(r)) && !(c.state.check && UNCHECKED.includes(r)));
@@ -760,9 +769,9 @@ function leftOf(c, name, homes = [c.io.home], env = undefined) {
     const uid = String(os.userInfo().uid);
     for (const kind of ['dispatcher', 'watchdog']) if (c.io.run('launchctl', ['print', `gui/${uid}/${labelOf(kind, name)}`], { env }).status === 0) left.push(`its ${kind} LaunchAgent`);
   } else {
-    const crontab = c.io.run('crontab', ['-l'], { env }).stdout;
-    // #494: the names from before rt-* too.
-    if (NAMES.some((n) => crontab.includes(`${named(n.dispatcher, name)}/`))) left.push("the dispatcher's crontab line");
+    // #494: the names from before rt-* too; whole folder names: a script's path goes on after one, the launcher's --checkout ends with it (#2832).
+    const folders = c.io.run('crontab', ['-l'], { env }).stdout.split(/[^\w.-]+/);
+    if (NAMES.some((n) => folders.includes(named(n.dispatcher, name)))) left.push("the dispatcher's crontab line");
     if (NAMES.some((n) => c.io.run('systemctl', ['--user', 'is-enabled', watchdogTimer(name, n)], { env }).status === 0)) left.push("the watchdog's timer");
   }
   for (const home of homes) {

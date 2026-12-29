@@ -7,6 +7,7 @@ import path from 'node:path';
 import { compareVersions, TAG, versionAt } from '../../ci/copy-refresh.mjs';
 import { releaseRepo } from '../../lib/release-names.mjs';
 import { readJson } from '../../lib/files.mjs';
+import { PIN_FILE } from '../../lib/pin.mjs';
 import { REHEARSAL } from '../../lib/plugin-refresh.mjs';
 import { MANIFEST } from '../../lib/plugin-version.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
@@ -59,6 +60,26 @@ export function carried(git, files, message) {
   return { fresh };
 }
 
+/** An install branch pushed and merged into main, as its pull request's merge does. @param {(args: string[]) => Ran} git @param {string} branch @returns {string | null} why not */
+export function toMain(git, branch) {
+  for (const args of [['push', '-q', '-u', 'origin', branch], ['switch', '-q', 'main'], ['merge', '-q', '--ff-only', branch], TO_MAIN]) {
+    const r = git(args);
+    if (r.status !== 0) return `git ${args.slice(0, 2).join(' ')}: ${lastLine(r)}`;
+  }
+  return null;
+}
+
+/** Each stage once, kept in the state as it is done, so a resume goes on from the one that failed. @param {Ctx} c @param {{ done: string[] }} kept @param {[string, () => string | null][]} stages @returns {string | null} why it stopped */
+export function staged(c, kept, stages) {
+  for (const [id, act] of stages.filter(([id]) => !kept.done.includes(id))) {
+    const why = act();
+    if (why) return `${id}: ${why}`;
+    kept.done.push(id);
+    c.save();
+  }
+  return null;
+}
+
 /** The files the clone's own machine step offers to commit as the wizard's, which must reach origin/main before it offers the dispatcher. @param {any} report @returns {string[]} */
 export function wizardCommits(report) {
   const steps = Array.isArray(report?.steps) ? report.steps : [];
@@ -95,10 +116,24 @@ export function redOf(r) {
  * #1032: the checkout on origin/main, as a session start's hook moves it there (RT_PRIMARY_FOLLOWS_MAIN=yes), which is why
  * update.mjs leaves no pull line. @param {Ctx} c @param {string} dir @param {NodeJS.ProcessEnv} [env] @returns {string | null} why not
  */
-export function follow(c, dir, env) {
+export function pulled(c, dir, env) {
   const r = c.io.run('git', ['-C', dir, 'pull', '-q', '--ff-only', 'origin', 'main'], { env });
   return r.status === 0 ? null : `the checkout did not follow origin/main, as a session start moves it: git pull: ${lastLine(r)}`;
 }
+
+/** @param {NodeJS.ProcessEnv} env */
+export const launcherIn = (env) => path.join(String(env.HOME), '.local', 'bin', 'rt');
+
+/** The release a checkout's pin names, laid there from the machine's own releases (#2832). @param {Ctx} c @param {string} dir @param {NodeJS.ProcessEnv} [env] @returns {string | null} why not, in the lay's words */
+export function laid(c, dir, env = c.io.env) {
+  if (!fs.existsSync(path.join(dir, PIN_FILE))) return null;
+  const r = c.io.run(launcherIn(env), ['lay', '--no-fetch'], { cwd: dir, env: { ...env, RT_VERSION: undefined } });
+  return r.status === 0 ? null : `rt lay --no-fetch: ${lastLine(r)}`;
+}
+
+/** The pull, then the lay where the clone holds a pin. @param {Ctx} c @param {string} dir @param {NodeJS.ProcessEnv} [env] @returns {string | null} why not */
+export const follow = (c, dir, env) => pulled(c, dir, env) ?? laid(c, dir, env);
+
 /** @template T @param {() => T} read @returns {T | null} null: it threw */
 export const tried = (read) => {
   try {

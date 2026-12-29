@@ -27,6 +27,7 @@ import { permissionOnMain } from './queue-holds.mjs';
 import { VERDICTS } from './update-health.mjs';
 import { copyVerifyCommand } from './copy-update.mjs';
 import { display, NO_LINE, parse } from './versions.mjs';
+import { installationOf } from '../lib/system-root.mjs';
 import { catalog, CLAUDE_SETTINGS, enables, pinRef, readClaudeSettings, registered } from '../lib/plugin-settings.mjs';
 import { copyText } from './ops/core/components.mjs';
 import { allowOutFirst } from './update-allow.mjs';
@@ -48,7 +49,7 @@ const REASON_CAP = 300;
 /** The commits the release queue makes on a branch: its target brought in, and the release's files. */
 const QUEUES_OWN = /^(?:Merge (?:remote-tracking )?branch |chore: release\b.* through the queue \(#614\)$)/;
 /** The queue's exits that failed nothing: its hold for the owner's merge (#1981), and its lock not free in time. */
-const QUEUE_WAITS = Object.freeze({ 3: { why: 'the queue holds it for its owner to merge', code: 0 }, 75: { why: "another release holds this machine's release lock", code: 3 } });
+const QUEUE_WAITS = Object.freeze({ 3: { why: 'the queue holds it for its owner to merge', code: 0 }, 75: { why: "another release into this branch holds the release lock", code: 3 } });
 /** #2541: how the line that names the catch-up starts. */
 export const FINISH = 'finish the update on this checkout';
 /** @param {string} v */
@@ -56,7 +57,7 @@ const lineOf = (v) => v.split('.').slice(0, 2).join('.');
 
 /**
  * @typedef {import('./update-trial.mjs').Run} Run
- * @typedef {{ from: string, to: string, down?: boolean, actions: string[], changed: string[], did: string[], left: string[], teammates: string[] }} Summary teammates: their own machines' steps, never this one's (#2073)
+ * @typedef {{ title?: string, from: string, to: string, down?: boolean, actions: string[], changed: string[], did: string[], left: string[], teammates: string[] }} Summary title: a move's own (#2828); teammates: their own machines' steps, never this one's (#2073)
  * @typedef {{ worktree: string, branch: string }} Trial
  * @typedef {import('./update-release.mjs').Release} Release
  * @typedef {'trial' | 'pull-request' | 'checks' | 'merge' | 'activation'} Stage
@@ -69,10 +70,11 @@ const lineOf = (v) => v.split('.').slice(0, 2).join('.');
  *   home: string, ticks: NodeJS.ProcessEnv, claudeHome: Record<string, string>, deployment: string | null, base: string, repo: string | null,
  *   git: (dir: string, args: string[]) => { status: number | null, stdout: string, stderr: string }, ledger: () => string,
  *   open: { from: string, to: string } | null, pending: { from: string, to: string } | null, runtime: any, stand: any, atRoot: boolean,
- *   again: string, from: string, s: Summary, refresh: string, stepped: string | null, t: any, local: string | null, since: string,
+ *   again: string, back: string | null, from: string, s: Summary, refresh: string, stepped: string | null, t: any, local: string | null, since: string,
  *   recorded: boolean, pinned: string, hasStep: boolean, settingsBack: boolean, out: Outcome, begun: string,
- *   kept: import('./update-trial.mjs').Kept | null, withheld: string, unhealthy: string, held: boolean
- * }} Here one update's run: what updateHere read and decided, and what its steps set as they go; held: this run's health check paused the dispatcher
+ *   kept: import('./update-trial.mjs').Kept | null, withheld: string, unhealthy: string, held: boolean,
+ *   move: import('./upgrade-record.mjs').Move | null, mainKind: import('./upgrade-record.mjs').Move | null
+ * }} Here one update's run: what updateHere read and decided, and what its steps set as they go; move: the kind it takes the product to at one release (#2828), back: the command that undoes a merged one, null for none, and mainKind origin/main's as the run began; held: this run's health check paused the dispatcher
  */
 
 /** @param {unknown} error */
@@ -99,7 +101,7 @@ export function begins(u, stage) {
 }
 
 /** This same update again, from any folder. @param {Here} u */
-const rerun = (u) => `cd ${quote(u.base)} && node ${path.posix.join(systemFolderOf(u.base), 'train/update.mjs')}${u.stand ? ` --to v${u.stand.to}` : u.o.to ? ` --to ${u.o.to}` : ''}${u.o.source ? ` --source ${u.o.source}` : ''}`;
+const rerun = (u) => (u.move ? u.again : `cd ${quote(u.base)} && node ${path.posix.join(systemFolderOf(u.base), 'train/update.mjs')}${u.stand ? ` --to v${u.stand.to}` : u.o.to ? ` --to ${u.o.to}` : ''}${u.o.source ? ` --source ${u.o.source}` : ''}`);
 
 /**
  * How the run ends unless a later step says otherwise. @param {Here} u @param {Outcome['state']} state @param {string | null} why
@@ -128,14 +130,14 @@ const real = (dir) => {
 };
 
 /** @param {string} dir @returns {string | undefined} */
-const versionOf = (dir) => {
+export const versionOf = (dir) => {
   const c = copyOf(dir);
   return c?.state === 'copy' ? c.version : undefined;
 };
 
 /** @param {Summary} s */
 const summaryLines = (s) => [
-  `== Rational Trains update: ${s.from} → ${s.to}${s.down ? ' (rollback)' : ''}`,
+  `== ${s.title ?? `Rational Trains update: ${s.from} → ${s.to}${s.down ? ' (rollback)' : ''}`}`,
   'What needs your action:',
   ...(s.actions.length ? s.actions : ['none']).map((l) => `  ${l}`),
   ...(s.changed.length ? ['What changed (breaking, oldest first):', ...s.changed.map((l) => `  ${l}`)] : []),
@@ -551,7 +553,7 @@ const lagsBehind = (open, from, range) => open && compareVersions(open.from, fro
 /** @param {Here} u @param {any} range @returns {{ why: string, left: string[] } | null} */
 function beyondWhy(u, range) {
   const { stand, open } = u;
-  if (!inRange(stand.from, range)) return { why: outsideLine(u.from, stand.to, range), left: [reinstallLine({ to: stand.to, root: u.base, source: stand.source })] };
+  if (!inRange(stand.from, range)) return { why: outsideLine(u.from, stand.to, range), left: [reinstallLine({ to: stand.to, root: u.base, source: stand.source, copy: installationOf(u.base)?.kind === 'copy' })] };
   if (!lagsBehind(open, stand.from, range)) return null;
   return { why: `the machine still migrates from ${open.from}, and ${outsideLine(open.from, stand.to, range)}`, left: [...unfinished(u), `then this update again: node ${SYSTEM_DIR}/train/update.mjs`] };
 }
@@ -806,6 +808,7 @@ export function teammatesDown(u, trialTree, moved) {
 /** Step 7: never before the PR merged, so its trial goes whatever the step returns, unless someone changed it (#2703). @param {Here} u @param {Trial | null} at @returns {number} */
 export function machineStep(u, at) {
   const code = machine(u, at);
+  if (code === 1 && u.back) u.s.left.push(`or go back to the committed copy: ${u.back}`);
   dropTrial(u, at, code);
   return code;
 }
@@ -834,11 +837,12 @@ const awaySaid = (u, away) => outcome(u, 'waiting', `this checkout is not a depl
 /** The command that lifts the health check's own hold; undefined for a pause that is the owner's to lift, or none (#2703). @param {Here} u */
 const resumeOf = (u) => (u.held || isHealthHold(readJson(stateFile(u, PAUSED))) ? `cd ${quote(u.base)} && ${path.posix.join(systemFolderOf(u.base), 'train/dispatch.sh')} --resume` : undefined);
 
-/** What the activation reports, read last: only the target, its health check not failed, is updated (#2673). @param {Here} u @param {string | null | undefined} version @param {boolean} [down] */
+/** What the activation reports, read last: only the target, its health check not failed, is updated (#2673), and a move only where the dispatcher's worktree is of its kind (#2828). @param {Here} u @param {string | null | undefined} version @param {boolean} [down] */
 function reached(u, version, down = u.stand.down) {
   const unhealthy = unhealthyHere(u, String(version));
   if (unhealthy) outcome(u, 'failed', unhealthy, resumeOf(u));
   else if (!version || shortOf(u, Boolean(down), version)) outcome(u, 'waiting', `this machine's activation reports ${version || 'no release'}, not ${u.stand.to}`);
+  else if (u.move && installationOf(String(worktreeOf(u.env)?.wt))?.kind !== u.move) outcome(u, 'waiting', `the dispatcher's worktree does not hold origin/main's commit yet, so ${u.stand.to} is not moved there`);
   else outcome(u, 'updated', null, null);
 }
 
@@ -1156,7 +1160,7 @@ function finishLine(u) {
 }
 
 /** @param {Here} u @param {string[]} first @param {number} code */
-function behindMain(u, first, code) {
+export function behindMain(u, first, code) {
   const pull = `git -C ${quote(u.base)} checkout main && git -C ${quote(u.base)} pull --ff-only origin main`;
   // #1045 L13: the older copy's updater lacks the rollback's steps.
   if (u.stand.down && code !== 0) first.push(`do not pull main yet: retry this machine's rollback from this checkout as it is, whose ${u.from} updater carries the rollback's steps; once it has passed: ${pull}`);
