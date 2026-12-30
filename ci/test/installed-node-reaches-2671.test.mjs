@@ -330,9 +330,9 @@ test("a skill's bare node starts from the installer's own PATH line, with no oth
   const m = machine();
   noted(m);
   const line = /** @type {RegExpExecArray} */ (/say " {2}(export PATH=.*)"$/m.exec(read(at('bin/install.sh'))))[1].replace('$last', ':\\$HOME/.local/share/rational-trains/node/bin').replace(/\\(["$])/g, '$1');
-  const preamble = /** @type {RegExpExecArray} */ (/`(node '[^`]+\/lib\/plugin-version\.mjs' --plugin-root '[^`]+')`/.exec(read(at('skills/train-depot/SKILL.md'))))[1].replaceAll("<the plugin's root>", ROOT);
-  assert.notEqual(m.run('sh', ['-c', preamble]).status, 0, 'without the line it finds none');
-  const said = m.run('sh', ['-c', `${line}\n${preamble}`]);
+  const bare = `node '${at('lib/plugin-version.mjs')}' --plugin-root '${ROOT}'`;
+  assert.notEqual(m.run('sh', ['-c', bare]).status, 0, 'without the line it finds none');
+  const said = m.run('sh', ['-c', `${line}\n${bare}`]);
   assert.equal(said.status, 0, said.stderr);
 });
 

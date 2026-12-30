@@ -33,7 +33,7 @@ const USAGE = `usage: node ${systemPrefix()}train/setup/wizard.mjs [--plan] [--a
  *   run: (file: string, args: string[], o?: { timeoutMs?: number, env?: Record<string, string | undefined> }) => RunResult, gh: (args: string[]) => string,
  *   say: (line: string) => void, ask: (question: string) => Promise<boolean>, prompt: (question: string) => Promise<string | null>,
  *   settings: (env?: Record<string, string | undefined>) => import('../../lib/settings.mjs').Settings }} Io  prompt: null once the input ends (Ctrl+D, Ctrl+C)
- * @typedef {{ id: string, text: string, default?: unknown, why?: string, valid?: RegExp | ((value: string) => boolean), consent?: boolean, lateDefault?: boolean, current?: string, essential?: boolean, fresh?: boolean }} Question  current: the value already set, which an unanswered question keeps (#687); essential: a quick start asks it too (#669); fresh: only an answer given to this run counts, never one kept from an earlier run (#2599)
+ * @typedef {{ id: string, text: string, default?: unknown, why?: string, valid?: RegExp | ((value: string) => boolean), consent?: boolean, lateDefault?: boolean, current?: string, essential?: boolean, fresh?: boolean, invalid?: string, was?: Readonly<Record<string, string>> }} Question  current: the value already set, which an unanswered question keeps (#687); essential: a quick start asks it too (#669); fresh: only an answer given to this run counts, never one kept from an earlier run (#2599); invalid: why `valid` refuses an answer; was: the words an answer had before, each with today's, read from a file (#2869)
  * @typedef {{ id: string, kind: string, argv: string[], why?: string, timeoutMs?: number, chained?: boolean }} Command  kind: whose consent, never whose identity; every command runs as the operator's gcloud account, never RT_GCP_ACCOUNT (#523); chained: runs only once the command before it ran (#1870)
  * @typedef {{ lines: { mark: string, text: string }[], status: number, commands?: Command[], planned?: Record<string, string>, next?: { what: string, step: string | null, tool?: string[], argv?: string[], unless?: string }[], detail?: string[], stage?: string }} Applied  planned: what the step would write, read by the steps after it in a dry run (#591); next: items another step repairs, null the system's own code (#688), or the command that makes them (#723), dropped once the step's command `unless` ran (#2305); detail: a tool's own lines, kept for --json alone (#685); stage: a round done, said in place of "not finished" (#1105)
  * @typedef {{ step: string | null, what: string, whose: keyof typeof WHOSE, command: string }} Next
@@ -159,6 +159,14 @@ function settledAnswers(answers, known, bySteps) {
   );
 }
 
+/** #2869: each answer in the words its question had before, put into today's. @param {Record<string, unknown>} answers @param {Map<string, Question>} known */
+function putIntoWords(answers, known) {
+  for (const [name, value] of Object.entries(answers)) {
+    const was = known.get(name)?.was;
+    if (was && Object.hasOwn(was, String(value))) answers[name] = was[String(value)];
+  }
+}
+
 /** Once the questions are known, before any apply. @param {Record<string, unknown>} answers @param {Map<string, Question>} known @param {Set<string>} notRun @param {Map<string, string>} [settled] */
 function answerRefusals(answers, known, notRun, settled = new Map()) {
   return Object.entries(answers).flatMap(([name, value]) => {
@@ -168,7 +176,7 @@ function answerRefusals(answers, known, notRun, settled = new Map()) {
     const entry = entryOf(question.id);
     const valid = question.valid ?? entry?.valid;
     if (!valid) return KEY_SHAPE.test(value) && !homePath(value) ? [looksLikeKey(name)] : [];
-    return accepts(valid, value) ? [] : [`${name}: ${entry?.invalid ?? 'is not valid'} (the value is not shown)`];
+    return accepts(valid, value) ? [] : [`${name}: ${question.invalid ?? entry?.invalid ?? 'is not valid'} (the value is not shown)`];
   });
 }
 
@@ -559,6 +567,7 @@ async function readSteps(w) {
   const ran = new Set(steps.map((s) => s.id));
   // An answer given now to a question nobody asks is still refused, below.
   for (const name of keeps ? Object.keys(earlier) : []) if (!Object.hasOwn(fresh, name) && ran.has(name.split('.')[0]) && outdated(name, known, bySteps)) delete answers[name];
+  [answers, earlier ?? {}].forEach((given) => putIntoWords(given, known));
   const settled = settledAnswers(answers, known, bySteps);
   const refused = answerRefusals(answers, known, new Set(all.filter((s) => !steps.includes(s)).map((s) => s.id)), settled);
   if (refused.length) return refuse(io, refused, `correct ${refused.length === 1 ? 'that answer' : 'those answers'}${keeps ? ` (${keptFile} keeps the last run's)` : ''}; ${listed}`);

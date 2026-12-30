@@ -22,7 +22,7 @@ import { REHEARSAL, rehearsalProfile } from '../lib/plugin-refresh.mjs';
 import { runtimeVerdict } from '../lib/runtime.mjs';
 import { COPIED, copyDir, withEntry } from '../lib/session-hook-install.mjs';
 import { ENV_FILE, isNewer, PENDING_NAMES, primaryCheckout, PRODUCT_FILE, readIfThere } from '../lib/settings.mjs';
-import { configFolders } from '../lib/skill-pointers.mjs';
+import { configFolders, takeBack } from '../lib/skill-pointers.mjs';
 import { commandRoot, productRoot, systemRoot } from '../lib/system-root.mjs';
 import { bridgedDown, bridgeRefusal, keepMigrated, keepRolledBack, ledgerFile, namesOut, rangeArgs, readLedger, restoreOwned, rollbackBridges, valueBridges } from '../lib/update-migrations.mjs';
 import { installedAt, layCandidate, moveBack, targetAt, wayBack } from './activate-lay.mjs';
@@ -629,6 +629,7 @@ function install(x, range, there, files) {
     const bytes = fs.readFileSync(f.staged);
     if (!holds(f.live, bytes, modeOf(f.live))) put(f.live, bytes, modeOf(f.live));
   }
+  if (x.down) x.lines.push(...pointersBack(x));
   const m = x.run(process.execPath, [path.join(x.wt, there, MIGRATE), '--machine', '--held', ...rangeArgs(range, String(x.target.version))], { cwd: x.wt, env: { ...x.claude, RT_PRODUCT_ROOT: x.wt, [TICK_READER]: '1' } });
   const out = lastJson(m);
   x.did.push(...(out?.did ?? []));
@@ -731,6 +732,15 @@ function moveHub(x) {
 function dropCandidate(x) {
   if (fs.existsSync(x.cand)) x.git(x.wt, ['worktree', 'remove', '--force', x.cand]);
   for (const dir of [x.cand, x.stage].filter(Boolean)) fs.rmSync(dir, { recursive: true, force: true });
+}
+
+/** #2865: before the older release's own pointers are laid. A failure stops no way back. @param {Pass} x @returns {string[]} */
+function pointersBack(x) {
+  try {
+    return takeBack({ env: x.claude, run: /** @type {any} */ (x.run) }) ?? [];
+  } catch (error) {
+    return [`NOT taken back: the skill pointers (${messageOf(error)})`];
+  }
 }
 
 /** @param {Pass} x */

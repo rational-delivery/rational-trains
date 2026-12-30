@@ -5,7 +5,6 @@
 // writes rational-trains.copy and prints the changes between the two versions, breaking first. --from fetches the tag
 // through git instead. 0 refreshed, 1 a step failed, 2 usage or refused.
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,6 +17,7 @@ import { artifactFiles, releaseRepo, REPOSITORY_OWN } from '../lib/release-names
 import { compareReleases, isRelease, RELEASE_HEAD, RELEASE_TAG } from '../lib/release.mjs';
 import { runtimeVerdict } from '../lib/runtime.mjs';
 import { loadSettings, REPO_ROOT } from '../lib/settings.mjs';
+import { limitedSync } from '../lib/supervise.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
 import { ghRun } from '../quality/gh.mjs';
 import { check, COPY_FILE, ignoredFiles, integrityLines, LICENCE, parseRecord, SYSTEM_DIR } from './copy-integrity.mjs';
@@ -62,15 +62,15 @@ export function changesBetween(text, from, to) {
   return entries.filter((e) => compareVersions(e.version, from) > 0 && compareVersions(e.version, to) <= 0).reverse();
 }
 
-/** A call that hangs ends as a failure, never holds the release queue's lock (#1020). */
-const RUN_TIMEOUT_MS = 600_000;
+/** A call that hangs ends as a failure with all it started, git's own transport helper too, never holds the release queue's lock (#1020, #2854). */
+export const RUN_TIMEOUT_MS = 600_000;
 
 /** @param {string} cmd @param {string[]} args @param {Buffer} [input] @param {number} [timeout] @returns {Buffer} */
 function run(cmd, args, input, timeout = RUN_TIMEOUT_MS) {
-  const r = spawnSync(cmd, args, { input, maxBuffer: 512 * 1024 * 1024, timeout, killSignal: 'SIGKILL', env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_TERMINAL_PROMPT: '0' } });
   const what = `${cmd} ${args.filter((a) => !a.startsWith('/')).slice(0, 4).join(' ')}`;
-  if (/** @type {NodeJS.ErrnoException | undefined} */ (r.error)?.code === 'ETIMEDOUT') throw new Error(`${what} did not end within ${Math.round(timeout / 1000)} s, so it was stopped`);
-  if (r.status !== 0) throw new Error(`${what} failed: ${String(r.stderr ?? r.error ?? '').trim().split('\n')[0]}`);
+  const r = limitedSync(cmd, args, { encoding: 'buffer', input, maxBuffer: 512 * 1024 * 1024, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_TERMINAL_PROMPT: '0' } }, { limitMs: timeout, step: what });
+  if (r.error) throw r.error.code === 'ETIMEDOUT' ? r.error : new Error(`${what} failed: ${r.error.message.split('\n')[0]}`);
+  if (r.status !== 0) throw new Error(`${what} failed: ${String(r.stderr).trim().split('\n')[0]}`);
   return r.stdout;
 }
 
@@ -249,11 +249,15 @@ function standing(root, folder) {
   return state;
 }
 
+/** The laid copy's own check, under `supervisor`. @param {string} root @param {string[]} args @param {string} supervisor @param {number} [timeout] */
+const runIntegrity = (root, args, supervisor, timeout = RUN_TIMEOUT_MS) =>
+  limitedSync(process.execPath, [path.join(root, SYSTEM_DIR, 'ci/copy-integrity.mjs'), ...args, '--root', root], { encoding: 'utf8', env: { ...process.env, RT_PRODUCT_ROOT: root } }, { limitMs: timeout, supervisor });
+
 /**
- * @param {{ root: string, tag: string, source?: string, from?: string, gh?: Gh, log?: (line: string) => void }} o
+ * @param {{ root: string, tag: string, source?: string, from?: string, gh?: Gh, log?: (line: string) => void, timeout?: number }} o
  * @returns {{ version: string, before: string | null, commit: string, added: string[], changed: string[], removed: string[] }}
  */
-export function refresh({ root, tag, source, from, gh, log = console.log }) {
+export function refresh({ root, tag, source, from, gh, log = console.log, timeout }) {
   const wanted = TAG.exec(tag)?.[1];
   if (!wanted) throw new Refused(`--to takes a release tag of the system, v<major>.<minor>.<patch>, never a branch: ${JSON.stringify(tag)}`);
   if (path.resolve(root) === systemRoot()) throw new Refused("the system's own repository holds no copy of itself: --root names the product's checkout");
@@ -281,13 +285,16 @@ export function refresh({ root, tag, source, from, gh, log = console.log }) {
     const removed = removedOf(old, next);
     const added = [...nextSet].filter((rel) => !old.includes(rel));
     const changed = next.filter((rel) => old.includes(`${SYSTEM_DIR}/${rel}`) && !fs.readFileSync(path.join(tree, rel)).equals(fs.readFileSync(path.join(folder, rel))));
+    // A refresh run from this copy lays the other release over its own files, which may hold no supervisor.
+    const supervisor = path.join(scratch, 'supervise.mjs');
+    fs.copyFileSync(path.join(systemRoot(), 'lib/supervise.mjs'), supervisor);
     for (const rel of removed) removeFile(folder, path.join(root, rel));
     for (const rel of next) {
       fs.mkdirSync(path.dirname(path.join(folder, rel)), { recursive: true });
       fs.copyFileSync(path.join(tree, rel), path.join(folder, rel));
     }
 
-    const integrity = (/** @type {string[]} */ ...args) => spawnSync(process.execPath, [path.join(folder, 'ci/copy-integrity.mjs'), ...args, '--root', root], { encoding: 'utf8', env: { ...process.env, RT_PRODUCT_ROOT: root } });
+    const integrity = (/** @type {string[]} */ ...args) => runIntegrity(root, args, supervisor, timeout);
     const written = integrity('--write', '--source', src, '--commit', commit);
     const checked = written.status === 0 ? integrity('--check') : written;
     if (checked.status !== 0) throw new Error(`the copy is laid, but its record is not: ${(checked.stdout + checked.stderr).trim()}`);

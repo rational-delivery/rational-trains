@@ -10,14 +10,18 @@ import { pluginSettingsAlone } from '../../train/copy-update.mjs';
 import { tagOf } from '../../train/dispatch-cron.mjs';
 import { wizardChangesOff } from '../../train/deployment.mjs';
 import { pluginRemoval } from '../../train/uninstall.mjs';
-import { catalog, CLAUDE_SETTINGS, copyRelease, listed, LOCAL_SETTINGS, OWN_REPOSITORY, pluginVerdict, readClaudeSettings, sessionListing, skillsIn, twice } from '../../lib/plugin-settings.mjs';
+import { holdActivation } from '../../lib/files.mjs';
+import { accountsRecorded, restored, writeAccount } from '../../lib/plugin-accounts.mjs';
+import { catalog, CLAUDE_SETTINGS, copyRelease, listed, LOCAL_SETTINGS, MARKETPLACE_FILE, OWN_REPOSITORY, pluginVerdict, readClaudeSettings, sessionListing, skillsIn, twice } from '../../lib/plugin-settings.mjs';
+import { main as refresh } from '../../lib/plugin-refresh.mjs';
+import { POINTER_READERS_SINCE } from '../../lib/plugin-version.mjs';
 import { MARKER } from '../../lib/skill-pointers.mjs';
 import { main as bootstrap } from '../../train/setup/bootstrap.mjs';
-import { KEPT_ANSWERS, main as wizard } from '../../train/setup/wizard.mjs';
+import { choicesOf, KEPT_ANSWERS, main as wizard } from '../../train/setup/wizard.mjs';
 import { loadSettings, stateFolder } from '../../lib/settings.mjs';
 import { step } from '../../train/setup/steps/45-plugin.mjs';
 import { onMain } from '../../train/setup/steps/60-machine-install.mjs';
-import { pointerPlan } from '../../lib/skill-pointers.mjs';
+import { pointerPlan, writePointers } from '../../lib/skill-pointers.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { copySystem } from '../../ci/test/fixtures/product.mjs';
 
@@ -132,7 +136,7 @@ test('#763 after an update adds a skill, the sync turns it off too; the check na
   assert.equal(skills(root).status, 0);
 });
 
-// protects: a second deployment's pointers stay on the machine, never naming the plugin's product, and each skill is listed once in both
+// protects: a second deployment's pointers stay in the accounts, and each skill is listed once in both products
 test("#763 beside a second deployment's pointers, each skill is listed once in either product", () => {
   const home = tmp();
   fs.mkdirSync(path.join(home, '.claude'));
@@ -149,13 +153,12 @@ test("#763 beside a second deployment's pointers, each skill is listed once in e
   const other = deployment('other', false);
   const plan = pointerPlan({ env: { ...process.env, HOME: home, RT_CLAUDE_ACCOUNTS: '' }, schedule: `${lines.join('\n')}\n` });
   assert.deepEqual(plan.plugin, ['example-owner/shop']);
-  assert.deepEqual([...plan.texts.keys()], SKILLS);
-  assert.ok([...plan.texts.values()].every((t) => t.includes('example-owner/other') && !t.includes('example-owner/shop')));
-  const pointers = [...plan.texts.keys()];
+  const pointers = [...plan.places[0].texts.keys()];
+  assert.deepEqual(pointers, SKILLS);
   assert.deepEqual(twice(session(shop, pointers)), []);
   assert.deepEqual(twice(listed({ project: copies(other), personal: pointers, plugin: [], prefix: cat.plugin })), []);
   const alone = pointerPlan({ env: { ...process.env, HOME: home, RT_CLAUDE_ACCOUNTS: '' }, schedule: `${lines[0]}\n` });
-  assert.equal(alone.texts.size, 0, 'no pointer where the plugin serves every deployment');
+  assert.deepEqual(alone.places.map((p) => [path.basename(p.folder), p.texts.size]), [['.claude', 0], ['.agents', SKILLS.length]], 'where the plugin serves every deployment, for the other agents alone');
 });
 
 // protects: [2159-82da80] a shared pointer a plugin-free deployment keeps read as a duplicate, a duplicate no override hides passing as one listing, or the local file's word lost
@@ -402,11 +405,11 @@ const LOCAL = '.claude/settings.local.json';
 const localInstall = (root) => (fs.mkdirSync(path.join(root, '.claude'), { recursive: true }), fs.writeFileSync(path.join(root, LOCAL), JSON.stringify({ enabledPlugins: { [cat.key]: true } })));
 const repair = `claude plugin uninstall ${cat.key} --scope local, then claude plugin install ${cat.key} --scope project`;
 
-// protects: #1176 the README and rt-setup say which install scope is supported, which may work and which is not
-test('#1176 the README and the rt-setup skill name project scope supported, user scope not guaranteed, local scope not supported', () => {
+// protects: #1176 #2869 a page that leaves out one of the three answers, or takes local scope for one
+test('#1176 #2869 the README and the rt-setup skill name the three answers, project the default, and local scope not supported', () => {
   for (const rel of ['README.md', 'skills/rt-setup/SKILL.md']) {
     const text = fs.readFileSync(path.join(systemRoot(), rel), 'utf8').replace(/\*\*/g, '').replace(/\s+/g, ' ').toLowerCase();
-    for (const words of ['project scope is the supported path', 'user scope may work across all your repositories, but is not guaranteed', 'local scope is not supported']) assert.ok(text.includes(words), `${rel}: ${words}`);
+    for (const words of ['project, the default, for a team:', 'user, for a person who works alone:', 'skip: nothing is written', 'local scope is not supported']) assert.ok(text.includes(words), `${rel}: ${words}`);
   }
 });
 
@@ -444,19 +447,411 @@ test('#1176 the plugin step: a local-scope install left unregistered reads ❌ w
   assert.equal(step.detect(io(root), /** @type {any} */ ({ steps: ['plugin'] })).local, null);
 });
 
-// protects: #1248 L4 the no an unfinished run kept answering the register question again, so the ❌ line's "--only plugin, and yes" never asked
-test('#1248 --only plugin in a terminal asks register again over a kept no, and a yes registers the plugin', async () => {
+// protects: #1248 L4 the skip an unfinished run kept answering the register question again, so the ❌ line's "--only plugin, and project" never asked
+test('#1248 --only plugin in a terminal asks register again over a kept skip, and project registers the plugin', async () => {
   const root = product(null);
   localInstall(root);
   const said = [];
   /** @type {any} */
-  const wio = { root, home: tmp(), env: {}, dryRun: false, tty: false, run: io(root).run, say: (/** @type {string} */ l) => said.push(l), ask: async () => true, prompt: async () => 'yes', settings: () => loadSettings({ env: {}, root: null, localDir: null, repoRoot: root }) };
-  assert.equal(await wizard([], { io: wio, steps: [step], answers: { 'plugin.register': 'no' } }), 1);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(stateFolder(wio.home, null), KEPT_ANSWERS), 'utf8')).answers, { 'plugin.register': 'no' });
+  const wio = { root, home: tmp(), env: {}, dryRun: false, tty: false, run: io(root).run, say: (/** @type {string} */ l) => said.push(l), ask: async () => true, prompt: async () => 'project', settings: () => loadSettings({ env: {}, root: null, localDir: null, repoRoot: root }) };
+  assert.equal(await wizard([], { io: wio, steps: [step], answers: { 'plugin.register': 'skip' } }), 1);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(stateFolder(wio.home, null), KEPT_ANSWERS), 'utf8')).answers, { 'plugin.register': 'skip' });
   wio.tty = true;
   said.length = 0;
   await wizard(['--only', 'plugin'], { io: wio, steps: [step] });
-  assert.match(said.join('\n'), /Enter keeps your last answer \(no\)/);
+  assert.match(said.join('\n'), /Enter keeps your last answer \(skip\)/);
   const f = step.detect(io(root), /** @type {any} */ ({ steps: ['plugin'] }));
   assert.deepEqual([f.on, f.local], [true, null]);
+});
+
+const FLOOR = POINTER_READERS_SINCE;
+const readJsonAt = (/** @type {string} */ file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+const lay = (/** @type {string} */ file, /** @type {unknown} */ value) => (fs.mkdirSync(path.dirname(file), { recursive: true }), fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value, null, 2)), file);
+const texts = (/** @type {{ lines: { text: string }[] }} */ out) => out.lines.map((l) => l.text).join('\n');
+
+/** A made-up machine: two Claude accounts, a product on `version` in git, and each other deployment its schedule names. */
+function machine({ version = FLOOR, others = /** @type {Record<string, string | null>} */ ({}), root = tmp(), own = /** @type {any} */ (OWN) } = {}) {
+  const home = tmp();
+  lay(path.join(root, 'rational-trains/VERSION'), `${version}\n`);
+  lay(path.join(root, 'rational-trains.copy'), 'source example-owner/example-system\ncommit 0000000\n');
+  if (own) lay(path.join(root, CLAUDE_SETTINGS), own);
+  git(root, 'init', '-q', '-b', 'main');
+  git(root, 'remote', 'add', 'origin', 'https://github.com/example-owner/solo.git');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-qm', 'the product');
+  const schedule = Object.entries(others).map(([name, release]) => {
+    const dir = path.join(tmp(), name);
+    if (release) lay(path.join(dir, 'rational-trains/VERSION'), `${release}\n`), git(dir, 'init', '-q'), git(dir, 'remote', 'add', 'origin', `https://github.com/example-owner/${name}.git`);
+    return `4-59/20 * * * * '${path.join(dir, 'rational-trains/train/dispatch.sh')}' --tick  ${tagOf(name)}\n`;
+  }).join('');
+  const accounts = ['.claude', '.claude-family'].map((n) => path.join(home, n));
+  const files = accounts.map((a) => path.join(a, 'settings.json'));
+  lay(files[0], OWN);
+  lay(files[1], { theme: 'dark' });
+  const env = { HOME: home, RT_CLAUDE_ACCOUNTS: 'main=~/.claude,family=~/.claude-family' };
+  const said = /** @type {string[]} */ ([]);
+  const run = (/** @type {string} */ file, /** @type {string[]} */ args) => (file === 'crontab' ? { status: 0, stdout: schedule, stderr: '' } : gitRun(file, args));
+  const wio = /** @type {any} */ ({ root, home, env, dryRun: false, tty: false, run, say: (/** @type {string} */ l) => said.push(l), ask: async () => true, prompt: async () => null, settings: () => loadSettings({ env, root: null, localDir: null, repoRoot: root }) });
+  const ctx = /** @type {any} */ ({ steps: ['plugin'] });
+  const facts = () => step.detect(wio, ctx);
+  return {
+    root, home, accounts, files, env, schedule, said, io: wio, facts,
+    ask: () => step.questions(facts(), ctx)[0],
+    answer: (/** @type {unknown} */ register, dryRun = false) => /** @type {import('../../train/setup/wizard.mjs').Applied} */ (step.apply(facts(), { register }, { ...wio, dryRun }, ctx)),
+    bytes: () => files.map((f) => fs.readFileSync(f, 'utf8')),
+    record: () => accountsRecorded(home),
+    wizard: (/** @type {string[]} */ argv, /** @type {any} */ o = {}) => (said.length = 0, wizard(argv, { io: wio, steps: [step], ...o })),
+  };
+}
+const RULED = Object.fromEntries(SKILLS.flatMap((n) => [[n, 'off'], [`${cat.plugin}:${n}`, 'on']]));
+const UNPINNED = { [cat.marketplace]: { source: { source: 'github', repo: 'example-owner/example-system' } } };
+
+/** The plugin as Claude Code installs it for the user, its pointers `names`. @param {string} account @param {string[]} names */
+function installPlugin(account, names) {
+  const at = path.join(account, 'plugins/cache/rational-trains');
+  lay(path.join(at, MARKETPLACE_FILE), { name: cat.marketplace, plugins: [{ name: cat.plugin, skills: names.map((n) => `./plugin/skills/${n}`) }] });
+  for (const n of names) lay(path.join(at, 'plugin/skills', n, 'SKILL.md'), `---\nname: ${n}\ndescription: x\n---\n`);
+  lay(path.join(account, 'plugins/installed_plugins.json'), { version: 2, plugins: { [cat.key]: [{ scope: 'user', installPath: at }] } });
+  lay(path.join(account, 'plugins/known_marketplaces.json'), UNPINNED);
+  return at;
+}
+
+// protects: a scope never asked, another default than the project's, or its registration written otherwise than before the question had three answers (integration)
+test('[2869-8457fd] the step asks project, user or skip, the project by default, whose registration is byte for byte the one a yes wrote', () => {
+  const m = machine();
+  const q = m.ask();
+  assert.deepEqual([choicesOf(q), q.default, q.current], [['project', 'user', 'skip'], 'project', undefined]);
+  const accounts = m.bytes();
+  assert.equal(m.answer('skip').status, 0);
+  assert.equal(git(m.root, 'status', '--porcelain'), '', 'skip writes nothing');
+
+  assert.equal(m.answer('project').status, 0);
+  const { enabledPlugins, skillOverrides, ...rest } = OWN;
+  const pinned = { [cat.marketplace]: { source: { source: 'github', repo: 'example-owner/example-system', ref: `v${FLOOR}` } } };
+  const expected = `${JSON.stringify({ permissions: rest.permissions, skillOverrides: { ...skillOverrides, ...RULED }, model: rest.model, enabledPlugins: { ...enabledPlugins, [cat.key]: true }, extraKnownMarketplaces: pinned }, null, 2)}\n`;
+  assert.equal(fs.readFileSync(path.join(m.root, CLAUDE_SETTINGS), 'utf8'), expected);
+  assert.equal(m.ask().current, 'project');
+  const before = machine();
+  before.answer('yes');
+  assert.equal(fs.readFileSync(path.join(before.root, CLAUDE_SETTINGS), 'utf8'), expected);
+  assert.deepEqual([m.bytes(), m.record()], [accounts, {}], "no account is the project answer's to write");
+});
+
+// protects: an account left out, a pin that ties every product to one release, a key of the person's lost, or a file of the product changed (integration)
+test("[2869-a02494] user writes every account's settings with no pin, its other keys kept, the product's tree clean, and prints what is the person's once per account", () => {
+  const m = machine();
+  const before = m.bytes();
+  const dry = m.answer('user', true);
+  assert.deepEqual([dry.status, m.bytes(), fs.existsSync(path.join(m.home, '.rational-trains'))], [0, before, false], texts(dry));
+  assert.equal(dry.lines.filter((l) => l.text === `  + enabledPlugins.${cat.key}: true`).length, 2);
+  assert.ok(texts(dry).includes(`would write ${m.files[1]}, every other line kept:`) && texts(dry).includes(`+ extraKnownMarketplaces.${cat.marketplace}: ${JSON.stringify(UNPINNED[cat.marketplace])}`), texts(dry));
+
+  const out = m.answer('user');
+  assert.equal(out.status, 0, texts(out));
+  assert.deepEqual(m.files.map(readJsonAt), [
+    { ...OWN, enabledPlugins: { ...OWN.enabledPlugins, [cat.key]: true }, extraKnownMarketplaces: UNPINNED, skillOverrides: { ...OWN.skillOverrides, ...RULED } },
+    { theme: 'dark', enabledPlugins: { [cat.key]: true }, extraKnownMarketplaces: UNPINNED, skillOverrides: RULED },
+  ]);
+  assert.equal(git(m.root, 'status', '--porcelain', '--untracked-files=all'), '');
+  const commands = [['marketplace', 'add', 'example-owner/example-system'], ['install', cat.key, '--scope', 'user']];
+  assert.deepEqual(out.next?.map((n) => n.argv), [...commands.map((c) => ['claude', 'plugin', ...c]), ...commands.map((c) => ['env', `CLAUDE_CONFIG_DIR=${m.accounts[1]}`, 'claude', 'plugin', ...c])]);
+
+  assert.equal(m.ask().current, 'user', 'known at the next run');
+  const written = m.bytes();
+  for (const a of m.accounts) installPlugin(a, SKILLS);
+  const again = m.answer('user');
+  assert.deepEqual([m.bytes(), again.status, again.next], [written, 0, undefined], 'installed: nothing is left');
+  lay(path.join(m.accounts[0], 'plugins/cache/rational-trains', MARKETPLACE_FILE), { name: cat.marketplace, plugins: [{ name: cat.plugin }] });
+  assert.deepEqual(m.answer('user').next?.map((n) => n.argv), [['claude', 'plugin', 'update', cat.key, '--scope', 'user']], 'a plugin with texts serves one release');
+});
+
+// protects: a person's own setup answers refused, or asked for again, once the words changed (integration)
+test('[2869-ec0a53] yes and no from a kept file and from --answers are project and skip, and a resumed setup asks nothing it knows', async () => {
+  for (const [was, now] of /** @type {[unknown, string][]} */ ([['yes', 'project'], ['no', 'skip'], [true, 'project'], [false, 'skip']])) {
+    for (const from of ['kept', '--answers']) {
+      const m = machine();
+      const kept = path.join(stateFolder(m.home, null), KEPT_ANSWERS);
+      const file = lay(from === 'kept' ? kept : path.join(m.home, 'answers.json'), from === 'kept' ? { checkout: m.root, answers: { 'plugin.register': was } } : { 'plugin.register': was });
+      const args = from === 'kept' ? [] : ['--answers', file];
+      assert.equal(await m.wizard(['--plan', '--json', ...args]), 0, m.said.join('\n'));
+      assert.deepEqual(JSON.parse(m.said[0]).steps[0].questions, [], `${from}: nothing is asked`);
+      assert.equal(await m.wizard(args), 0, m.said.join('\n'));
+      assert.equal(readClaudeSettings(m.root)?.enabledPlugins[cat.key] === true, now === 'project', `${from}: ${was}`);
+      assert.deepEqual(m.record(), {});
+    }
+  }
+});
+
+// protects: a file of the person's written over, or a run that stops midway and does not say where (integration)
+test("[2869-754aca] an account's file that does not parse stops before any write; a write that fails on the second account names it and the one done", () => {
+  const m = machine();
+  const [first] = m.bytes();
+  fs.writeFileSync(m.files[1], '{ "theme": "dark", }');
+  const broken = m.answer('user');
+  assert.equal(broken.status, 1);
+  assert.match(texts(broken), new RegExp(`nothing written in any account: ${m.files[1]} does not parse as a JSON object`));
+  assert.deepEqual([m.bytes(), m.record()], [[first, '{ "theme": "dark", }'], {}]);
+
+  fs.writeFileSync(m.files[1], '{ "skillOverrides": "none" }');
+  assert.match(texts(m.answer('user')), new RegExp(`nothing written in any account: ${m.files[1]}: its skillOverrides is not an object`));
+
+  fs.writeFileSync(m.files[1], '{}');
+  const inTheWay = `${m.files[1]}.${process.pid}.tmp`;
+  fs.mkdirSync(inTheWay);
+  const half = m.answer('user');
+  assert.equal(half.status, 1);
+  assert.match(half.lines.at(-1)?.text ?? '', new RegExp(`^${m.files[1]} is left as it was: .*; written before it, and kept: ${m.files[0]}, `));
+  assert.deepEqual([fs.readFileSync(m.files[1], 'utf8'), Object.keys(m.record())], ['{}', [m.accounts[0]]]);
+  fs.rmdirSync(inTheWay);
+  assert.equal(m.answer('user').status, 0);
+  assert.deepEqual(Object.keys(m.record()), m.accounts, 'run again, it ends the second');
+});
+
+// protects: a folder made for an account that is not there, or a run that says it is done with none written (integration)
+test('an account whose folder is not there is skipped and named; with none there, or while an activation runs, nothing is written', () => {
+  const m = machine();
+  fs.rmSync(m.accounts[1], { recursive: true });
+  const one = m.answer('user');
+  assert.equal(one.status, 0, texts(one));
+  assert.ok(texts(one).includes(`skipped: ${m.accounts[1]} is not there`), texts(one));
+  assert.deepEqual([fs.existsSync(m.accounts[1]), Object.keys(m.record()), m.ask().current], [false, [m.accounts[0]], 'user']);
+  fs.rmSync(m.accounts[0], { recursive: true });
+  const none = m.answer('user');
+  assert.equal(none.status, 1);
+  assert.match(texts(none), /nothing written in any account: no Claude account is there yet/);
+  assert.equal(m.ask().current, undefined);
+
+  const held = machine();
+  const before = held.bytes();
+  const hold = holdActivation({ home: held.home });
+  const out = held.answer('user');
+  hold?.release();
+  assert.equal(out.status, 1);
+  assert.match(texts(out), /nothing written, since an update of this machine runs/);
+  assert.deepEqual([held.bytes(), held.record()], [before, {}]);
+});
+
+// protects: one plugin given to an account whose other product's gate then waits on it (integration)
+test('[2869-32d89e] with a deployment below the floor, or one not read, user is refused, asked or from --answers, and names it', async () => {
+  const cases = /** @type {[any, RegExp][]} */ ([
+    [{ others: { shop: '0.8.13', other: FLOOR } }, /example-owner\/shop \(0\.8\.13\)/],
+    [{ others: { gone: null } }, /unread: \S+gone\/rational-trains is no checkout/],
+    [{ version: '0.8.13' }, /this product \(0\.8\.13\)/],
+  ]);
+  for (const [o, named] of cases) {
+    const m = machine(o);
+    const before = m.bytes();
+    const q = m.ask();
+    assert.deepEqual([choicesOf(q), q.default], [['project', 'skip'], 'project']);
+    assert.match(String(q.why), named);
+    assert.doesNotMatch(String(q.why), /other \(/);
+    assert.equal(await m.wizard(['--answers', lay(path.join(m.home, 'answers.json'), { 'plugin.register': 'user' })]), 2);
+    assert.match(m.said.join('\n'), named);
+    assert.match(m.said.join('\n'), /`rt upgrade` updates them/);
+    const out = m.answer('user');
+    assert.equal(out.status, 1);
+    assert.match(texts(out), named);
+    assert.deepEqual([m.bytes(), m.record()], [before, {}]);
+  }
+  assert.deepEqual(choicesOf(machine({ others: { other: FLOOR, newer: '0.9.0' } }).ask()), ['project', 'user', 'skip']);
+});
+
+// protects: a write that cannot be undone: a value replaced and not kept, the person's own entry taken for the setup's, a second run over the first record (integration)
+test('[2869-9da264] each write is recorded with what was there; an entry that said the same is neither written nor recorded, and a second run keeps the first record', () => {
+  const m = machine();
+  const pinned = { autoUpdate: true, source: { source: 'github', repo: 'example-owner/example-system', ref: 'v0.8.13' } };
+  const was = { model: 'opus', enabledPlugins: { [cat.key]: false }, extraKnownMarketplaces: { [cat.marketplace]: pinned }, skillOverrides: { factory: 'off', 'rt-setup': 'name-only' } };
+  lay(m.files[0], was);
+  const mine = { theme: 'dark', enabledPlugins: { [cat.key]: true }, extraKnownMarketplaces: { [cat.marketplace]: { source: { source: 'directory', path: '/srv/rational-trains' } } } };
+  lay(m.files[1], mine);
+  assert.equal(m.answer('user').status, 0);
+  const record = m.record();
+  const [first, second] = m.accounts.map((a) => record[a]);
+  assert.deepEqual(first.enabledPlugins, { [cat.key]: { before: false, wrote: true } });
+  assert.deepEqual(first.extraKnownMarketplaces, { [cat.marketplace]: { before: pinned, wrote: { autoUpdate: true, ...UNPINNED[cat.marketplace] } } });
+  assert.equal(Object.hasOwn(first.skillOverrides, 'factory'), false, "the person's own");
+  assert.deepEqual([first.skillOverrides['rt-setup'], first.skillOverrides['train-groom']], [{ before: 'name-only', wrote: 'off' }, { wrote: 'off' }]);
+  assert.deepEqual(Object.keys(second), ['skillOverrides'], 'a plugin on already, from a marketplace with no release named');
+  assert.deepEqual(readJsonAt(m.files[1]).extraKnownMarketplaces, mine.extraKnownMarketplaces);
+
+  lay(m.files[0], { ...readJsonAt(m.files[0]), enabledPlugins: {} });
+  assert.equal(m.answer('user').status, 0);
+  assert.deepEqual(m.record(), record);
+  assert.deepEqual(m.accounts.map((a, i) => restored(readJsonAt(m.files[i]), record[a])), [was, mine]);
+  const edited = { ...readJsonAt(m.files[0]), skillOverrides: { 'rt-setup': 'on' } };
+  assert.deepEqual(restored(edited, record[m.accounts[0]]).skillOverrides, { 'rt-setup': 'on' }, "changed since: the person's");
+});
+
+// protects: Enter putting the plugin into the team's repository, once the person changed one override or added an account (integration)
+test('the user answer stays the current one while its plugin is on, whatever else changed in the accounts', () => {
+  const m = machine();
+  m.answer('user');
+  const written = readJsonAt(m.files[0]);
+  lay(m.files[0], { ...written, skillOverrides: { ...written.skillOverrides, 'train-groom': 'name-only' } });
+  lay(m.files[1], { theme: 'dark' });
+  assert.equal(m.ask().current, 'user');
+  lay(m.files[0], { ...written, enabledPlugins: { [cat.key]: false } });
+  assert.equal(m.ask().current, undefined, 'turned off by hand');
+  fs.writeFileSync(path.join(m.home, '.claude/settings.json'), '{');
+  assert.equal(m.ask().current, undefined);
+});
+
+/** A stand-in for Claude Code's plugin commands, its installs and marketplaces in the account's own files. */
+function claudeAt(/** @type {string[]} */ args, /** @type {{ env: any }} */ { env }) {
+  const account = env.CLAUDE_CONFIG_DIR ?? path.join(env.HOME, '.claude');
+  const [known, held] = ['known_marketplaces.json', 'held.json'].map((n) => path.join(account, 'plugins', n));
+  const installs = fs.existsSync(held) ? readJsonAt(held) : [{ id: cat.key, scope: 'user', version: FLOOR, enabled: true }];
+  const words = args.join(' ');
+  if (words.startsWith('plugin marketplace remove')) lay(known, {}), lay(held, []);
+  else if (words.startsWith('plugin marketplace add')) lay(known, { [cat.marketplace]: { source: { source: 'github', repo: args[3].split('@')[0], ref: args[3].split('@')[1] } } });
+  else if (words.startsWith('plugin install')) lay(held, [{ id: cat.key, scope: 'user', version: readJsonAt(known)[cat.marketplace].source.ref.slice(1), enabled: true }]);
+  else assert.equal(words, 'plugin list --json');
+  return { status: 0, stdout: words === 'plugin list --json' ? JSON.stringify(installs) : '', stderr: '' };
+}
+
+// protects: a person who works alone offered the team's registration after their first update, or a marketplace Claude Code then ignores (integration)
+test("the entry an update's refresh left at its release keeps the user answer, and a second one writes nothing", () => {
+  const m = machine();
+  assert.equal(m.answer('user').status, 0);
+  for (const a of m.accounts) installPlugin(a, SKILLS);
+  const line = /** @type {string[]} */ ([]);
+  assert.equal(refresh(['--refresh', '--root', m.root, '--to', '0.9.0'], { env: m.env, claude: claudeAt, tagged: () => true, waitMs: 0, say: (/** @type {string} */ l) => line.push(l) }), 0, line.join('\n'));
+  const at = { ...UNPINNED[cat.marketplace].source, ref: 'v0.9.0' };
+  assert.deepEqual(m.files.map((f) => readJsonAt(f).extraKnownMarketplaces[cat.marketplace].source), [at, at], line.join('\n'));
+  assert.equal(m.ask().current, 'user');
+  const [before, record] = [m.bytes(), m.record()];
+  const again = m.answer('user');
+  assert.deepEqual([again.status, again.next, m.bytes(), m.record()], [0, undefined, before, record], texts(again));
+});
+
+// protects: settings written with no record of it, which no uninstall could then undo (integration)
+test('a record that cannot be written puts the account back as it was, its file made by the write gone', () => {
+  const m = machine();
+  const [before] = m.bytes();
+  const entriesOf = () => ({ enabledPlugins: { [cat.key]: true } });
+  const bare = path.join(m.home, '.claude-new');
+  fs.mkdirSync(bare);
+  for (const folder of [m.accounts[0], bare]) assert.throws(() => writeAccount({ home: m.home, folder, entriesOf, writer: '' }), new RegExp(`${folder}/settings\\.json is left as it was: state\\.db: `));
+  assert.deepEqual([m.bytes()[0], fs.readdirSync(bare), m.record()], [before, [], {}]);
+});
+
+// protects: [2900-3489a7] a team's registration taken out, or left without a word, by one person's answer or by an update (integration)
+test("[2869-b86d76] a product registered at project scope keeps its registration through user, skip and an update, and user says how to take it out", () => {
+  const m = machine({ root: product() });
+  lay(path.join(m.root, 'rational-trains/VERSION'), `${FLOOR}\n`);
+  assert.equal(m.answer('project').status, 0);
+  const text = () => fs.readFileSync(path.join(m.root, CLAUDE_SETTINGS), 'utf8');
+  const registered = text();
+  const out = m.answer('user');
+  assert.equal(out.status, 0, texts(out));
+  assert.match(texts(out), new RegExp(`registered in \\.claude/settings\\.json too, which stays, .*take ${cat.key} out of its enabledPlugins and ${cat.marketplace} out of its extraKnownMarketplaces`));
+  const bare = path.join(m.home, '.claude-teammate');
+  const { enabledPlugins, extraKnownMarketplaces, skillOverrides: ruled, ...kept } = JSON.parse(text());
+  const { [cat.key]: _on, ...others } = enabledPlugins;
+  lay(path.join(m.root, CLAUDE_SETTINGS), { ...kept, enabledPlugins: others, skillOverrides: Object.fromEntries(Object.entries(ruled).filter(([n]) => !Object.hasOwn(ruled, `${cat.plugin}:${n}`) && !n.startsWith(`${cat.plugin}:`))) });
+  assert.deepEqual([sessionListing({ account: bare, root: m.root, system: systemRoot() }).names, readClaudeSettings(m.root)], [SKILLS, OWN], "what it says, done: the product's copies for a teammate with no plugin, the person's override kept");
+  fs.writeFileSync(path.join(m.root, CLAUDE_SETTINGS), registered);
+  assert.match(texts(m.answer('skip')), /its registration stays/);
+  assert.equal(text(), registered);
+  assert.equal(m.ask().current, 'project');
+
+  const accounts = m.bytes();
+  lay(path.join(m.root, 'rational-trains/skills/train-new/SKILL.md'), '---\nname: train-new\ndescription: New.\n---\n');
+  assert.equal(skills(m.root, '--sync').status, 0);
+  const { skillOverrides, ...rest } = JSON.parse(registered);
+  assert.deepEqual(JSON.parse(text()), { ...rest, skillOverrides: { ...skillOverrides, 'train-new': 'off', [`${cat.plugin}:train-new`]: 'on' } });
+  assert.deepEqual(m.bytes(), accounts, "a product's sync is no account's");
+});
+
+// protects: a skill a later release brings listed beside the plugin's, or hidden while the plugin lacks it; a dry run that writes; the person's word on a skill written over (integration)
+test("[2869-049efa] an update that ships a new skill adds its override to the accounts the setup registered, recorded; a dry run writes nothing, a personal entry stays, and the undo gives back the first settings", () => {
+  const m = machine({ root: product() });
+  lay(path.join(m.root, 'rational-trains/VERSION'), `${FLOOR}\n`);
+  const originals = m.files.map(readJsonAt);
+  const third = path.join(m.home, '.claude-other');
+  lay(path.join(third, 'settings.json'), { enabledPlugins: { [cat.key]: true } });
+  assert.equal(m.answer('user').status, 0);
+  const schedule = `4-59/20 * * * * '${path.join(m.root, 'rational-trains/train/dispatch.sh')}' --tick  ${tagOf('solo')}\n`;
+  const env = { ...process.env, ...m.env, RT_CLAUDE_ACCOUNTS: `${m.env.RT_CLAUDE_ACCOUNTS},other=~/.claude-other` };
+  const tick = (dryRun = false) => writePointers({ env, schedule, dryRun });
+  for (const a of [...m.accounts, third]) installPlugin(a, SKILLS);
+  tick();
+  const settled = [m.bytes(), m.record()];
+
+  const added = ['train-mine', 'train-new'];
+  for (const n of added) for (const dir of ['rational-trains/skills', '.claude/skills']) lay(path.join(m.root, dir, n, 'SKILL.md'), `---\nname: ${n}\ndescription: x\n---\n`);
+  tick();
+  assert.deepEqual([m.bytes(), m.record()], settled, 'a plugin that lacks the skill yet hides no copy of it');
+
+  lay(m.files[0], { ...readJsonAt(m.files[0]), skillOverrides: { ...readJsonAt(m.files[0]).skillOverrides, 'train-mine': 'name-only' } });
+  const at = [...m.accounts, third].map((a) => installPlugin(a, [...SKILLS, ...added]));
+  const before = [m.bytes(), m.record()];
+  const dry = tick(true);
+  assert.ok(dry.changed && dry.lines.at(-1)?.includes(`would turn off the bare train-new beside the plugin's in ${m.files[0]}`), dry.lines.at(-1));
+  assert.deepEqual([m.bytes(), m.record()], before);
+  const other = fs.readFileSync(path.join(third, 'settings.json'), 'utf8');
+  tick();
+  const view = (/** @type {number} */ i) => sessionListing({ account: m.accounts[i], root: m.root, system: at[i] });
+  assert.deepEqual([view(1).twice, view(1).names], [[], [...SKILLS, ...added].sort().map((n) => `${cat.plugin}:${n}`)]);
+  assert.deepEqual(view(0).twice, ['train-mine'], "the person's own word on it stands");
+  assert.equal(readJsonAt(m.files[0]).skillOverrides['train-mine'], 'name-only');
+  assert.deepEqual(m.record()[m.accounts[1]].skillOverrides['train-new'], { wrote: 'off' });
+  assert.equal(fs.readFileSync(path.join(third, 'settings.json'), 'utf8'), other, 'an account the setup never wrote into');
+  assert.equal(tick().changed, 0);
+
+  const [first, second] = m.files.map((f, i) => restored(readJsonAt(f), m.record()[m.accounts[i]]));
+  assert.deepEqual([first, second], [{ ...originals[0], skillOverrides: { ...originals[0].skillOverrides, 'train-mine': 'name-only' } }, originals[1]]);
+  const { 'train-new': _gone, ...rest } = readJsonAt(m.files[1]).skillOverrides;
+  lay(m.files[1], { ...readJsonAt(m.files[1]), skillOverrides: rest });
+  assert.equal(tick().changed, 0, 'an override the person took out stays out');
+});
+
+// protects: #2865's R1C1: a product's own copies listed beside the plugin's in an account whose own settings turn it on (integration)
+test("[2869-a02494] where an account's own settings turn the plugin on, user takes the product's copies out of its listing", () => {
+  const m = machine({ root: product() });
+  lay(path.join(m.root, 'rational-trains/VERSION'), `${FLOOR}\n`);
+  lay(m.files[0], { enabledPlugins: { [cat.key]: true } });
+  const at = installPlugin(m.accounts[0], SKILLS);
+  const view = () => sessionListing({ account: m.accounts[0], root: m.root, system: at });
+  assert.deepEqual(view().twice, SKILLS);
+  assert.equal(m.answer('user').status, 0);
+  assert.deepEqual([view().twice, view().names], [[], SKILLS.map((n) => `${cat.plugin}:${n}`)]);
+});
+
+// protects: a check that calls a plugin of the account's own not registered, stays red once an account has it, or passes one on at both scopes without a word (integration)
+test("[2870-6094e3] the deployment check is green for the plugin at the project or in the account it runs for, names where, and warns on both with the one to take out", () => {
+  const m = machine({ root: product() });
+  const [account, other] = m.accounts;
+  const check = (/** @type {string} */ at = account) => pluginVerdict(m.root, 'rational-trains/', { account: at });
+  assert.match(check().note, /^not registered, in \.claude\/settings\.json or in \S+, which is optional/);
+  const bare = { enabledPlugins: { [cat.key]: true } };
+  lay(m.files[0], bare);
+  assert.deepEqual([check().ok, check().note.includes(`is on in ${m.files[0]}, yet nothing there names ${cat.marketplace}`)], [false, true], 'Claude Code cannot fetch it');
+  lay(m.files[0], { ...bare, extraKnownMarketplaces: UNPINNED });
+  installPlugin(account, SKILLS);
+  assert.deepEqual([check().ok, check().warn, / are listed twice: `node rational-trains\/train\/setup\/wizard\.mjs --only plugin`, and answer user$/.test(check().note)], [true, true, true]);
+  assert.equal(m.answer('user').status, 0);
+  assert.deepEqual(check(), { ok: true, note: `${cat.key} in ${m.files[0]}, for that account alone, each skill listed once` });
+  lay(m.files[1], { theme: 'dark' });
+  assert.match(check(other).note, /^not registered/, 'the account the check runs for, never another');
+
+  const own = readClaudeSettings(m.root);
+  lay(path.join(m.root, CLAUDE_SETTINGS), { ...own, enabledPlugins: { [cat.key]: false } });
+  assert.match(check().note, /is turned off in \.claude\/settings\.json/, "the product's settings have the last word");
+  lay(path.join(m.root, CLAUDE_SETTINGS), { ...own, ...bare });
+  assert.match(check(other).note, /names no \S+ in extraKnownMarketplaces/, 'an offline install, then skip: red for the team');
+  const half = check();
+  assert.deepEqual([half.ok, half.warn, half.note.includes("take one out, the product's")], [true, true, true], half.note);
+
+  lay(path.join(m.root, CLAUDE_SETTINGS), own);
+  assert.equal(m.answer('project').status, 0);
+  assert.deepEqual([check(other).ok, check(other).warn, check(other).note.includes('in .claude/settings.json, for everyone')], [true, undefined, true]);
+  const both = check();
+  assert.deepEqual([both.ok, both.warn], [true, true]);
+  assert.ok(Object.hasOwn(accountsRecorded(m.home), fs.realpathSync(account)), 'user, then project: the record of the first answer is still there');
+  assert.ok(both.note.startsWith(`${cat.key} is on twice, in .claude/settings.json and in ${m.files[0]}; take one out, the account's, since everyone who opens this product loads it by the product's: \`claude plugin uninstall ${cat.key} --scope user\`, then its skills' entries, `), both.note);
+  assert.ok(both.note.includes(`out of skillOverrides in ${m.files[0]}, which would hide those skills in your other products`), both.note);
+  const team = readClaudeSettings(m.root);
+  lay(path.join(m.root, CLAUDE_SETTINGS), { ...team, skillOverrides: {} });
+  assert.deepEqual([check().ok, / would be listed twice: `node rational-trains\/lib\/skills\.mjs --sync`/.test(check().note)], [false, true], "what the team's file lacks comes first");
 });

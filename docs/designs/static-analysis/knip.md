@@ -361,7 +361,7 @@ where a start is named:
 |---|---|
 | the `bin` map | `package.json`, by knip itself |
 | every command outside the factory: a skill's, an instruction's, a doc's, a Cloud Build file's, the units', the watchdog's, the reviewer image's | `ci/public-paths.json`, the manifest `ci/public-paths.mjs` writes and `public-paths.test.mjs` holds against discovery ([Public paths](../public-paths.md)); its `.mjs`, `.js`, `.ts` and `.mts` paths |
-| what the factory starts itself | its own starters in the scope: every `.sh` file, every executable with no extension (`train/watch/train-watch`, `tw`), each `Dockerfile` and `hooks/hooks.json`. Each path in one, by any of its tails (`$here/lib/timeout.mjs` is `lib/timeout.mjs`), from the root or from the starter's folder, that is a code file there |
+| what the factory starts itself | its own starters in the scope: every `.sh` file, every executable with no extension (`train/watch/train-watch`, `tw`), each `Dockerfile`, `hooks/hooks.json` and the Orca plugin's manifest, `orca/orca-plugin.json` (#2872). Each path in one, by any of its tails (`$here/lib/timeout.mjs` is `lib/timeout.mjs`), from the root or from the starter's folder, that is a code file there |
 | a helper a test runs by path | every test's text, for the files under a `test/` folder alone (`cloud-reviewer/test/bq-trap.mjs`, a fixture module such as `ci/test/fixtures/static-standin.mjs`): a source file a test only names, or reads, stays a finding, and a fixture module no test names any more is one |
 | every test | `<folder>/**/*.test.<ext>` |
 | each tool's config at the root | `*.config.mjs` (`eslint.factory.config.mjs` is what uses `eslint-plugin-sonarjs`) |

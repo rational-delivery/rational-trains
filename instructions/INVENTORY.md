@@ -355,5 +355,6 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | **A car's settings live on the car, a train's models on the train** | instructions/trains.md | |
 | **Every train ends with a close-out issue** | instructions/trains.md | with its steps 0 to 7 |
 | "The close-out issue is the train's last task" | instructions/trains.md | |
+| **Over the test budget** | instructions/trains.md | #2855: the train report's Test time over `RT_TEST_SECONDS_BUDGET` is a clean-up candidate in the retrospective's Carry over, never a hold |
 | **A conductor ends with its train** | instructions/trains.md | and how to revive one |
 | **Every few trains, an Ambulance** | instructions/trains.md | |

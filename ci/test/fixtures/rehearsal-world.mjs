@@ -166,6 +166,8 @@ if (a[0] === 'plugin' && (a[1] === 'install' || a[1] === 'update')) {
   if (ref) execFileSync('tar', ['-x', '-C', at], { input: execFileSync('git', ['-C', src, 'archive', ref], { maxBuffer: 1 << 30 }) });
   else fs.cpSync(src, at, { recursive: true, filter: (s) => path.basename(s) !== '.git' });
   write(path.join(at, '.claude-plugin', 'plugin.json'), { ...read(path.join(at, '.claude-plugin', 'plugin.json'), {}), name: 'rational-trains', version });
+  // A plugin from before the pointers (#2867): its entry lists none.
+  if (w.texts) { const file = path.join(at, '.claude-plugin', 'marketplace.json'); const m = read(file, {}); for (const p of m.plugins) delete p.skills; write(file, m); }
   const boot = path.join(at, 'train', 'setup', 'bootstrap.mjs'); if (w.oldBootstrap && fs.existsSync(boot)) fs.writeFileSync(boot, fs.readFileSync(boot, 'utf8').replace('dirty.ok && pluginSettingsAlone(root, dirty.out)', 'false'));
   // A local scope's file, which Claude Code has git ignore.
   if (a[1] === 'install' && scope === 'local') { const l = read(local, {}); write(local, { ...l, enabledPlugins: { ...l.enabledPlugins, [key]: true } }); fs.appendFileSync(path.join('.git', 'info', 'exclude'), local + '\\n'); }

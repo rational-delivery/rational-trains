@@ -16,6 +16,8 @@ const ROOT_PATHS = Object.freeze({
   '.mcp.json': "the plugin's MCP server, the trains' status tools",
   'hooks/': "the plugin's hooks",
   'skills/': "the skills' sources (#1423)",
+  'plugin/': "the pointers the plugin lists in place of the skills' texts (#2866)",
+  'orca/': "the Orca plugin: the hub's answer in Orca's status bar (#2872)",
   'instructions/': "the rules each role reads on demand (#1443)",
   'prompts/': "the words the system's roles are given (#1444)",
   'bin/': "the runtime: the release's install script and the launcher it lays (#2667)",
@@ -68,6 +70,7 @@ export const INSTALL_FILES = Object.freeze({
   'settings.defaults.conf': "every setting's default, which the settings loader reads",
   'lib/settings.mjs': 'the settings loader',
   'skills/rt-setup/SKILL.md': 'the install skill',
+  'plugin/skills/rt-setup/SKILL.md': 'the pointer to it, which the plugin lists (#2866)',
   'train/setup/bootstrap.mjs': "the bootstrap that lays a product's first copy",
   'train/setup/wizard.mjs': 'the wizard the install skill runs',
 });

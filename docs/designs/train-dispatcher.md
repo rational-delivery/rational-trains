@@ -2586,10 +2586,9 @@ node rational-trains/train/usage.mjs --best  # both accounts' figures; a line `?
 
 Until the line is in `dispatch.env`, the dispatcher starts every conductor
 as before. A session's transcripts are kept under its own folder's
-`projects/`: a conductor on `family` writes them under `~/.claude-family`,
-where `rational-trains/quality/sessions.mjs` (which reads `~/.claude/projects`)
-does not look yet, so such a train's session costs are not counted until it
-does.
+`projects/`: a conductor on `family` writes them under `~/.claude-family`, and
+`rational-trains/quality/sessions.mjs` reads every account's
+([the cost of a car](quality-metrics.md#the-cars-on-the-projects-board-live-since-560), #2863).
 
 ### The plan check (#1070)
 

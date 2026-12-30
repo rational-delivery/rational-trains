@@ -135,7 +135,7 @@ test('#958 the rollback rung: a line left for a person, a settings file changed 
   const cases = [
     [{ leftDown: ['the watchdog: by hand'] }, /rollback: update\.mjs --yes left 1 step\(s\) for a person, listed below: the watchdog: by hand$/],
     [{ drift: true }, /rollback: update\.mjs left nothing, and these settings files are not as before the update: \S+\/\.config\/rt-train\/dispatch-\S+\.env$/],
-    [{ noRefreshDown: true }, /rollback: the plugin is 0\.3\.0 after the machine step's refresh, the pin v0\.2\.0: a skew left in place$/],
+    [{ noRefreshDown: true, texts: true }, /rollback: the plugin is 0\.3\.0 after the machine step's refresh, the pin v0\.2\.0: a skew left in place$/],
   ];
   for (const [more, line] of /** @type {[Record<string, unknown>, RegExp][]} */ (cases)) {
     const { w, one } = await atTheUpdate(more);
@@ -147,13 +147,13 @@ test('#958 the rollback rung: a line left for a person, a settings file changed 
   }
 });
 
-// protects: #2073 G1 the teammates' steps update.mjs names apart from this machine's are listed and pass the rollback rung, never in place of a check: a local step or a settings drift beside them is still ❌
+// protects: #2867 a release check held by the plugin of pointers no rollback moves down; #2073 G1 the teammates' steps update.mjs names apart from this machine's are listed and pass the rollback rung, never in place of a check: a local step or a settings drift beside them is still ❌
 test("#2073 the rollback rung: the teammates' steps are listed and pass; beside a local step or a settings file changed it is ❌", async () => {
   const matesDown = ['each teammate, once they pull main: node rational-trains/lib/plugin-refresh.mjs --refresh --rollback'];
-  const { w, one } = await atTheUpdate({ matesDown });
+  const { w, one } = await atTheUpdate({ matesDown, noRefreshDown: true });
   const r = await w.run(['--install', '--resume']);
   assert.equal(r.code, 0, r.text);
-  assert.match(r.text, new RegExp(`✅ ${one} rollback: update\\.mjs --to v0\\.2\\.0 --yes, .*, nothing left for a person; 1 step\\(s\\) for each teammate's own machine once they pull main, listed below, the check green`));
+  assert.match(r.text, new RegExp(`✅ ${one} rollback: update\\.mjs --to v0\\.2\\.0 --yes, the release before v0\\.3\\.0: the copy and the pin at v0\\.2\\.0, the plugin's pointers left at v0\\.3\\.0, .*, nothing left for a person; 1 step\\(s\\) for each teammate's own machine once they pull main, listed below, the check green`));
   assert.match(w.report(), /^rollback:\n\n```\neach teammate, once they pull main: node rational-trains\/lib\/plugin-refresh\.mjs --refresh --rollback\n```$/m);
   const cases = [
     [{ leftDown: ['the watchdog: by hand'] }, /rollback: update\.mjs --yes left 1 step\(s\) for a person, listed below: the watchdog: by hand$/],

@@ -79,6 +79,12 @@ What `rt upgrade` did and does, for the hub, the screen and a repair session. It
 first `rt upgrade` makes `state.db` where there is none. Its schema and transitions:
 [Updating, The record](updating.md#the-record).
 
+## The tenant `plugin-accounts` (#2869)
+
+What the setup wrote into the person's own Claude accounts, and what was there before, so that an uninstall can undo it
+(`lib/plugin-accounts.mjs`). It is a row under either `RT_STATE_STORE`, made at the first write. Its shape:
+[Setup wizard, the plugin for one person](setup-wizard.md#the-plugin-for-one-person-2869).
+
 ## leases.db stays apart
 
 `train/lease.mjs` keeps its leases in `<stateRoot()>/leases.db` under `RT_GCP_PROJECT=none` (#213), the stand-in

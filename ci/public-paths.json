@@ -135,6 +135,7 @@
     "quality/setup.sh": ["command"],
     "quality/sqlite-schema.mjs": ["command"],
     "quality/sqlite-views.mjs": ["command"],
+    "quality/suite-time.mjs": ["command"],
     "quality/sync.mjs": ["command"],
     "quality/telemetry.mjs": ["command"],
     "quality/telemetry/deploy.sh": ["command"],

@@ -12,7 +12,7 @@ import { config, zoneName } from '../lib/config.mjs';
 import { gateSql, repoColumnSql } from './journal-check.mjs';
 import { addedOf, asFiles, compareView, haveOf, pendingColumnsSql, pendingIn } from './check-views/unchanged.mjs';
 import { askFirst, dryRunAll, pendingTable, repoPending, selectFor } from './check-views/queries.mjs';
-import { checkLatestCap, crossReviewCases, doubled, latestRepoSql, latestRepoWant, ofRepo, SECOND_REPO, secondOf } from './check-views/repo.mjs';
+import { checkLatestCap, checkLatestRepair, crossReviewCases, doubled, latestRepoSql, latestRepoWant, ofRepo, SECOND_REPO, secondOf } from './check-views/repo.mjs';
 import { checkRailgun } from './railgun-check.mjs';
 import { checkPrSize } from './pr-size-check.mjs';
 import { GATE_COLUMNS } from './testRuns.mjs';
@@ -813,6 +813,7 @@ if (isMain(import.meta.url)) {
       say(false, `cars_latest on fixtures, two repositories: ${error.message}`);
     }
     await checkLatestCap({ sql, query: live, token, say });
+    await checkLatestRepair({ sql, query: live, token, say });
     try {
       // The second's copy a minute later: a join that took the other repository's merge or Done shows in the times.
       const shift = { shiftMs: 60_000 };

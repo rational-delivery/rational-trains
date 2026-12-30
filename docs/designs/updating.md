@@ -41,8 +41,8 @@ For `update.mjs` by hand. `rt upgrade` waits for a running train by itself and b
 ## Two channels: the plugin and the copy (#778)
 
 A product with the plugin installed (the wizard's plugin step, #763) gets the system by **two channels**: the plugin
-(the skills, the status line) from the marketplace, and the copy `rational-trains/` (the dispatcher, the gate, the
-queue) from `update.mjs`, a pull request into the product. A skill of one version can call a command another
+(the skills, as [pointers](#what-the-plugin-holds-2866) from 0.8.14 on, and the status line) from the marketplace, and the copy `rational-trains/` (the dispatcher, the gate, the
+queue) from `update.mjs`, a pull request into the product. A plugin from before 0.8.14 holds the skills' texts, and a skill of one version can call a command another
 version's copy lacks, so **the repository decides the plugin's version, as it does a dependency's** (#838):
 
 - **The product pins the plugin at its copy's release.** The wizard writes the marketplace source with
@@ -57,7 +57,8 @@ version's copy lacks, so **the repository decides the plugin's version, as it do
   session hook runs `node rational-trains/lib/plugin-refresh.mjs --refresh` once; the update's summary says both,
   in "What your teammates do" where this machine's own hook does not follow, since `RT_PRIMARY_FOLLOWS_MAIN` is each
   machine's own setting and never a teammate's (#1045), apart from "What is left for you", this machine's (#2073). Until then the reading below says the copy ahead, and the gate waits on a new train
-  ([A train keeps its versions](#a-train-keeps-its-versions-780)). How the refresh works:
+  ([A train keeps its versions](#a-train-keeps-its-versions-780)). None of that holds a product whose plugin has pointers: the summary has no
+  line for the teammates' plugin, and no train waits for it (#2867). How the refresh works:
   [The plugin follows its pin](#the-plugin-follows-its-pin-950).
 - **`autoUpdate` is a personal choice only**: a person may turn it on for the marketplace in their own Claude Code
   (`/plugin`, the marketplace's settings), never in the product's committed file. Their plugin then tracks the
@@ -66,22 +67,33 @@ version's copy lacks, so **the repository decides the plugin's version, as it do
 
 **One reading of both**, `lib/plugin-version.mjs`: the plugin's version from its manifest
 (`.claude-plugin/plugin.json`), the copy's from `rational-trains/VERSION`. `rational-trains.copy` says only that the
-folder is a copy; the reading never writes it. Its answers, and its exits:
+folder is a copy; the reading never writes it. It guards a skill's text from another release's commands, so the versions
+matter **only for a plugin that holds texts**; one of [pointers](#what-the-plugin-holds-2866) serves every release (#2867). Its answers, and its exits:
 
 | reading | exit | the line |
 |---|---|---|
 | equal | 0 | `the plugin and this product's copy are both 0.7.20` |
 | not applicable: no recorded copy, no plugin installed for this product, or the system's own repository | 0 | `not applicable: <why>` |
+| a plugin of pointers of another release, older or newer (#2867) | 0 | `the plugin is 0.9.0 and this product's copy 0.8.14: fine, since the plugin holds pointers and no skill's text, so each skill comes from the release this product runs` |
 | the plugin ahead, inside the copy's minor line (#950) | 3 | `the plugin is 0.7.21 and this product's copy 0.7.20: a newer product on this account holds 0.7.21, inside the 0.7 line this copy admits: follow this skill's text in the copy, …` |
 | the plugin ahead, past that line | 1 | `the plugin is 0.8.0 and this product's copy 0.7.20: 0.8.0 is past the 0.7 line this copy admits: update the copy (node rational-trains/train/update.mjs --to v0.8.0)` |
 | the copy ahead | 1 | `the plugin is 0.7.20 and this product's copy 0.7.21: update the plugin to the pin: the next session start that moves this checkout to origin/main does it, then restart the session; without the session hook, node rational-trains/lib/plugin-refresh.mjs --refresh` |
 | a version not read | 2 | its cause and its repair: a copy from before `VERSION`, a malformed version, a manifest missing |
 | the installation not read | 2 | `claude plugin list` failed, timed out or printed no JSON list: its cause, and the listing to run |
 
-A version missing or malformed is never read as equal, and a listing that failed is never read as no plugin.
+The three rows of a plugin ahead or a copy ahead are for a plugin with texts. A version missing or malformed is never read as equal, and a
+listing that failed is never read as no plugin.
 
-**Where the plugin is found.** A skill passes its own root (`--plugin-root '${CLAUDE_PLUGIN_ROOT}'`, as Claude Code
-substitutes it). Outside a skill (the deployment check, and the gate) there is no such root: the reading runs
+**Which plugin is one of pointers** (#2867) is told by what is installed, never by its version: Claude Code's record of the installation
+(`claude plugin list --json`), and, in the folder it names, the marketplace's entry, which lists `plugin/skills/` folders alone. A folder given
+by `--plugin-dir` has no such record and lists the texts, so it keeps the rules of a plugin with texts, whatever its entry says.
+
+**The floor is 0.8.14** (`POINTER_READERS_SINCE` in `lib/plugin-version.mjs`): a product runs its own release's reader, and an older one knows no
+pointers. Beside a newer plugin it passes inside its minor line, and outside it its gate waits until the product is updated. So one plugin for
+the whole account is for a machine whose every deployment is at the floor.
+
+**Where the plugin is found.** A skill of a release before 0.8.14 passes its own root (`--plugin-root '${CLAUDE_PLUGIN_ROOT}'`, as Claude Code
+substitutes it). Outside such a skill (the deployment check, and the gate) there is no such root: the reading runs
 `claude plugin list --json` from the product's folder, bounded to 20 seconds, only where a settings scope enables
 `rational-trains@rational-delivery` (the account's `settings.json`, the product's `.claude/settings.json` or
 `.claude/settings.local.json`, or one of them that does not parse), since Claude Code loads no other, for the account `CLAUDE_CONFIG_DIR`
@@ -89,12 +101,14 @@ names (`--config-dir <folder>` sets it), and takes the enabled `rational-trains@
 serves this product: a local or project scope whose project is this product before the user scope; another
 product's project scope never counts. It reads the manifest where that installation loads from.
 
-- **Every skill's first step**, beside its **Needs:** line, runs the reading. On exit 1 or 2 it says the line in one
+- **No skill runs the reading since 0.8.14** (#2868): its **Needs:** line sends a text loaded from another folder to the product's own release
+  ([One channel for the skills](binary-install.md#one-channel-for-the-skills-step-4-2445)). An older plugin's skill still does, as its first
+  step. On exit 1 or 2 it says the line in one
   sentence and stops, since it would run the copy's commands; `rt-setup` says it and goes on, since installing and
   checking are how a copy is mended. A car of a moving train passes `--train <the train issue>`: exit 3 means that
   train was admitted on this copy, and the skill follows the copy's own text ([A train keeps its
   versions](#a-train-keeps-its-versions-780)).
-- **The deployment check** has the item `the plugin's version beside the copy's`: green when equal or not
+- **The deployment check** has the item `the plugin's version beside the copy's`: green when equal, a plugin of pointers or not
   applicable, red with the line on a skew or a version not read, a warning when the installation could not be
   listed (the gate holds a new train on it). On an update's trial branch (`rational-trains/v<version>`) the copy
   ahead of the plugin is ➖, not red: the trial lays the copy first, and a user-scope plugin follows it only once the
@@ -121,6 +135,10 @@ nobody's plugin until each person moved it by hand, and the gate waited on the c
   is left, with the line `left at v<x>: a newer product on this account holds v<x>`. Only `--rollback` moves it
   down, as a rollback's machine step runs it ([Roll back](#roll-back-953)); no session does. A pin equal to the
   newest levels the installations still below it.
+- **A plugin of pointers never moves down** (#2867), `--rollback` included: other products of the account use it, and it serves the older release
+  as well. The refresh leaves it and the account's declaration as they are, with the line `left at v<x>: a plugin of pointers serves every release
+  from v0.8.14 on, so v<y> moves it no lower`. A product with a newer release still moves it up. Only the way back from a rehearsal's repository (below)
+  goes down.
 - **An account on a rehearsal's repository goes back to the pin's whatever version it holds** (#1047): a
   rehearsal's build may carry the real release's version or a newer one, so neither "already at" nor "left at"
   holds it there; the line ends `, back from <the rehearsal's repository>`.
@@ -166,7 +184,7 @@ Where it runs:
 | where | what |
 |---|---|
 | the session hook, after it moves the primary checkout | the moved copy's `--refresh --config-dir <the session's account>`, detached, so the session never waits; the hook's line says `restart the session to load v<pin>` when the move changed the pin |
-| the machine step (`update.mjs --machine`, `update-migrate.mjs --machine`) | `--refresh` for every account folder, beside the skill pointers and the session hook; `update.mjs --from --to` runs it as `update-migrate.mjs --machine --from --to`, which refreshes too (#1047) |
+| the machine step (`update.mjs --machine`, `update-migrate.mjs --machine`) | `--refresh` for every account folder, beside the skill pointers and the session hook (under an activation the hook alone); `update.mjs --from --to` runs it as `update-migrate.mjs --machine --from --to`, which refreshes too (#1047) |
 | the dry machine step (the update's trial, step 4, and `--machine --dry-run`) | `--check`, with the trial's own pin |
 | an activation (`train/activate.mjs`) | after its record, from the activated worktree: its rollback puts back each Claude folder's `settings.json`, never a marketplace or an installation, so the refresh runs only once nothing rolls back. The machine step under the activation's lock (`--held`) says so and leaves it. A failed refresh is a line left for a person, never a rollback |
 
@@ -176,6 +194,85 @@ goes and admits the train, the deployment check warns, and a skill's reading exi
 text of the skill, whose commands are the copy's. Past that line the reading exits 1 and the gate waits, with the
 copy's update as the repair.
 
+## The skill pointers (#2865)
+
+A pointer is a small `SKILL.md` outside every repository. An agent lists it like any other skill, and it says one thing: run
+`~/.local/bin/rt skill <name>` in the session's folder and follow what that prints
+([A skill's text](binary-install.md#a-skills-text-2864)). So one pointer serves every product on the machine, each with the text of the
+release its checkout runs, and a repository without Rational Trains keeps its own skill of the name. `lib/skill-pointers.mjs` writes them: at the machine step, and at a tick that finds one out of step. An activation's
+machine step leaves them to the activated release's first tick: a release from before 0.8.14 can roll that activation back, and it would
+never take the new pointers away.
+
+**Where they are:**
+
+| folder | who reads it | which pointers |
+|---|---|---|
+| `~/.claude/skills/` and each `RT_CLAUDE_ACCOUNTS` folder's | Claude Code | the skills of every deployment, but for one whose own settings turn the plugin on ([the skill-loading rule](setup-wizard.md)) |
+| `~/.agents/skills/`, made where it is missing | Codex, Orca and the agents Orca links it into | the skills of every deployment |
+
+`~/.agents` is no Claude account: the session hook, the plugin's refresh and an activation's restore never touch it. Where an account's
+`skills` folder is a link to `~/.agents/skills`, the two are one place, and it keeps its pointers.
+
+**What one holds:**
+
+- its name, and the description of the newest installed release, else of the first deployment by repository. A release that changes a
+  description has it rewritten at the next tick. No repository is named, so a deployment that comes or goes changes no pointer;
+- `allowed-tools` for that one command, so the person is not asked at each skill, and for nothing wider. Where `~/.local/bin/rt` is another
+  program, both are for `~/.local/bin/rational-trains`;
+- what to do where there is no `rt`, or one too old to know `skill` (it exits 2 and prints no skill): read the skill in the checkout,
+  `rational-trains/skills/<name>/SKILL.md`, or `skills/<name>/SKILL.md` in the system's own repository. Where neither is there, the pointer
+  says that Rational Trains is not installed here and gives the install line; `rt-setup`'s, which is how a new machine starts, asks whether
+  to run that line, and on a yes runs it and then its own command;
+- that the text's **Versions** step, where a release's text still has one, is skipped: the text and its commands are of one release, so no
+  plugin's version is compared with them.
+
+`rt upgrade` renews an older launcher by itself, at the end of a run that passed, and the install line does it too.
+
+**An account whose own `settings.json` turns the plugin on gets no pointer for a skill the plugin carries**, so nothing is listed twice, and
+the pointers written there before are removed. What the plugin carries is read from its installation for that user
+(`plugins/installed_plugins.json` in the account). A plugin that is turned on brings no skill while it is not installed, while its
+marketplace is not registered, or while that is registered from another source than the one declared, which Claude Code ignores (#2592). So
+the pointers stay until it loads. This is about the account's own folder: a product's `.claude/skills` copies are listed beside such a
+plugin until the account's settings turn their bare names off (`skillOverrides`). The setup's answer `user` writes that
+([the account's own settings](setup-wizard.md#the-plugin-for-one-person-2869)), and the pointers' step adds the names of a skill the plugin
+begins to list later; the doctor names each skill listed twice.
+
+**Beside a release from before 0.8.14.** Such a deployment knows only the pointers it writes itself, by their marker:
+
+- the new pointers have a marker of their own. The older release's tick, activation and uninstall keep them as they are, and the new
+  writer takes the older ones over;
+- in an account with the plugin on, the older tick would write each removed pointer back. So they are left while such a deployment is on the
+  machine, and the line names it: `7 left beside the plugin until <owner>/<name> (0.8.13) is updated`;
+- where only older deployments are left, after a rollback or an uninstall, the new pointers are taken back from every
+  folder, and the older release writes its own.
+
+**What is never touched:** a `SKILL.md` without a marker, a link, and another's folder. Each that stands where a pointer would go is
+said (`kept: … is not the system's pointer`). Nothing is removed while a deployment of the machine cannot be read, and nothing is written
+while an activation holds its lock.
+
+## What the plugin holds (#2866)
+
+The Claude Code plugin's root is the system's whole tree. It holds the hooks (the status line, the panes), the status server
+(`.mcp.json`, which hands over to the product's own copy) and **a pointer per skill, never a skill's text**. So its skills are the ones of
+the release the session's checkout runs, whatever release the plugin is.
+
+- **The pointers are `plugin/skills/<name>/SKILL.md`**, tracked. `lib/skills.mjs --sync` writes them in the system's own repository, from the
+  sources in `skills/`, with the text of [the machine's pointers](#the-skill-pointers-2865). They differ in two things. The description has
+  no `(pointer)` label, since the plugin's name already leads its skills. The command is given under both names of the launcher, `rt`
+  and `rational-trains`, and how to tell them apart, since one text serves every machine.
+- **The marketplace's entry lists them** (`skills` in `.claude-plugin/marketplace.json`, by the same `--sync`). An entry whose source is the
+  marketplace's root and that lists skill folders replaces the default `skills/`; `skills` in `plugin.json` would only add to it. So the
+  plugin shows the pointers only when it is installed from its marketplace: from a repository's address, or from an unpacked folder
+  (`claude plugin marketplace add ./rational-trains`, the offline way in). `claude --plugin-dir` reads no marketplace and lists `skills/`:
+  the texts of the very tree it is given, for a developer of the system.
+- **The check:** `lib/skills.mjs` fails on a skill with no pointer, a pointer that differs, one with no skill, and an entry that does not
+  list exactly the pointers. `ci/plugin-check.mjs` installs the exported plugin both ways under the Claude Code that `package.json` pins, and
+  fails unless a session lists each skill once, by its pointer, with the hooks and the status server started.
+- **What reads the plugin's skills reads the entry** (`pluginSkills` in `lib/plugin-settings.mjs`): the session's listing, the tokens' count and
+  the account's pointers. An entry with no list is a plugin from before 0.8.14, whose skills are `skills/`.
+
+A product's copy or pinned release carries `plugin/` inside `rational-trains/`, as any other part of the release. Nothing there writes it.
+
 ## A train keeps its versions (#780)
 
 A person's plugin may move in the middle of a train (a refresh, or their own `autoUpdate`); the copy cannot, since
@@ -184,7 +281,7 @@ started on.
 
 - **Before a train's first car, a skew is a WAIT.** `train/gate.sh --train <T> --car <N>` reads both versions
   (`lib/plugin-version.mjs --gate`) after its other reads and before the load's last look and the lane's lease. Only
-  equal, not applicable, or the plugin ahead inside the copy's minor line (#950) goes on; the plugin past that line,
+  equal, a plugin of pointers (#2867), not applicable, or the plugin ahead inside the copy's minor line (#950) goes on; the plugin past that line,
   the copy ahead, a version not read and a listing that failed each wait, the reading's sentence and its command in the `GATE: WAIT (versions: …)` line and the journal's
   `gate_runs` row. `gate.sh --check`, the dispatcher's, reads no versions.
 - **The admission is written before the first GO.** After every check and the lease, the gate writes
@@ -197,7 +294,7 @@ started on.
 - **An admitted train is never held by a skew again.** Each later car's gate says the skew (`still said: …`) and
   goes, as long as the checkout holds the copy the train was admitted on; a copy that moved since waits, with the
   record's file to remove to admit the train on the new one.
-- **A skill under an admitted train** (`train-review` on a car) runs the reading with `--train <T>`. Exit 3: the
+- **An older plugin's skill under an admitted train** (`train-review` on a car, before 0.8.14) runs the reading with `--train <T>`. Exit 3: the
   train was admitted on this copy, the plugin moved since, and the skill follows the copy's own text,
   `rational-trains/skills/<the skill>/SKILL.md`, whose commands are the copy's. A resumed session does the same.
 
@@ -465,7 +562,7 @@ where the last run stopped ([Run it again](#run-it-again-2673)). In order, it:
    `the plugin's pin: v<version> in .claude/settings.json, in PR #<n> with the copy`, and the summary says each
    person's plugin follows it by itself once `main` is pulled: the next session start that moves their checkout, then
    a restart; where this machine's hook does not follow, "What your teammates do" names `plugin-refresh.mjs --refresh`
-   instead (#838, #950, #2073). The line needs the PR's registration pinned at the target and changed from `main`'s
+   instead (#838, #950, #2073); where the plugin the update leaves has pointers and the target lets it be, the summary says neither (#2867). The line needs the PR's registration pinned at the target and changed from `main`'s
    (#2418): a settings change of another kind, the allow rules, is no pin; a registration it cannot pin (a folder's
    marketplace) gets `the plugin's pin: not written …, since <why>`. Where the project registers no plugin but an
    account's settings or `.claude/settings.local.json` turn it on, "What is left for you" names that scope and gives
@@ -1737,12 +1834,12 @@ It is the update's own path, downward, and ends with the same summary, its head 
      own machine step, or the whole rollback of all of it, the restored files and the ledger included;
    - records the ledger's `migrated` at the target, every entry newer than it unapplied, so the next update applies
      them again;
-   - moves every Claude account of this machine's plugin down to the pin, with this release's
+   - moves every Claude account of this machine's plugin with texts down to the pin, and leaves one of pointers where it is (#2867), with this release's
      `lib/plugin-refresh.mjs --refresh --rollback`, run under the checkout that holds it, never the dispatcher's
      worktree, whose older copy holds no such tool (#1041), then runs the health check.
    The shared Gemini job is left as it is: the newer job stays, as expand, then contract allows.
 6. **A teammate's plugin stays** on the newer release, since no session hook moves a plugin down. A previous release
-   from 0.7.26 on admits it on its own minor line (#950), so nothing is left; outside that window "What your teammates
+   from 0.7.26 on admits it on its own minor line (#950), and one from 0.8.14 on admits any plugin of pointers (#2867), so nothing is left; outside that "What your teammates
    do" names the refresh (`plugin-refresh.mjs --refresh --rollback`, or the `claude plugin` commands where the copy
    has none): a step on each teammate's own machine, never this one's, whose plugin the machine step moved down, so
    "What is left for you" still reads `nothing` (#2073). The pull line follows #1032's rule, as an update's, but for a rollback whose machine step has not

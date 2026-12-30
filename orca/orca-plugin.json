@@ -1,0 +1,33 @@
+{
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "rational-trains",
+  "name": "Rational Trains",
+  "version": "0.8.14",
+  "description": "The trains of your deployments in the status bar and in a panel: what waits for you, the train that runs, the release that is ready. It reads the hub's own small answer and starts nothing.",
+  "author": {
+    "name": "Andrei Fralou"
+  },
+  "license": "FSL-1.1-ALv2",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "pluginApi": 1,
+  "main": "src/worker.mjs",
+  "capabilities": [{ "kind": "settings:own" }, { "kind": "secrets:own" }],
+  "contributes": {
+    "settings": [
+      {
+        "key": "hub",
+        "title": "Address of the hub",
+        "description": "Where the Factory Center answers. A hub on another machine that asks for a token needs an https address.",
+        "type": "string",
+        "default": "http://127.0.0.1:8787",
+        "maxLength": 2048,
+        "placeholder": "http://127.0.0.1:8787"
+      }
+    ],
+    "panels": [{ "id": "trains", "title": "Rational Trains", "icon": "activity", "entry": "src/panel.mjs", "ui": "components" }],
+    "statusBarItems": [{ "id": "trains", "text": "🚅", "tooltip": "Rational Trains: the hub has not been read yet" }]
+  }
+}

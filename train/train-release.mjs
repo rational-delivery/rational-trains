@@ -22,7 +22,7 @@ import { changelogSection, withChangelog, withWhatsNew } from './release-queue.m
 import { releaseReviewCommand } from './queue-release-review.mjs';
 import { MANIFEST, TEXTS, withTemplates } from './setup/templates.mjs';
 import { TEMPLATE_DIR, TEMPLATES } from '../lib/issue-templates.mjs';
-import { noVersionFile, releaseFiles, shortName, withManifestVersion } from './release-files.mjs';
+import { noVersionFile, ORCA_MANIFEST, orcaVersion, releaseFiles, shortName, withManifestVersion } from './release-files.mjs';
 import { bumpSystem, compare, display, full, hasNoLine, isTrainLine, manifest, next, nextSystem, parse, SYSTEM_BUMPS, trainLine, versionToken } from './versions.mjs';
 import { changeKind, recordHere } from './queue-notes.mjs';
 import { cumulativeChanges, HOP_NOTES, notesOn, shortOf } from './update-changes.mjs';
@@ -41,7 +41,7 @@ const RT = systemPrefix();
 const FRAGMENTS = 'changelog.d';
 
 /** The system's release files beside a product (`rational-trains/`) or at the repository's root (''). @param {string} prefix */
-const systemPaths = (prefix) => Object.freeze({ fragments: `${prefix}${FRAGMENTS}`, version: `${prefix}VERSION`, manifest: `${prefix}.claude-plugin/plugin.json`, changelog: `${prefix}CHANGELOG.md`, templates: `${prefix}${MANIFEST}`, texts: `${prefix}${TEXTS}`, templateDir: `${prefix}${TEMPLATE_DIR}` });
+const systemPaths = (prefix) => Object.freeze({ fragments: `${prefix}${FRAGMENTS}`, version: `${prefix}VERSION`, manifest: `${prefix}.claude-plugin/plugin.json`, orca: `${prefix}${ORCA_MANIFEST}`, changelog: `${prefix}CHANGELOG.md`, templates: `${prefix}${MANIFEST}`, texts: `${prefix}${TEXTS}`, templateDir: `${prefix}${TEMPLATE_DIR}` });
 
 const SYSTEM = systemPaths(RT);
 const RECORD_KEY = 'RT_RELEASE_RECORD';
@@ -349,6 +349,17 @@ function templateWrites(sys, version, readFile) {
   return [[sys.templates, withTemplates(read(sys.templates), /** @type {Record<string, string>} */ (texts), version)], ...TEMPLATES.map((t) => /** @type {[string, string]} */ ([`${sys.texts}/${t}`, texts[t]]))];
 }
 
+/** A tree from before the Orca plugin (#2872) has no manifest of it. @param {ReturnType<typeof systemPaths>} sys @param {string} version @param {(file: string) => string} readFile @returns {[string, string][]} */
+function orcaWrites(sys, version, readFile) {
+  let text;
+  try {
+    text = readFile(sys.orca);
+  } catch {
+    return [];
+  }
+  return [[sys.orca, withManifestVersion(text, orcaVersion(version), sys.orca)]];
+}
+
 /** @param {string[]} paths @param {(file: string) => string} readFile @param {ReturnType<typeof systemPaths>} sys */
 function kinded(paths, readFile, sys) {
   const texts = paths.map((p) => readFile(p));
@@ -380,6 +391,7 @@ function systemRelease({ files, date, readFile, bump = 'patch', sys = SYSTEM, ho
   const writes = [
     [sys.version, `${version}\n`],
     [sys.manifest, withManifestVersion(readFile(sys.manifest), version, sys.manifest)],
+    ...orcaWrites(sys, version, readFile),
     [sys.changelog, withChangelog(readFile(sys.changelog), entry, version, version)],
     ...templateWrites(sys, version, readFile),
   ];
@@ -423,7 +435,7 @@ function lateEntries({ readFile, release, side, oneSide, files, systemFiles, pri
   const own = lateEntry(side.changelog, version, kinded(systemFiles.map((f) => `${side.fragments}/${f}`), readFile, side), { readFile, kinds: true });
   hopNoted(version, own.entry, hopNotes);
   // #1500: at the root the late commit is the release's too, so it writes what the release commit would.
-  const root = oneSide ? templateWrites(side, version, readFile) : [];
+  const root = oneSide ? [...orcaWrites(side, version, readFile), ...templateWrites(side, version, readFile)] : [];
   return { product, own, system: { version, entry: own.entry, writes: [[side.changelog, own.text], ...root] } };
 }
 

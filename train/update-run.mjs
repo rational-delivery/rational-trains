@@ -9,7 +9,6 @@ import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { systemFolderOf } from '../ci/system-smoke.mjs';
 import { clearPendingNames, readJson, stateDir, whatRuns, writePendingNames } from '../lib/files.mjs';
-import { refreshPlan, scopesOutside } from '../lib/plugin-refresh.mjs';
 import { ENV_FILE, isNewer, loadSettings, ownVersion, primaryCheckout } from '../lib/settings.mjs';
 import { followsMain } from '../lib/session-hook.mjs';
 import { inRange, outsideLine, reinstallLine, supportedRange } from '../lib/version.mjs';
@@ -28,7 +27,7 @@ import { VERDICTS } from './update-health.mjs';
 import { copyVerifyCommand } from './copy-update.mjs';
 import { display, NO_LINE, parse } from './versions.mjs';
 import { installationOf } from '../lib/system-root.mjs';
-import { catalog, CLAUDE_SETTINGS, enables, pinRef, readClaudeSettings, registered } from '../lib/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS, pinRef, readClaudeSettings, registered } from '../lib/plugin-settings.mjs';
 import { copyText } from './ops/core/components.mjs';
 import { allowOutFirst } from './update-allow.mjs';
 import { installMachine, PULL_SINCE, pullBack, REFRESH_UNKILLED } from './update-migrate.mjs';
@@ -757,28 +756,6 @@ export function pinUnwritten(u, trialTree) {
   try {
     const left = pinPlugin(readClaudeSettings(trialTree), catalog(), u.stand.to);
     return left && !left.value ? [`the plugin's pin: not written in ${CLAUDE_SETTINGS}, since ${left.line}`] : [];
-  } catch {
-    return [];
-  }
-}
-
-/** @param {Here} u @param {string} trialTree @param {{ scope: string, file: string }[]} at */
-const scopesPlan = (u, trialTree, at) => (at.length ? refreshPlan({ root: u.root, to: u.stand.to, pinFrom: trialTree }) : null);
-
-/** @param {any} stand @param {{ scope: string, file: string }[]} at @param {string[]} argv */
-function scopesLine(stand, at, argv) {
-  const command = copyText(['node', ...argv, ...(stand.down ? ['--rollback'] : [])]);
-  return `the plugin, on at ${[...new Set(at.map((a) => a.scope))].join(' and ')} scope only (${at.map((a) => a.file).join(', ')}): ${CLAUDE_SETTINGS} registers it nowhere, so no session hook moves it to v${stand.to}; ${stand.down ? 'now, before main is pulled here (the older copy has no --to)' : 'once main is pulled here'}: ${command}, then a restart of the session`;
-}
-
-/** #2418: the plugin on at user or local scope only, which no project pin moves, with #2417's refresh to the target. @param {Here} u @param {string} trialTree @returns {string[]} */
-export function outsideScopes(u, trialTree) {
-  try {
-    if (enables(readClaudeSettings(trialTree), catalog())) return [];
-    const at = scopesOutside({ root: u.root, env: u.env });
-    const plan = scopesPlan(u, trialTree, at);
-    if (!plan?.argv) return [];
-    return [scopesLine(u.stand, at, plan.argv)];
   } catch {
     return [];
   }

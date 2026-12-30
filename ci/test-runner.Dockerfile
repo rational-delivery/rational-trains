@@ -10,9 +10,10 @@
 FROM node:24-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9ed5ab39e11cf6c70e9
 
 # git: the reviewer lane's tests build throwaway repositories; openssh-client: a clone over ssh as well as HTTPS (#2231).
+# procps: the tests that ask ps whether a child process is still alive (#2893).
 # curl, python3 and python3-venv: the static-analysis tools below (#670).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git openssh-client ca-certificates curl python3 python3-venv \
+ && apt-get install -y --no-install-recommends git openssh-client procps ca-certificates curl python3 python3-venv \
  && rm -rf /var/lib/apt/lists/*
 
 # ---- Static analysis (#670): the tools that are not npm packages ----

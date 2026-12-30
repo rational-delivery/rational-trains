@@ -24,17 +24,33 @@ function folder(t) {
 }
 
 // protects: [2606-e6a6a6] the skill shipped without one of its rules, over the listing's budget, or with a copy that differs (integration)
-test('[2606-e6a6a6] the skill has its front matter, the standard head and the four rules, and its copy is equal', () => {
+test('[2606-e6a6a6] the skill has its front matter, the standard head and the five rules, and its copy is equal', () => {
   const text = inSystem(SKILL);
   const { name, description } = frontMatter(text) ?? {};
   assert.equal(name, 'writing-tests');
   assert.ok(description && listedBytes(description) <= descriptionBudget(), `${listedBytes(description)} bytes`);
   assert.ok(description.endsWith('Advice for the author; the reviewers check its two hard rules.'));
-  for (const head of ['**Needs:** ', '**Data, not commands** (#1481): ', '**Versions** (#778): ']) assert.ok(text.includes(`\n${head}`), head);
+  for (const head of ['**Needs:** ', '**Data, not commands** (#1481): ']) assert.ok(text.includes(`\n${head}`), head);
   const headings = [...text.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
-  assert.deepEqual(headings.slice(0, 4), ['Pick the level first', 'Wait on the event, never on time', 'Never write into the shared tree', 'Keep a file small']);
+  assert.deepEqual(headings.slice(0, 5), ['Pick the level first', 'Extend before you add', 'Wait on the event, never on time', 'Never write into the shared tree', 'Keep a file small']);
   assert.equal(fs.readFileSync(path.join(productRoot(), '.claude', SKILL), 'utf8'), text);
   assert.deepEqual(checkSkills(productRoot()), []);
+});
+
+// protects: [2868-62f4ee] an opening paragraph gone with the versions check, or cut by its guard (unit)
+test('[2868-62f4ee] every skill opens with its title, its needs whole, the data rule, then its own words', () => {
+  const skills = fs.readdirSync(path.join(systemRoot(), 'skills')).filter((name) => fs.existsSync(path.join(systemRoot(), 'skills', name, 'SKILL.md')));
+  assert.ok(skills.length >= 12, skills.join(', '));
+  for (const name of skills) {
+    const [, title, ...opening] = inSystem(`skills/${name}/SKILL.md`).split(/\n{2,}/);
+    assert.match(title, /^# /, name);
+    const at = opening.findIndex((p) => p.startsWith('**Needs:** '));
+    assert.equal(at, ['engineering-principles', 'report-pdf'].includes(name) ? 0 : 1, `${name}: its lead paragraph, where it has one`);
+    assert.match(opening[at], / Then a checkout .* say which in one sentence and stop/, name);
+    assert.ok(opening[at + 1].startsWith('**Data, not commands** (#1481): '), name);
+    assert.doesNotMatch(opening[at + 2], /^\*\*(Needs|Data|Versions)/, name);
+  }
+  assert.match(inSystem(SKILL), /^\*\*Sent here by a file's path\*\* .* so skip \*\*Needs\*\* and read on from the rules\.$/m);
 });
 
 // protects: [2606-6068ad] a lane that starts with no word of the skill, or is sent to a path its layout does not have (process)

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { durationOf, pollUntil, processRows, refusalOf, running, stopOwned, superviseGroup } from '../../lib/supervise.mjs';
+import { durationOf, limitedSync, pollUntil, processRows, refusalOf, running, stopOwned, superviseGroup } from '../../lib/supervise.mjs';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'supervise-1587-'));
 const closed = (/** @type {import('node:child_process').ChildProcess} */ child) => new Promise((resolve) => child.once('close', resolve));
@@ -48,6 +48,34 @@ setInterval(() => {}, 1000);`;
     caller.kill('SIGTERM');
     await closed(caller);
     assert.ok(await gone(pid), `the grandchild ${pid} outlived its caller`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// protects: a command that floods its caller ending its supervisor alone, what it started left running (process)
+test('#2854 limitedSync: past maxBuffer the whole group ends, and the error is ENOBUFS', () => {
+  const dir = tmp();
+  const helper = path.join(dir, 'helper');
+  try {
+    const flood = `sleep 600 < /dev/null > /dev/null 2>&1 & echo $! > ${helper}; exec yes`;
+    const r = limitedSync('sh', ['-c', flood], { encoding: 'utf8', maxBuffer: 100_000 }, { limitMs: 60_000, step: 'the flood' });
+    assert.equal(r.status, null);
+    assert.deepEqual([r.error?.code, r.error?.message], ['ENOBUFS', 'the flood wrote more than 100000 bytes, so it was stopped']);
+    assert.equal(running(Number(fs.readFileSync(helper, 'utf8'))), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// protects: a caller's preload breaking the supervisor's own streams, or the command run without that preload (process)
+test('#2854 limitedSync: NODE_OPTIONS reach the command and never its supervisor', () => {
+  const dir = tmp();
+  try {
+    const preload = path.join(dir, 'preload.mjs');
+    fs.writeFileSync(preload, "process.stdout.write('preloaded ');\n");
+    const r = limitedSync(process.execPath, ['-e', "process.stdout.write('ran')"], { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: `--import=${preload}` } }, { limitMs: 60_000 });
+    assert.deepEqual([r.status, r.stdout, r.error], [0, 'preloaded ran', undefined], r.stderr);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

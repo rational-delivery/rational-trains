@@ -134,8 +134,8 @@ export function integrityLines(r) {
   return [`copy integrity: FAILED, rational-trains/ differs from its ${r.pinned ? 'pin' : 'record'} (${from}): ${r.changed?.length} changed, ${r.added?.length} added, ${r.missing?.length} missing`, ...named('changed', r.changed), ...named('added', r.added), ...named('missing', r.missing), ...(r.pinned ? [`   to put them right: ${CURE}`] : [])];
 }
 
-if (isMain(import.meta.url)) {
-  const args = process.argv.slice(2);
+/** @param {string[]} args @returns {Record<string, string | true>} */
+function flagsOf(args) {
   /** @type {Record<string, string | true>} */
   const flags = {};
   for (let i = 0; i < args.length; i++) {
@@ -144,30 +144,42 @@ if (isMain(import.meta.url)) {
     else if (['root', 'out', 'source', 'commit'].includes(name) && args[i + 1]) flags[name] = args[++i];
     else flags.bad = true;
   }
+  return flags;
+}
+
+/** @param {string} root @param {string} source @param {string} commit @returns {0 | 1} the exit code */
+function write(root, source, commit) {
+  if (pinOf(root)) {
+    console.error(`${PIN_FILE} is this product's record, so no ${COPY_FILE} is written: rt upgrade moves the pin, and ${CURE} lays the release it names`);
+    return 1;
+  }
+  const laid = layLicence(root);
+  const [ignored] = laid ? ignoredFiles(root, [laid]) : [];
+  if (ignored) {
+    console.error(`${ignored}: the product's git ignores it, so the record and a fresh checkout would lack the copy's licence: un-ignore it (git check-ignore -v ${ignored} names the rule), then refresh again; no record written`);
+    return 1;
+  }
+  const files = hashes(root);
+  fs.writeFileSync(path.join(root, COPY_FILE), formatRecord({ source, commit, files }));
+  console.log(`${COPY_FILE}: ${files.size} files from ${source} at ${commit}`);
+  return 0;
+}
+
+/** @param {string[]} args @returns {0 | 1 | 2} the exit code */
+function main(args) {
+  const flags = flagsOf(args);
   const root = typeof flags.root === 'string' ? path.resolve(flags.root) : ROOT;
   const writing = flags.write === true && typeof flags.source === 'string' && /^[\w.-]+\/[\w.-]+$/.test(flags.source) && typeof flags.commit === 'string' && /^[0-9a-f]{7,64}$/.test(flags.commit);
   if (flags.bad || flags.write === flags.check || (flags.write && !writing)) {
     console.error(USAGE);
-    process.exit(2);
+    return 2;
   }
-  if (writing && pinOf(root)) {
-    console.error(`${PIN_FILE} is this product's record, so no ${COPY_FILE} is written: rt upgrade moves the pin, and ${CURE} lays the release it names`);
-    process.exit(1);
-  }
-  if (writing) {
-    const laid = layLicence(root);
-    const [ignored] = laid ? ignoredFiles(root, [laid]) : [];
-    if (ignored) {
-      console.error(`${ignored}: the product's git ignores it, so the record and a fresh checkout would lack the copy's licence: un-ignore it (git check-ignore -v ${ignored} names the rule), then refresh again; no record written`);
-      process.exit(1);
-    }
-    const files = hashes(root);
-    fs.writeFileSync(path.join(root, COPY_FILE), formatRecord({ source: String(flags.source), commit: String(flags.commit), files }));
-    console.log(`${COPY_FILE}: ${files.size} files from ${flags.source} at ${flags.commit}`);
-  } else {
-    const r = check(root);
-    if (typeof flags.out === 'string') fs.writeFileSync(flags.out, JSON.stringify(r));
-    for (const line of integrityLines(r)) console.log(line);
-    process.exit(r.state === 'failed' ? 1 : 0);
-  }
+  if (writing) return write(root, String(flags.source), String(flags.commit));
+  const r = check(root);
+  if (typeof flags.out === 'string') fs.writeFileSync(flags.out, JSON.stringify(r));
+  for (const line of integrityLines(r)) console.log(line);
+  return r.state === 'failed' ? 1 : 0;
 }
+
+// Never process.exit here: on Node 24 it can hang for ever once the work is done (nodejs/node#64274) (#2879).
+if (isMain(import.meta.url)) process.exitCode = main(process.argv.slice(2));

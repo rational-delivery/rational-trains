@@ -631,7 +631,7 @@ export function installMachine({ source, home, deployment, env, run = runCommand
     r.lines.push(baseline);
     r.did.push(baseline);
   }
-  if (!refresh) r.lines.push(REFRESH_HELD);
+  if (!refresh) r.lines.push(POINTERS_HELD, REFRESH_HELD);
   for (const [script, args, limit] of installers({ held, refresh, dry, root })) {
     const file = path.join(source, 'lib', script);
     if (!fs.existsSync(file)) continue;
@@ -644,18 +644,22 @@ export function installMachine({ source, home, deployment, env, run = runCommand
   return r;
 }
 
+const POINTERS_HELD = "the skill pointers: at the first tick after the activation's record, outside its rollback";
 const REFRESH_HELD = "the plugin's refresh: after the activation's record (train/activate.mjs), outside its rollback";
 
 /**
  * Each installer the machine step runs from the copy, its arguments and its time limit; #950: an activation's rollback
  * restores no marketplace, so in an activation (`refresh` false) the refresh waits for its record, and it runs unkilled, since
- * it bounds each of its own calls and a kill could land between its removal and its restore (REFRESH_UNKILLED).
+ * it bounds each of its own calls and a kill could land between its removal and its restore (REFRESH_UNKILLED). #2865: the
+ * pointers wait for the release's own tick, since a release from before `rt skill` can roll this one back and never removes them.
  * @param {{ held: boolean, refresh: boolean, dry: boolean, root?: string }} o @returns {[string, string[], { timeout?: number }][]}
  */
 function installers({ held, refresh, dry, root }) {
   const marks = [...(held ? ['--held'] : []), ...(dry ? ['--dry-run'] : [])];
   const follow = [dry ? '--check' : '--refresh', ...(root ? ['--root', root] : [])];
-  return [['skills.mjs', ['--pointers', ...marks], {}], ['session-hook-install.mjs', ['--install', ...marks], {}], ...(refresh ? [/** @type {[string, string[], { timeout?: number }]} */ (['plugin-refresh.mjs', follow, REFRESH_UNKILLED])] : [])];
+  /** @type {[string, string[], { timeout?: number }]} */
+  const hook = ['session-hook-install.mjs', ['--install', ...marks], {}];
+  return refresh ? [['skills.mjs', ['--pointers', ...marks], {}], hook, ['plugin-refresh.mjs', follow, REFRESH_UNKILLED]] : [hook];
 }
 
 /** spawnSync's 0: no limit. */

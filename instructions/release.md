@@ -76,9 +76,10 @@ The reasons are the product's Release Process page
   `changelog.d/` once, each fragment with its `**Change:**` kind, and writes
   one version, the system's: the next patch (`0.7.4` → `0.7.5`), the minor or
   major only with `--system-bump`. It writes one `CHANGELOG.md` entry and
-  `.claude-plugin/plugin.json`'s version; there are no client notes and no
-  second release on top. The train's `**Version:**` line names that number
-  (`0.7.5`, never a fourth digit for a standard train or an Ambulance). The
+  the versions of `.claude-plugin/plugin.json` and `orca/orca-plugin.json`;
+  there are no client notes and no second release on top. The train's
+  `**Version:**` line names that number (`0.7.5`, never a fourth digit for a
+  standard train or an Ambulance). The
   product file says `RT_VERSION_LINE=none`: no train line, so
   `versions.mjs next --train` prints the next patch, the queue writes `VERSION`
   with three parts, and the tag is `v<version>` (`rt-v<version>` beside a
@@ -94,7 +95,8 @@ The reasons are the product's Release Process page
     released from `train/<the four parts>`. A cart formed with three parts
     keeps them.
   - `VERSION`, `.claude-plugin/plugin.json`, the changelog and the tag carry
-    the same four parts; `lib/release.mjs` owns a release's words and order.
+    the same four parts, and `orca/orca-plugin.json` says them as `0.7.5+1`,
+    since Orca takes three (#2872); `lib/release.mjs` owns a release's words and order.
     Telemetry sends such a release with no version, since its receiver takes
     three parts.
   - A copy at 0.8.7 or older passes over a four-part release and updates

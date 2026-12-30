@@ -34,7 +34,7 @@ const DEFAULT_ACCOUNT = 'main';
 /** @param {NodeJS.ProcessEnv} env @returns {Account} */
 export const defaultAccount = (env) => ({ name: DEFAULT_ACCOUNT, dir: path.join(env.HOME || os.homedir(), '.claude') });
 /** @param {string} dir @param {NodeJS.ProcessEnv} env */
-const inHome = (dir, env) => path.resolve(dir === '~' || dir.startsWith('~/') ? path.join(env.HOME || os.homedir(), dir.slice(1)) : dir);
+export const inHome = (dir, env) => path.resolve(dir === '~' || dir.startsWith('~/') ? path.join(env.HOME || os.homedir(), dir.slice(1)) : dir);
 
 /** Throws the loader's ConfigError: the caller never reads another account in its place. @param {NodeJS.ProcessEnv} env @returns {Account[]} */
 export function accountsOf(env) {

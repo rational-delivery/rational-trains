@@ -3486,6 +3486,22 @@ the script's start, said on its first line, `== tests started, to end by 2760 s`
   ended with a timeout's exit before the tests' end (its own limit, or memory
   that ran out) is said with its own second and exit, and fails what it failed
   before.
+- **What a system lane was waiting on** (#2854). `run-tests.sh` starts each
+  system lane under `ci/unfinished.mjs --watch`, in a process group of its own.
+  At the stop's TERM it writes the lane's live processes into
+  `<lane>-processes.json`, then ends them: TERM, and KILL after 7 s. The report
+  shows, under each file that had not ended, its own process and what ran below
+  it: the pid, its parent, its age in seconds, its state and its command, the
+  first and last 150 characters of a long one, never its environment. A process
+  whose parent had gone, which may still hold a child's output open, is listed
+  apart. A list that cannot be read is said, and changes neither the stop nor
+  its exit; reading it takes a second at most.
+- **A test file whose children have limits** (#2854). `limitTools` and
+  `runNode` in `ci/test/fixtures/product.mjs` put `git`, `tar`, `gzip` and a
+  node program under `limitedSync`'s supervisor (`lib/supervise.mjs`): at the
+  limit the whole group ends, and the failure names the step and its output.
+  `copy-refresh-108` and `setup-bootstrap` use them, so a child that never ends
+  is one red test after 5 minutes, not a lost run.
 - **Where there is no end:** a run on this machine or in Kubernetes, and the two
   scheduled builds, whose earlier steps the script cannot see.
 

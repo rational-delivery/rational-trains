@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { boundaryPaths } from '../../../move/paths.mjs';
 import { SYSTEM_TEST_DIRS } from '../../../lib/product.mjs';
 import { ENV_FILE, loadSettings, PRODUCT_FILE } from '../../../lib/settings.mjs';
+import { limitedArgv, limitedSync } from '../../../lib/supervise.mjs';
 import { productRoot, SYSTEM_FOLDER, systemPrefix, systemRoot } from '../../../lib/system-root.mjs';
 import { LAUNCHER_FILES, SYSTEM_DIR } from '../../copy-integrity.mjs';
 import { alias, quiet } from '../../reach-trace.mjs';
@@ -82,4 +83,44 @@ export function copySystem(to, { tests = true, skip = () => false } = {}) {
     }),
   );
   return to;
+}
+
+const quoted = (/** @type {string} */ word) => `'${word.replaceAll("'", "'\\''")}'`;
+
+/**
+ * The tools a test file and the code it calls start, each under a limit however it is started (#2854): a stand-in in `bin`
+ * runs the real one under lib/supervise.mjs. The caller puts `PATH` in the environment, and reads `reached` at its end,
+ * for a limit its code took for another failure.
+ * @param {string} bin @param {{ limitMs?: number, graceMs?: number, real?: Record<string, string> }} [options] `real` stands for a tool of the PATH
+ */
+export function limitTools(bin, { limitMs = 300_000, graceMs, real = {} } = {}) {
+  const log = path.join(bin, 'reached.jsonl');
+  const folders = (process.env.PATH ?? '').split(path.delimiter);
+  const tools = Object.fromEntries(['git', 'tar', 'gzip'].map((tool) => [tool, real[tool] ?? folders.map((d) => path.join(d, tool)).find((f) => fs.existsSync(f)) ?? tool]));
+  fs.mkdirSync(bin, { recursive: true });
+  for (const [tool, file] of Object.entries(tools)) fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\nexec ${[...limitedArgv({ limitMs, graceMs, report: log }), file].map(quoted).join(' ')} "$@"\n`, { mode: 0o755 });
+  return {
+    PATH: [bin, ...folders].join(path.delimiter),
+    tools,
+    /** @returns {string[]} */
+    reached: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line).failure.message) : []),
+  };
+}
+
+/** A node program of a test under its limit, above limitTools' own so the tool that hangs is the one named. @param {string[]} args @param {{ cwd?: string, env?: NodeJS.ProcessEnv }} [options] @param {number} [limitMs] */
+export function runNode(args, options = {}, limitMs = 900_000) {
+  const r = limitedSync(process.execPath, args, { encoding: 'utf8', ...options }, { limitMs });
+  if (r.error) throw r.error;
+  return r;
+}
+
+/** `run` with `PATH` in this process's environment. @template T @param {string} PATH @param {() => T | Promise<T>} run @returns {Promise<T>} */
+export async function withPath(PATH, run) {
+  const was = process.env.PATH;
+  process.env.PATH = PATH;
+  try {
+    return await run();
+  } finally {
+    process.env.PATH = was;
+  }
 }

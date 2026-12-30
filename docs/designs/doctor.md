@@ -141,8 +141,13 @@ file of the doctor's own (`train/doctor.mjs`, `train/doctor/`) names `gh`
   the overrides, a personal pointer goes over a project copy of its name, and
   an override hides a bare name. A machine-wide pointer another deployment
   keeps is no duplicate while the overrides hide it; a skill still listed
-  twice is a `warn` per account, naming the skills and that account's own
-  file as the place for the overrides where the plugin is on there alone;
+  twice is a `warn` per account, naming the skills and one command: the
+  sync, where the product's file turns the plugin on, else the setup's plugin
+  step, `--only plugin`, answered `user`, which writes the overrides into that
+  account's own file (#2870). Where the account's own settings alone turn the
+  plugin on, its skills are those of the plugin it installed; one not
+  installed, or whose marketplace is missing or on another source than
+  declared, is a `warn` with the commands that repair it (#2900);
 - **the plugin's interface loads** (`plugin.interface`, #2549): whether this
   machine's own Claude Code, which may be newer than the one a release was
   checked under, accepts the installed plugin's hooks module (`claude plugin

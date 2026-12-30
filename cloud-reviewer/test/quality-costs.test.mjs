@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { rateOf } from '../../quality/rates/index.mjs';
-import { issueOf, price, entryOf, sessionUsage } from '../../quality/sessions.mjs';
+import { issueOf, price, entryOf, sessionUsage, transcriptRoots } from '../../quality/sessions.mjs';
 import { kindOf, humanHours, isReleaseHead, movedLines, parseDiff, diffFiles } from '../../quality/human.mjs';
 import { costRow, FIELDS } from '../../quality/project-fields.mjs';
 import { backfill, backfillRow, boardTotals, recompute, trainsOf, SOURCE } from '../../quality/backfill-human.mjs';
@@ -46,6 +46,28 @@ test("the session's share of a car, each request once", async () => {
   assert.equal((await sessionUsage({ root: dir, cacheFile })).get(564).requests, 2);
   const cheap = { models: { 'claude-opus-5-5': { input: 0, cache_write_5m: 0, cache_write_1h: 0, cache_read: 0, output: 0 } } };
   assert.equal((await sessionUsage({ root: dir, cacheFile, rates: cheap })).get(564).costUsd, 0);
+});
+
+// protects: [2863-d235f9] a machine with no RT_CLAUDE_ACCOUNTS reading another folder than ~/.claude, or none (integration)
+test('[2863-d235f9] with no RT_CLAUDE_ACCOUNTS the sessions are ~/.claude/projects\'s, as before', async (t) => {
+  assert.equal(process.env.RT_CLAUDE_ACCOUNTS, undefined);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'one-account-2863-'));
+  const kept = process.env.HOME;
+  t.after(() => {
+    process.env.HOME = kept;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  process.env.HOME = home;
+  const root = path.join(home, '.claude', 'projects');
+  for (const [account, id] of [['.claude', 'req_1'], ['.claude-second', 'req_2']]) {
+    fs.mkdirSync(path.join(home, account, 'projects', 'p'), { recursive: true });
+    fs.writeFileSync(path.join(home, account, 'projects', 'p', 's1.jsonl'), line({ requestId: id }));
+  }
+  assert.deepEqual(transcriptRoots(), [root]);
+  const prefix = OLD_WORKTREE_PREFIX;
+  const [now, before] = [await sessionUsage({ prefix, cacheFile: path.join(home, 'a.json') }), await sessionUsage({ prefix, root, cacheFile: path.join(home, 'b.json') })];
+  assert.equal(now.get(564).requests, 1);
+  assert.deepEqual([...now], [...before]);
 });
 
 test('the human equivalent formula', () => {

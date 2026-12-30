@@ -30,7 +30,9 @@ const MINI = {
   'hooks/helper.mjs': 'export function rows($, text) {\n  $.ui.status(text);\n}\n',
   'hooks/main.mjs': "import { rows } from './helper.mjs';\n\nexport const register = (on) => {\n  on('session.start', async ($, e, next) => {\n    const started = await next(e);\n    rows($, 'here');\n    return started;\n  });\n};\n",
   'cloud-reviewer/test/plugin-ui/one.test.ts': "import { expect, test } from 'claude-code/testing'\n\ntest('one and one', () => {\n  expect(1 + 1).toBe(2)\n})\n",
+  'cloud-reviewer/test/plugin-ui/install.test.mjs': "import { test } from 'node:test';\nimport fs from 'node:fs';\n\ntest('the plugin and the CLI it is told of are there', () => {\n  fs.accessSync(`${process.env.PLUGIN_CHECK_ROOT}/.claude-plugin/plugin.json`);\n  fs.accessSync(process.env.PLUGIN_CHECK_CLI);\n});\n",
 };
+const INSTALL = 'cloud-reviewer/test/plugin-ui/install.test.mjs';
 
 /** A repository laid out as this one, `over` its files (null: without it), and its export. @param {string} name @param {Record<string, string | null>} [over] */
 function plugin(name, over = {}) {
@@ -70,7 +72,7 @@ test('[2547-5275fc] an imported arrow given $ fails the check with its file and 
   const seen = interfaceOf(claude, bad.tree);
   assert.deepEqual([seen.state, seen.file, seen.line], ['refused', 'hooks/main.mjs', 6]);
   const good = checkPlugin(plugin('declared'));
-  assert.deepEqual([good.why, good.tests, good.passed], [null, 1, 1], good.output);
+  assert.deepEqual([good.why, good.tests, good.passed], [null, 2, 2], good.output);
 });
 
 // protects: [2547-3aee98] a check that could not run read as a pass
@@ -90,6 +92,14 @@ test('[2547-3aee98] no CLI, no export, no hooks module, no test file, no test ru
   assert.match(why({ claude: standIn('red', `console.log('${FILE}\\n 2 pass\\n 1 fail\\nRan 3 tests across 1 file.'); process.exitCode = 1;`) }), /^1 of 3 render tests fail \(exit 1\)$/);
   assert.match(why({ claude: standIn('slow', 'setTimeout(() => {}, 60_000);'), timeoutMs: 5000 }), /^claude plugin test gave no verdict: timed out after 5 s$/);
   assert.match(why({ claude: standIn('slow-validate', ''), timeoutMs: 1 }), /^claude plugin validate --strict gave no verdict: timed out after 0\.001 s$/);
+});
+
+// protects: #2866 a plugin whose installation was not walked, or failed its walk, read as a pass
+test('#2866 no install test, one that exits before its tests and a red one each fail with the reason, after the render tests', () => {
+  const why = (name, text) => String(checkPlugin(plugin(name, { [INSTALL]: text })).why);
+  assert.equal(why('no-install', null), 'no install test in cloud-reviewer/test/plugin-ui');
+  assert.match(why('empty-install', "process.exitCode = 3;\n"), /^1 of 1 install tests fail \(exit 1\)$/);
+  assert.match(why('red-install', "import { test } from 'node:test';\ntest('green', () => {});\ntest('red', () => { throw new Error('two listings'); });\n"), /^1 of 2 install tests fail \(exit 1\)$/);
 });
 
 // protects: [2547-3aee98] an export of other files than the tree's, whose verdict would be another plugin's
@@ -148,7 +158,7 @@ test('[2547-16d85b] an unpacked cloud tree without .git is checked on the export
   const lane = () => spawnSync('sh', ['-c', lanesOf('ci/factory-lanes.json', cloud)[0].script.slice('cmd:'.length)], { cwd: cloud, encoding: 'utf8' });
   const green = lane();
   assert.equal(green.status, 0, green.stdout + green.stderr);
-  assert.match(green.stdout, /its 1 render tests pass\nℹ tests 1\nℹ pass 1\nℹ fail 0\n$/);
+  assert.match(green.stdout, /its 2 render and install tests pass\nℹ tests 2\nℹ pass 2\nℹ fail 0\n$/);
   fs.rmSync(path.join(cloud, 'ci/plugin-export.tar'));
   const red = lane();
   assert.equal(red.status, 1, red.stdout + red.stderr);

@@ -7,7 +7,7 @@ import { newestResult, openInbox } from '../lib/inbox.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { gcloudToken, ofRepo, query } from '../quality/journal.mjs';
 import { qualityOff } from '../quality/record.mjs';
-import { releaseFiles } from './release-files.mjs';
+import { releaseFiles, withOrca, writtenFiles } from './release-files.mjs';
 
 /** @typedef {(cmd: string, args: string[]) => string} Sh */
 /** @typedef {{ head: string, status: string, block: string | null }} HandOver */
@@ -38,7 +38,7 @@ function releaseCommit(git, commit, files) {
  * tree, or the release-files commit. A merge with a conflict is never one, whoever resolved it.
  * @param {{ sh: Sh, head: string, target: string, files?: string[] }} o @returns {string[]}
  */
-export function builtFrom({ sh, head, target, files = releaseFiles().list }) {
+export function builtFrom({ sh, head, target, files = writtenFiles(withOrca(releaseFiles(), () => true)) }) {
   const git = (/** @type {string[]} */ args) => sh('git', args);
   const base = /** @type {any} */ (target);
   const heads = [head];

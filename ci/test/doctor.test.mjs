@@ -15,7 +15,7 @@ import { cureOf, FALLBACK, SANDBOX_FILE } from '../../cloud-reviewer/lib/codex-s
 import { USERNS_SYSCTL } from '../../cloud-reviewer/codex-train.mjs';
 import { reviewsDir } from '../../lib/reviewers.mjs';
 import { scheduleLine, unreadLine } from '../../train/watch/schedule-line.mjs';
-import { catalog } from '../../lib/plugin-settings.mjs';
+import { accountCommands, accountCure, catalog, MARKETPLACE_FILE } from '../../lib/plugin-settings.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const DOCTOR = path.join(ROOT, 'train', 'doctor.mjs');
@@ -312,11 +312,11 @@ test('bash train/doctor.sh: no node, or Node 22, is one FAIL with its fix: line 
   assert.deepEqual([current.status, current.stdout], [0, `ran ${DOCTOR} --json\n`]);
 });
 
-test('the rt-setup skill runs the doctor before the setup, once bootstrap has laid the copy and before the wizard reads, and its copy is the source', () => {
+test('the rt-setup skill runs the doctor before the setup, once rt setup has laid the system and before the wizard reads, and its copy is the source', () => {
   const source = fs.readFileSync(path.join(ROOT, 'skills', 'rt-setup', 'SKILL.md'), 'utf8');
   assert.equal(fs.readFileSync(path.join(ROOT, '.claude', 'skills', 'rt-setup', 'SKILL.md'), 'utf8'), source);
   const script = source.slice(source.indexOf('## The script'));
-  const at = ['bootstrap.mjs', 'bash rational-trains/train/doctor.sh --before-setup', 'wizard.mjs --plan --json --quick'].map((s) => script.indexOf(s));
+  const at = ['rt setup --dry-run', 'bash rational-trains/train/doctor.sh --before-setup', 'wizard.mjs --plan --json --quick'].map((s) => script.indexOf(s));
   assert.ok(at.every((i, n) => i > (n ? at[n - 1] : 0)), `in order: ${at}`);
 });
 
@@ -353,7 +353,34 @@ test('[2159-82da80] skills.listed-once: ok without the plugin and with it ruled 
   assert.deepEqual(rows(), [['ok', `main: ${skills.length}, family: ${skills.length} skills, each listed once beside ${cat.key}`, null]], 'the shared pointers kept, hidden');
   fs.rmSync(path.join(root, '.claude', 'settings.json'));
   put(path.join(family, 'settings.json'), JSON.stringify({ enabledPlugins: { [cat.key]: true } }));
+  const install = 'claude plugin install rational-trains@rational-delivery --scope user';
+  const unnamed = rows();
+  assert.deepEqual([unnamed.length, unnamed[0][0], /its marketplace, rational-delivery, is not registered there/.test(unnamed[0][1])], [1, 'warn', true], unnamed[0][1]);
+  assert.match(unnamed[0][2], /--only plugin, and answer user: it names the marketplace in ~\/\.claude-family\/settings\.json and prints the commands/, 'no source to add it from');
+  put(path.join(family, 'plugins', 'known_marketplaces.json'), JSON.stringify({ [cat.marketplace]: { source: { source: 'github', repo: 'example-owner/example-system' } } }));
+  assert.deepEqual([rows()[0][1].includes('it is not installed there'), rows()[0][2]], [true, `\`CLAUDE_CONFIG_DIR=~/.claude-family ${install}\``], 'for that account, whatever the shell has');
+  const at = path.join(family, 'plugins', 'cache');
+  put(path.join(family, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { [cat.key]: [{ scope: 'user', installPath: at }] } }));
+  assert.equal(rows()[0][2], `\`CLAUDE_CONFIG_DIR=~/.claude-family ${install}\``, 'recorded, its folder gone: an update would find nothing to do');
+  put(path.join(at, MARKETPLACE_FILE), JSON.stringify({ name: cat.marketplace, plugins: [{ name: cat.plugin }] }));
+  for (const n of shared) put(path.join(at, 'skills', n, 'SKILL.md'), '---\ndescription: x\n---\n');
   const [[level, found, fix], ...more] = rows();
   assert.deepEqual([level, found, more], ['warn', `~/.claude-family (family) lists ${shared.join(', ')} twice here, a copy or a pointer beside ${cat.plugin}:<name>, so every session pays for each description twice`, []]);
-  assert.match(fix, /lib\/skills\.mjs --sync writes the overrides into \.claude\/settings\.json where it turns the plugin on; where ~\/\.claude-family\/settings\.json turns it on, put "skillOverrides"/);
+  assert.match(fix, /^node \S*train\/setup\/wizard\.mjs --only plugin, and answer user: it writes the overrides into ~\/\.claude-family\/settings\.json$/);
+  put(path.join(root, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { [cat.key]: true } }));
+  assert.match(String(rows()[0][2]), /^node \S*lib\/skills\.mjs --sync, then commit \.claude\/settings\.json$/, "the team's file turns it on: its own cure");
+});
+
+// protects: a repair that Claude Code refuses, since the managed settings and the account's name two sources (unit)
+test("[2900-6d4fed] where the managed settings name another source than the account's, the cure is theirs, the account's entry changed first", () => {
+  const cat = catalog();
+  const [mine, managed] = ['/a/settings.json', '/etc/claude-code/managed-settings.json'];
+  const source = (/** @type {string} */ ref) => ({ extraKnownMarketplaces: { [cat.marketplace]: { source: { source: 'github', repo: 'o/r', ref } } } });
+  const files = /** @type {Record<string, unknown>} */ ({ [mine]: source('v0.8.13'), [managed]: source('v0.8.14') });
+  const from = { read: (/** @type {string} */ f) => (files[f] ? JSON.stringify(files[f]) : null), list: () => [], platform: 'linux' };
+  assert.equal(
+    accountCure('/a', cat, {}, from),
+    `change the source of extraKnownMarketplaces.${cat.marketplace} in ${mine} to the one in ${managed}, then \`claude plugin marketplace add o/r@v0.8.14\`, then \`claude plugin install ${cat.key} --scope user\``,
+  );
+  assert.equal(accountCommands('/a', { source: 'git', url: 'https://example.com/r.git', ref: 'v1' }, cat, from)[0].at(-1), 'https://example.com/r.git#v1', 'its ref too, or the registration is on another source again');
 });

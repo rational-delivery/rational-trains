@@ -30,6 +30,7 @@ import { goVerdict } from '../../plan-digest.mjs';
 import { GO_SECTION, goLink } from '../../go-record.mjs';
 import { qualityOff } from '../../../quality/record.mjs';
 import { next, trainLine, written } from '../../versions.mjs';
+import { orcaOffer } from '../../orca-offer.mjs';
 import { AGAIN } from './40-product.mjs';
 import { failedItems, plainWords } from './90-check.mjs';
 
@@ -358,7 +359,7 @@ async function finale(io, { train, version, riding } = {}) {
   } catch {
     // unread settings: no list of what is off
   }
-  return [...texts, ...off.pushes, 'Enjoy building!'].map((text) => ({ mark: '', text }));
+  return [...texts, ...off.pushes, ...orcaOffer({ system: systemRoot(), env: io.env }), 'Enjoy building!'].map((text) => ({ mark: '', text }));
 }
 
 const hhmm = (/** @type {Date} */ at) => `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;

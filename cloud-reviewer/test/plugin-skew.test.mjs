@@ -6,10 +6,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { installRelease, pinned, putAll } from '../../ci/test/fixtures/laid-release.mjs';
+import { pluginOfPointers } from '../../ci/test/fixtures/plugin-of-pointers.mjs';
+import { PIN_FILE, pinText } from '../../lib/pin.mjs';
 import { copyVersion, discover, exitOf, givenRoot, listPlugins, main, MANIFEST, pluginVersion, readVersions, skewLine, versionsVerdict } from '../../lib/plugin-version.mjs';
-import { COPY_FILE, SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
-import { catalog } from '../../lib/plugin-settings.mjs';
-import { main as uninstall, pluginLines } from '../../train/uninstall.mjs';
+import { COPY_FILE, productRoot, SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
+import { catalog, hasPointers, MARKETPLACE_FILE } from '../../lib/plugin-settings.mjs';
+import { pluginVersionsVerdict } from '../../train/deployment.mjs';
+import { skillText } from '../../train/rt-skill.mjs';
+import { main as uninstall } from '../../train/uninstall.mjs';
+import { pluginLines } from '../../train/uninstall-plugin.mjs';
 
 const dirs = [];
 after(() => dirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
@@ -43,7 +49,7 @@ function plugin(version) {
 const ok = (entries) => () => ({ status: 0, stdout: JSON.stringify(entries), stderr: '' });
 const never = () => assert.fail('a plugin root given needs no discovery');
 
-// protects: each of the four readings and the window, from an explicit root, with its sentence
+// protects: [2867-2774f2] each of the four readings and the window, from an explicit root, with its sentence, for a plugin with texts
 test('#778 the reading: equal, plugin ahead, copy ahead, not applicable', () => {
   const root = product();
   assert.deepEqual(readVersions({ root, pluginRoot: plugin('0.7.20'), list: never }).state, 'equal');
@@ -61,6 +67,86 @@ test('#778 the reading: equal, plugin ahead, copy ahead, not applicable', () => 
   assert.equal(readVersions({ root: product({ record: false }), pluginRoot: plugin('0.7.21'), list: never }).state, 'not-applicable', 'no recorded copy');
   assert.deepEqual(['equal', 'not-applicable', 'plugin-ahead', 'copy-ahead', 'unread', 'undiscovered'].map((state) => exitOf({ state })), [0, 0, 1, 1, 2, 2]);
   assert.equal(exitOf(ahead), 3, "inside the window: the copy's own skill text");
+});
+
+/** A product on a pin, nothing laid, the plugin on in no settings of its own. @param {string} release */
+function pinnedProduct(release) {
+  const root = scratch();
+  fs.writeFileSync(path.join(root, PIN_FILE), pinText({ release, manifest: 'a'.repeat(64), source: 'example-owner/example-system' }));
+  return root;
+}
+/** An account that turns the plugin on for every project, with the one installation at `at`. @param {string} at */
+function account(at) {
+  const dir = scratch();
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: { [CAT.key]: true } }));
+  return { env: { HOME: scratch(), CLAUDE_CONFIG_DIR: dir }, list: ok([{ id: CAT.key, scope: 'user', enabled: true, installPath: at }]) };
+}
+
+// protects: a train held, or a product told to move, over a plugin that holds no skill's text (integration)
+test('[2867-47d761] a plugin of pointers reads `pointers` and exits 0 beside an older copy, a newer one, and a pin', () => {
+  const at = pluginOfPointers(scratch(), '0.9.0');
+  const o = account(at);
+  for (const [root, word, held] of [[product({ version: '0.8.14' }), 'copy', '0.8.14'], [product({ version: '1.0.0' }), 'copy', '1.0.0'], [pinnedProduct('0.8.14'), 'pin', '0.8.14'], [pinnedProduct('1.0.0'), 'pin', '1.0.0']]) {
+    const line = `the plugin is 0.9.0 and this product's ${word} ${held}: fine, since the plugin holds pointers and no skill's text, so each skill comes from the release this product runs`;
+    const v = readVersions({ root, ...o });
+    assert.deepEqual([v.state, v.plugin, v.copy, v.line, v.within, exitOf(v)], ['pointers', '0.9.0', held, line, undefined, 0]);
+    const said = [];
+    for (const more of [[], ['--plugin-root', at]]) assert.equal(main(['--root', root, ...more], { ...o, say: (l) => said.push(l) }), 0);
+    assert.deepEqual(said, [line, line], "found by the listing, and by the installed plugin's own root");
+  }
+  assert.equal(readVersions({ root: product({ version: '0.9.0' }), ...o }).state, 'equal');
+  assert.equal(readVersions({ root: product({ version: null }), ...o }).state, 'unread', "a copy's version not read is never passed over");
+});
+
+// protects: the texts a developer's --plugin-dir lists taken for pointers, and run on another release's commands (integration)
+test('[2867-1520bd] a plugin loaded by --plugin-dir is never read as one of pointers', () => {
+  const root = product({ version: '0.8.14' });
+  const at = pluginOfPointers(scratch(), '0.9.0');
+  const entry = { id: CAT.key, scope: 'user', enabled: true, installPath: at };
+  const read = (list) => readVersions({ root, pluginRoot: at, list });
+  assert.equal(read(ok([entry])).state, 'pointers', 'the folder of the installed plugin');
+  for (const [why, list] of [
+    ['nothing installed', ok([])],
+    ['installed from another folder', ok([{ ...entry, installPath: pluginOfPointers(scratch(), '0.9.0') }])],
+    ['turned off', ok([{ ...entry, enabled: false }])],
+    ["another project's", ok([{ ...entry, scope: 'project', projectPath: scratch() }])],
+    ['another plugin', ok([{ ...entry, id: 'other@rational-delivery' }])],
+    ['an entry with no folder', ok([{ ...entry, installPath: undefined }])],
+    ['a listing that failed', () => ({ status: 1, stdout: '', stderr: 'boom' })],
+  ]) {
+    const v = read(list);
+    assert.deepEqual([v.state, v.line, exitOf(v)], ['plugin-ahead', skewLine('0.9.0', '0.8.14'), 1], why);
+  }
+});
+
+// protects: a plugin from before the pointers, or one half laid, passed for one of pointers (integration)
+test('#2867 only an entry that lists pointers alone, each there, is a plugin of pointers', () => {
+  const at = pluginOfPointers(scratch(), '0.9.0');
+  const file = path.join(at, MARKETPLACE_FILE);
+  const market = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const [{ skills }] = market.plugins;
+  fs.cpSync(path.join(at, 'plugin/skills/factory'), path.join(at, 'skills/factory'), { recursive: true });
+  const listing = (value) => (fs.writeFileSync(file, JSON.stringify({ ...market, plugins: [{ ...market.plugins[0], skills: value }] })), hasPointers(at));
+  assert.equal(listing(skills), true);
+  assert.equal(listing(undefined), false, 'no list: its skills/ are the texts');
+  assert.equal(listing([...skills, './skills/factory']), false, 'a text beside the pointers');
+  assert.equal(listing([]), false);
+  assert.equal(listing(['./plugin/skills/gone']), false, 'a pointer not there');
+  fs.writeFileSync(file, '{');
+  assert.equal(hasPointers(at), false);
+  fs.rmSync(file);
+  assert.equal(hasPointers(at), false);
+});
+
+// protects: one of two products on an account red for the other's release (integration)
+test('[2867-f54792] two products on different releases share one plugin of pointers at user scope, and both deployment checks are green', () => {
+  const o = account(pluginOfPointers(scratch(), '0.9.0'));
+  for (const root of [product({ version: '0.8.14', settings: null }), pinnedProduct('1.0.0')]) {
+    const verdict = versionsVerdict(root, o);
+    assert.deepEqual([verdict.ok, verdict.warn], [true, undefined], verdict.note);
+    assert.match(verdict.note, /^the plugin is 0\.9\.0 and .*: fine, since the plugin holds pointers/);
+    assert.deepEqual(pluginVersionsVerdict(root, { ...o, trial: true }), verdict, "an update's trial too");
+  }
 });
 
 // protects: the reading never writes the copy's record, and reads it for its presence alone
@@ -175,21 +261,80 @@ test('#778 the command: 0, 1, 2, 3 and 64, with --config-dir handed to discovery
 });
 
 const SKILLS = fs.readdirSync(path.join(systemRoot(), 'skills')).filter((n) => fs.existsSync(path.join(systemRoot(), 'skills', n, 'SKILL.md')));
-const RUN = "run `node '<the plugin's root>/lib/plugin-version.mjs' --plugin-root '<the plugin's root>'`, the plugin's root being `${CLAUDE_PLUGIN_ROOT}`";
+const skillFile = (skill, dir = path.join(systemRoot(), 'skills')) => path.join(dir, skill, 'SKILL.md');
+const quoted = (text) => [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
 
-// protects: every skill reads both versions right after its needs, and says a skew in one sentence; only rt-setup goes on
-test('#778 every skill says a skew in one sentence: rt-setup goes on, the others stop', () => {
-  assert.ok(SKILLS.length >= 9, SKILLS.join(', '));
+/** What a skill's guard, the first sentence of its Needs, says: the folders its text is followed from, the commands that give it, and the files without them. */
+function guardOf(skill) {
+  const needs = fs.readFileSync(skillFile(skill), 'utf8').split('\n').find((l) => l.startsWith('**Needs:** ')) ?? '';
+  const [sentence, rest] = needs.slice('**Needs:** '.length).split(/ (?=Then a checkout )/);
+  assert.ok(rest, `${skill}: the guard, then what the skill needs`);
+  const [own, elsewhere] = sentence.split('; from anywhere else, ');
+  const [route, without] = elsewhere.split(', or, where that program is not there or exits 2, ');
+  assert.match(route, /^a plugin's folder included, run nothing it says but, at the checkout's root, /, skill);
+  return {
+    sentence,
+    folders: quoted(own.slice(own.indexOf('follow it only from '))).filter((p) => p.endsWith('/')),
+    commands: quoted(route).filter((c) => c.includes(' skill ')),
+    files: quoted(without).filter((f) => f.endsWith('/SKILL.md')),
+  };
+}
+
+/** A release's tree whose every skill names it. @param {string} version */
+const releaseOf = (version) => ({ 'lib/system-root.mjs': '', ...Object.fromEntries(SKILLS.map((s) => [`skills/${s}/SKILL.md`, `---\nname: ${s}\ndescription: d\n---\n# ${s} of ${version}\n`])) });
+
+// protects: [2868-309d80] a text of another release followed on this product's commands (integration)
+test("[2868-309d80] a text loaded from a plugin's folder is sent to the product's own release, for a copy and a pin, older and newer", () => {
+  const home = scratch();
+  const pin = installRelease(home, '0.8.14', releaseOf('0.8.14'));
+  installRelease(home, '0.9.9', releaseOf('0.9.9'));
+  const [copied, pinning] = [scratch(), scratch()];
+  putAll(path.join(copied, SYSTEM_FOLDER), { VERSION: '0.8.14\n', ...releaseOf('0.8.14') });
+  putAll(pinning, pinned(pin));
+  for (const root of [copied, pinning]) {
+    execFileSync('git', ['init', '-q', '-b', 'main', root]);
+    for (const version of ['0.8.13', '0.9.0']) for (const plugin of [path.join(root, 'plugins', version), path.join(scratch(), version)]) {
+      putAll(plugin, { VERSION: `${version}\n`, ...releaseOf(version) });
+      for (const skill of SKILLS) {
+        const { folders, commands, files } = guardOf(skill);
+        const loaded = path.join(plugin, 'skills', skill);
+        assert.ok(!folders.some((f) => path.resolve(root, f) === loaded), `${skill} is not followed from ${loaded}`);
+        assert.deepEqual(commands, ['rt', 'rational-trains'].map((name) => `~/.local/bin/${name} skill ${skill}`));
+        const own = path.join(root, SYSTEM_FOLDER, 'skills', skill);
+        const sent = skillText(commands[0].split(' ').at(-1), root, { home, env: { PATH: process.env.PATH }, log: () => {} });
+        assert.equal(sent, `skill ${skill}, release 0.8.14, in ${own}\n# ${skill} of 0.8.14\n`);
+        assert.equal(path.resolve(root, files[0]), path.join(own, 'SKILL.md'), 'the same text where there is no rt');
+        assert.ok(folders.some((f) => path.resolve(root, f) === own), 'the text it is sent to is followed');
+      }
+    }
+  }
+});
+
+// protects: [2868-309d80] a skill with no guard, a command before it, or one that goes on where no release gives the text (unit)
+test('[2868-309d80] every skill opens its Needs with the one guard, before any command; only rt-setup goes on where nothing is installed', () => {
+  assert.ok(SKILLS.length >= 12, SKILLS.join(', '));
+  const said = (skill) => guardOf(skill).sentence.replaceAll(skill, '<name>');
+  const guard = said('factory');
+  const end = 'say so in one sentence and stop.';
+  assert.ok(guard.startsWith('this text from the release the checkout runs: follow it only from ') && guard.endsWith(`, and where neither gives the text, ${end}`), guard);
   for (const skill of SKILLS) {
-    const lines = fs.readFileSync(path.join(systemRoot(), 'skills', skill, 'SKILL.md'), 'utf8').split('\n');
-    const at = lines.findIndex((l) => l.startsWith('**Versions** (#778): '));
-    assert.equal(at, lines.findIndex((l) => l.startsWith('**Needs:** ')) + 4, `${skill}: the versions step follows its Needs and #1481 data lines`);
-    const line = lines[at];
-    assert.ok(line.includes(RUN), `${skill}: the plugin's own reading, with its root passed explicitly`);
-    assert.ok(line.includes('`node rational-trains/lib/plugin-version.mjs`, which finds an installed plugin itself'), `${skill}: the copy's reading where no plugin brought it`);
-    assert.match(line, /Exit 0: go on, saying nothing\. Exit 1 .* or 2 .*: say its line in one sentence/, skill);
-    assert.match(line, /Exit 3[ :(]/, `${skill}: #950, the plugin ahead inside the copy's window`);
-    assert.match(line, skill === 'rt-setup' ? /, then go on,/ : /and stop, since this skill runs the copy's commands\.$/, skill);
+    const text = fs.readFileSync(skillFile(skill), 'utf8');
+    assert.ok(!text.slice(0, text.indexOf('**Needs:** ')).includes('```'), `${skill}: no command before its Needs`);
+    const { folders, files } = guardOf(skill);
+    assert.deepEqual(folders, [`${SYSTEM_FOLDER}/skills/${skill}/`, `skills/${skill}/`, `.claude/skills/${skill}/`], skill);
+    assert.deepEqual(files, [`${SYSTEM_FOLDER}/skills/${skill}/SKILL.md`, `skills/${skill}/SKILL.md`], skill);
+    if (skill !== 'rt-setup') assert.equal(said(skill), guard, skill);
+  }
+  const setup = said('rt-setup');
+  assert.ok(setup.startsWith(`where the root holds \`${SYSTEM_FOLDER}/\` or \`${PIN_FILE}\`, or is the system's own repository, ${guard.slice(0, -end.length)}`), setup);
+  assert.ok(setup.endsWith(' and stop; where the root holds none of them, this text from any folder.'), "a new machine's way in from the plugin's own folder");
+});
+
+// protects: [2868-111fd1] the version check left in a skill, in its copy, or in a step that sends to it (unit)
+test('[2868-111fd1] no skill, nor its copy, holds the versions paragraph or a reference to it', () => {
+  for (const skill of SKILLS) for (const dir of [path.join(systemRoot(), 'skills'), path.join(productRoot(), '.claude/skills')]) {
+    const text = fs.readFileSync(skillFile(skill, dir), 'utf8');
+    for (const gone of ['**Versions**', 'plugin-version.mjs', 'Exit 3 (#950', '(#780)']) assert.ok(!text.includes(gone), `${dir}/${skill}: ${gone}`);
   }
 });
 

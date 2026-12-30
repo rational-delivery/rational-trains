@@ -55,7 +55,8 @@ part 4, Answer the wizard.
 
 ### The second way: the plugin
 
-This way starts in Claude Code and needs no `rt`. Open Claude Code at your
+This way starts in Claude Code, which shows you the line that installs `rt` and
+runs it on your yes. Open Claude Code at your
 product repository's root and type these two lines in its prompt, not in a
 shell:
 
@@ -66,9 +67,10 @@ shell:
 
 When the install asks for a scope, choose **project scope** (the dialog offers
 user scope first): the plugin's entry goes into your repository's
-`.claude/settings.json`, so your whole team gets it from the repository. User
-scope may work across all your repositories but is not guaranteed; local scope
-is not supported, and the setup stops on it with the commands that repair it.
+`.claude/settings.json`, so your whole team gets it from the repository. If you
+work alone, user scope serves every product you open; the setup asks which one
+you want, and project is its default. Local scope is not supported, and the
+setup stops on it with the commands that repair it.
 
 From a shell at the same root, the same two steps are
 `claude plugin marketplace add rational-delivery/rational-trains`, then
@@ -77,8 +79,8 @@ From a shell at the same root, the same two steps are
 **Make the session see the plugin before the setup.** After `/plugin install`,
 read the last line of its summary: "Plugin is now active." means you can go
 on; "Run /reload-plugins to apply." means type `/reload-plugins` first. Claude
-Desktop may install at user scope with no dialog and need no reload; the setup
-then pins your project. After `claude plugin install` from a shell, a session
+Desktop asks no scope, installs for your user and needs no reload; the setup
+then asks who gets the plugin. After `claude plugin install` from a shell, a session
 already open does not see the plugin: type `/reload-plugins` there, or better
 open a new session, which also starts the plugin's MCP server `trains`.
 
@@ -88,10 +90,10 @@ Say *"install Rational Trains here"* in Claude Code, or run
 `/rational-trains:rt-setup`. Your agent talks you through it in your language;
 the wizard does the work.
 
-**The first copy.** The plugin brings the skills, not the system they run on.
-So the setup first puts the system's copy into your repository: a folder,
-`rational-trains/`, and a few files beside it, in one commit on a branch of its
-own, nothing pushed. It shows you what it would add before it writes, and asks
+**The first commit.** The plugin brings the skills, not the system they run on.
+So the setup first shows the line that installs the release on your machine and
+runs it on your yes. Then it adds a few files to your repository, one of them
+naming that release, in one commit on a branch of its own, nothing pushed. It shows you what it would add before it writes, and asks
 the one name it keeps for good, the label every train of your product will
 carry. Then it offers the push, the pull request and its merge. Once that is
 merged, the setup goes on from `main`.

@@ -4,18 +4,20 @@
 // line, a car's way through the gate and the queue, and what holds of a checkout and of the machine after every stage.
 import { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { contentsOf, difference, LAID_MANIFEST, laidCheck, sha256 } from '../../../lib/laid.mjs';
-import { readPin } from '../../../lib/pin.mjs';
+import { PIN_FILE, pinText, readPin } from '../../../lib/pin.mjs';
+import { superviseGroup, tiedTo } from '../../../lib/supervise.mjs';
 import { PUBLIC_SOURCE, releasesDir, SYSTEM_FOLDER } from '../../../lib/system-root.mjs';
-import { nameNode, nodeArchive, toolsWithoutNode } from './node-archive.mjs';
+import { buildArtifact } from '../../../train/release-artifact.mjs';
+import { nameNode, NODE, nodeArchive, toolsWithoutNode } from './node-archive.mjs';
 import { filesOf, put } from './pinned-product.mjs';
-import { migrated, N, SOURCE, world } from './seamless/world.mjs';
+import { migrated, SOURCE, world } from './seamless/world.mjs';
 import { stubbedPath } from './stubs.mjs';
 
 export const LINUX = { skip: process.platform !== 'linux' && 'the schedule is a crontab stand-in, and macOS installs a LaunchAgent' };
@@ -51,15 +53,35 @@ export function instead(root, rel, what, by) {
 /** A release whose gate.sh does not parse, which the smoke alone reads. @param {string} at its tree */
 export const failsItsSmoke = (at) => instead(at, 'train/gate.sh', 'set -u\n', 'set -u\nif\n');
 
-/** @param {{ versions: string[], standIns?: boolean, each?: (at: string, version: string) => void }} o each release's tree is the one before it, changed by `each`; standIns: N1 renames a project setting */
-export function pinWalkWorld({ versions, standIns, each }) {
+/** A release's tree, as `unpack` lays it and no more, tagged as the commit before the first of the repository `at`. @param {string} at @param {{ version: string, unpack: (at: string) => string }} o @returns {string} the Node it names */
+function commitBefore(at, { version, unpack }) {
+  const own = unpack(path.join(path.dirname(at), `before-${version}`));
+  const git = (/** @type {string} */ cwd, /** @type {string[]} */ ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdio: 'pipe', timeout: LIMIT_MS });
+  git(own, 'init', '-q', '-b', 'main');
+  git(own, 'add', '-A', '-f');
+  git(own, 'commit', '-qm', version);
+  git(own, 'tag', '-a', `v${version}`, '-m', version);
+  git(at, 'fetch', '-q', own, 'tag', `v${version}`);
+  git(at, 'update-ref', 'refs/heads/main', `v${version}^{commit}`);
+  return JSON.parse(read(path.join(own, 'lib/node-release.json'))).version;
+}
+
+/**
+ * @param {{ versions: string[], standIns?: boolean, each?: (at: string, version: string) => void, before?: { version: string, unpack: (at: string) => string }, own?: Record<string, string> }} o
+ *   each release's tree is the one before it, changed by `each`; standIns: N1 renames a project setting; before: a release published
+ *   ahead of them, unchanged; own: more stand-ins, or others for those here
+ */
+export function pinWalkWorld({ versions, standIns, each, before, own = {} }) {
+  const [N] = versions;
   let archiveSum = '';
+  let nodeBefore = NODE;
   const w = world({
     versions,
     standIns,
     each: (at, version) => {
       archiveSum ||= nodeArchive(path.join(path.dirname(at), 'hub/nodejs.org/dist'));
       nameNode(at, archiveSum);
+      if (before && version === N) nodeBefore = commitBefore(at, before);
       each?.(at, version);
     },
   });
@@ -68,6 +90,7 @@ export function pinWalkWorld({ versions, standIns, each }) {
   fs.mkdirSync(path.dirname(path.join(w.hub, PUBLIC_SOURCE)));
   for (const what of ['git', 'releases']) fs.renameSync(path.join(w.hub, `${SOURCE}.${what}`), path.join(w.hub, `${PUBLIC_SOURCE}.${what}`));
   const PUBLISHED = path.join(w.hub, `${PUBLIC_SOURCE}.releases`);
+  if (before) buildArtifact({ tag: `v${before.version}`, out: path.join(PUBLISHED, `v${before.version}`), from: path.join(w.hub, `${PUBLIC_SOURCE}.git`) });
   /** GitHub's latest release. @param {string} version */
   const newestIs = (version) => put(w.hub, { newest: `v${version}` });
   newestIs(N);
@@ -98,12 +121,15 @@ esac
 if [ -n "$out" ]; then exec cp "$from" "$out"; fi
 exec cat "$from"`,
     ...Object.fromEntries(['gcloud', 'bq', 'systemctl', 'systemd-run', 'loginctl', 'launchctl', 'codex', 'gemini', 'docker', 'podman'].map((tool) => [tool, `echo '${tool}: not here' >&2\nexit 1`])),
+    ...own,
   };
 
   const env = {
     HOME: home,
     PATH: [bin, path.join(home, '.local/share/rational-trains/node/bin'), tools].join(':'),
     TMPDIR: path.join(w.dir, 'tmp'),
+    // Where it is unset, tmux's sockets are the machine's own, in /tmp.
+    TMUX_TMPDIR: path.join(w.dir, 'tmux'),
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: path.join(w.dir, 'gitconfig'),
     SEAMLESS_HUB: w.hub,
@@ -115,13 +141,20 @@ exec cat "$from"`,
     GATE_LOADAVG: '0.5 0.5 0.5',
   };
 
-  /** `words` in `env` alone, as `env -i` would start them. @param {string[]} words @param {{ cwd?: string, more?: Record<string, string> }} [o] */
-  async function run(words, { cwd = home, more = {} } = {}) {
-    const child = spawn('/usr/bin/env', ['-i', ...Object.entries({ ...env, ...more }).map(([k, v]) => `${k}=${v}`), ...words], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
-    let text = '';
-    for (const stream of [child.stdout, child.stderr]) stream.on('data', (d) => (text += d));
-    const [exit] = await once(child, 'close', { signal: AbortSignal.timeout(LIMIT_MS) });
-    return { exit, text };
+  /** `words` started in `env` alone, as `env -i` would; stopped at its limit, and with this process, whatever it started too. @param {string[]} words @param {{ cwd?: string, more?: Record<string, string> }} [o] */
+  function start(words, { cwd = home, more = {} } = {}) {
+    const group = superviseGroup('/usr/bin/env', ['-i', ...Object.entries({ ...env, ...more }).map(([k, v]) => `${k}=${v}`), ...words], { cwd, stdio: ['ignore', 'pipe', 'pipe'], limitMs: LIMIT_MS, tree: true });
+    group.child.once('close', tiedTo(group.pgid, { tree: true, seen: () => group.state.tree }));
+    const said = { text: '' };
+    for (const stream of [group.child.stdout, group.child.stderr]) stream?.on('data', (d) => (said.text += d));
+    return { ...group, said };
+  }
+  /** @param {string[]} words @param {Parameters<typeof start>[1]} [o] */
+  async function run(words, o) {
+    const { child, state, said } = start(words, o);
+    const [exit] = await once(child, 'close');
+    assert.ok(!state.timedOut, `${words.join(' ')} did not end within ${LIMIT_MS / 1000} s, so it was stopped:\n${said.text}`);
+    return { exit, text: said.text };
   }
   /** @param {string[]} words @param {Parameters<typeof run>[1]} [o] */
   async function passes(words, o) {
@@ -171,11 +204,14 @@ fs.appendFileSync(${JSON.stringify(SEEN)}, \`\${manifest?.version} \${state}\\n\
   /** @param {string} at @param {string} version */
   const copyAt = (at, version) => passes(['node', path.join(releasesDir(home), N, SYSTEM_FOLDER, 'ci/copy-refresh.mjs'), '--root', at, '--to', `v${version}`, '--source', PUBLIC_SOURCE]);
 
-  /** Release N on the machine, by its published installer. */
-  const install = () => passes(['sh', path.join(PUBLISHED, `v${N}`, 'install.sh')], { more: { RT_VERSION: N } });
+  /** Release N on the machine, by its published installer; the Node that the release before names is this test's own too. */
+  async function install() {
+    await passes(['sh', path.join(PUBLISHED, `v${N}`, 'install.sh')], { more: { RT_VERSION: N } });
+    if (nodeBefore !== NODE) fs.symlinkSync(`node-${NODE}`, path.join(home, '.local/share/rational-trains/runtimes', `node-${nodeBefore}`));
+  }
 
-  /** A product with a committed copy, as its merged setup leaves it, and its dispatcher on the schedule. @param {string} name @param {string} version @param {{ conf?: string, ignore?: string }} [o] more lines of its product file, and of its .gitignore */
-  async function deploy(name, version, { conf = '', ignore = '' } = {}) {
+  /** A product with a committed copy, or on a pin, as its merged setup leaves it, and its dispatcher on the schedule. @param {string} name @param {string} version @param {{ conf?: string, ignore?: string, pin?: boolean }} [o] more lines of its product file, and of its .gitignore */
+  async function deploy(name, version, { conf = '', ignore = '', pin = false } = {}) {
     const at = code(name);
     await passes(['git', 'init', '-q', '--bare', '-b', 'main', path.join(w.hub, OWNER, `${name}.git`)]);
     await passes(['git', 'clone', '-q', remote(name), at]);
@@ -183,8 +219,10 @@ fs.appendFileSync(${JSON.stringify(SEEN)}, \`\${manifest?.version} \${state}\\n\
     fs.cpSync(BLANK, at, { recursive: true });
     fs.appendFileSync(path.join(at, 'rational-trains.product.conf'), `${CONF}${conf}`);
     put(at, { '.gitignore': `${OWN_IGNORE}${ignore}`, 'suite.mjs': SUITE, 'rational-trains.env': `${migrated(name)}RT_DEPLOYMENT=${name}\nRT_RELEASE_FETCH=off\n` });
-    await copyAt(at, version);
+    if (pin) put(at, { [PIN_FILE]: pinText({ release: version, manifest: digestOf(version), source: PUBLIC_SOURCE }) });
+    else await copyAt(at, version);
     await push(at, 'the product');
+    if (pin) await passes([LAUNCHER, 'lay'], { cwd: at });
     await passes([path.join(at, SYSTEM_FOLDER, 'train/dispatch.sh'), '--install'], { cwd: at });
   }
 
@@ -234,10 +272,10 @@ fs.appendFileSync(${JSON.stringify(SEEN)}, \`\${manifest?.version} \${state}\\n\
   }
 
   const BODIES = { [TRAIN]: '**Version:** 0.1.0\n\n## Before the start\n\n- [x] **Authority** given\n', [CAR]: '## What\n\nA greeting.\n' };
-  /** The gate of the lane's own release, its usage, load and issues stood in. @param {string} lane */
-  async function gate(lane) {
+  /** The gate of the lane's own release, its usage, load and issues stood in. @param {string} lane @param {string} [admitted] the folder its train's admission is kept in */
+  async function gate(lane, admitted = 'admitted') {
     put(w.dir, { 'gate.json': JSON.stringify({ bodies: BODIES, cars: { [TRAIN]: [{ number: CAR, status: 'Todo' }] }, config: null }) });
-    const more = { GATE_NO_BOARD: '1', GATE_LEFT_PCT: '50', GATE_WEEKLY_LEFT_PCT: '50', GATE_SETTINGS_STAND_IN: path.join(w.dir, 'gate.json'), GATE_RUNS_FILE: path.join(w.dir, 'gate.jsonl'), GATE_ADMIT_DIR: path.join(w.dir, 'admitted') };
+    const more = { GATE_NO_BOARD: '1', GATE_LEFT_PCT: '50', GATE_WEEKLY_LEFT_PCT: '50', GATE_SETTINGS_STAND_IN: path.join(w.dir, 'gate.json'), GATE_RUNS_FILE: path.join(w.dir, 'gate.jsonl'), GATE_ADMIT_DIR: path.join(w.dir, admitted) };
     const said = await passes(['bash', path.join(lane, SYSTEM_FOLDER, 'train/gate.sh'), '--train', String(TRAIN), '--car', String(CAR)], { cwd: lane, more });
     assert.match(said, /^GATE: GO$/m);
     return said;
@@ -273,5 +311,5 @@ fs.appendFileSync(${JSON.stringify(SEEN)}, \`\${manifest?.version} \${state}\\n\
     return passes(queueWords(pr), at);
   }
 
-  return { w, newestIs, home, code, LAUNCHER, SEEN, run, passes, git, push, dispatcher, lineOf, bytesOf, tick, remote, copyAt, install, deploy, digestOf, untouched, keepNeighbour, sound, runsOn, activates, gate, laneOf, openCar, queueWords, throughQueue };
+  return { w, newestIs, home, code, LAUNCHER, SEEN, start, run, passes, git, push, dispatcher, lineOf, bytesOf, tick, remote, copyAt, install, deploy, digestOf, untouched, keepNeighbour, sound, runsOn, activates, gate, laneOf, openCar, queueWords, throughQueue };
 }

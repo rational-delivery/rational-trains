@@ -197,7 +197,7 @@ the start shows its new release (#1457).
   names, even when the snapshot is written from the dispatcher's worktree (#1951). Each is its own system folder's `VERSION`, never a product's release
   version; the watchdog is ✓ when its files are main's bytes, ⚠ when they differ. One this installation lacks (no
   dispatcher, no hub answering, no watchdog, no open session, no Claude Code on the machine or no scope enabling the
-  plugin) is not applicable and never counted; one that applies and cannot be read is ⚠, never ✓. The snapshot's
+  plugin), or a plugin of pointers of another release, which serves every one (#2867), is not applicable and never counted; one that applies and cannot be read is ⚠, never ✓. The snapshot's
   writer reads them (`rt-version.mjs readComponents`, the hub's `/hub.json`, which now names its own version and each
   running server's) into `versions.components`, and one function (`core/components.mjs components`) makes the mark for
   the header, `tw` and the pane's foot, which show the snapshot's `versions.line`. The page reads its own server
@@ -218,7 +218,8 @@ the start shows its new release (#1457).
 The hub answers `127.0.0.1` alone and has no sign-in of its own. To reach it from another machine through a reverse
 proxy (Caddy, nginx), the proxy does the sign-in and passes, in every one of the three contracts below:
 
-- `GET` and `HEAD` on the four paths at the hub's root, `/`, `/?d=<id>`, `/deployments.json` and `/hub.json`, and on
+- `GET` and `HEAD` on the five paths at the hub's root, `/`, `/?d=<id>`, `/deployments.json`, `/hub.json` and
+  `/viewer.json` (`GET` alone, [below](#one-small-answer-for-a-viewer-viewerjson-2871)), and on
   everything under `/d/<id>/`. The project page reads `../../deployments.json` (the switcher) and `../../hub.json`
   (the Components line and the Restart strip); the list reads `deployments.json`.
 - `/d/<id>/events` unbuffered, with no read timeout shorter than a few minutes: it is a server-sent event stream, a
@@ -300,6 +301,140 @@ reads the list again 1.5 seconds after the file changed, a failed write leaving 
   updates from the event stream.
 
 The hub's own list (`hub.html`) reads only `GET /deployments.json` and POSTs nothing, so it works behind any of the three.
+
+### One small answer for a viewer: `/viewer.json` (#2871)
+
+`GET /viewer.json` on the hub is for a program outside the page (an Orca plugin, a status bar, a script): every
+deployment of `/deployments.json` in a few lines, about 1 KB for two, where one deployment's `view.json` is about 3 MB
+and has its own release's shape. `train/ops/viewer.mjs` makes it from files alone: each deployment's `snapshot.json`
+and this machine's record of the fetched release. It starts no project's server, opens no journal and asks no tracker;
+the list of deployments is the hub's own, looked for again at most every 30 seconds as for its page (the schedule, git,
+and the name of a copy given by `--product`). Once a minute is often enough:
+the snapshots are not written more often.
+
+```json
+{
+  "schema": 1,
+  "version": "0.8.14",
+  "read_at": "2026-12-29T09:00:00.000Z",
+  "ready": "0.8.15",
+  "ready_why": null,
+  "deployments": [
+    {
+      "id": "shop",
+      "name": "Shop",
+      "state": "ready",
+      "why": null,
+      "url": "/d/shop/",
+      "train": { "issue": 120, "name": "Checkout", "version": "0.5.7", "state": "running", "cars": { "done": 2, "of": 5 } },
+      "train_why": null,
+      "waits": { "count": 1, "first": "#118 waits for your go" },
+      "waits_why": null,
+      "release": { "runs": "0.8.14", "newer": true },
+      "release_why": null,
+      "line": "🚅 #120 v0.5.7 ▰▱▱▱▱▱ 2/5",
+      "line_why": null,
+      "snapshot_at": "2026-12-29T08:58:00.000Z",
+      "snapshot_why": null,
+      "stale": false
+    }
+  ]
+}
+```
+
+| key | what it says |
+|---|---|
+| `version`, `read_at` | the hub's own release, and when it answered |
+| `ready` | the newest release fetched and checked on this machine, null with none |
+| `id`, `url` | the deployment's key, and its page under the hub's address; `url` is null where it has no page to open |
+| `name` | its display name as its snapshot has it, else its key |
+| `state`, `why` | `/deployments.json`'s `state`, and a sentence where something is wrong; the cure, with its folders, is on the hub's list |
+| `train` | the running train, so `state` is `running`; null with a null `train_why` is no running train; `cars` null is not read, and `train_why` says it |
+| `waits` | how many things wait for a person, and the first of them; a gate's WAIT lifts by itself and is not counted |
+| `release` | the release its dispatcher `runs`, so one merged and not activated yet does not count, or its `main`'s where this machine has no dispatcher of it; and whether `ready` is `newer` |
+| `line` | the status line's words for it, whatever this machine's setting of that line; `⚠` opens an old reading |
+| `snapshot_at`, `stale` | when its snapshot was written, and whether that is too old to be taken for now; `stale` is null with no snapshot |
+
+**The rule of its shape.** Within `schema: 1` keys are only added. A key removed, or changed in meaning, is
+`schema: 2`. A reader ignores a key it does not know, and one that meets a `schema` it does not know says so, with
+both numbers, and draws nothing from it.
+
+**What it cannot read is null, with its why beside it** (`train_why`, `waits_why`, `release_why`, `line_why`,
+`snapshot_why`, `ready_why`), never a zero, and one deployment's trouble never changes another's row. So it is for a
+deployment on another release, for a snapshot that is missing or broken, and for one whose own `schema` this hub does
+not know. An obsolete deployment's `train`, `waits`, `release` and `line` are null too, whatever its last snapshot holds;
+`waits_why` then says how many old waits it had, and the first.
+
+**What it never carries**: a message's text, a path of the machine, an account, a cost. A wait's own words may hold any
+of the first three (a refused command, a question, who ticked a box), so `first` says the wait's kind and its numbers in
+the hub's words; the whole of it is on the project's page. `ci/test/hub-viewer-2871.test.mjs` holds the keys to the
+example above.
+
+**Behind a sign-in**, a program has no browser session, so the proxy lets this one path through on a token of its own
+and keeps its sign-in for all else. The hub reads no token: the proxy is the access control, as above. Make the token
+with `openssl rand -hex 32`, serve it over TLS only, and keep it out of the repository: whoever has it reads every
+deployment's name, train and waits, and nothing more.
+
+Caddy, with `RT_VIEWER_TOKEN` in the environment of Caddy's own service. Check that it is set there: with an empty one
+the header `Bearer ` alone could pass.
+
+```
+factory.example.test {
+  @viewer {
+    method GET
+    path /viewer.json
+    header Authorization "Bearer {$RT_VIEWER_TOKEN}"
+  }
+  handle @viewer {
+    reverse_proxy 127.0.0.1:8787 {
+      header_up Host 127.0.0.1:8787
+      header_up -Authorization
+    }
+  }
+  handle {
+    # the sign-in goes here (forward_auth to the identity provider)
+    reverse_proxy 127.0.0.1:8787 {
+      header_up Host 127.0.0.1:8787
+      header_up Origin http://127.0.0.1:8787
+      flush_interval -1
+    }
+  }
+}
+```
+
+nginx, the token in the `map`, whose file only nginx's own user reads. The `~` compares it letter for letter, which a
+plain string there does not:
+
+```
+map "$request_method:$http_authorization" $viewer {
+  default 0;
+  "~^GET:Bearer <token>$" 1;
+}
+
+server {
+  listen 443 ssl;
+  server_name factory.example.test;
+  # ssl_certificate and ssl_certificate_key go here
+
+  location = /viewer.json {
+    if ($viewer = 0) { return 401; }
+    proxy_set_header Host 127.0.0.1:8787;
+    proxy_set_header Authorization "";
+    proxy_pass http://127.0.0.1:8787;
+  }
+
+  location / {
+    # the sign-in goes here (auth_request to the identity provider)
+    proxy_set_header Host 127.0.0.1:8787;
+    proxy_set_header Origin http://127.0.0.1:8787;
+    proxy_buffering off;
+    proxy_read_timeout 10m;
+    proxy_pass http://127.0.0.1:8787;
+  }
+}
+```
+
+With no token, or a wrong one, `/viewer.json` meets the sign-in like any other path under Caddy, and a 401 under nginx.
 
 ### The switcher, its counts, and each project's browser state (#1424)
 
@@ -864,6 +999,9 @@ own or another program holds, and the browser's state kept apart, moved and impo
 `ci/test/hub-address-1643.test.mjs` starts hubs on free ports in a made-up home: the address file a started hub leaves,
 a stopped one removes and a killed one leaves for the reader to read as null, a second hub refused on a busy port or
 started beside leaving the first its file, and the link's states on a stand-in hub (#1643).
+`ci/test/hub-viewer-2871.test.mjs` asks a hub on a made-up home for `/viewer.json`: a running train, a wait and a release
+ready; a missing, broken, older and unknown snapshot beside a whole one; no server started; its keys against the
+example on this page, with nothing private in it; and another Host refused (#2871).
 `ci/test/hub-restart-1862.test.mjs` serves three stand-in copies through the hub, updates them under their servers, and
 checks the restart: never for a copy that matches, held by a request in flight or a busy server, never by an open
 event stream, its one log line, and the next load on the new code; the real server's `/code.json` against its copy;

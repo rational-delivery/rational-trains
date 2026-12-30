@@ -17,7 +17,7 @@ import { tryHold } from '../../lib/lock.mjs';
 import { machineFile, main as telemetry, outboxDir } from '../../quality/telemetry.mjs';
 import { telemetryLine } from '../../train/ingest.mjs';
 import { copyDir, COPIED, entryCommand, MARK } from '../../lib/session-hook-install.mjs';
-import { MARKER } from '../../lib/skill-pointers.mjs';
+import { MARKER, OLD_MARKER } from '../../lib/skill-pointers.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { runner } from '../../lib/command-result.mjs';
 import { CHANGELOG_START, main as bootstrap } from '../../train/setup/bootstrap.mjs';
@@ -136,18 +136,19 @@ const journal = (state) => {
   }
 };
 
-// protects: a 0.7.8 install leaves the machine and the repository, the journal and the product file kept, and bootstrap takes it again
-test('a 0.7.8 install is uninstalled and bootstrapped again with no step guessed', async () => {
+// protects: [2865-c55a8e] a 0.7.8 install leaves the machine and the repository, the journal, the product file and a person's skills kept, and bootstrap takes it again
+test('a 0.7.8 install is uninstalled and bootstrapped again with no step guessed, the pointers gone from every folder', async () => {
   const m = machine();
+  m.env.RT_CLAUDE_ACCOUNTS = 'main=~/.claude,family=~/.claude-family';
+  for (const f of ['.claude', '.claude-family', '.agents']) write(path.join(m.home, f, 'skills'), { 'train-groom/SKILL.md': MARKER, 'factory/SKILL.md': OLD_MARKER, 'userskill/SKILL.md': 'mine\n' });
   assert.equal(m.go(), 0, m.text());
   assert.equal(git(m.root, 'symbolic-ref', '--short', 'HEAD'), BRANCH);
   assert.equal(git(m.root, 'status', '--porcelain'), '');
   const gone = git(m.root, 'diff', '--name-only', 'main', 'HEAD').split('\n');
   for (const rel of ['rational-trains/VERSION', 'rational-trains.copy', 'rational-trains.env.example', '.claude/skills/train-review/SKILL.md', `${TEMPLATE_DIR}/autopilot-train.md`]) assert.ok(gone.includes(rel), rel);
   for (const rel of ['rational-trains.product.conf', '.claude/skills/mine/SKILL.md', `${TEMPLATE_DIR}/ambulance-train.md`, 'rational-trains.env', 'app.js']) assert.ok(fs.existsSync(path.join(m.root, rel)), rel);
-  assert.ok(!fs.existsSync(path.join(m.root, 'rational-trains')));
+  assert.deepEqual([path.join(m.root, 'rational-trains'), m.wt].filter((f) => fs.existsSync(f)), []);
   assert.equal(read(m.cron), '0 5 * * * echo the person own line\n');
-  assert.ok(!fs.existsSync(m.wt));
   assert.deepEqual(m.ran, [['systemctl', '--user', 'disable', '--now', 'rt-train-watchdog@shop.timer']]);
   assert.ok(!fs.existsSync(path.join(m.home, '.local/lib/rt-train/shop')));
   assert.deepEqual(fs.readdirSync(m.state).sort(), ['install.json', 'journal.db', 'notes.txt']);
@@ -155,8 +156,7 @@ test('a 0.7.8 install is uninstalled and bootstrapped again with no step guessed
   assert.deepEqual(journal(m.state), ['seeded']);
   assert.deepEqual(hooks(m.home).map((g) => g.hooks[0].command), ['echo mine'], 'the marked entry removed, the person own kept');
   assert.ok(!fs.existsSync(copyDir(m.home)));
-  assert.ok(!fs.existsSync(path.join(m.home, '.claude/skills/train-review')));
-  assert.ok(fs.existsSync(path.join(m.home, '.claude/skills/userskill/SKILL.md')));
+  assert.deepEqual(['.claude', '.claude-family', '.agents'].map((f) => fs.readdirSync(path.join(m.home, f, 'skills'))), [['userskill'], ['userskill'], ['userskill']]);
 
   const said = [];
   const io = { say: (l) => said.push(l), gh: (args) => (args[0] === 'label' ? '[]' : '0'), tty: false, ask: async () => false, run: () => ({ status: 0 }) };
@@ -182,7 +182,7 @@ test('a second deployment keeps its schedule line, the hook entry and its pointe
   assert.doesNotMatch(read(m.cron), /deployment shop/);
   assert.deepEqual(hooks(m.home).map((g) => g.hooks[0].command.includes(MARK)), [false, true]);
   assert.ok(fs.existsSync(copyDir(m.home)));
-  assert.match(read(path.join(m.home, '.claude/skills/train-review/SKILL.md')), /other-product/);
+  assert.match(read(path.join(m.home, '.claude/skills/train-review/SKILL.md')), /^description: \(pointer\) the other$/m);
   assert.ok(fs.existsSync(path.join(m.home, '.claude/skills/userskill/SKILL.md')));
 });
 
@@ -742,7 +742,7 @@ test('#1107 an uninstall writes no hook copy, no hook entry and no pointer where
   assert.equal(m.go(), 0, m.text());
   assert.ok(!fs.existsSync(copyDir(m.home)), m.text());
   assert.ok(!read(path.join(m.home, '.claude/settings.json')).includes(MARK), m.text());
-  assert.ok(!fs.existsSync(path.join(m.home, '.claude/skills/train-review')), m.text());
+  assert.ok(!fs.existsSync(path.join(m.home, '.claude/skills/train-review')) && !fs.existsSync(path.join(m.home, '.agents')), m.text());
 });
 
 // protects: #1107, a tw tab that holds the dispatcher's worktree is named as tw's, and its loop ends once the schedule drops the deployment

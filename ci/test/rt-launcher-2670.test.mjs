@@ -17,6 +17,8 @@ after(() => fs.rmSync(dir, { recursive: true, force: true }));
 const scratch = (name) => fs.mkdtempSync(path.join(dir, `${name}-`));
 const own = (rel) => path.join(system.systemRoot(), rel);
 const LAUNCHER = own('bin/rt');
+/** bin/rt as 0.8.9 and 0.8.10 installed it. */
+const LAUNCHER_1 = own('ci/test/fixtures/rt-launcher-1.sh');
 const INSTALL = `curl -fsSL https://github.com/${system.PUBLIC_SOURCE}/releases/latest/download/install.sh | sh`;
 const SHELLS = [['dash'], ['bash', '--posix']];
 const NODE = '24.1.2';
@@ -91,7 +93,7 @@ test('[2670-7a4f6f] rt version names the release, its rule and the Node in each 
     assert.deepEqual([r.status, r.err], [0, '']);
     return r.out.trimEnd().split('\n');
   };
-  assert.deepEqual(lines(bare), ['launcher  4', `release   none is installed: ${INSTALL}`]);
+  assert.deepEqual(lines(bare), ['launcher  5', `release   none is installed: ${INSTALL}`]);
   for (const v of ['0.9.2', '0.9.10', '0.9.9']) m.install(v, { runtimeLaid: false });
   const none = `node      none that is 24 or newer (no Node on the PATH): ${INSTALL}`;
   const at = (v) => path.join(m.versions, v, 'rational-trains');
@@ -102,9 +104,9 @@ test('[2670-7a4f6f] rt version names the release, its rule and the Node in each 
     [bare, {}, `release   0.9.10 (the newest installed release)  ${at('0.9.10')}`],
     [m.home, {}, `release   0.9.10 (the newest installed release)  ${at('0.9.10')}`],
   ];
-  for (const [cwd, env, release] of cases) assert.deepEqual(lines(cwd, env), ['launcher  4', release, none]);
+  for (const [cwd, env, release] of cases) assert.deepEqual(lines(cwd, env), ['launcher  5', release, none]);
   m.runtime(NODE);
-  for (const [cwd, env, release] of cases) assert.deepEqual(lines(cwd, env), ['launcher  4', release, `node      ${NODE}  ${path.join(m.versions, `../runtimes/node-${NODE}/bin/node`).replace('versions/../', '')}`]);
+  for (const [cwd, env, release] of cases) assert.deepEqual(lines(cwd, env), ['launcher  5', release, `node      ${NODE}  ${path.join(m.versions, `../runtimes/node-${NODE}/bin/node`).replace('versions/../', '')}`]);
   assert.match(lines(bare, { RT_VERSION: '0.9.11' })[1], /^release {3}0\.9\.11 \(RT_VERSION names it\), not installed/);
   assert.ok(!fs.existsSync(path.join(m.versions, '0.9.11')));
 });
@@ -124,6 +126,19 @@ test("[2670-9b8662] the machine's commands run the newest installed release and 
   assert.deepEqual(m.run(product, ['status']), { status: 1, out: '', err: "rt: release 0.8.8 (this checkout's copy) is older than rt, and answers rt doctor and rt version alone\n" });
   m.install('0.8.7', { legacy: true });
   assert.deepEqual(m.ran(product, ['doctor', '--json'], { env: { RT_VERSION: '0.8.7' } }).args, ['--root', product, '--json']);
+});
+
+// protects: skill answered by the checkout's release, which may not know it, or refused under RT_VERSION by the release it names (process)
+test('[2864-0a77d5] this launcher gives skill to the newest release, RT_VERSION passed on, and an older one to the checkout\'s own', () => {
+  const m = machine();
+  m.install('0.9.1');
+  const newest = m.install('0.9.2');
+  const product = checkout('rational-trains', '0.9.1');
+  const by = (root) => ({ file: `${root}/train/rt.mjs`, args: [`--checkout=${product}`, 'skill', 'train-groom'], node: NODE, bare: `v${NODE}` });
+  for (const env of [{}, { RT_VERSION: '0.9.1' }, { RT_VERSION: '0.8.1' }]) assert.deepEqual(m.ran(product, ['skill', 'train-groom'], { env }), by(newest));
+  assert.deepEqual(m.ran(product, ['skill', 'train-groom'], { launcher: LAUNCHER_1 }), by(`${product}/rational-trains`));
+  const [now, older] = [LAUNCHER, LAUNCHER_1].map((file) => Number(/^ *launcher=(\d+)$/m.exec(fs.readFileSync(file, 'utf8'))[1]));
+  assert.ok(now > older && now > 4, `${now} is over each number a release without skill has`);
 });
 
 // protects: a copy run on another release's Node where its own is laid, or on one below its floor (process)

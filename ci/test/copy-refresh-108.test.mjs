@@ -2,24 +2,32 @@ import '../../lib/test-names.mjs';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
 import { boundaryPaths } from '../../move/paths.mjs';
+import { processRows, running, seenRows } from '../../lib/supervise.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
 import { assetNames, buildArtifact, MANIFEST, SUMS } from '../../train/release-artifact.mjs';
 import { changesBetween, fetchRelease, fetchTag, FIRST_ARTIFACT, refresh as refreshIn, Refused } from '../copy-refresh.mjs';
 import { artifactFiles, releaseRepo, REPOSITORY_OWN } from '../../lib/release-names.mjs';
 import { COPY_FILE, LICENCE } from '../copy-integrity.mjs';
-import { copySystem } from './fixtures/product.mjs';
+import { copySystem, limitTools, runNode, withPath } from './fixtures/product.mjs';
 
 const TOOL = path.join(systemRoot(), 'ci/copy-refresh.mjs');
 const SOURCE = 'example-owner/example-repo';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'copy-refresh-108-'));
-after(() => fs.rmSync(dir, { recursive: true, force: true }));
+const REAL_PATH = process.env.PATH;
+const limits = limitTools(path.join(dir, 'bin'));
+process.env.PATH = limits.PATH;
+after(() => {
+  const reached = limits.reached();
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.deepEqual(reached, []);
+});
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const write = (root, files) => {
@@ -28,7 +36,7 @@ const write = (root, files) => {
     fs.writeFileSync(path.join(root, rel), text);
   }
 };
-const refresh = (root, ...args) => spawnSync(process.execPath, [TOOL, '--root', root, '--from', SYSTEM, ...args], { encoding: 'utf8' });
+const refresh = (root, ...args) => runNode([TOOL, '--root', root, '--from', SYSTEM, ...args]);
 const filesUnder = (root, sub) =>
   fs
     .readdirSync(path.join(root, sub), { recursive: true, withFileTypes: true })
@@ -109,7 +117,7 @@ test('a refresh to a later tag leaves exactly its system files and a record --ch
   assert.deepEqual(outside(), kept);
   const record = fs.readFileSync(path.join(root, COPY_FILE), 'utf8').split('\n');
   assert.deepEqual(record.slice(0, 2), [`source ${SOURCE}`, `commit ${git(SYSTEM, 'rev-parse', 'v0.2.0^{commit}').trim()}`]);
-  const checked = spawnSync(process.execPath, [path.join(root, SYSTEM_FOLDER, 'ci/copy-integrity.mjs'), '--check', '--root', root], { encoding: 'utf8' });
+  const checked = runNode([path.join(root, SYSTEM_FOLDER, 'ci/copy-integrity.mjs'), '--check', '--root', root]);
   assert.equal(checked.status, 0, checked.stdout);
   assert.match(r.stdout, /^copy refresh: rational-trains\/ 0\.1\.0 → 0\.2\.0 \(example-owner\/example-repo v0\.2\.0 at [0-9a-f]{12}\): 1 added, 3 changed, 1 removed\n/);
   assert.match(r.stdout, /\nBreaking between 0\.1\.0 and 0\.2\.0, the manual steps for the product train's \*\*Manual:\*\* line \(oldest first\):\n {2}0\.2\.0\n {2}- \*\*A setting renamed\*\* \(#3\): run `setup\.sh --tables` by hand\.\nChanged between 0\.1\.0 and 0\.2\.0 \(oldest first\):\n {2}0\.1\.1\n {2}- \*\*A fix\*\* \(#2\)\.\n {2}0\.2\.0\n {2}- \*\*A feature\*\* \(#4\)\.\n$/);
@@ -118,7 +126,7 @@ test('a refresh to a later tag leaves exactly its system files and a record --ch
 test('#178 a refresh of a recorded copy with no VERSION lists every release from 0.0.0, never as a first copy', () => {
   const root = productAt('v0.1.0');
   fs.rmSync(path.join(root, SYSTEM_FOLDER, 'VERSION'));
-  const rewritten = spawnSync(process.execPath, [path.join(root, SYSTEM_FOLDER, 'ci/copy-integrity.mjs'), '--write', '--source', 'example-owner/example-product', '--commit', 'c0ffee0', '--root', root], { encoding: 'utf8' });
+  const rewritten = runNode([path.join(root, SYSTEM_FOLDER, 'ci/copy-integrity.mjs'), '--write', '--source', 'example-owner/example-product', '--commit', 'c0ffee0', '--root', root]);
   assert.equal(rewritten.status, 0, rewritten.stderr + rewritten.stdout);
   const r = refresh(root, '--to', 'v0.2.0', '--source', SOURCE);
   assert.equal(r.status, 0, r.stderr + r.stdout);
@@ -131,7 +139,7 @@ test('#178 a refresh of a recorded copy with no VERSION lists every release from
 test("#252 a copy with no VERSION and no --source takes RT_SYSTEM_REPO, never the record's source, and refuses with none (#1969: unset is the public source)", () => {
   const root = productAt('v0.1.0');
   fs.rmSync(path.join(root, SYSTEM_FOLDER, 'VERSION'));
-  const era = spawnSync(process.execPath, [path.join(root, SYSTEM_FOLDER, 'ci/copy-integrity.mjs'), '--write', '--source', 'example-owner/example-product', '--commit', 'c0ffee0', '--root', root], { encoding: 'utf8' });
+  const era = runNode([path.join(root, SYSTEM_FOLDER, 'ci/copy-integrity.mjs'), '--write', '--source', 'example-owner/example-product', '--commit', 'c0ffee0', '--root', root]);
   assert.equal(era.status, 0, era.stderr + era.stdout);
   const record = fs.readFileSync(path.join(root, COPY_FILE), 'utf8');
   const conf = path.join(root, 'rational-trains.product.conf');
@@ -149,7 +157,7 @@ test("#252 a copy with no VERSION and no --source takes RT_SYSTEM_REPO, never th
 
 test("#252 the new copy's record is written with RT_PRODUCT_ROOT on the refreshed root, not the one inherited", () => {
   const root = productAt('v0.1.0');
-  const r = spawnSync(process.execPath, [TOOL, '--root', root, '--from', SYSTEM, '--to', 'v0.2.0'], { encoding: 'utf8', env: { ...process.env, RT_PRODUCT_ROOT: systemRoot() } });
+  const r = runNode([TOOL, '--root', root, '--from', SYSTEM, '--to', 'v0.2.0'], { env: { ...process.env, RT_PRODUCT_ROOT: systemRoot() } });
   assert.equal(r.status, 0, r.stderr + r.stdout);
 });
 
@@ -344,7 +352,7 @@ test('#944 a repository gh may not read, gh signed out or missing, or GitHub not
   assert.equal(down.message, `gh could not read ${SOURCE}'s release v0.2.0 (error connecting to api.github.com): nothing is copied; refresh again once GitHub answers`);
 });
 
-// protects: #1020, a git fetch that never ends holding the release queue's lock
+// protects: [2854-1064dc] #1020, a git fetch that never ends holding the release queue's lock, or its transport helper left running (process)
 test('#1020 a fetch whose server never answers is stopped at its timeout and ends as a failure', async () => {
   const sockets = [];
   const server = net.createServer((socket) => sockets.push(socket));
@@ -352,10 +360,53 @@ test('#1020 a fetch whose server never answers is stopped at its timeout and end
   try {
     const from = `http://127.0.0.1:${server.address().port}/stalled.git`;
     const started = Date.now();
-    assert.throws(() => fetchTag({ from, tag: 'v0.2.0', dir: fs.mkdtempSync(path.join(dir, 'stalled-')), timeout: 1500 }), /^Error: git -C fetch -q --depth did not end within 2 s, so it was stopped$/);
+    // The limit is each step's, the git init before the fetch too: the real tools alone, with room for it.
+    await withPath(REAL_PATH, () => assert.throws(() => fetchTag({ from, tag: 'v0.2.0', dir: fs.mkdtempSync(path.join(dir, 'stalled-')), timeout: 8000 }), /^Error: git -C fetch -q --depth did not end within 8 s, so it was stopped; /));
+    assert.deepEqual(seenRows(processRows() ?? [], { limitMs: 60_000 }).filter((p) => p.command.includes(from)), []);
     assert.ok(Date.now() - started < 30_000, 'stopped at its timeout, not when the server gives up');
   } finally {
     for (const socket of sockets) socket.destroy();
     server.close();
   }
 });
+
+const script = (name, text) => {
+  const file = path.join(dir, name);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text, { mode: 0o755 });
+  return file;
+};
+const FOREVER = 'while :; do sleep 1; done';
+
+// protects: a child of this file that never ends holding the run until its limit, with nothing said (process)
+test('[2854-2150a0] a child that never ends fails with its step: a git of the setup, a step of a refresh, a node program', async () => {
+  const hangs = script('hangs/git', `#!/bin/sh\necho "said before the limit"\n${FOREVER}\n`);
+  const hung = limitTools(path.join(dir, 'bin-hung'), { limitMs: 5000, real: { git: hangs } });
+  await withPath(hung.PATH, () => assert.throws(() => git(dir, 'commit', '-qm', 'the setup'), /git -c user\.name=t -c user\.email=t@t commit -qm the setup did not end within 5 s, so it was stopped; its output so far:\nsaid before the limit/));
+  assert.equal(hung.reached().length, 1);
+
+  git(SYSTEM, 'switch', '-q', '-c', 'hangs');
+  write(SYSTEM, { VERSION: '0.4.0\n', 'ci/copy-integrity.mjs': 'setInterval(() => {}, 60_000);\n' });
+  git(SYSTEM, 'commit', '-qam', '0.4.0');
+  git(SYSTEM, 'tag', '-a', 'v0.4.0', '-m', '0.4.0');
+  git(SYSTEM, 'switch', '-q', 'main');
+  const root = fs.mkdtempSync(path.join(dir, 'product-hangs-'));
+  git(root, 'init', '-q', '-b', 'main');
+  assert.throws(() => refreshIn({ root, tag: 'v0.4.0', from: SYSTEM, source: SOURCE, timeout: 3000, log: lines() }), /the copy is laid, but its record is not: node \S+copy-integrity\.mjs --write .* did not end within 3 s, so it was stopped/);
+  assert.throws(() => runNode([path.join(root, SYSTEM_FOLDER, 'ci/copy-integrity.mjs'), '--check'], {}, 3000), /^Error: node \S+copy-integrity\.mjs --check did not end within 3 s, so it was stopped/);
+});
+
+// protects: a limit that ends the command alone, its group left running or its output held open for ever (process)
+for (const [name, own] of [
+  ['a child that ignores TERM', `trap '' TERM\n${FOREVER}`],
+  ['a child that ends on TERM, its descendant holding the output open', 'wait'],
+]) {
+  test(`[2854-5591f0] ${name} is ended at the limit, with all it started and the named failure`, async () => {
+    const at = fs.mkdtempSync(path.join(dir, 'resists-'));
+    const child = script(path.join(path.basename(at), 'git'), `#!/bin/sh\nsh -c 'trap "" TERM; echo $$ > "$0/below"; ${FOREVER}' ${at} &\necho $$ > ${at}/own\necho "said before the limit"\n${own}\n`);
+    const hung = limitTools(path.join(at, 'bin'), { limitMs: 5000, graceMs: 1000, real: { git: child } });
+    await withPath(hung.PATH, () => assert.throws(() => git(dir, 'fetch'), /git .*fetch did not end within 5 s, so it was stopped; its output so far:\nsaid before the limit/));
+    const pids = ['own', 'below'].map((f) => Number(fs.readFileSync(path.join(at, f), 'utf8')));
+    assert.deepEqual(pids.map(running), [false, false]);
+  });
+}

@@ -55,13 +55,15 @@ const COMMANDS = Object.freeze({
   upgrade: { about: 'moves this checkout\'s deployment, or with --all every one on this machine, to the newest release; --pin moves one from its committed copy to a pin, and --unpin back', argv: (checkout, args) => ['upgrade.mjs', ...(checkout ? ['--checkout', checkout] : []), ...args] },
   lay: { about: 'lays the release this checkout\'s pin names into its rational-trains/, and does nothing else', argv: (checkout, args) => ['../lib/lay.mjs', ...(checkout ? ['--root', checkout] : []), ...args] },
   tick: { about: 'runs the dispatcher\'s tick in the worktree --checkout names, its pinned release laid first: the schedule\'s command', argv: (_checkout, args) => ['rt-tick.mjs', ...args] },
+  // After the --, whatever a person types is a name, never an option.
+  skill: { about: 'prints a skill\'s text from the release this checkout runs; with no name, lists that release\'s skills', argv: (checkout, args) => ['rt-skill.mjs', ...(checkout ? ['--checkout', checkout] : []), '--', ...args] },
   prune: { about: 'removes the installed releases and Nodes that nothing on this machine uses', argv: (_checkout, args) => ['release-prune.mjs', ...args] },
 });
 
 const list = () => ['usage: rt <command> [arguments]', ...Object.entries({ ...COMMANDS, version: { about: 'which release and which Node run here, and why' } }).map(([name, { about }]) => `  ${name.padEnd(9)} ${about}`)].join('\n');
 
-/** The commands bin/rt gives the newest release, whatever the checkout names. `lay` is one from launcher 2 on, `tick` from 3 on. */
-const MACHINE = Object.freeze(['setup', 'check', 'upgrade', 'prune', 'tick']);
+/** The commands bin/rt gives the newest release, whatever the checkout names. `lay` is one from launcher 2 on, `tick` from 3 on, `skill` from 5 on. */
+const MACHINE = Object.freeze(['setup', 'check', 'upgrade', 'prune', 'tick', 'skill']);
 
 /** @param {string} script @param {string[]} args */
 function start(script, args) {

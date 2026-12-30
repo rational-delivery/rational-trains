@@ -1,7 +1,6 @@
 // @ts-check
 // #1265: what only the writer's machine knows: the usage windows, each running train's conductor pane and spend.
 // Every reader is imported lazily and softly, so a fact that cannot be read is null with its reason, never the snapshot's failure.
-import os from 'node:os';
 import path from 'node:path';
 
 /** @param {unknown} e */
@@ -65,14 +64,14 @@ const spendOf = (t) => ({
   unpriced: t.tot.unpriced,
 });
 
-/** One read of every train's transcripts on from the last tick's offsets (train-cost.mjs), kept in one cache file. @param {number[]} trains @param {{ file: string, projects: string, now: Date, env: NodeJS.ProcessEnv, deployment: string | null }} o */
+/** One read of every train's transcripts on from the last tick's offsets (train-cost.mjs), kept in one cache file. @param {number[]} trains @param {{ file: string, projects: string | string[] | null, now: Date, env: NodeJS.ProcessEnv, deployment: string | null }} o */
 async function spendsOf(trains, { file, projects, now, env, deployment }) {
   const C = await import('../watch/train-cost.mjs');
   const cache = C.loadSpend(file);
   /** @type {Map<number, { value: ReturnType<typeof spendOf> | null, why: string | null }>} */
   const out = new Map();
   for (const n of trains) {
-    const { t, why } = await C.readTrain(cache, n, { projects, now: now.getTime(), places: C.conductorPlaces(n, { env, deployment }) });
+    const { t, why } = await C.readTrain(cache, n, { projects, env, now: now.getTime(), places: C.conductorPlaces(n, { env, deployment }) });
     out.set(n, t?.files.length ? read(spendOf(t)) : unread(String(why)));
   }
   C.saveSpend(file, cache, trains);
@@ -102,9 +101,9 @@ const spendFile = async (env, deployment) => path.join((await import('../../lib/
 /**
  * Never throws. `trains` are the running ones whose conductor would run here.
  * `lockDir`: the dispatcher's state folder, where its lock is (#1857 C3), `dir` where it names none.
- * @param {{ trains?: number[], dir: string, lockDir?: string | null, deployment?: string | null, env?: NodeJS.ProcessEnv, now?: Date, projects?: string, cacheFile?: string }} o
+ * @param {{ trains?: number[], dir: string, lockDir?: string | null, deployment?: string | null, env?: NodeJS.ProcessEnv, now?: Date, projects?: string | string[] | null, cacheFile?: string }} o
  */
-export async function localFacts({ trains = [], dir, lockDir = null, deployment = null, env = process.env, now = new Date(), projects = path.join(env.HOME || os.homedir(), '.claude', 'projects'), cacheFile }) {
+export async function localFacts({ trains = [], dir, lockDir = null, deployment = null, env = process.env, now = new Date(), projects = null, cacheFile }) {
   const windows = await soft(() => windowsOf(env, now), 'the usage windows');
   const reserves = await soft(() => reservesOf(env), 'the reserves');
   const c = { tmux: env.DISPATCH_TMUX || 'tmux', deployment, stateDir: dir };

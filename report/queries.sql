@@ -371,3 +371,25 @@ SELECT w.wk, IF(COUNT(n.tool) = 0, 'not measured', 'measured') reading, NULLIF(C
        ROUND(100 * SAFE_DIVIDE(SUM(IF(n.whole = 1, n.caught, 0)), SUM(IF(n.whole = 1, n.caught + n.survived, 0))), 1) score_pct
 FROM (SELECT DISTINCT wk FROM runs) w LEFT JOIN newest n ON n.wk = w.wk AND n.place = 1
 GROUP BY 1 ORDER BY 1;
+
+-- 32. The test time by week (#2855), against RT_TEST_SECONDS_BUDGET: the median, over the week's full, clean runs that passed
+--     without coverage, of the summed seconds and the cases of the deployment's own test files. A run counts only with every
+--     file's time known: a JUnit row written before 0.8.14 may hold an unknown time as 0 (quality/suite-time.mjs, TIMED_RELEASE).
+--     A week with none reads "not measured", its figures NULL, never 0.
+WITH runs AS (
+  SELECT FORMAT_DATE('%G-W%V', DATE(started_at, '{{time_zone}}')) wk, run_id, vitest_seconds,
+         verdict = 'PASSED' AND IFNULL(scope, 'full') = 'full' AND NOT IFNULL(coverage_build, FALSE) AND NOT IFNULL(survey, FALSE) whole
+  FROM `{{project}}.{{dataset}}.test_runs_latest` WHERE NOT IFNULL(dirty, FALSE) AND repo = '{{journal_repo}}'
+),
+timed AS (
+  SELECT r.wk, r.run_id, SUM(f.seconds) seconds, IF(COUNTIF(f.tests IS NULL) = 0, SUM(f.tests), NULL) cases
+  FROM runs r JOIN `{{project}}.{{dataset}}.test_files_latest` f ON f.run_id = r.run_id
+  WHERE r.whole AND NOT STARTS_WITH(f.path, 'rational-trains/') AND f.repo = '{{journal_repo}}'
+  GROUP BY 1, 2
+  HAVING COUNTIF(f.seconds IS NULL OR NOT (f.suite IN ('reviewer', 'ci') OR (f.suite = '' AND r.vitest_seconds IS NOT NULL)
+    OR REGEXP_CONTAINS(IFNULL(f.rt_version, ''), r'^(0[.]8[.](1[4-9]|[2-9][0-9]|[1-9][0-9][0-9]+)|0[.](9|[1-9][0-9]+)[.][0-9]+|[1-9][0-9]*[.][0-9]+[.][0-9]+)([.]|$)'))) = 0
+)
+SELECT w.wk, IF(COUNT(t.run_id) = 0, 'not measured', 'measured') reading, NULLIF(COUNT(t.run_id), 0) runs,
+       ROUND(APPROX_QUANTILES(t.seconds, 2)[OFFSET(1)]) test_seconds, APPROX_QUANTILES(t.cases, 2)[OFFSET(1)] test_cases
+FROM (SELECT DISTINCT wk FROM runs) w LEFT JOIN timed t ON t.wk = w.wk
+GROUP BY 1 ORDER BY 1;

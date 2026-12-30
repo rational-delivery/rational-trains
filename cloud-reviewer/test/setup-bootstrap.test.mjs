@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { copySystem } from '../../ci/test/fixtures/product.mjs';
+import { copySystem, limitTools, runNode, withPath } from '../../ci/test/fixtures/product.mjs';
 import { OLD_PRODUCT_LABEL } from '../../lib/product.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { isProductLabel, loadSettings, parseEnvFile } from '../../lib/settings.mjs';
@@ -20,7 +20,13 @@ import { fingerprint, MANIFEST, readManifest } from '../../train/setup/templates
 const SOURCE = 'example-owner/example-system';
 const PRODUCT_REPO = 'example-owner/example-product';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-bootstrap-'));
-after(() => fs.rmSync(dir, { recursive: true, force: true }));
+const limits = limitTools(path.join(dir, 'bin'));
+process.env.PATH = limits.PATH;
+after(() => {
+  const reached = limits.reached();
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.deepEqual(reached, []);
+});
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const write = (root, files) => {
@@ -105,7 +111,7 @@ test('a first copy is one commit on its own branch, with the copy, the skills, t
   assert.equal(fs.readFileSync(path.join(root, 'rational-trains.product.conf'), 'utf8'), `${STARTER_CONF}RT_PRODUCT_LABEL=example-product\n`, "the repository's name is its side label (rt#70)");
   assert.equal(fs.readFileSync(path.join(root, 'VERSION'), 'utf8'), '0.0.0\n');
   assert.match(fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8'), /^# Changelog\n\n<!-- new entries go directly below this line -->\n$/);
-  const checked = spawnSync(process.execPath, [path.join(root, 'rational-trains/ci/copy-integrity.mjs'), '--check', '--root', root], { encoding: 'utf8' });
+  const checked = runNode([path.join(root, 'rational-trains/ci/copy-integrity.mjs'), '--check', '--root', root]);
   assert.equal(checked.status, 0, checked.stdout + checked.stderr);
   assert.match(fake.text(), /git -C .* push -u origin rational-trains\/install-v0\.1\.0/);
   assert.match(fake.text(), /run \/rt-setup/);
@@ -470,16 +476,15 @@ test("#380 a label command's own output is not shown; its errors and its exit st
   const io = pathToFileURL(path.join(systemRoot(), 'train/setup/bootstrap.mjs')).href;
   const child = `console.log(JSON.stringify({ name: 'P1' })); console.error('gh: warned'); process.exit(3)`;
   const script = `import { bootstrapIo } from ${JSON.stringify(io)}; console.log('status', bootstrapIo().run(process.execPath, ['-e', ${JSON.stringify(child)}]).status);`;
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+  const r = runNode(['--input-type=module', '-e', script]);
   assert.equal(r.stdout, 'status 3\n');
   assert.match(r.stderr, /gh: warned/);
 });
 
-// protects: a product with no system folder installs from the plugin alone, its bootstrap found as rt-setup says, then the installed wizard reads it
+// protects: a product with no system folder installs from the plugin's folder alone, as the release rehearsal does, then the installed wizard reads it
 test("#764 from the plugin alone: an empty product's first copy comes from the plugin's own bootstrap, and the installed wizard reads it", async () => {
   const plugin = copySystem(path.join(dir, 'plugins/cache/rational-delivery/rational-trains/0.1.0'), { tests: false });
   const skill = path.join(plugin, 'skills/rt-setup');
-  assert.ok(fs.readFileSync(path.join(skill, 'SKILL.md'), 'utf8').includes("two folders above this skill's base directory"), "rt-setup names where the plugin's bootstrap is");
   const { main: fromPlugin } = await import(pathToFileURL(path.join(skill, '..', '..', 'train/setup/bootstrap.mjs')).href);
 
   const root = fs.mkdtempSync(path.join(dir, 'empty-'));
@@ -506,7 +511,7 @@ test("#764 from the plugin alone: an empty product's first copy comes from the p
   const answers = fs.mkdtempSync(path.join(dir, 'answers-'));
   fs.writeFileSync(path.join(answers, 'gh.out'), '[]\n');
   const wizard = path.join(root, 'rational-trains/train/setup/wizard.mjs');
-  const plan = spawnSync(process.execPath, [wizard, '--plan', '--json', '--quick', '--only', 'product'], { cwd: root, encoding: 'utf8', env: { ...process.env, RT_STUB_ANSWERS: answers } });
+  const plan = runNode([wizard, '--plan', '--json', '--quick', '--only', 'product'], { cwd: root, env: { ...process.env, RT_STUB_ANSWERS: answers } });
   assert.equal(plan.status, 0, plan.stdout + plan.stderr);
   assert.deepEqual(JSON.parse(plan.stdout).steps.map((/** @type {{ id: string }} */ s) => s.id), ['product']);
 });
@@ -562,4 +567,28 @@ test("#800 --label: the product file, the templates and the label commands carry
   assert.equal(await bootstrap(named, other, '--label', 'theirs'), 2, other.text());
   assert.match(other.text(), /RT_PRODUCT_LABEL=ours, and --label theirs would change it/);
   assert.deepEqual(snapshot(named), before);
+});
+
+// protects: a child of this file that never ends holding the run until its limit, with nothing said (process)
+test('[2854-2150a0] a child that never ends fails with its step: a git of the setup, a git and a node program of an inline bootstrap', async () => {
+  const hangs = path.join(fs.mkdtempSync(path.join(dir, 'hangs-')), 'git');
+  fs.writeFileSync(hangs, `#!/bin/sh\ncase " $* " in *" commit "*) echo "said before the limit"; while :; do sleep 1; done ;; esac\nexec '${limits.tools.git}' "$@"\n`, { mode: 0o755 });
+  const hung = limitTools(path.join(dir, 'bin-hung'), { limitMs: 10_000, real: { git: hangs } });
+  const root = product();
+  const fake = fakeIo();
+  await withPath(hung.PATH, async () => {
+    assert.throws(() => git(root, 'commit', '-qm', 'the setup'), /git -c user\.name=t -c user\.email=t@t commit -qm the setup did not end within 10 s, so it was stopped; its output so far:\nsaid before the limit/);
+    assert.equal(await bootstrap(root, fake), 1, fake.text());
+  });
+  assert.match(fake.text(), /git commit failed: git -C \S+ commit -q -m .* did not end within 10 s, so it was stopped/);
+  assert.equal(hung.reached().length, 2, 'both limits are read at the end of the file, whatever the code made of them');
+
+  git(SYSTEM, 'switch', '-q', '-c', 'hangs');
+  write(SYSTEM, { VERSION: '0.1.1\n', 'ci/copy-integrity.mjs': '', 'lib/skills.mjs': 'setInterval(() => {}, 60_000);\n' });
+  git(SYSTEM, 'commit', '-qam', '0.1.1');
+  git(SYSTEM, 'tag', '-a', 'v0.1.1', '-m', '0.1.1');
+  git(SYSTEM, 'switch', '-q', 'main');
+  const skills = fakeIo();
+  assert.equal(await main(['--root', product(), '--source', SOURCE, '--from', SYSTEM, '--to', 'v0.1.1'], { io: skills.io, timeout: 10_000 }), 1, skills.text());
+  assert.match(skills.text(), /the skills were not synced: node \S+lib\/skills\.mjs --sync \S+ did not end within 10 s, so it was stopped/);
 });

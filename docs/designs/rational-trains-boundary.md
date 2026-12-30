@@ -250,11 +250,12 @@ included, has the skills without running anything.
 
 `rational-trains/` is a Claude Code plugin's root: `.claude-plugin/plugin.json`
 carries `name` (`rational-trains`), `version`, `description`, `author` and
-`keywords`, and no component path, so Claude Code scans its default
-`skills/`, which is where the sources above already are. Its skills load as
+`keywords`, and no component path. The marketplace's entry lists its skills:
+the pointers in `plugin/skills/`, not the sources above
+([What the plugin holds](updating.md#what-the-plugin-holds-2866)). They load as
 `rational-trains:<name>`. `rational-trains/ci/test/plugin-1081.test.mjs`
 holds the manifest's shape, and `ci/plugin-check.mjs` has the pinned Claude
-Code validate the plugin as it ships and read every skill, in every cloud run
+Code validate and install the plugin as it ships and list every skill, in every cloud run
 of the system's repository ([Checking it](plugin-ui.md#checking-it), #2547).
 
 - **This repository never loads the plugin** while `.claude/skills/` holds
@@ -265,7 +266,8 @@ of the system's repository ([Checking it](plugin-ui.md#checking-it), #2547).
   its `VERSION` into the manifest (`train/train-release.mjs`). It matters at
   L2, where an installed plugin stays on its version until the manifest's changes.
 - **What it may do without the rest of the system** (#1081's decision): each
-  skill opens with a `**Needs:**` line (the folder at the checkout's root,
+  skill opens with a `**Needs:**` line (its own text from the release the checkout
+  runs, #2868, the folder at the checkout's root,
   `rational-trains.env`, `gh`, the journal, as that skill uses them) and, when
   one is missing, says which in one sentence and stops, before a tool runs
   into a stack trace. The tools already stop with one sentence when
@@ -278,7 +280,7 @@ of the system's repository ([Checking it](plugin-ui.md#checking-it), #2547).
 
   | skill | without the system it |
   |---|---|
-  | `rt-setup` | installs it: `train/setup/bootstrap.mjs` from the plugin's own folder (two above the skill's base directory), its dry run shown first, run on the person's yes, then the installed wizard |
+  | `rt-setup` | installs it: the line that installs `rt`, on the person's yes, then `rt setup` from that release, its dry run shown first, then the installed wizard (#2869) |
   | every other one (`train-*`, `market-evaluation`, `report-pdf`) | says in one sentence that Rational Trains is not installed here, names `/rational-trains:rt-setup` as what installs it, and stops |
 
   The sentence is the same in each skill's **Needs:** line, and
@@ -295,8 +297,8 @@ of the system's repository ([Checking it](plugin-ui.md#checking-it), #2547).
   Its links into `docs/` and `.github/` are this repository's pages, open in a
   checkout of it, and are the rest of the system.
 - **The zip** is `git archive` of the folder: tracked files only, so no
-  `rational-trains.env`, no state, no secret. The README's install block is
-  the three commands.
+  `rational-trains.env`, no state, no secret. The README's offline block makes
+  it, unpacks it, adds the folder as a marketplace and installs from it (#2866).
 - **The marketplace (L2, #762) is in:** `.claude-plugin/marketplace.json`
   at the same root names the marketplace **`rational-delivery`** (the
   methodology, the umbrella for later plugins) and lists one entry,
@@ -648,6 +650,7 @@ place, `lib/system-root.mjs`:
 | A release's commit, its tag and its artifact, from the export (#1971) | `move/publish.mjs` | public source |
 | The addresses the Mac check answers from a local folder, as it installs its own release (#2680) | `ci/macos-check.mjs` `release` | public source |
 | The one source a pinned release that is not installed is fetched from (#2749) | `lib/lay.mjs` | public source |
+| The source of a release `RT_VERSION` names, whose skill `rt skill` prints, when it is not installed (#2864) | `train/rt-skill.mjs` | public source |
 | The source a pinned product's update refuses to leave for a release that is not installed, exit 2 (#2825) | `train/update-pin.mjs` | public source |
 | The one source a release must come from for another machine to fetch it, as the check before a pin and the move itself read it (#2826, #2829) | `train/pin-start.mjs` | public source |
 | The system's own issues, where a train's record and its references go | `train/deployment.mjs` `SYSTEM_ISSUES` | factory |

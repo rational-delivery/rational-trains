@@ -5,7 +5,7 @@
 import { COPY_FILE } from '../ci/copy-integrity.mjs';
 import { compareVersions, FIRST_ARTIFACT } from '../ci/copy-refresh.mjs';
 import { releaseArtifact, releaseTags } from '../lib/code-host/github/releases.mjs';
-import { sourceIn } from '../lib/plugin-refresh.mjs';
+import { sourceIn } from '../lib/marketplace-source.mjs';
 import { RELEASE_TAG } from '../lib/release.mjs';
 import { copyOf } from './copy-offer.mjs';
 import { catalog } from '../lib/plugin-settings.mjs';

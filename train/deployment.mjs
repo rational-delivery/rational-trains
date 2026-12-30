@@ -51,7 +51,7 @@ import { classesVerdict } from '../ci/static/class-files.mjs';
 import { checksHere, eachSaid, heldSaid, LIFT } from '../lib/seams/check-decisions.mjs';
 import { githubApprovals } from '../lib/code-host/github/owners.mjs';
 import { onPath } from '../ci/static/on-path.mjs';
-import { CLAUDE_SETTINGS, pluginVerdict, VERSIONS_ITEM } from '../lib/plugin-settings.mjs';
+import { pluginVerdict, VERSIONS_ITEM } from '../lib/plugin-settings.mjs';
 import { changeWords, wizardChangesOff } from './wizard-changes.mjs';
 import { listPlugins, readVersions, versionsVerdict } from '../lib/plugin-version.mjs';
 import { sourceReleaseItems } from './source-release.mjs';
@@ -325,7 +325,11 @@ function itemsOf(c, io) {
         return refused ? bad(refused) : v;
       },
     },
-    { group: 'The checkout', label: `the plugin in ${CLAUDE_SETTINGS}`, check: () => pluginVerdict(io.root, RT) },
+    {
+      group: 'The checkout',
+      label: "the plugin's registration",
+      check: () => pluginVerdict(io.root, RT, { account: io.env.CLAUDE_CONFIG_DIR?.trim() || path.join(io.home, '.claude') }),
+    },
     { group: 'The checkout', label: VERSIONS_ITEM, check: () => pluginVersionsVerdict(io.root, { env: io.env, list: io.listPlugins, trial: io.root != null && onUpdateTrial(io, io.root) }) },
     ...sourceReleaseItems(io, `${SYSTEM_ISSUES}#2344`, () => accountsIn(settings, io).map((a) => a.dir)),
 

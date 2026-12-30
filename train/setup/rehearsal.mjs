@@ -33,7 +33,7 @@ import { systemRepository } from '../release-artifact.mjs';
 import { ENV_EXAMPLE, KEPT } from '../uninstall.mjs';
 import { directionOff, outOf } from '../wizard-changes.mjs';
 import { HEALTH_FILE, VERDICTS } from '../update-health.mjs';
-import { catalog, CLAUDE_SETTINGS, copyRelease, enables, pinnedSource, readClaudeSettings, ruledIn, skillsIn, teammateSteps } from '../../lib/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS, copyRelease, enables, hasPointers, pinnedSource, readClaudeSettings, ruledIn, skillsIn, teammateSteps } from '../../lib/plugin-settings.mjs';
 import { argsOf, misused, modeRefusal, stateRefusal, tagOf, USAGE, versionRefusal, VIAS, walkOf, walkRefusal } from './rehearsal-args.mjs';
 import { changedIn, checkRed, contentOf, digestOf, inside, layMachines, LOGIN, MACHINE_MARK, OWN_MACHINE, profileEnv, rulesLeft, SIGN_IN, ticksLines, trustOn, untouched, updateApart, updateEnv, updateWhere } from './rehearsal-machine.mjs';
 import { bad, carried, carryOn, create, deleteOf, deleteReleases, failedWhole, follow, gh, lastLine, leftBefore, leftIn, NAME, notesMoved, ok, otherOwner, OWED, owedOf, PREFIX, recordOwed, rehearses, repoAct, runTool, sayOwed, TEAMMATES, staged, toMain, tried, urlOf, WAIT, waiting, wizardCommits } from './rehearsal-repos.mjs';
@@ -463,8 +463,9 @@ const STEPS = {
     if (other.length) return bad(`update.mjs left nothing, and these settings files are not as before the update: ${other.join(', ')}`);
     if (reordered) (repo.lines ??= {}).rollback.push(`${CLAUDE_SETTINGS}: the same content as before the update, its keys in another order, as N's code (v${sys.initial}) from before #1064 writes them`);
     if (kept) (repo.lines ??= {}).rollback.push(`${CLAUDE_SETTINGS}: skillOverrides keeps the rule of ${kept.join(', ')}, which v${sys.target} ships and v${sys.initial} does not, as N's code keeps a newer copy's rule (#827 L3); every other key as before the update`);
+    const stays = repo.plugin?.version === sys.target;
     const same = reordered ? `as before the update, byte for byte but ${CLAUDE_SETTINGS}'s key order, listed below` : kept ? `as before the update but the rule ${CLAUDE_SETTINGS} keeps for v${sys.target}'s newer skills, listed below` : 'byte for byte as before the update';
-    return ok(`update.mjs --to v${sys.initial} --yes, the release before v${sys.target}: the ${heldAs(c, repo)}${viaOf(c, repo) === 'plugin' ? ', the pin and the plugin, which the machine step moved down,' : ''} at v${sys.initial}, each settings file ${same}, nothing left for a person${matesOf(r)}, the check green${r.skills ? `, each of its ${r.skills} skills listed once` : ''}`);
+    return ok(`update.mjs --to v${sys.initial} --yes, the release before v${sys.target}: the ${heldAs(c, repo)}${viaOf(c, repo) !== 'plugin' ? '' : stays ? ' and the pin' : ', the pin and the plugin, which the machine step moved down,'} at v${sys.initial}${stays ? `, the plugin's pointers left at v${sys.target}` : ''}, each settings file ${same}, nothing left for a person${matesOf(r)}, the check green${r.skills ? `, each of its ${r.skills} skills listed once` : ''}`);
   },
   health: (c, repo) => {
     const { target } = /** @type {System} */ (c.state.system);
@@ -638,7 +639,7 @@ function reach(c, repo, to, rung) {
   const moved = follow(c, dir, envOf(c, repo)) ?? offPin(c, repo, to) ?? (copyIn(c, repo) === to ? plugin && pinOf(c, repo, to) : `the checkout's ${heldAs(c, repo)} reads ${copyIn(c, repo) ?? 'no version'}, not ${to}`);
   if (moved) return bad(`update.mjs left nothing, and still: ${moved}`);
   if (readLedger(ledgerFile(homeOf(c, repo, true), repo.name)).update) return bad("update.mjs left nothing, and the machine's ledger still holds the update's range: its machine step did not pass");
-  const session = plugin ? refreshed(c, repo, dir, to) : null;
+  const session = plugin ? refreshed(c, repo, dir, { to, down: rung === 'rollback' }) : null;
   if (typeof session === 'string') return bad(session);
   const red = checkRed(c, tool(c, repo, 'train/deployment.mjs', checkArgs(c, repo)));
   return red ? bad(`the check after the ${rung}: ${red}`) : { ...said, skills: session?.skills ?? null };
@@ -679,13 +680,14 @@ function aboveSummary(text) {
 
 /**
  * #950: the plugin as the update's machine step refreshed it, read and never refreshed here, then a session on it.
- * @param {Ctx} c @param {Repo} repo @param {string} dir @param {string} target @returns {{ version: string, skills: number } | string}
+ * A rollback leaves a plugin of pointers where it is (#2867).
+ * @param {Ctx} c @param {Repo} repo @param {string} dir @param {{ to: string, down: boolean }} o @returns {{ version: string, skills: number } | string}
  */
-function refreshed(c, repo, dir, target) {
+function refreshed(c, repo, dir, { to, down }) {
   const env = profileEnv(c, repo, 'profile');
   const got = installedIn(c, dir, env);
   if (typeof got === 'string') return got;
-  if (got.version !== target) return `the plugin is ${got.version ?? 'of no version'} after the machine step's refresh, the pin v${target}: a skew left in place`;
+  if (got.version !== to && !(down && got.version === c.state.system?.target && hasPointers(got.at))) return `the plugin is ${got.version ?? 'of no version'} after the machine step's refresh, the pin v${to}: a skew left in place`;
   repo.plugin = { root: got.at, version: got.version };
   const agree = runTool(c, got.at, 'lib/plugin-version.mjs', ['--root', dir, '--plugin-root', got.at], { cwd: dir, env });
   return agree.status === 0 ? sessionOf(c, dir, env) : `the plugin and the copy: ${lastLine(agree)}`;

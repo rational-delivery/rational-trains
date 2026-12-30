@@ -24,6 +24,7 @@ import { moveStatus } from '../quality/statuses.mjs';
 import { writeStore } from '../quality/journal.mjs';
 import { readTrainReviews, trainSection } from '../quality/train-reviews.mjs';
 import { readRailgun, trainReportSection } from '../quality/railgun-report.mjs';
+import { testTimeOf, testTimeSection } from '../quality/suite-time.mjs';
 import { recordNotRead } from '../quality/read-refusals.mjs';
 import { checkJournal, journalSection } from '../quality/journal-check.mjs';
 import { readSleeps, sleepsDuring, sleptText } from '../train/host-clock.mjs';
@@ -373,7 +374,7 @@ export function renderTrain(cars, onMachine = false) {
 }
 
 // The train-level reviews of its record beside the per-car table, never added into it.
-export function renderTrainReport(cars, store, { journal = null, speed = undefined, onMachine = false } = {}) {
+export function renderTrainReport(cars, store, { journal = null, speed = undefined, testTime = undefined, onMachine = false } = {}) {
   const section =
     store instanceof Error
       ? `### Train-level reviews\n\n**Not shown: the train's record could not be read** (${String(store.message).slice(0, 200)}). Nothing is added into the per-car figures above either way.`
@@ -381,7 +382,8 @@ export function renderTrainReport(cars, store, { journal = null, speed = undefin
         ? trainSection(store)
         : '### Train-level reviews\n\n_Not shown: name the train (`--issue <train issue>`) and its train-level reviews are read from its record. Nothing is added into the per-car figures above either way._';
   const triple = speed === undefined ? '' : `\n\n${trainReportSection(speed)}`;
-  return `${renderTrain(cars, onMachine)}\n\n${section}${triple}${journal ? `\n\n${journalSection(journal)}` : ''}`;
+  const tests = testTime === undefined ? '' : `\n\n${testTimeSection(testTime)}`;
+  return `${renderTrain(cars, onMachine)}\n\n${section}${triple}${tests}${journal ? `\n\n${journalSection(journal)}` : ''}`;
 }
 
 // Rate limits retried: the data is written first, and a limit must not stop the comment after it.
@@ -812,7 +814,7 @@ async function main() {
         await recordNotRead({ source: 'car-report.mjs', part: 'the speed figures', error: speed, train: Number(a.issue) });
       }
     }
-    const body = renderTrainReport(withRequested(cars, (car) => issueOfBranch(views.get(car.pr).headRefName) ?? issueOfTitle(views.get(car.pr).title)), store, { journal, speed, onMachine: writeStore() === 'sqlite' });
+    const body = renderTrainReport(withRequested(cars, (car) => issueOfBranch(views.get(car.pr).headRefName) ?? issueOfTitle(views.get(car.pr).title)), store, { journal, speed, testTime: a.issue ? await testTimeOf(a.issue) : null, onMachine: writeStore() === 'sqlite' });
     if (a.issue) ghText(['issue', 'comment', a.issue, '--body-file', '-'], body);
     process.stdout.write(body + '\n');
     return;

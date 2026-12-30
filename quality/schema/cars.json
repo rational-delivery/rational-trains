@@ -1,7 +1,7 @@
 [
   { "name": "pr", "type": "INTEGER", "mode": "REQUIRED", "description": "The car's PR: the key." },
   { "name": "recorded_at", "type": "TIMESTAMP", "mode": "REQUIRED", "description": "When this row was written. View cars_latest keeps the newest per PR." },
-  { "name": "source", "type": "STRING", "mode": "REQUIRED", "description": "sync (rational-trains/quality/sync.mjs, from GitHub) or backfill." },
+  { "name": "source", "type": "STRING", "mode": "REQUIRED", "description": "sync (rational-trains/quality/sync.mjs, from GitHub), backfill, or transcript-repair (#2863: sync.mjs --repair, a merged car's developer columns read again from its transcript, which cars_latest takes)." },
   { "name": "car_issue", "type": "INTEGER", "mode": "NULLABLE", "description": "The issue the PR closes (GitHub's closing references), the first when there are several." },
   { "name": "train_issue", "type": "INTEGER", "mode": "NULLABLE", "description": "The car issue's sub-issue parent: the train." },
   { "name": "version", "type": "STRING", "mode": "NULLABLE", "description": "The release, three digits, from the PR title (v0.1.206.0 -> 0.1.206)." },
@@ -13,7 +13,7 @@
   { "name": "opened_at", "type": "TIMESTAMP", "mode": "NULLABLE", "description": "When the PR was opened." },
   { "name": "merged_at", "type": "TIMESTAMP", "mode": "NULLABLE", "description": "When it merged." },
   { "name": "url", "type": "STRING", "mode": "NULLABLE", "description": "The PR on GitHub." },
-  { "name": "developer_effort", "type": "STRING", "mode": "NULLABLE", "description": "#989: the effort the car's developer session ran at, read from its own subagent transcript (perTurnEffort, every turn agreeing) in the session the row is written from (#1046: never CLAUDE_EFFORT, which every session's tools get, the conductor's too); null where that transcript is not there or its turns disagree. cars_latest keeps the newest one written while the PR was open." },
+  { "name": "developer_effort", "type": "STRING", "mode": "NULLABLE", "description": "#989: the effort the car's developer session ran at, read from its own subagent transcript (perTurnEffort, every turn agreeing) in the session the row is written from (#1046: never CLAUDE_EFFORT, which every session's tools get, the conductor's too); null where that transcript is not there or its turns disagree. cars_latest keeps the newest one written while the PR was open, or by a transcript-repair after it (#2863)." },
   { "name": "developer_model", "type": "STRING", "mode": "NULLABLE", "description": "#989: the model the car's developer session ran on (its transcript's message.model, #1046), read as developer_effort is." },
   { "name": "set_developer_effort", "type": "STRING", "mode": "NULLABLE", "description": "#989: the developer effort the car's settings said: its issue's **Developer effort:** line, else the dispatcher's configuration (DISPATCH_DEVELOPER_EFFORT, dispatch.env, ROLES). Null for a refused line." },
   { "name": "set_review_effort", "type": "STRING", "mode": "NULLABLE", "description": "#989: the car's **Review effort:** line, else claude-pr.mjs's default (high). What each review ran at is review_runs.effort." },

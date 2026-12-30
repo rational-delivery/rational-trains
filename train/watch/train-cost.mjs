@@ -16,7 +16,6 @@ const [, , trainArg, outFile] = process.argv;
 const N = Number(trainArg);
 if (MAIN && (!Number.isInteger(N) || !outFile)) { console.error('usage: train-cost.mjs <train number> <output file>'); process.exit(64); }
 
-const PROJECTS = path.join(os.homedir(), '.claude', 'projects');
 /** @type {any} */
 let S = null;
 let unloaded = null;
@@ -71,7 +70,7 @@ async function headOf(p) {
   return null;
 }
 
-const listDir = (d) => { try { return fs.readdirSync(d); } catch { return []; } };
+const jsonlIn = (d) => S.entriesOf(d).map((e) => e.name).filter((f) => f.endsWith('.jsonl')).map((f) => path.join(d, f));
 const mtimeOf = (p) => { try { return fs.statSync(p).mtimeMs; } catch { return null; } };
 
 /** Claude Code's folder name for a working directory. @param {string} dir */
@@ -86,11 +85,10 @@ export function conductorPlaces(n, { env = process.env, home = env.HOME || os.ho
   return [...new Set([path.join(conductorsDir(home, deployment), String(n)), checkout].filter(Boolean).flatMap((d) => [d, real(d)]))];
 }
 
-function recentFiles(projects, folders, now) {
-  if (mtimeOf(projects) == null) return null;
+function recentFiles(folders, now) {
   const files = [];
   for (const d of folders) {
-    for (const p of listDir(d).filter((f) => f.endsWith('.jsonl')).map((f) => path.join(d, f))) {
+    for (const p of jsonlIn(d)) {
       const m = mtimeOf(p);
       if (m != null && now - m < RECENT_MS) files.push({ p, m });
     }
@@ -99,8 +97,8 @@ function recentFiles(projects, folders, now) {
 }
 
 /** #1376 C14: every one, a restarted conductor's too. */
-async function conductorFiles(n, heads, { projects, folders, now }) {
-  const files = recentFiles(projects, folders, now) ?? [];
+async function conductorFiles(n, heads, { folders, now }) {
+  const files = recentFiles(folders, now);
   for (const p of Object.keys(heads)) { const m = mtimeOf(p); if (m == null || now - m >= RECENT_MS) delete heads[p]; }
   const mine = [];
   for (const { p } of files) {
@@ -168,22 +166,22 @@ function follow(t, p, role) {
 
 /**
  * #1265: train n's session, its lanes' subagents with it, read on from the last tick. `cache` is `{ heads, trains }`.
+ * `projects` is one folder of transcripts or several, every account's by default (#2863); unreadable accounts are its `why`, never one account's figure.
  * @returns {Promise<{ t: ReturnType<typeof newTally> | null, bytes: number, why: string | null }>}
  */
-export async function readTrain(cache, n, { projects = PROJECTS, now = Date.now(), places = conductorPlaces(n) } = {}) {
+export async function readTrain(cache, n, { projects = null, env = process.env, now = Date.now(), places = conductorPlaces(n) } = {}) {
   if (!S) return { t: null, bytes: 0, why: `the transcript reader could not load (${unloaded})` };
+  let roots;
+  try { roots = [projects ?? S.transcriptRoots(env)].flat(); } catch (e) { return { t: null, bytes: 0, why: String(e?.message ?? e).split('\n')[0].slice(0, 200) }; }
   const t = (cache.trains[n] ??= newTally());
-  const found = await conductorFiles(n, cache.heads, { projects, folders: places.map((d) => path.join(projects, projectOf(d))), now });
+  const found = await conductorFiles(n, cache.heads, { folders: roots.flatMap((r) => places.map((d) => path.join(r, projectOf(d)))), now });
   t.files = [...new Set([...t.files.filter((p) => fs.existsSync(p)), ...found])];
   if (!t.files.length) return { t, bytes: 0, why: `no transcript of the last 4 days here starts train #${n}` };
   let bytes = 0;
-  for (const file of t.files) {
-    bytes += follow(t, file, 'conductor');
-    const sub = path.join(file.replace(/\.jsonl$/, ''), 'subagents');
-    let names = [];
-    try { names = fs.readdirSync(sub); } catch { /* no lanes */ }
-    for (const f of names) if (f.endsWith('.jsonl')) bytes += follow(t, path.join(sub, f), 'car');
-  }
+  for (const file of S.onceEach(t.files)) bytes += follow(t, file, 'conductor');
+  // Every path of a linked transcript: its lanes may lie beside one of them alone.
+  const lanes = t.files.flatMap((file) => jsonlIn(path.join(file.replace(/\.jsonl$/, ''), 'subagents')));
+  for (const file of S.onceEach(lanes)) bytes += follow(t, file, 'car');
   return { t, bytes, why: null };
 }
 

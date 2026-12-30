@@ -18,7 +18,7 @@ import { productGiven, systemPrefix } from '../lib/system-root.mjs';
 import { copyAlone, mainStart, verifyCopyMerge } from './copy-update.mjs';
 import { config, repoOf, timeZone } from '../lib/config.mjs';
 import { issueOfBranch, issueOfTitle } from '../lib/car-issue.mjs';
-import { CHANGELOG_ANCHOR, releaseFiles, shortName, withManifestVersion } from './release-files.mjs';
+import { CHANGELOG_ANCHOR, isManifest, manifestVersions, releaseFiles, shortName, withManifestVersion, withOrca, writtenFiles } from './release-files.mjs';
 import { takeRelease } from './release-lock.mjs';
 import { planRow } from '../lib/issue-refs.mjs';
 import { carLastRun, cloudRunCache, skipIfPassed } from './queue-skip.mjs';
@@ -433,7 +433,7 @@ const rewritten = (file, release) => file === release.version || file === releas
 export function putBack(file, line, own = new Set(), release = releaseFiles()) {
   if (!line.trim()) return true;
   if (rewritten(file, release)) return true;
-  if (file === release.manifest) return /^\s*"version"\s*:/.test(line);
+  if (isManifest(file, release)) return /^\s*"version"\s*:/.test(line);
   return own.has(line);
 }
 
@@ -443,15 +443,16 @@ function resolveRelease(file, { text, show, target, base = null, own = new Set()
   // What a later step puts back is no loss; a removal is named as one.
   const lost = (changes) => changes.filter((c) => !putBack(file, c.line, own, release)).map((c) => (c.removed ? `(removed) ${c.line.trim()}` : c.line));
   const ours = show('HEAD');
+  const manifest = isManifest(file, release) ? file : release.manifest;
   if (text != null && hasConflictMarkers(text)) {
     const { text: resolved, blocks } = conflictBlocks(text);
-    return { file, text: resolved, lost: lost(lostChanges(blocks, { file, car: lines(ours), base: lines(base), manifest: release.manifest })) };
+    return { file, text: resolved, lost: lost(lostChanges(blocks, { file, car: lines(ours), base: lines(base), manifest })) };
   }
   const theirs = show(`origin/${target}`);
   if (theirs == null) throw new Error(`${file}: the target deleted it and the car changed it, so there is no target side to take: resolve it by hand`);
   if (ours == null) return { file, text: null, lost: rewritten(file, release) ? [] : ['(the car deleted the file)'] };
   // The whole file is one block, its base the merge base's file.
-  return { file, text: null, lost: lost(lostChanges([{ ours: lines(ours), base: lines(base) ?? [], theirs: lines(theirs) }], { file, manifest: release.manifest })) };
+  return { file, text: null, lost: lost(lostChanges([{ ours: lines(ours), base: lines(base) ?? [], theirs: lines(theirs) }], { file, manifest })) };
 }
 
 /** A step's message is cut at 300 characters. */
@@ -549,6 +550,8 @@ async function releaseSteps({ pr, target = 'main', train = null, dryRun = false,
     }
   };
   const today = target === 'main';
+  // Asked at each step: a merge of the target may bring Orca's manifest in.
+  const inTree = () => withOrca(release, (f) => fs.existsSync(f));
   // Said as that, before the dirty check reads it as uncommitted work.
   const interrupted = interruptedState({ sh });
   if (interrupted) throw Object.assign(new Error(interrupted), { step: 'start' });
@@ -602,7 +605,7 @@ async function releaseSteps({ pr, target = 'main', train = null, dryRun = false,
     if (merged.ok) return;
     // Whatever stops the merge from here is aborted, so the next run can start.
     try {
-      const others = merged.conflicts.filter((f) => !release.list.includes(f));
+      const others = merged.conflicts.filter((f) => !writtenFiles(inTree()).includes(f));
       if (others.length) throw new Error(`conflicts outside the release files: ${others.join(', ')}`);
       // Only the conflicting hunks take the target's side; a hunk where both sides changed the same lines stops the run.
       const show = (f) => (rev) => {
@@ -620,7 +623,7 @@ async function releaseSteps({ pr, target = 'main', train = null, dryRun = false,
         } catch {
           // Not in the worktree: the target's side, if it has one, is taken whole.
         }
-        return resolveRelease(f, { text, show: show(f), target, base: show(f)(mergeBase), own: ownNotes[f], release });
+        return resolveRelease(f, { text, show: show(f), target, base: show(f)(mergeBase), own: ownNotes[f], release: inTree() });
       });
       if (resolved.some((r) => r.lost.length)) throw new Error(lostLinesRefusal(resolved, target));
       for (const r of resolved) {
@@ -660,10 +663,10 @@ async function releaseSteps({ pr, target = 'main', train = null, dryRun = false,
       if (clientFile) writeFile(clientFile, placeNotes(readFile(clientFile), notes.whatsNew, carThree, shown, whatsNewSection, withWhatsNew));
       writeFile(release.version, `${written(version)}\n`);
       // Set by reading the JSON and checked as written: one that cannot be set stops here.
-      if (release.manifest) {
-        const text = readFile(release.manifest);
-        const next = withManifestVersion(text, manifestOf(version), release.manifest);
-        if (next !== text) writeFile(release.manifest, next);
+      for (const [file, three] of manifestVersions(inTree(), manifestOf(version))) {
+        const text = readFile(file);
+        const next = withManifestVersion(text, three, file);
+        if (next !== text) writeFile(file, next);
       }
     });
   }
@@ -672,11 +675,11 @@ async function releaseSteps({ pr, target = 'main', train = null, dryRun = false,
     // A copy update has no notes of the product to regenerate (#599).
     if (release.generate && !copyUpdate) sh(release.generate[0], release.generate.slice(1));
     // The release files only, never anything else in the tree.
-    const dirty = sh('git', ['status', '--porcelain', '--', ...release.list]).trim();
-    const stray = sh('git', ['status', '--porcelain']).split('\n').filter(Boolean).map((l) => l.slice(3)).filter((f) => !release.list.includes(f));
+    const dirty = sh('git', ['status', '--porcelain', '--', ...writtenFiles(inTree())]).trim();
+    const stray = sh('git', ['status', '--porcelain']).split('\n').filter(Boolean).map((l) => l.slice(3)).filter((f) => !writtenFiles(inTree()).includes(f));
     if (stray.length) throw new Error(`files other than the release files changed: ${stray.join(', ')}`);
     if (dirty) {
-      sh('git', ['add', '--', ...release.list]);
+      sh('git', ['add', '--', ...writtenFiles(inTree())]);
       sh('git', ['commit', '-m', `chore: release${version ? ` v${written(version)}` : ''} through the queue (#614)\n\n${coAuthorOf(train ? sh('gh', ['issue', 'view', String(train), '--json', 'body', '--jq', '.body']) : null)}`]);
     }
   });

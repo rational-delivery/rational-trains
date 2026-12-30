@@ -13,7 +13,7 @@ import { keep, parseXml, profileOf, readJunit } from '../junit.mjs';
 import { productLanesOf, renderReport, summarise, summaryLines } from '../report.mjs';
 import { runScope } from '../run-scope.mjs';
 import { rowsFor } from '../../quality/write-test-run.mjs';
-import { runRow } from '../../quality/testRuns.mjs';
+import { junitRows, runRow } from '../../quality/testRuns.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 
 const made = [];
@@ -91,6 +91,19 @@ test('#459 pytest: xunit1 file attributes or an inventory give the hand-counted 
   assert.deepEqual([rerun.totals, rerun.retried, rerun.files[0].status], [{ total: 1, passed: 1, failed: 0, skipped: 0 }, 1, 'passed']);
   const twice = readJunit(kept(['<testsuite><testcase classname="t.a" name="x" file="t/a.py"><failure/></testcase></testsuite>', '<testsuite><testcase classname="t.a" name="x" file="t/a.py"/></testsuite>']), pytest);
   assert.deepEqual([twice.totals, twice.retried, twice.files[0].status], [{ total: 2, passed: 1, failed: 1, skipped: 0 }, 0, 'failed'], 'one case in two reports is two runs, never a retry that hides the failure');
+});
+
+// protects: an unknown time read as 0 seconds, and a measured 0 lost, on the way to the journal's row (unit)
+test('[2855-a7d119] an absent or partly absent time stays null through the retries, the file and the row; a measured zero stays 0', () => {
+  const timed = (cases) => readJunit(kept([`<testsuite name="s">${cases.map(([name, time]) => `<testcase classname="t.a" name="${name}" file="t/a.py"${time === null ? '' : ` time="${time}"`}/>`).join('')}</testsuite>`]), pytest).files;
+  const secondsOf = (cases) => timed(cases)[0].seconds;
+  assert.equal(secondsOf([['x', null], ['y', null]]), null, 'no time at all');
+  assert.equal(secondsOf([['x', '1.5'], ['y', null]]), null, 'one case of two');
+  assert.equal(secondsOf([['x', null], ['x', '1.5']]), null, 'one attempt of two');
+  assert.deepEqual(['', ' ', 'NaN', '-1', '1,234.5'].map((t) => secondsOf([['x', t]])), [null, null, null, null, null], 'no number of seconds');
+  assert.deepEqual([secondsOf([['x', '0'], ['y', '0.000']]), secondsOf([['x', '0'], ['x', '1.5']])], [0, 1.5]);
+  const rows = junitRows([...timed([['x', null]]), ...timed([['x', '0']])], { runId: '2026-12-29T10-00-00Z_x_abc1234_0a1b2c' });
+  assert.deepEqual(rows.map((r) => r.seconds), [null, 0]);
 });
 
 // protects: Gradle's flakyFailure is one passed case, and two targets of one file are two rows with their own outcomes

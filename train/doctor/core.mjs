@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { signedIn } from '../../lib/claude-login.mjs';
 import { claudeCli, desktopCliDir } from '../../lib/config.mjs';
+import { quote } from '../../lib/command-result.mjs';
 import { managedFiles } from '../../lib/managed-settings.mjs';
 import { tilde, where } from '../../lib/platform.mjs';
 import { runtimeVerdict } from '../../lib/runtime.mjs';
@@ -14,7 +15,7 @@ import { conductorPush, deploymentIn } from '../push-handoff.mjs';
 import { pushDeclined } from '../watchdog.mjs';
 import { subscriptionAt } from '../setup/claude-accounts.mjs';
 import { accountSettings, ANNOUNCE_TOOLS, CLAUDE_SETTINGS, factoryRules, FACTORY, knowsFactory, missingRules } from '../setup/claude-settings.mjs';
-import { sessionListing } from '../../lib/plugin-settings.mjs';
+import { accountCure, accountListing, catalog, enables } from '../../lib/plugin-settings.mjs';
 import { masked, readScheduleLine } from '../watch/schedule-line.mjs';
 import { defaultAccount } from '../usage.mjs';
 import { socketsOf } from '../arrival.mjs';
@@ -217,15 +218,38 @@ function interfaceCheck(io) {
   return (seen.state === 'refused' ? fail : warn)(seen.found, String(seen.fix ?? ''));
 }
 
-/** #2159: each account's session in this checkout lists a skill once, by the plugin's listing rule; a row for each account that does not. @param {Io} io @returns {Result | Result[] | null} */
+/** What points a pasted command at one account: the tilde outside the quotes, or it names no home. @param {Io} io @param {string} dir */
+function accountWord(io, dir) {
+  if (dir === path.join(io.home, '.claude')) return io.env.CLAUDE_CONFIG_DIR?.trim() ? 'env -u CLAUDE_CONFIG_DIR ' : '';
+  const shown = tilde(dir, io.home);
+  return `CLAUDE_CONFIG_DIR=${shown.startsWith('~/') ? `~/${quote(shown.slice(2))}` : quote(shown)} `;
+}
+
+/** Each path of the home folder in the text, but a quoted one, which a tilde would break. @param {Io} io @param {string} text */
+const homeless = (io, text) => ` ${text}`.replaceAll(` ${io.home}/`, ' ~/').slice(1);
+
+/** The row of an account whose plugin does not load, or that lists a skill twice; none where all is well. @param {Io} io @param {{ name: string, dir: string } & ReturnType<typeof accountListing>} a @returns {Result[]} */
+function listingRow(io, a) {
+  const at = tilde(a.dir, io.home);
+  const answer = `node ${systemPrefix()}train/setup/wizard.mjs --only plugin, and answer user`;
+  if (a.why) {
+    const cure = accountCure(a.dir, catalog(io.system), { as: accountWord(io, a.dir) }, io) ?? `${answer}: it names the marketplace in ${accountSettings(a.dir)} and prints the commands that install the plugin`;
+    return [warn(homeless(io, `${a.dir} (${a.name}) turns ${a.key} on, yet ${a.why}, so its sessions list none of the plugin's skills`), homeless(io, cure))];
+  }
+  if (!a.twice.length) return [];
+  const shared = enables(jsonAt(io, path.join(String(io.root), CLAUDE_SETTINGS)), catalog(io.system));
+  // nosemgrep: javascript.lang.security.html-in-template-string -- a terminal line of the doctor, never HTML: <name> is a placeholder
+  return [warn(`${at} (${a.name}) lists ${a.twice.join(', ')} twice here, a copy or a pointer beside ${a.prefix}:<name>, so every session pays for each description twice`, shared ? `node ${systemPrefix()}lib/skills.mjs --sync, then commit ${CLAUDE_SETTINGS}` : `${answer}: it writes the overrides into ${tilde(accountSettings(a.dir), io.home)}`)];
+}
+
+/** #2159: each account's session in this checkout lists a skill once, by the plugin's listing rule; a row for each account that does not, or whose own plugin does not load (#2900). @param {Io} io @returns {Result | Result[] | null} */
 function listingCheck(io) {
-  if (!io.root) return null;
+  const { root, system } = io;
+  if (!root) return null;
   const accounts = io.accounts().length ? io.accounts() : [{ name: 'main', dir: path.join(io.home, '.claude') }];
-  const read = accounts.map((a) => ({ ...a, ...sessionListing({ account: a.dir, root: /** @type {string} */ (io.root), system: io.system, read: io.read, list: io.list }) }));
-  const twice = read.filter((a) => a.twice.length);
-  if (!twice.length) return ok(`${read.map((a) => `${a.name}: ${a.names.length}`).join(', ')} skills, each listed once${read.some((a) => a.plugin) ? ` beside ${read[0].key}` : ''}`);
-  // nosemgrep: javascript.lang.security.html-in-template-string -- a terminal line of the doctor, never HTML: <name> is the placeholder the operator fills in
-  return twice.map((a) => warn(`${tilde(a.dir, io.home)} (${a.name}) lists ${a.twice.join(', ')} twice here, a copy or a pointer beside ${a.prefix}:<name>, so every session pays for each description twice`, `node ${systemPrefix()}lib/skills.mjs --sync writes the overrides into ${CLAUDE_SETTINGS} where it turns the plugin on; where ${tilde(accountSettings(a.dir), io.home)} turns it on, put "skillOverrides": { "<name>": "off", "${a.prefix}:<name>": "on" } there for each`));
+  const read = accounts.map((a) => ({ ...a, ...accountListing({ account: a.dir, root, system, read: io.read, list: io.list, platform: io.platform }) }));
+  const rows = read.flatMap((a) => listingRow(io, a));
+  return rows.length ? rows : ok(`${read.map((a) => `${a.name}: ${a.names.length}`).join(', ')} skills, each listed once${read.some((a) => a.plugin) ? ` beside ${read[0].key}` : ''}`);
 }
 
 /** checkSettings run once: its own lines say what each item needs, and it prints no value. @param {Io} io @returns {Result | null} */

@@ -33,6 +33,7 @@ import { quote, runner } from '../lib/command-result.mjs';
 import { isLaid } from './fetched-release.mjs';
 import { inHand } from './ops/core/upgrade.mjs';
 import { childEnv, discover, listed } from './ops/hub.mjs';
+import { orcaOffer } from './orca-offer.mjs';
 import { copiesOn, install, LAY_MS, NEWEST_MS } from './release-fetch.mjs';
 import { prune } from './release-prune.mjs';
 import { newestInstalled, olderLaunchers } from './schedule-command.mjs';
@@ -571,6 +572,7 @@ function afterwards(u, d) {
 function saidAtEnd(u, picks) {
   for (const d of picks) say(endLine(d.id, entryOf(u, d)));
   for (const line of picks.flatMap((d) => afterwards(u, d))) say(line);
+  for (const line of orcaOffer({ system: inRelease(u), env: u.env })) say(line);
 }
 
 /** @param {Pick<Run, 'home' | 'env' | 'to' | 'move' | 'code' | 'by' | 'session'> & { plain: boolean, picks: Deployment[], all: Deployment[] }} o plain: started by a person, for one deployment @returns {Promise<number>} */

@@ -76,7 +76,7 @@ const stagesDone = (t, names) => {
 };
 
 /** A closed car is done, as tw counts it. @param {any} t @returns {[number, number]} */
-function carsOf(t) {
+export function carsOf(t) {
   const count = /^(\d+)\/(\d+)$/.exec(t.progress?.stages?.find((/** @type {any} */ g) => g.name === 'cars')?.count ?? '');
   if (count) return [Number(count[1]), Number(count[2])];
   const cars = Array.isArray(t.cars) ? t.cars : [];
@@ -307,7 +307,7 @@ const cut = (text, budget) => {
 };
 
 /** #824: a failed journal read is as old as its read; a snapshot nobody wrote for two ticks, or a read of an old copy (#1336), is never taken for live. @param {Record<string, any>} snap @param {Date} now */
-function staleOf(snap, now) {
+export function staleOf(snap, now) {
   const journal = snap.status?.sources?.journal ?? snap.journal;
   const failed = journal?.ok === false;
   const age = (now.getTime() - Date.parse(String(failed ? journal.read_at : snap.at))) / 60_000;

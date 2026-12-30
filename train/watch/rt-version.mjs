@@ -236,6 +236,8 @@ export async function pluginReadings({ root, env = process.env, list }) {
   const v = pv.readVersions({ root, env, list: (r, e) => (ran ??= (list ?? pv.listPlugins)(r, e)) });
   const label = 'the plugin';
   if (v.state === 'not-applicable') return [{ name: 'plugin', label, version: null, applies: false, why: v.line.replace(/^not applicable: /, '') }];
+  // #2867: a newer or an older one is no lag, whatever its hooks' release.
+  if (v.state === 'pointers') return [{ name: 'plugin', label, version: null, applies: false, why: `${v.plugin} holds pointers, which serve every release` }];
   if (v.state === 'undiscovered' && /ENOENT/.test(String(/** @type {any} */ (ran)?.error ?? ''))) return [{ name: 'plugin', label, version: null, applies: false, why: 'no Claude Code on this machine' }];
   return [{ name: 'plugin', label, version: v.plugin, applies: true, why: v.plugin ? null : v.line }];
 }

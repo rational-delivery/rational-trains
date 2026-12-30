@@ -2,16 +2,17 @@
 import '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 import { copyEdits, SIDE_LABELS } from '../../lib/boundary.mjs';
 import { PIN_FILE } from '../../lib/pin.mjs';
-import { pointerText } from '../../lib/skill-pointers.mjs';
-import { COPY_FILE, releasesDir, systemRoot } from '../../lib/system-root.mjs';
+import { frontMatter } from '../../lib/front-matter.mjs';
+import { pointerPlan } from '../../lib/skill-pointers.mjs';
+import { tagOf } from '../../train/dispatch-cron.mjs';
+import { COPY_FILE } from '../../lib/system-root.mjs';
 import { EXIT, sidesReport } from '../../train/touches.mjs';
 import { cumulativeChanges, hopOf } from '../../train/update-changes.mjs';
 import { installRelease, pinned, putAll } from './fixtures/laid-release.mjs';
@@ -48,10 +49,9 @@ function scratch(t) {
 
 const git = (root, ...args) => execFileSync('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const SKILL = '---\nname: factory\ndescription: Inspect this product.\n---\n\nThe installed release owns this skill.\n';
-const head = { name: 'factory', description: 'Inspect this product.' };
 
-// protects: a machine-wide pointer reading a pinned product's absent git skill instead of the installed release (integration)
-test('[2802-da2bdd] a pointer follows origin/main pin to the readable installed release, despite a stale working tree', (t) => {
+// protects: a pinned product's pointers listing its absent git skills, or a stale tree's, instead of the installed release's (integration)
+test('[2802-da2bdd] the pointers list the skills of the installed release origin/main pins, despite a stale working tree', (t) => {
   const top = scratch(t);
   const home = path.join(top, 'home');
   const root = path.join(top, 'product');
@@ -60,44 +60,13 @@ test('[2802-da2bdd] a pointer follows origin/main pin to the readable installed 
   git(root, 'init', '-q', '-b', 'main');
   git(root, 'add', '.');
   git(root, 'commit', '-qm', 'the pin on main');
-  git(root, 'remote', 'add', 'origin', root);
+  git(root, 'remote', 'add', 'origin', 'https://github.com/example-owner/product.git');
   git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   fs.rmSync(path.join(root, PIN_FILE));
-  putAll(root, { [COPY_FILE]: 'a stale copy\n', 'rational-trains/skills/factory/SKILL.md': 'stale local skill\n' });
-  const deployment = { repo: 'example-owner/product', checkout: root, prefix: 'rational-trains/', system: path.join(root, 'rational-trains') };
-  const module = pathToFileURL(path.join(systemRoot(), 'lib/skill-pointers.mjs')).href;
-  const file = path.join(top, 'pointer.md');
-  const out = fs.openSync(file, 'w');
-  try {
-    execFileSync(process.execPath, ['--input-type=module', '-e', `import { pointerText } from ${JSON.stringify(module)}; process.stdout.write(pointerText(${JSON.stringify(head)}, [${JSON.stringify(deployment)}], 600));`], { env: { ...process.env, HOME: home }, stdio: ['ignore', out, 'pipe'] });
-  } finally {
-    fs.closeSync(out);
-  }
-  const text = fs.readFileSync(file, 'utf8');
-  const line = text.split('\n').find((l) => l.includes(`- ${deployment.repo}:`));
-  assert.ok(line, text);
-  const command = /`([^`]+)`/.exec(line)?.[1];
-  assert.ok(command, line);
-  const read = spawnSync('sh', ['-c', command], { env: { ...process.env, HOME: home }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 });
-  assert.equal(read.status, 0, `${command}\n${read.stderr}`);
-  assert.equal(read.stdout, SKILL);
-  assert.ok(command.includes(path.join(releasesDir(home), pin.release, 'rational-trains/skills/factory/SKILL.md')), command);
-});
-
-test('[2802-da2bdd] pointers for a committed copy and the system tree keep git show', (t) => {
-  const top = scratch(t);
-  for (const prefix of ['', 'rational-trains/']) {
-    const root = path.join(top, prefix ? 'copy' : 'system');
-    putAll(root, { [`${prefix}skills/factory/SKILL.md`]: SKILL, ...(prefix ? { [COPY_FILE]: 'source example-owner/system\n' } : {}) });
-    git(root, 'init', '-q', '-b', 'main');
-    git(root, 'add', '.');
-    git(root, 'commit', '-qm', 'the committed skill');
-    git(root, 'remote', 'add', 'origin', root);
-    git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-    const text = pointerText(head, [{ repo: 'example-owner/product', checkout: root, prefix, system: path.join(root, prefix) }], 600);
-    assert.ok(text.includes(`origin/main:${prefix}skills/factory/SKILL.md`), text);
-    assert.match(text, / show /);
-  }
+  putAll(root, { [COPY_FILE]: 'a stale copy\n', 'rational-trains/skills/factory/SKILL.md': SKILL.replace('Inspect', 'A stale'), 'rational-trains/skills/dropped/SKILL.md': SKILL.replace('name: factory', 'name: dropped') });
+  const schedule = `4-59/20 * * * * '${path.join(root, 'rational-trains/train/dispatch.sh')}' --tick >> /dev/null 2>&1  ${tagOf(null)}\n`;
+  const { texts } = pointerPlan({ env: { ...process.env, HOME: home, RT_CLAUDE_ACCOUNTS: '' }, schedule });
+  assert.deepEqual([...texts].map(([name, text]) => [name, frontMatter(text)?.description]), [['factory', '(pointer) Inspect this product.']]);
 });
 
 // protects: a pinned product told to use update.mjs, which refuses its pin (unit)

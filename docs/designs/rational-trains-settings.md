@@ -67,7 +67,7 @@ The update moves no value into the product file: an operator moves one by a pull
 release that let the product file set a key takes its line out and keeps its
 value in `rational-trains.env` where no local file sets one.
 
-## Every key (217)
+## Every key (218)
 
 Marks after a key: *secret*, shown as (set) by --show, never on this page and never committed; *calibration*, measured from the project's own
 runs, not chosen; *environment only*, read by a CLI from the environment alone (a file holds it for `--check`
@@ -210,6 +210,7 @@ and for a shell that exports it); *lookup*, found by a lookup when no level sets
 | `RT_CLAUDE_TRAIN_TIMEOUT_SECONDS` | env, local, project, system | `3600` (system) | a train-level Claude review's timeout in seconds, per PR (#184) | `./cloud-reviewer/claude-train.mjs` | team |
 | `RT_CAR_REVIEWERS` | env, local, project, system | `sonnet` (system) | the reviewers a car's round 1 starts unless its own **Reviewers:** line says otherwise (#1707); sonnet always, its review gates the merge | `./lib/reviewers.mjs`, `./train/settings.mjs`, `./train/gate.sh`, `./cloud-reviewer/car-report.mjs`, `./skills/train-review/SKILL.md` | team |
 | `RT_CAR_FIX_PUSHES_MAX` | env, project, system | `3` (system) | the most pushes a car's branch takes after its last counted ladder round (#2157), counted from the forge's own record of each successful push: past it the heartbeat's car line reads ⛔ loop and the lane driver hands the car back blocked before another developer turn, never a round of its own; a count the records cannot give is unknown and stops nothing | `./train/heartbeat.mjs`, `./train/lane-exec.mjs` | team |
+| `RT_TEST_SECONDS_BUDGET` | env, project, system | `none` (system) | the test time a train is shown against (#2855): the summed seconds of the deployment's own test files in a full run without coverage; over it the train's report has a ⚠️ line, and nothing is ever stopped or held by it; none: the report shows the growth alone | `./quality/suite-time.mjs` | team |
 | `RT_SKILL_DESCRIPTION_BYTES` | env, system | `600` (system) | the most UTF-8 bytes of a skill's description, its pointer's `(pointer) ` label included (#2159): every session lists each skill's description at its start, so the skills' check refuses a source over it and a machine-wide pointer's description is cut to it | `./lib/skills.mjs`, `./lib/skill-pointers.mjs` | team |
 | `RT_REVIEW_FOCUS` | env, local, project, system | `general` (system) | the focus every reviewer of lib/reviewers.mjs reviews under, its prompt chosen by it and carried in each round and car report (#1576); general is today's review | `./lib/reviewers.mjs`, `./cloud-reviewer/lib/prompt.mjs`, `./cloud-reviewer/car-report.mjs` | team |
 | `RT_CLOSEOUT_REVIEWERS` | env, local, project, system | `claude` (system) | the reviewers that read the whole train at its close-out (#1705); one left out exits 0 and says it is off | `./cloud-reviewer/lib/train-run.mjs`, `./cloud-reviewer/codex-train.mjs`, `./cloud-reviewer/deepseek-train.mjs`, `./cloud-reviewer/claude-train.mjs`, `./train/snapshot.mjs` | team |

@@ -13,13 +13,14 @@ import { parseArgs } from 'node:util';
 
 import { isMain } from '../../lib/main.mjs';
 import { check, COPY_FILE, ignoredFiles, integrityLines, SYSTEM_DIR } from '../../ci/copy-integrity.mjs';
-import { compareVersions, FLOOR, refresh, Refused, SOURCE, TAG } from '../../ci/copy-refresh.mjs';
+import { compareVersions, FLOOR, refresh, Refused, RUN_TIMEOUT_MS, SOURCE, TAG } from '../../ci/copy-refresh.mjs';
 import { entryFilesAt, LAY_POINTER, SESSIONS_RULE_SINCE, uncarried } from '../../lib/instructions.mjs';
 import { LAID_MANIFEST } from '../../lib/laid.mjs';
 import { OLD_PRODUCT_LABEL } from '../../lib/product.mjs';
 import { ENV_FILE, isProductLabel, ownVersion, parseEnvFile, parseEnvLines, parseRemote, PRODUCT_FILE, REGISTRY } from '../../lib/settings.mjs';
 import { PIN_FILE } from '../../lib/pin.mjs';
 import { filesUnder, SKILLS_HOST } from '../../lib/skills.mjs';
+import { limitedSync } from '../../lib/supervise.mjs';
 import { installedRelease, PUBLIC_SOURCE, systemFolderOf, systemRoot } from '../../lib/system-root.mjs';
 import { inRange, outsideLine, reinstallLine, supportedRange } from '../../lib/version.mjs';
 import { ghText } from '../../quality/gh.mjs';
@@ -324,8 +325,8 @@ const commitHooks = (root) => {
   return ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit'].map((name) => path.join(dir, name)).filter((file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile());
 };
 
-/** The committed copy (#198), as an install made it before a product could start on a pin. @param {{ root: string, tag: string, source: string, from?: string }} o @returns {import('./bootstrap-pin.mjs').Start} */
-function copiedStart({ root, tag, source, from }) {
+/** The committed copy (#198), as an install made it before a product could start on a pin. @param {{ root: string, tag: string, source: string, from?: string, timeout?: number }} o @returns {import('./bootstrap-pin.mjs').Start} */
+function copiedStart({ root, tag, source, from, timeout }) {
   return {
     plan: `${SYSTEM_DIR}/ and ${COPY_FILE}: ${source} ${tag}${from ? ` from ${withoutUserinfo(from)}` : ''}`,
     files: [COPY_FILE],
@@ -335,7 +336,7 @@ function copiedStart({ root, tag, source, from }) {
     body: `The first copy of Rational Trains. Read: ${COPY_FILE}`,
     lay(log) {
       try {
-        refresh({ root, tag, source, from, log });
+        refresh({ root, tag, source, from, log, timeout });
       } catch (error) {
         if (error instanceof Refused) throw error;
         throw new Error(fetchFailure(/** @type {Error} */ (error).message));
@@ -375,7 +376,15 @@ function rollBack(root, branch, back, start, made) {
   git(root, ['branch', '-q', '-D', branch]);
 }
 
-/** @param {string[]} argv @param {{ io?: Io }} [o] @returns {Promise<number>} */
+/** @param {string} root @param {(line: string) => void} say @param {number} [timeout] */
+function syncSkills(root, say, timeout = RUN_TIMEOUT_MS) {
+  const skills = limitedSync(process.execPath, [path.join(root, SYSTEM_DIR, 'lib/skills.mjs'), '--sync', root], { encoding: 'utf8', env: { ...process.env, RT_PRODUCT_ROOT: root } }, { limitMs: timeout });
+  if (skills.error) throw new Error(`the skills were not synced: ${skills.error.message}`);
+  for (const line of skills.stdout.trim().split('\n').filter(Boolean)) say(`  ${line}`);
+  if (!fs.existsSync(path.join(root, '.claude/skills/rt-setup/SKILL.md'))) throw new Error(`the skills were not synced: ${skills.stderr.trim().split('\n')[0]}`);
+}
+
+/** @param {string[]} argv @param {{ io?: Io, timeout?: number }} [o] `timeout`: each step's of the copy and the skills @returns {Promise<number>} */
 export async function main(argv, o = {}) {
   const io = o.io ?? bootstrapIo();
   let a;
@@ -414,7 +423,7 @@ export async function main(argv, o = {}) {
   const { pinned, first, note } = startOf(asked);
   const unready = pinned ? pinRefusal(asked, SELF) : null;
   if (unready) return refuse(unready);
-  const way = pinned ? pinnedStart(asked) : copiedStart({ root, tag, source, from: a.from });
+  const way = pinned ? pinnedStart(asked) : copiedStart({ root, tag, source, from: a.from, timeout: o.timeout });
   const { add, templates } = filesToAdd({ root, label, version: asked.version, pinned });
   const ignore = [ENV_FILE, WORKTREES].filter((entry) => !gitignored(root, entry));
   const unformatted = prettierSkips(root) ? [] : [PRETTIER_IGNORE];
@@ -456,9 +465,7 @@ export async function main(argv, o = {}) {
     willWrite([SYSTEM_DIR, ...way.files]);
     way.lay(io.say);
     willWrite(filesUnder(root, `${SYSTEM_DIR}/skills/`).map((rel) => `${SKILLS_HOST}${rel.slice(`${SYSTEM_DIR}/skills/`.length)}`));
-    const skills = spawnSync(process.execPath, [path.join(root, SYSTEM_DIR, 'lib/skills.mjs'), '--sync', root], { encoding: 'utf8', env: { ...process.env, RT_PRODUCT_ROOT: root } });
-    for (const line of `${skills.stdout ?? ''}`.trim().split('\n').filter(Boolean)) io.say(`  ${line}`);
-    if (!fs.existsSync(path.join(root, '.claude/skills/rt-setup/SKILL.md'))) throw new Error(`the skills were not synced: ${String(skills.stderr ?? skills.error ?? '').trim().split('\n')[0]}`);
+    syncSkills(root, io.say, o.timeout);
     const fetched = readManifest(path.join(root, SYSTEM_DIR));
     const laid = fetched ? filesToAdd({ root, label, manifest: fetched, version: asked.version, pinned }) : { add, templates };
     if (fetched) for (const s of laid.templates.stale) io.say(staleLine(s));

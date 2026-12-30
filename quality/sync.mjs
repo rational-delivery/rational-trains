@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // A car's GitHub timestamps (and, once merged, its lines) into the journal; idempotent: each event's key is what it is about.
-//   node rational-trains/quality/sync.mjs --pr 545 [--pr 547 ...] | --prs 545,547
+//   node rational-trains/quality/sync.mjs --pr 545 [--pr 547 ...] | --prs 545,547 [--repair]
+// --repair (#2863): a merged car's model and effort, read again from the transcripts of the session CLAUDE_CODE_SESSION_ID names (its conductor's then).
 // One line per PR on stdout, then a count; exit 1 when any PR was not synced, 2 with none named.
 import { parseArgs } from 'node:util';
 
@@ -9,7 +10,7 @@ import { need } from './gh/twin-parts.mjs';
 import { LATE_COLUMNS, qualityOff, record, recordLate } from './record.mjs';
 import { carIssueOf, syncRows } from './reviews.mjs';
 import { recordRailgun } from './railgun.mjs';
-import { developerRan } from './sessions.mjs';
+import { developerRan, sessionUsage, TRANSCRIPT_REPAIR } from './sessions.mjs';
 import { carMaxCodeLines } from './pr-size.mjs';
 import { goMarks } from '../train/gate-row.mjs';
 import { armOf, configuredRoles, defaultsOf } from '../train/settings.mjs';
@@ -147,21 +148,52 @@ function restRead(pr, node) {
   if (!carIssueOf(node)) throw new Error('read over REST, its car unread: only GraphQL\'s closing references would name it');
 }
 
+const firstLine = (error) => String(error?.message ?? error).split('\n')[0].slice(0, 200);
+
+/** #2863: why a car's row has no session, one line; null where another session here ran it, or its developer was Codex. */
+async function noSession(car, sessionsImpl) {
+  if (!car.car_issue || car.set_developer_executor === 'codex') return null;
+  try {
+    return (await sessionsImpl()).has(car.car_issue) ? null : `#${car.car_issue}'s session is under no Claude account of this machine: no session cost, model or effort`;
+  } catch (error) {
+    return `#${car.car_issue}'s session not looked for (${firstLine(error)})`;
+  }
+}
+
+async function sayMissing(car, { unread, sessionsImpl, warn }) {
+  const why = unread ?? (await noSession(car, sessionsImpl));
+  if (why) warn(why);
+}
+
+/** What the car's developer ran at, or why it could not be read, never a guess; a repair with nothing read throws. */
+function developerOf(issue, { env, ranImpl, repair }) {
+  let ran = null;
+  let unread = null;
+  try {
+    ran = ranImpl({ env, car: issue });
+  } catch (error) {
+    unread = `#${issue}'s model and effort not read (${firstLine(error)})`;
+  }
+  if (repair && !ran?.developerModel && !ran?.effortTurns) throw new Error(unread ?? `nothing to repair from: no transcript of #${issue} under session ${env.CLAUDE_CODE_SESSION_ID ?? '(CLAUDE_CODE_SESSION_ID unset)'}`);
+  return { ran, unread };
+}
+
+/** The PR's rows. A repair's say nothing of the settings, whose defaults may have changed since the car. */
+async function rowsOf(node, checkRuns, { source, env, defaultsImpl, ranImpl, sessionsImpl, repair, warn, capImpl }) {
+  const { ran, unread } = developerOf(carIssueOf(node)?.number ?? null, { env, ranImpl, repair });
+  const { car: row, events } = syncRows(node, checkRuns, { source, defaults: repair ? null : await defaultsImpl(), ran, maxCodeLines: node.mergedAt ? null : capOf(capImpl) });
+  const car = await withGoArm({ ...row, ...(repair && { source: TRANSCRIPT_REPAIR }) }, { env });
+  if (!ran) await sayMissing(car, { unread, sessionsImpl, warn });
+  return { car, events };
+}
+
 // Never throws. Outside the developer's session the developer columns are null and cars_latest keeps an earlier row's.
-/** @param {number | string} pr @param {{ gh?: typeof ghJson, recordImpl?: typeof record, source?: string, env?: NodeJS.ProcessEnv, defaultsImpl?: typeof settingsDefaults, ranImpl?: typeof developerRan, railgunImpl?: typeof recordRailgun, capImpl?: typeof carMaxCodeLines }} [opts] */
-export async function syncPr(pr, { gh, recordImpl = record, source = 'sync', env = process.env, defaultsImpl = settingsDefaults, ranImpl = developerRan, railgunImpl = recordRailgun, capImpl = carMaxCodeLines } = {}) {
+/** @param {number | string} pr @param {{ gh?: typeof ghJson, recordImpl?: typeof record, source?: string, env?: NodeJS.ProcessEnv, defaultsImpl?: typeof settingsDefaults, ranImpl?: typeof developerRan, sessionsImpl?: typeof sessionUsage, repair?: boolean, warn?: (line: string) => void, railgunImpl?: typeof recordRailgun, capImpl?: typeof carMaxCodeLines }} [opts] */
+export async function syncPr(pr, { gh, recordImpl = record, source = 'sync', env = process.env, defaultsImpl = settingsDefaults, ranImpl = developerRan, sessionsImpl = sessionUsage, repair = false, warn = (line) => process.stderr.write(`== quality data: PR #${pr}: ${line}\n`), railgunImpl = recordRailgun, capImpl = carMaxCodeLines } = {}) {
   try {
     const { node, checkRuns } = fetchCar(pr, { gh });
     restRead(pr, node);
-    let ran = null;
-    try {
-      ran = ranImpl({ env, car: carIssueOf(node)?.number ?? null });
-    } catch {
-      // A transcript that cannot be read says nothing: the row has no developer columns, never a guess.
-    }
-    const rows = syncRows(node, checkRuns, { source, defaults: await defaultsImpl(), ran, maxCodeLines: node.mergedAt ? null : capOf(capImpl) });
-    const { events } = rows;
-    const car = await withGoArm(rows.car, { env });
+    const { car, events } = await rowsOf(node, checkRuns, { source, env, defaultsImpl, ranImpl, sessionsImpl, repair, warn, capImpl });
     const result = await recordCar(car, events, { recordImpl });
     const lines = await railgunImpl(node, { carIssue: car.car_issue, gh, recordImpl, env, source });
     return { ...result, pr: Number(pr), events: events.length, car, lines };
@@ -196,17 +228,17 @@ export function syncLine(r) {
 
 // Its last line says how many were not synced, for a caller that pipes through `tail`.
 export async function runSync(argv = process.argv.slice(2), { syncImpl = syncPr, budgetMs = PR_BUDGET_MS, out = (s) => process.stdout.write(s), err = (s) => process.stderr.write(s) } = {}) {
-  const { values: a } = parseArgs({ args: argv, options: { pr: { type: 'string', multiple: true, default: [] }, prs: { type: 'string' } } });
+  const { values: a } = parseArgs({ args: argv, options: { pr: { type: 'string', multiple: true, default: [] }, prs: { type: 'string' }, repair: { type: 'boolean', default: false } } });
   const named = [...a.pr, ...(a.prs ?? '').split(',')].map((n) => String(n).trim()).filter(Boolean);
   const bad = named.filter((n) => !/^[1-9]\d*$/.test(n));
   const prs = named.map(Number);
   if (!prs.length || bad.length) {
-    err(`${bad.length ? `sync.mjs: not a PR number: ${bad.join(', ')}\n` : ''}usage: sync.mjs --pr N [--pr M ...] | --prs N,M\n`);
+    err(`${bad.length ? `sync.mjs: not a PR number: ${bad.join(', ')}\n` : ''}usage: sync.mjs --pr N [--pr M ...] | --prs N,M [--repair]\n`);
     return 2;
   }
   let failed = 0;
   for (const pr of prs) {
-    const said = syncLine(await withinBudget(syncImpl(pr), budgetMs, pr));
+    const said = syncLine(await withinBudget(syncImpl(pr, { repair: a.repair }), budgetMs, pr));
     if (!said.ok) failed += 1;
     out(`${said.line}\n`);
   }

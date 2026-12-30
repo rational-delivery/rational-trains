@@ -90,7 +90,7 @@ test('#2802 a folder that is not the whole release adds the names of the one the
   assert.match(no.said, /refused, nothing written: .*RT_PIN_RELEASE is not .*run `rt lay` there/);
 });
 
-// protects: a pointer to a release that is not installed yet, or one for a skill the pinned release does not have (integration)
+// protects: no pointer at all until the pinned release is installed, or none for a skill that release adds (integration)
 test("#2802 the pointers follow the installed release's own skills, and the laid folder until that release is installed", () => {
   const [home, root] = [tmp('home'), tmp('product')];
   const laid = path.join(root, SYSTEM_FOLDER);
@@ -105,15 +105,12 @@ test("#2802 the pointers follow the installed release's own skills, and the laid
   };
   const schedule = `4-59/20 * * * * '${path.join(laid, 'train/dispatch.sh')}' --tick >> /dev/null 2>&1  ${tagOf(null)}\n`;
   const texts = () => pointerPlan({ env: { ...process.env, HOME: home, RT_CLAUDE_ACCOUNTS: '' }, schedule }).texts;
-  const reads = (/** @type {string} */ folder, /** @type {string} */ name) => `- example-owner/product: \`cat ${path.join(folder, 'skills', name, 'SKILL.md')}\``;
 
   main({ release: '0.9.2', manifest: 'a'.repeat(64), source: 'example-owner/example-system' });
   assert.deepEqual([...texts().keys()], ['factory']);
-  assert.ok(texts().get('factory')?.includes(reads(laid, 'factory')), texts().get('factory'));
 
   main(installRelease(home, '0.9.1', { 'skills/factory/SKILL.md': skill('factory'), 'skills/new-one/SKILL.md': skill('new-one') }));
   assert.deepEqual([...texts().keys()], ['factory', 'new-one']);
-  assert.ok(texts().get('new-one')?.includes(reads(path.join(releasesDir(home), '0.9.1', SYSTEM_FOLDER), 'new-one')), texts().get('new-one'));
 });
 
 // protects: a button on the pin's step, which the Factory Center would refuse to run (unit)

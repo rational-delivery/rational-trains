@@ -516,9 +516,9 @@ test('#989 the car row: what ran, beside what the settings said', () => {
   for (const key of Object.keys(car)) assert.ok(schema.includes(key), `cars.json has ${key}`);
   const latest = read(`${systemPrefix()}quality/views/cars_latest.sql`);
   for (const col of ['developer_effort', 'developer_model']) {
-    assert.match(latest, new RegExp(`LAST_VALUE\\(IF\\(merged_at IS NULL, ${col}, NULL\\) IGNORE NULLS\\) OVER every_row AS kept_${col}`), `cars_latest keeps ${col}`);
+    assert.match(latest, new RegExp(`LAST_VALUE\\(IF\\(merged_at IS NULL OR source = 'transcript-repair', ${col}, NULL\\) IGNORE NULLS\\) OVER every_row AS kept_${col}`), `cars_latest keeps ${col}`);
   }
-  assert.match(latest, /IF\(merged_at IS NULL AND developer_effort_turns IS NOT NULL, STRUCT\(developer_effort AS effort, developer_model AS model, developer_effort_turns AS turns\), NULL\) IGNORE NULLS\s*\) OVER every_row AS read_row/);
+  assert.match(latest, /IF\(\(merged_at IS NULL OR source = 'transcript-repair'\) AND developer_effort_turns IS NOT NULL, STRUCT\(developer_effort AS effort, developer_model AS model, developer_effort_turns AS turns\), NULL\) IGNORE NULLS\s*\) OVER every_row AS read_row/);
   assert.match(latest, /IF\(read_row IS NULL, kept_developer_effort, read_row\.effort\) AS developer_effort,/);
   assert.match(latest, /IF\(read_row IS NULL, kept_developer_model, read_row\.model\) AS developer_model,/);
   assert.match(latest, /read_row\.turns AS developer_effort_turns/);

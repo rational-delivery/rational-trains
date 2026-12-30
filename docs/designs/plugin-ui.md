@@ -548,8 +548,10 @@ this repository** (#2547): `ci/plugin-check.mjs`, the lane `plugin` of `ci/facto
 `RT_TEST_LANES` names, so no product has it and a red one fails the run. `ci/cloud-test.sh` exports the plugin with
 `git archive` before the upload and packs it beside the source, as the run has no `.git`; the check runs
 `claude plugin validate --strict` on that export, then the render tests (`claude plugin test`, surface `desktop`) on the whole
-tree, once every exported file is the tree's. The CLI is the one `package.json` pins, with an empty HOME and no login. What
-could not run (no CLI, no export, no hooks module, no test file, no test run, a timeout) is a failure with its reason, never a
+tree, once every exported file is the tree's, then the install tests (#2866, `plugin-skills.test.mjs` beside them): the export
+installed from its marketplace, by a repository's address and from an unpacked folder, lists the pointers alone and starts its hooks
+and its status server. The CLI is the one `package.json` pins, with an empty HOME and no login. What
+could not run (no CLI, no export, no hooks module, no test file of either kind, no test run, a timeout) is a failure with its reason, never a
 skip: 0.8.7 shipped an interface no session drew, as nothing ran either command. The check's head
 comment has the two commands that run it here. `lib/plugin-interface.mjs` is the verdict alone, on any plugin folder by any
 Claude Code. A car that draws also passes `tsc` on the types its machine writes (`.claude-plugin/types`). The render tests hold

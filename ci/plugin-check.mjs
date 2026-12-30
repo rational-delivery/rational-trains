@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // @ts-check
 //   node ci/plugin-check.mjs --export <file.tar>     the plugin as git archive ships it, from this checkout's files
-//   node ci/plugin-check.mjs --artifact <file.tar>   that plugin, and this checkout's render tests, under the real Claude Code
+//   node ci/plugin-check.mjs --artifact <file.tar>   that plugin, and this checkout's render and install tests, under the real Claude Code
 // The CLI is the one package.json pins, run with an empty HOME (#2547). Exit 0 only when the plugin validated and every render
-// test ran and passed: what could not run is a failure with its reason, never a skip.
+// and install test (#2866) ran and passed: what could not run is a failure with its reason, never a skip.
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -54,12 +54,12 @@ export function pinnedCli(root) {
   }
 }
 
-/** @param {string} claude @param {string} work @param {number} timeoutMs @returns {(args: string[]) => Ran} */
-function runnerOf(claude, work, timeoutMs) {
+/** One command, each run with a HOME of its own. @param {string} command @param {string} work @param {number} timeoutMs @param {Record<string, string>} [more] @returns {(args: string[]) => Ran} */
+function runnerOf(command, work, timeoutMs, more = {}) {
   return (args) => {
     const home = fs.mkdtempSync(path.join(work, 'home-'));
-    const env = { PATH: process.env.PATH, HOME: home, TMPDIR: os.tmpdir(), DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
-    const r = spawnSync(claude, args, { cwd: work, env, encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 1e8 });
+    const env = { PATH: process.env.PATH, HOME: home, TMPDIR: os.tmpdir(), DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', ...more };
+    const r = spawnSync(command, args, { cwd: work, env, encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 1e8 });
     const late = /** @type {NodeJS.ErrnoException | undefined} */ (r.error)?.code === 'ETIMEDOUT';
     return late ? { ...r, error: `timed out after ${timeoutMs / 1000} s` } : r;
   };
@@ -85,23 +85,45 @@ function validated(run, plugin, tree) {
   return { why: skills === listed ? null : `this tree has the skills ${skills}, and Claude Code reads ${listed || 'none'} in the plugin`, output: seen.text };
 }
 
-/** @param {(args: string[]) => Ran} run @param {string} tree @returns {Checked} */
-function rendered(run, tree) {
-  const from = path.join(tree, TESTS);
-  const files = fs.existsSync(from) ? filesIn(from).filter((f) => /\.test\.tsx?$/.test(f)) : [];
-  if (!files.length) return { why: `no render test in ${TESTS}`, tests: 0, passed: 0, output: '' };
-  const r = run(['plugin', 'test', tree]);
+/**
+ * What one run of tests came to. @param {Ran} r @param {{ command: string, kind: string, counts: [RegExp, RegExp], unrun?: (output: string) => string | undefined }} o
+ * `counts`: all, then passed; `unrun`: a file it did not run @returns {Checked}
+ */
+function verdictOf(r, { command, kind, counts, unrun = () => undefined }) {
   const output = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim();
-  const count = (/** @type {RegExp} */ re) => Number(re.exec(output)?.[1] ?? 0);
-  const [tests, passed] = [count(/^Ran (\d+) tests? across/m), count(/^\s*(\d+) pass$/m)];
-  const unrun = files.find((f) => !output.split('\n').includes(`${TESTS}/${f}:`));
+  const [tests, passed] = counts.map((re) => Number(re.exec(output)?.[1] ?? 0));
+  const missed = unrun(output);
   const why = [
-    r.error && `claude plugin test gave no verdict: ${typeof r.error === 'string' ? r.error : r.error.message}`,
-    !tests && `claude plugin test ran no test (exit ${r.status}): ${output.split('\n').at(-1) || 'it printed nothing'}`,
-    unrun && `claude plugin test did not run ${TESTS}/${unrun}`,
-    (passed !== tests || r.status !== 0) && `${tests - passed} of ${tests} render tests fail (exit ${r.status})`,
+    r.error && `${command} gave no verdict: ${typeof r.error === 'string' ? r.error : r.error.message}`,
+    !tests && `${command} ran no test (exit ${r.status}): ${output.split('\n').at(-1) || 'it printed nothing'}`,
+    missed && `${command} did not run ${TESTS}/${missed}`,
+    (passed !== tests || r.status !== 0) && `${tests - passed} of ${tests} ${kind} tests fail (exit ${r.status})`,
   ].find(Boolean);
   return { why: why || null, tests, passed, output };
+}
+
+/** @param {string} tree @param {RegExp} name */
+const testsIn = (tree, name) => (fs.existsSync(path.join(tree, TESTS)) ? filesIn(path.join(tree, TESTS)).filter((f) => name.test(f)) : []);
+/** @param {string} kind @returns {Checked} */
+const noTest = (kind) => ({ why: `no ${kind} test in ${TESTS}`, tests: 0, passed: 0, output: '' });
+
+/** @param {(args: string[]) => Ran} run @param {string} tree @returns {Checked} */
+function rendered(run, tree) {
+  const files = testsIn(tree, /\.test\.tsx?$/);
+  if (!files.length) return noTest('render');
+  return verdictOf(run(['plugin', 'test', tree]), {
+    command: 'claude plugin test',
+    kind: 'render',
+    counts: [/^Ran (\d+) tests? across/m, /^\s*(\d+) pass$/m],
+    unrun: (output) => files.find((f) => !output.split('\n').includes(`${TESTS}/${f}:`)),
+  });
+}
+
+/** The plugin installed from its marketplace (#2866): the node tests beside the render tests. @param {(args: string[]) => Ran} node @param {string} tree @returns {Checked} */
+function installed(node, tree) {
+  const files = testsIn(tree, /\.test\.mjs$/).map((f) => path.join(tree, TESTS, f));
+  if (!files.length) return noTest('install');
+  return verdictOf(node(['--test', '--test-reporter=tap', ...files]), { command: 'node --test', kind: 'install', counts: [/^# tests (\d+)$/m, /^# pass (\d+)$/m] });
 }
 
 /** @param {{ artifact: string, tree: string, claude?: string | null, timeoutMs?: number }} o @returns {Checked} */
@@ -115,7 +137,11 @@ export function checkPlugin({ artifact, tree, claude = pinnedCli(tree), timeoutM
     if (why) return { why, ...none };
     const run = runnerOf(claude, work, timeoutMs);
     const seen = validated(run, plugin, tree);
-    return seen.why ? { ...none, ...seen } : rendered(run, tree);
+    if (seen.why) return { ...none, ...seen };
+    const views = rendered(run, tree);
+    if (views.why) return views;
+    const walks = installed(runnerOf(process.execPath, work, timeoutMs, { PLUGIN_CHECK_ROOT: plugin, PLUGIN_CHECK_CLI: claude }), tree);
+    return { why: walks.why, tests: views.tests + walks.tests, passed: views.passed + walks.passed, output: `${views.output}\n${walks.output}` };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
@@ -134,7 +160,7 @@ function main(argv) {
   }
   const { why, tests, passed, output } = checkPlugin({ artifact: String(values.artifact), tree: process.cwd() });
   // The lane's last lines, which the run's log shows of a red one; the counts as report.mjs reads a lane's.
-  console.log(`${output}\n${why ? `✘ plugin: ${why}` : `plugin: Claude Code loads it, and its ${tests} render tests pass`}`);
+  console.log(`${output}\n${why ? `✘ plugin: ${why}` : `plugin: Claude Code loads it, and its ${tests} render and install tests pass`}`);
   const failed = why ? Math.max(1, tests - passed) : 0;
   console.log(`ℹ tests ${passed + failed}\nℹ pass ${passed}\nℹ fail ${failed}`);
   return why ? 1 : 0;

@@ -554,7 +554,9 @@ worked in order:
 7. Last, the retrospective (#662): one comment on the train issue,
    `## Retrospective: train #<T> (<short name>, <version>)`, then Went well,
    Went badly, Surprises, Carry over. Tools match `^## Retrospective`:
-   no `arrived` without it.
+   no `arrived` without it. A ⚠️ **Over the test budget** line in the train
+   report's Test time section (#2855) goes into Carry over as a candidate for a
+   clean-up, with the files it names; it holds nothing, and no car is filed for it here.
 
 The close-out issue is the train's last task. The autopilot does not end
 without it.

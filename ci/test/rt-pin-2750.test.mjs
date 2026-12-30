@@ -113,7 +113,7 @@ test("[2750-9ef377] rt version names the pin's release and its rule, with no Nod
     };
     for (const cwd of [root, path.join(root, 'src')]) {
       const [launcher, release, node] = lines(cwd);
-      assert.deepEqual([launcher, release], ['launcher  4', `release   0.9.1 (this checkout's pin)  ${at}`]);
+      assert.deepEqual([launcher, release], ['launcher  5', `release   0.9.1 (this checkout's pin)  ${at}`]);
       assert.match(node, /^node {6}none that is 24 or newer \(no Node on the PATH\)/);
     }
     assert.equal(lines(absent)[1], "release   0.9.0.1 (this checkout's pin), not installed: the first command run on it fetches it");

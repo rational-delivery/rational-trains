@@ -2,7 +2,7 @@
 
 > **Status:** approved · **Issue:** #2441
 >
-> **Built so far:** steps 1 and 2, whole. Step 1: what the installer reads from a release (#2667), the installer, `install.sh` (#2669), the launcher, `rt` (#2670), the installed Node for everything a host starts (#2671), and `rt setup` (#2672). Step 2: an update that merges with nobody at the terminal, where the owner allowed it (#2673), `rt check` (#2674), `rt upgrade` (#2675), the hub from the installed release (#2676), the one-button upgrade screen (#2677), a failed stage handed to a session (#2678), the launcher's own update and `rt prune` (#2679). `ci/test/one-line-smoke-2680.test.mjs` walks both, from an empty home to two updated deployments (#2680). Step 3's first half, 0.8.11 (#2454): the system reads, lays, checks and follows a pin, and no product runs from one yet. Its second half, 0.8.13 (#2767), moves a product to its pin, and starts a new one on it (#2830). Two walks prove it with the real commands (#2831): `ci/test/pin-move-walk-2831.test.mjs` takes a product from its committed copy to a pin, through a car, an update, a rollback and back to the copy; `ci/test/one-line-smoke-2680.test.mjs` starts a new product on a pin, and lays the same release in its second clone. Steps 4 and 5 are not built. Approved by the owner on 2026-12-14 after the grill of that day; built in steps #2442 to #2446.
+> **Built so far:** steps 1 and 2, whole. Step 1: what the installer reads from a release (#2667), the installer, `install.sh` (#2669), the launcher, `rt` (#2670), the installed Node for everything a host starts (#2671), and `rt setup` (#2672). Step 2: an update that merges with nobody at the terminal, where the owner allowed it (#2673), `rt check` (#2674), `rt upgrade` (#2675), the hub from the installed release (#2676), the one-button upgrade screen (#2677), a failed stage handed to a session (#2678), the launcher's own update and `rt prune` (#2679). `ci/test/one-line-smoke-2680.test.mjs` walks both, from an empty home to two updated deployments (#2680). Step 3's first half, 0.8.11 (#2454): the system reads, lays, checks and follows a pin, and no product runs from one yet. Its second half, 0.8.13 (#2767), moves a product to its pin, and starts a new one on it (#2830). Two walks prove it with the real commands (#2831): `ci/test/pin-move-walk-2831.test.mjs` takes a product from its committed copy to a pin, through a car, an update, a rollback and back to the copy; `ci/test/one-line-smoke-2680.test.mjs` starts a new product on a pin, and lays the same release in its second clone. Step 4 is not whole yet. Step 5 is whole: the Orca plugin's status bar item (#2872), its panel (#2873), and the offer to install it (#2874). Approved by the owner on 2026-12-14 after the grill of that day; built in steps #2442 to #2446.
 
 The owner's direction of 2026-12-14: installing and updating the factory becomes one command, read from the
 release, with no administrator rights, as Orca installs and updates itself. It covers Linux and macOS, Claude Code
@@ -20,8 +20,8 @@ This page is the design. It is built in five steps, each an issue of epic #2441
   copy in `rational-trains/`, committed, and as a Claude Code plugin from the marketplace. A skill of one version may
   call a command another version's copy lacks, so both must match. That takes the plugin's pin, `plugin-refresh.mjs`,
   the minor-line window and the reading in `lib/plugin-version.mjs`
-  ([Two channels](updating.md#two-channels-the-plugin-and-the-copy-778)). Every skill opens with a **Versions** preamble
-  that reads it.
+  ([Two channels](updating.md#two-channels-the-plugin-and-the-copy-778)). Until 0.8.14 every skill opened with a **Versions**
+  preamble that read it ([gone since](#one-channel-for-the-skills-step-4-2445)).
 - **An update is a pull request over the whole system**, about 124,000 lines, which no operator reads.
 - **The first install needs a checkout of the system** (`node <a checkout>/train/setup/bootstrap.mjs`) and Node 24 on
   the machine ([Node 24 first](updating.md#node-24-first)).
@@ -107,7 +107,7 @@ fresh login, a scheduled tick and an MCP start on a machine with no Node of its 
 
 ```
 $ rt version
-launcher  4
+launcher  5
 release   0.8.9 (this checkout's copy)  /home/<you>/code/product/rational-trains
 node      24.24.0  /home/<you>/.local/share/rational-trains/runtimes/node-24.24.0/bin/node
 $ rt doctor
@@ -119,8 +119,9 @@ $ rt doctor
   ([A pinned checkout](#a-pinned-checkout-2750)).
 - **`rt version`** is the shell's own answer. It fetches and starts nothing, and exits 0 with no release or no Node too,
   saying what is missing. `launcher` is the file's own number, not a release's.
-- **`setup`, `check`, `upgrade`, `prune`, `lay` and `tick` are the machine's**: they run the newest installed release wherever they are
-  called, since a copy may be older than they are. `RT_VERSION` wins for them too.
+- **`setup`, `check`, `upgrade`, `prune`, `lay`, `tick` and `skill` are the machine's**: they run the newest installed release wherever
+  they are called, since a copy may be older than they are. `RT_VERSION` wins for them too, but for
+  [`skill`](#a-skills-text-2864).
 - **A release `RT_VERSION` names that is not installed** is laid first, by the newest installed release's own
   `bin/install.sh --release-only`; what it says goes to the error output. Where another install holds the lock, it stops
   and says to run the command again once that one ends.
@@ -141,7 +142,7 @@ $ rt doctor
 
 ```
 $ rt version
-launcher  4
+launcher  5
 release   0.8.11 (this checkout's pin)  /home/<you>/.local/share/rational-trains/versions/0.8.11/rational-trains
 node      24.24.0  /home/<you>/.local/share/rational-trains/runtimes/node-24.24.0/bin/node
 ```
@@ -187,6 +188,41 @@ so it puts the folder back and the tick goes on.
 
 What it does, in what order, and where a failure is said: [What `rt tick` does](train-dispatcher.md#what-rt-tick-does-2763).
 
+### A skill's text (#2864)
+
+```
+$ rt skill writing-tests
+skill writing-tests, release 0.8.13, in /home/<you>/code/shop/rational-trains/skills/writing-tests
+
+# Writing tests: red on the bug, green on every machine
+…
+```
+
+`rt skill <name>` prints a skill's text from the release its checkout runs, so the text and the commands it names are of one release.
+The first line names the skill, the release and the folder the text is in: a skill links to files beside it, and to the system's
+pages two folders above. The rest is that `SKILL.md`, whole, without its front matter. `rt skill` alone lists the release's skills
+and their descriptions.
+
+**Whose text**, the first rule that matches:
+
+1. the release `RT_VERSION` names, installed first where it is not here; the checkout's folder stays as it was;
+2. in the system's own checkout, that checkout's;
+3. in a checkout with a pin, the pinned release's, [laid first](#how-a-release-is-laid-2749) where it is missing or edited;
+4. in a checkout with a committed copy, the copy's;
+5. in any other repository that has a skill of the name in its own `.claude/skills/`, that one: the first line says `this repository's own`.
+   An agent lists a machine-wide [pointer](updating.md#the-skill-pointers-2865) over it, and the pointer runs this command;
+6. anywhere else, the newest installed release's, which is what `rt-setup` needs.
+
+- **The newest installed release runs the command, whatever the checkout holds.** A release from before it answers `this release has no
+  command 'skill'`, and every product was on such a release when the command came. So the newest one reads the older one's text for it,
+  and `RT_VERSION` names the text's release, not the one that runs.
+- **An older launcher** (a number below 5) hands `skill` to the checkout's own release. One that has the command answers as above; one
+  that does not says so and exits 2. `rt upgrade` [renews the launcher](#the-launchers-own-update-and-old-releases-removed-2679) at its
+  end, and so does the install line, run again.
+- **A refusal is one line on the error output, exit 1, and the output stays empty:** a name the release does not ship, with the names it
+  does; a name with anything but `a` to `z`, `0` to `9` and `-`, before any file is read; a pinned release that cannot be laid, in the
+  lay's own words. What a lay that goes well says is on the error output too.
+
 ## The install (step 1, #2442)
 
 ```
@@ -210,8 +246,8 @@ cd <your product> && rt setup
   `codex`. `rt doctor` checks them and prints each one's install line ([The doctor](doctor.md)).
 - **`rt setup`** runs `bootstrap.mjs` from the installed release, then the wizard of the release it laid
   ([as built](#rt-setup-2672)). In step 1 the copy was still committed into the product; from 0.8.13 on a new product starts on a
-  [pin](#the-pin-replaces-the-committed-copy-step-3-2444), and `--copy` commits the copy (#2830). The `rt-setup` skill offers
-  `rt setup` where it finds neither a copy nor the plugin's bootstrap.
+  [pin](#the-pin-replaces-the-committed-copy-step-3-2444), and `--copy` commits the copy (#2830). The `rt-setup` skill
+  installs through `rt setup` alone, and offers the installer's line first where the machine has no `rt` (#2869).
 - **On macOS**, a file `curl` downloads carries no quarantine mark, and Node's official binaries are signed and
   notarized by their authors. So nothing needs our own notarization while we ship no compiled code.
 
@@ -367,7 +403,7 @@ What that work did not do, and step 2 added:
    waits for, and, where a stage failed, the command that goes on and **Hand to a session** (#2678).
    **Finish update** shows only while the checkout or the plugin is still behind after the run
    ([One button for the machine](operations-center.md#one-button-for-the-machine-2677)). A machine with no installed release
-   keeps the steps. Claude Code's status line, and at step 5 Orca's status bar, shows "<v> ready".
+   keeps the steps. Claude Code's status line, and Orca's status bar with the plugin of step 5, shows "<v> ready".
 3. **Every deployment, by the new release's own updater.** `rt upgrade [--deployment <name> | --all]` runs, for each
    deployment the schedule names, the new release's `update.mjs --to v<v>`: its trial, its migrations, its pull
    request, and after the merge `catch-up.mjs` (#2211) from the new release. The pull request is merged under the
@@ -777,7 +813,7 @@ never keeps the command from finishing.
 ## One channel for the skills (step 4, #2445)
 
 - **`rt skill <name>`** prints the pinned release's `skills/<name>/SKILL.md` and its folder, for the checkout it runs
-  in.
+  in ([as built](#a-skills-text-2864), #2864).
 - **A pointer skill** carries only the name, the description (which tells the agent when to use the skill) and one
   line: run `rt skill <name>` and follow what it prints. `lib/skill-pointers.mjs` lays the pointers in two places, and
   the machine step rewrites them when a release changes a description:
@@ -786,8 +822,16 @@ never keeps the command from finishing.
   - into the Claude Code plugin.
 - **The second channel retires.** The plugin keeps the pointers, the session hook and the status line, and each of
   them calls `rt`. Its marketplace pin and `plugin-refresh.mjs` stay for one release window, for copies from before
-  step 3, then go ([The plugin follows its pin](updating.md#the-plugin-follows-its-pin-950)). Each skill's
-  **Versions** preamble goes with them.
+  step 3, then go ([The plugin follows its pin](updating.md#the-plugin-follows-its-pin-950)).
+- **The Versions preamble is gone since 0.8.14** (#2868), one release window before the pin it was to go with. It was about 200 words at the
+  head of every skill, which compared the plugin with the copy. A plugin of 0.8.14 lists pointers alone, and an older one carries its own texts, with
+  their preamble, so nothing needed it any longer. One sentence in each skill's **Needs** stands in its place:
+  - the text is followed only from the checkout's own `rational-trains/skills/<name>/` (`skills/<name>/` in the system's own repository), its
+    copy in `.claude/skills/`, or the folder `rt skill <name>` names;
+  - loaded from anywhere else, as `claude --plugin-dir` loads one, it runs nothing but `rt skill <name>` and hands over to what that prints. With
+    no `rt`, or one too old for the command, it hands over to the checkout's own file. Where neither gives a text, it stops;
+  - `rt-setup` alone goes on from any folder, and only where the product has no release yet: that is how a new product starts from the plugin's
+    own folder.
 - **The checks follow (G9).** `lib/plugin-version.mjs` still compares the plugin with the copy, and the setup and the
   deployment check read the plugin's registration. Deployment validation, setup and train admission stop requiring
   version equality for a pointer plugin serving pinned products, keep the marketplace registration and
@@ -796,37 +840,75 @@ never keeps the command from finishing.
 
 ## The Orca adapter (step 5, #2446)
 
-What Orca offers, as read from `orca --help` and Orca's plugin reference on 2026-12-14:
+**Built:** the plugin, its worker and its status bar item (#2872), its panel (#2873), and the offer of it in the setup and
+the upgrade (#2874).
 
-| Orca | What the factory uses it for |
+**The Orca plugin `rational-trains`** is the folder `orca/` of the system's repository, so it comes with every release.
+It needs Orca 1.4.248 or newer, and a person approves it once: it asks for its own settings and its own secrets, and
+nothing else. It cannot type into a terminal, start an agent or read a workspace.
+
+- **The worker** (`orca/src/worker.mjs`) reads the hub's [`/viewer.json`](operations-center.md#one-small-answer-for-a-viewer-viewerjson-2871)
+  once a minute, and after a failure 2, 4, 8, then 10 minutes later. It starts no process: the hub has already read
+  every deployment of its machine, so the plugin works from a Windows app over WSL, and from another machine, alike.
+- **The status bar item** says 🫵 and the count while something waits for a person, else the running train, else
+  "<v> ready". What cannot be read is a muted mark, its reason in the tooltip. Only a live reading fills it: what an
+  old one held, or an obsolete deployment's, is in the tooltip alone, and with nothing live to show the mark is muted.
+- **The panel** (`orca/src/panel.mjs`), in the right sidebar, is drawn by Orca from its own components. It has no
+  network: it asks the worker, and hears from it after each read. From the top:
+  - a block for each deployment: its name, what waits, the running train with its cars done and of, when its snapshot
+    was written, and "<runs> → <v>" where a release is ready. What was not read says why, and with no deployment the
+    panel names `rt setup`;
+  - its two buttons, which open the browser. **Open** is the project's page, `<hub>/d/<id>/`. **Update** is
+    `<hub>/d/<id>/#upgrade`, the [screen with the one button](operations-center.md#one-button-for-the-machine-2677). Both
+    addresses are built from the hub's own, never from the `url` in a deployment's row;
+  - the hub's address, which goes to the plugin's settings, and its token.
+
+**The plugin starts no upgrade.** The plan of 2026-12-14 had it open a terminal with `rt upgrade`. That is right only
+where the terminal's machine and account are the hub's, which a Windows app over WSL or a forwarded port cannot
+prove, and it needs the right to type into terminals. The hub's screen does the same, on the right machine, from
+every viewer (the owner's go on #2455).
+
+**The token** is for a hub behind a sign-in. The panel's field is emptied as it is given, and the worker puts it into
+Orca's encrypted secrets under that hub's address, so a hub at another address never gets it. After that the panel says only
+"A token is kept", with **Remove**. It is not kept for, or sent to, a plain `http` address on another machine.
+
+**The offer** (`train/orca-offer.mjs`, #2874). The setup's last words and `rt upgrade`'s summary name the one command,
+`orca plugin install <folder>/orca`, where Orca is on the `PATH` and lacks the plugin or has an older one. The folder is
+the product's `rational-trains/` in the setup, and the installed release in the upgrade.
+
+- **It installs nothing and approves nothing.** It runs `orca plugin list --json` alone, for ten seconds at most. Orca
+  itself shows what the plugin asks for, and the person approves there.
+- **The plugin is optional**, so whatever is not read is silence: no Orca, one that fails or hangs, a list that is no JSON.
+- **On Linux the command is `orca-ide`**, looked for first. An `orca` there may be GNOME's screen reader, a Python
+  script, which is never started.
+- **From WSL, with Orca on Windows**, Orca's launcher lists the plugins but refuses to install a folder. So the line is
+  for a Windows terminal, with the folder as `wslpath -w` names it, `\\wsl.localhost\<distribution>\…`.
+- **On another machine** nothing of ours runs, so a person installs from a clone. Orca takes a repository's root or a
+  folder on the disk, and `orca/` is no root:
+
+  ```
+  git clone --depth 1 --branch v<version> https://github.com/rational-delivery/rational-trains rational-trains-<version>
+  orca plugin install ./rational-trains-<version>/orca
+  ```
+
+**What is checked, and how.** `ci/test/orca-worker-2872.test.mjs` and `ci/test/orca-panel-2873.test.mjs` run the
+plugin over a stand-in for Orca, and `ci/test/orca-offer-2874.test.mjs` the offer. `orca plugin check orca` draws the panel in every state of
+`orca/src/panel.check.mjs` with Orca's own checks. It is run by hand, since Orca is not in the cloud's image.
+
+**What Orca offers that the plugin leaves alone:**
+
+| Orca | Why not |
 |---|---|
-| `~/.agents/skills`, linked into every agent Orca detects | the pointer skills of step 4: no code of Orca's own |
-| plugins with a Node worker: sidebar panels, status bar items, palette commands, agent and workspace events; code needs the person's approval once | the adapter below |
-| a panel has no network; its worker supplies the data | the worker reads `rt status --json`, the status source the Factory Center reads ([The status source](status-source.md)) |
-| `terminal.create`: a terminal in a workspace with a command running | the upgrade runs where the person sees every step |
-| a plugin cannot add skills ("reserved, not buildable yet") | why the skills go through `~/.agents/skills` |
-| automations: agents started on a schedule while Orca's runtime runs | not used: the factory must run with Orca closed, so the tick stays on cron and launchd |
+| `~/.agents/skills`, linked into every agent Orca detects | the pointer skills of step 4 use it, with no code of Orca's; a plugin cannot add skills ("reserved, not buildable yet") |
+| `terminal.create`: a terminal with a command running | the plugin starts nothing (above) |
+| palette commands | the panel's buttons lead to the same pages |
+| automations: agents started on a schedule while Orca's runtime runs | the factory must run with Orca closed, so the tick stays on cron and launchd |
 
-**The Orca plugin `rational-trains`**, a trusted worker kept in the system's repository and laid by `rt`, has three
-parts:
-
-- **A panel:** the trains, what waits for a person, the head of the to-do list, and "<v> ready" with its button.
-- **A status bar item:** the running train, or 🫵 when something waits for the person.
-- **Commands:**
-  - open the Factory Center;
-  - update the factory, which opens a terminal running `rt upgrade`, as Orca's own updater shows its one command;
-  - the depot inspection.
-
-`rt setup` and `rt upgrade` offer `orca plugin install <folder>` where `orca` is found, and show the access it asks
-for before the person approves it.
-
-The adapter knows nothing of the factory's versions: it calls `rt`, and `rt` reads the pin. So a new host is one more
-thin adapter, never a third channel to keep at one version. Orca's workers as a lane's executor are a separate
-question, for [the executor contract](executor-contract.md); this page moves the factory's delivery, not its
-conductor, which still leans on Claude Code.
-
-**Checked when step 5 is built:** whether an Orca worker may start a process. Where it may not, the data comes from
-the hub's local page instead.
+The adapter knows nothing of the factory's versions: the hub says which release is ready. So a new host is one more
+thin adapter over the same answer, never a third channel to keep at one version. The full train pane (#2347) can take
+the panel's middle, on the same data. Orca's workers as a lane's executor are a separate question, for
+[the executor contract](executor-contract.md); this page moves the factory's delivery, not its conductor, which still
+leans on Claude Code.
 
 ## What stays as it is
 
@@ -856,7 +938,7 @@ Until 0.8.13 moves a product to its pin, its record is still the committed copy.
 | 2 | #2443 | on top of Clear Upgrade's screen and catch-up: the release fetched in the background; one button or `rt upgrade` for every deployment |
 | 3 | #2444 | the copy leaves the repository; an update is a pull request of a few lines |
 | 4 | #2445 | one channel: no plugin pin, no **Versions** preamble |
-| 5 | #2446 | the factory in Orca's sidebar and status bar, and the upgrade from there |
+| 5 | #2446 | the factory in Orca's sidebar and status bar, and the way to the upgrade from there |
 
 Steps 1 and 2 remove the "quest" on their own. Steps 3 and 4 remove the reason it was one.
 

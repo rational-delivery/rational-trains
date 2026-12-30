@@ -196,6 +196,12 @@ test('#1502 ensure_runner hands every launcher <image>:<tag>@<digest>, and stops
   assert.ok(fs.readFileSync(path.join(ROOT, 'lib/test-executor/cloud-build.mjs'), 'utf8').includes("`^~^_RUNNER=${spec.image}~_RUN=${spec.run}~${at.substitutions}`"), "#2222: the adapter hands the build the spec's pinned image");
 });
 
+// protects: a cloud run with no ps, where a test that asks it fails or passes for nothing (unit)
+test('[2893-2fb11a] the test image installs procps, so its tests have ps', () => {
+  const text = fs.readFileSync(path.join(ROOT, 'ci/test-runner.Dockerfile'), 'utf8');
+  assert.match(text, /apt-get install -y --no-install-recommends (?:\S+ )*procps /);
+});
+
 // protects: [2231-02300d] an architecture's download left unpinned, pinned to the other's file, or oras's off ORAS, passing the scan
 test('[2231-02300d] the runner Dockerfile pins each download per architecture, and the scan checks both', () => {
   const text = fs.readFileSync(path.join(ROOT, 'ci/test-runner.Dockerfile'), 'utf8');

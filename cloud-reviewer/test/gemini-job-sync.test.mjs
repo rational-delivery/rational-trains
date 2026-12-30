@@ -209,31 +209,56 @@ test('a deploy stopped before it ended keeps its claim pending until its deadlin
   assert.deepEqual([late.state, (await record()).installed.version, (await record()).pending], ['current', '0.7.27', null], late.line);
 });
 
+/** Whether `pid` runs, a zombie being gone; throws where `ps` gives no answer. */
+function alive(pid, ps = 'ps') {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  const r = spawnSync(ps, ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  if (r.error) throw new Error(`${ps} cannot be started, so whether process ${pid} is gone is unknown: ${r.error.message}`);
+  const stat = r.stdout.trim();
+  if (r.status === 1 && !stat && !r.stderr.trim()) return false;
+  assert.equal(r.status, 0, `${ps} gave no answer on process ${pid}: ${r.stderr}`);
+  return !stat.startsWith('Z');
+}
+
+// protects: a ps that cannot start read as "the process is gone", so a child left alive passes (process)
+test('[2893-e4557f] a ps that cannot be started is a failure, and "no such process" is gone', () => {
+  assert.equal(alive(process.pid), true);
+  assert.throws(() => alive(process.pid, path.join(dir, 'no-ps')), /no-ps cannot be started/);
+  const none = path.join(dir, 'ps-none');
+  fs.writeFileSync(none, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  assert.equal(alive(process.pid, none), false);
+});
+
 // protects: #1049 C11, the bound stopping bash alone while the gcloud it started goes on deploying
-test('the bound stops the whole deploy.sh process group, not bash alone', async () => {
+test('the bound stops the whole deploy.sh process group, not bash alone', async (t) => {
   const { runDeploy } = await import('../job-sync.mjs');
   assert.equal(typeof runDeploy, 'function');
   const rt = path.join(dir, `group-${++n}`);
   fs.mkdirSync(path.join(rt, 'cloud-reviewer'), { recursive: true });
   const pidFile = path.join(rt, 'child.pid');
   fs.writeFileSync(path.join(rt, 'cloud-reviewer/deploy.sh'), `sleep 300 &\necho $! > ${JSON.stringify(pidFile)}\nwait\n`);
+  const pause = globalThis.setTimeout;
+  const until = async (met, what) => {
+    for (const end = Date.now() + 60_000; !met(); await new Promise((r) => pause(r, 50))) assert.ok(Date.now() < end, what);
+  };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const deploy = runDeploy({ rt, root: rt, env: process.env, timeoutMs: 1500 });
   let pid = 0;
   try {
-    const ran = await runDeploy({ rt, root: rt, env: process.env, timeoutMs: 1500 });
+    await until(() => fs.existsSync(pidFile) && /^\d+\n$/.test(fs.readFileSync(pidFile, 'utf8')), 'deploy.sh never started its child');
     pid = Number(fs.readFileSync(pidFile, 'utf8'));
+    assert.equal(alive(pid), true, 'the child runs until the bound');
+    t.mock.timers.tick(1500);
+    const ran = await deploy;
     assert.equal(ran.status, null);
     assert.match(String(ran.why), /^stopped \(SIGTERM\) at its .*-minute bound$/);
-    const alive = () => {
-      try {
-        process.kill(pid, 0);
-        return !/^Z/.test(execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim());
-      } catch {
-        return false;
-      }
-    };
-    for (let i = 0; i < 40 && alive(); i++) await new Promise((r) => setTimeout(r, 50));
-    assert.equal(alive(), false, 'the child deploy.sh started is stopped with it');
+    await until(() => !alive(pid), 'the child deploy.sh started is stopped with it');
   } finally {
+    t.mock.timers.tick(1500);
     if (pid) {
       try {
         process.kill(pid, 'SIGKILL');

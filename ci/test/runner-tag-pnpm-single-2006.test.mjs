@@ -105,8 +105,8 @@ test('[2006-8eb3b1] the acme and first-product workspace fixtures keep their exa
     'libs/core/package.json': JSON.stringify({ name: '@acme/core', dependencies: { zod: '^4.0.0' } }),
   });
   const acmeGolden = {
-    '': ['1b94e692e891b8e2', '29d007138be630a1'],
-    'rational-trains/': ['98e3d2de7c3c13a0', '7f03def4144d479a'],
+    '': ['f7c72036217b7837', '4e56fd3299185844'],
+    'rational-trains/': ['311b1bd99e740da9', 'f543e3ce91bbda26'],
   }[systemPrefix()];
   assert.equal(tagOf(acme).tag, acmeGolden[0]);
   assert.equal(tagOf(acme, { RT_INSTALL_FILTERS: '@acme/api...' }).tag, acmeGolden[1]);
@@ -122,7 +122,7 @@ test('[2006-8eb3b1] the acme and first-product workspace fixtures keep their exa
     'apps/site/package.json': JSON.stringify({ name: `${scope}/site`, dependencies: { astro: '^5.0.0' } }),
     'packages/mail-templates/package.json': JSON.stringify({ name: `${scope}/mail-templates` }),
   });
-  const golden = { '': 'ca6fb23a43fb9d4e', 'rational-trains/': 'b07f5f9ef4cbdcee' }[systemPrefix()];
+  const golden = { '': 'f6e370d71a3d2e4c', 'rational-trains/': '84bd791181110283' }[systemPrefix()];
   for (const env of [{ RT_INSTALL_FILTERS: OLD_INSTALL_FILTERS.join(' ') }, { RT_PRODUCT_FACTS: 'off' }]) assert.equal(tagOf(first, env).tag, golden);
 });
 

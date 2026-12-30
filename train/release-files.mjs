@@ -3,6 +3,7 @@
 // (OLD_RELEASE_FILES), and `none` means the product has no such file.
 import { ConfigError, REGISTRY } from '../lib/settings.mjs';
 import { NONE, productFact } from '../lib/product.mjs';
+import { systemPrefix } from '../lib/system-root.mjs';
 
 /** @typedef {'versionFile' | 'versionManifest' | 'notesChangelog' | 'notesClient' | 'notesGenerate' | 'notesGenerated'} ReleaseKey */
 
@@ -27,6 +28,7 @@ export const CHANGELOG_ANCHOR = '<!-- new entries go directly below this line --
  * @property {string[] | null} generate
  * @property {string | null} generated
  * @property {string[]} list
+ * @property {string} [orca] the Orca plugin's manifest, where the system is the repository: out of `list`, as a car may change it
  */
 
 /** @param {ReleaseKey} key */
@@ -67,6 +69,22 @@ export function loadReleaseFiles({ fact = productFact } = {}) {
 /** @type {Readonly<ReleaseFiles> | null} */
 let mine = null;
 export const releaseFiles = () => (mine ??= loadReleaseFiles());
+
+export const ORCA_MANIFEST = 'orca/orca-plugin.json';
+/** The system's own second manifest (#2872), where the tree holds it: no product has one, so no product fact names it. @param {Readonly<ReleaseFiles>} files @param {(file: string) => boolean} holds @returns {Readonly<ReleaseFiles>} */
+export const withOrca = (files, holds) => (systemPrefix() === '' && files.manifest === '.claude-plugin/plugin.json' && holds(ORCA_MANIFEST) ? Object.freeze({ ...files, orca: ORCA_MANIFEST }) : files);
+
+/** Orca takes semver alone, so a hotfix's fourth part is build metadata there. @param {string} version */
+export const orcaVersion = (version) => version.replace(/^(\d+\.\d+\.\d+)\.(\d+)$/, '$1+$2');
+
+/** Every file a release writes. @param {Readonly<ReleaseFiles>} files @returns {string[]} */
+export const writtenFiles = (files) => [...files.list, ...(files.orca ? [files.orca] : [])];
+
+/** @param {string} file @param {Readonly<ReleaseFiles>} files */
+export const isManifest = (file, files) => file === files.manifest || (files.orca !== undefined && file === files.orca);
+
+/** Each manifest with the version a release writes into it. @param {Readonly<ReleaseFiles>} files @param {string} version @returns {[string, string][]} */
+export const manifestVersions = (files, version) => [...(files.manifest ? [/** @type {[string, string]} */ ([files.manifest, version])] : []), ...(files.orca ? [/** @type {[string, string]} */ ([files.orca, orcaVersion(version)])] : [])];
 
 /** @param {string} what */
 export const noVersionFile = (what) => `${what} takes its version from the product's version file, and ${variableOf('versionFile')} is none: a release without a version is not built (#1548). Name the file in rational-trains.product.conf`;

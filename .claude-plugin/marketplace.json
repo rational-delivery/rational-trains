@@ -8,7 +8,21 @@
     {
       "name": "rational-trains",
       "source": "./",
-      "description": "Rational Trains: the train-* skills that form, review, polish and inspect autopilot trains of Claude-built changes, and the rules they read in instructions/. After the install, say \"install Rational Trains here\" (or run /rational-trains:rt-setup) to set it up in your repository."
+      "description": "Rational Trains: the train-* skills that form, review, polish and inspect autopilot trains of Claude-built changes, and the rules they read in instructions/. After the install, say \"install Rational Trains here\" (or run /rational-trains:rt-setup) to set it up in your repository.",
+      "skills": [
+        "./plugin/skills/engineering-principles",
+        "./plugin/skills/factory",
+        "./plugin/skills/market-evaluation",
+        "./plugin/skills/report-pdf",
+        "./plugin/skills/rt-setup",
+        "./plugin/skills/train-depot",
+        "./plugin/skills/train-grill",
+        "./plugin/skills/train-groom",
+        "./plugin/skills/train-polish",
+        "./plugin/skills/train-review",
+        "./plugin/skills/train-weekly-report",
+        "./plugin/skills/writing-tests"
+      ]
     }
   ]
 }

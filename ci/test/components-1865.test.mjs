@@ -10,6 +10,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import { COPY_FILE, SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
+import { pluginOfPointers } from './fixtures/plugin-of-pointers.mjs';
 import { validateSnapshot } from '../../lib/status-schema.mjs';
 import { trainPane, linksView } from '../../hooks/train-pane.mjs';
 import { hubView } from '../../hooks/ui-kit.mjs';
@@ -78,6 +79,9 @@ test('[1865-d7657b] a component this installation lacks is not counted; an appli
     fs.writeFileSync(path.join(installed, '.claude-plugin', 'plugin.json'), JSON.stringify({ version: '0.7.45' }));
     const found = await pluginReadings({ root: product, env, list: () => ({ status: 0, stdout: listing }) });
     assert.deepEqual(found, [{ name: 'plugin', label: 'the plugin', version: '0.7.45', applies: true, why: null }]);
+    pluginOfPointers(installed, '0.9.0');
+    const pointers = await pluginReadings({ root: product, env, list: () => ({ status: 0, stdout: listing }) });
+    assert.deepEqual(pointers, [{ name: 'plugin', label: 'the plugin', version: null, applies: false, why: '0.9.0 holds pointers, which serve every release' }], '#2867: another release is no lag');
     for (const r of [...found, ...ALL]) assert.deepEqual(Object.keys(r).filter((k) => !['name', 'label', 'version', 'applies', 'why', 'differs'].includes(k)), [], 'the shared fields name no host');
   } finally {
     for (const d of [product, home]) fs.rmSync(d, { recursive: true, force: true });

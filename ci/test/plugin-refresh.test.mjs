@@ -6,12 +6,16 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
+import { stateDbFile } from '../../lib/state-db.mjs';
 import { stateRoot } from '../../lib/settings.mjs';
 import { LOG, lockOf, main } from '../../lib/plugin-refresh.mjs';
 import { FACTORY_REPO, PUBLIC_SOURCE, SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
+import { accountsRecorded, restored, writeAccount } from '../../lib/plugin-accounts.mjs';
 import { catalog } from '../../lib/plugin-settings.mjs';
 import { DRY_NOTHING, MIGRATION_FLOOR } from '../../train/update-migrate.mjs';
+import { pluginOfPointers } from './fixtures/plugin-of-pointers.mjs';
 import { copySystem } from './fixtures/product.mjs';
 
 const CAT = catalog();
@@ -146,6 +150,28 @@ test('#950 a pin below the installation is left without --rollback and followed 
   assert.equal(back.code, 0, back.line);
   assert.match(back.line, /followed v0\.7\.27 → v0\.7\.26, 1 installation/);
   assert.deepEqual(versions(w), ['project mine 0.7.26']);
+});
+
+// protects: one product's rollback taking the plugin of pointers, or its declaration, from every other product of the account (integration)
+test("[2867-fa0241] a product taken back leaves the account's plugin of pointers and its unpinned declaration byte for byte; one on a newer release moves it up", () => {
+  const unpinned = { source: 'github', repo: REPO };
+  const w = world({ installs: [{ scope: 'user', version: '0.8.15' }], source: unpinned });
+  pluginOfPointers(w.listing()[0].installPath, '0.8.15');
+  const user = path.join(w.account, 'settings.json');
+  fs.writeFileSync(user, JSON.stringify({ extraKnownMarketplaces: { [CAT.marketplace]: { source: unpinned } }, enabledPlugins: { [CAT.key]: true } }));
+  const before = snapshot(w.account);
+  const [back, below, none] = [w.product('back', 'v0.8.14'), w.product('below', 'v0.7.47'), w.product('none', null)];
+  for (const [root, ref, ...args] of [[back, 'v0.8.14'], [back, 'v0.8.14', '--rollback'], [below, 'v0.7.47', '--rollback'], [none, 'v0.8.14', '--rollback', '--to', '0.8.14']]) {
+    const r = refresh(w, root, ...args);
+    assert.deepEqual([r.code, r.line], [0, `the plugin's refresh to ${ref}: ${w.account}: left at v0.8.15: a plugin of pointers serves every release from v0.8.14 on, so ${ref} moves it no lower`], args.join(' '));
+  }
+  assert.deepEqual(snapshot(w.account), before);
+  assert.deepEqual(w.mutating(), []);
+  const up = refresh(w, w.product('up', 'v0.9.0'));
+  assert.equal(up.code, 0, up.line);
+  assert.match(up.line, /followed v0\.8\.15 → v0\.9\.0, 1 installation/);
+  assert.deepEqual(versions(w), ['user 0.9.0']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(user, 'utf8')).extraKnownMarketplaces[CAT.marketplace].source, { ...unpinned, ref: 'v0.9.0' }, 'declared on the source it is registered from (#2592)');
 });
 
 // protects: the newest pin read from one project only, so mixed versions hide a newer one or stay mixed
@@ -384,6 +410,63 @@ test('[2592-9dbc47] a declaration that cannot be written, or a removal that fail
   assert.deepEqual(fs.readdirSync(w.account).sort(), ['plugins', 'settings.json'], 'and no partial file');
 });
 
+/** The setup's write of the account's entry, over the one it held before. */
+const setUp = (w, before) => {
+  const d = declares(w, before.source, before);
+  const entry = { ...before, source: { source: 'github', repo: REPO } };
+  writeAccount({ home: w.home, folder: w.account, entriesOf: () => ({ extraKnownMarketplaces: { [CAT.marketplace]: entry } }), writer: 'the setup' });
+  return { ...d, entry, record: () => accountsRecorded(w.home)[w.account].extraKnownMarketplaces[CAT.marketplace] };
+};
+
+// protects: an update taking the setup's own entry for a person's edit, so no uninstall gives back what was there; an entry of theirs taken for the setup's (integration)
+test("[2870-f2fa8a] a refresh that moves the entry the setup wrote moves its record, the first value kept; an entry the person changed, or one with no record, is never taken", () => {
+  const before = { autoUpdate: false, source: { source: 'github', repo: REPO, ref: 'v0.7.20' } };
+  const want = { source: 'github', repo: REPO, ref: 'v0.7.26' };
+  const w = world({ installs: [{ scope: 'user', version: '0.7.25' }] });
+  const d = setUp(w, before);
+  const r = refresh(w, w.product('mine'));
+  assert.equal(r.code, 0, r.line);
+  assert.deepEqual(d.record(), { before, wrote: { autoUpdate: false, source: want } });
+  assert.deepEqual(d.now().extraKnownMarketplaces[CAT.marketplace], d.record().wrote);
+  assert.deepEqual(restored(d.now(), accountsRecorded(w.home)[w.account]).extraKnownMarketplaces[CAT.marketplace], before);
+
+  const own = world({ installs: [{ scope: 'user', version: '0.7.25' }] });
+  const e = setUp(own, before);
+  const edited = e.now();
+  edited.extraKnownMarketplaces[CAT.marketplace].autoUpdate = true;
+  fs.writeFileSync(e.file, JSON.stringify(edited));
+  assert.equal(refresh(own, own.product('mine')).code, 0);
+  assert.deepEqual(e.record(), { before, wrote: e.entry }, "the person's edit stays theirs");
+
+  const none = world({ installs: [{ scope: 'user', version: '0.7.25' }] });
+  declares(none, { source: 'github', repo: REPO });
+  assert.equal(refresh(none, none.product('mine')).code, 0);
+  assert.deepEqual(accountsRecorded(none.home), {});
+});
+
+// protects: a refresh that fails after it moved the entry, its record left at a release the settings do not name (integration)
+test('[2870-f2fa8a] a failed refresh leaves the settings and the record as they were, and a record that cannot be written stops it before anything moves', () => {
+  const before = { source: { source: 'github', repo: REPO, ref: 'v0.7.20' } };
+  for (const words of ['marketplace remove', `marketplace add ${REPO}@v0.7.26`]) {
+    const w = world({ installs: [{ scope: 'user', version: '0.7.25' }] });
+    const d = setUp(w, before);
+    const [text, record] = [read(d.file), accountsRecorded(w.home)];
+    w.failOn(words);
+    const r = refresh(w, w.product('mine'));
+    assert.equal(r.code, 1, r.line);
+    assert.deepEqual([read(d.file), accountsRecorded(w.home)], [text, record], words);
+  }
+  const w = world({ installs: [{ scope: 'user', version: '0.7.25' }] });
+  const d = setUp(w, before);
+  const text = read(d.file);
+  const db = new DatabaseSync(stateDbFile(w.home));
+  db.exec("CREATE TRIGGER full BEFORE UPDATE ON state BEGIN SELECT RAISE(ABORT, 'the disk is full'); END");
+  db.close();
+  const r = refresh(w, w.product('mine'));
+  assert.deepEqual([r.code, read(d.file), w.mutating()], [1, text, []], r.line);
+  assert.match(r.line, /the record of what the setup wrote there cannot be written \(the disk is full\): nothing moved/);
+});
+
 /** The stand-in claude, with `act` run once the target is added and its first user install then refused where `refuse`. */
 const meanwhile = (w, act, refuse) => {
   let refused = !refuse;
@@ -398,6 +481,70 @@ const refreshBy = (w, root, claude) => {
   const said = [];
   return { code: main(['--refresh', '--root', root], { env: w.env, say: (l) => said.push(l), waitMs: 5000, tagged, claude }), line: said.join('\n') };
 };
+
+/** An account the setup wrote, with one installation turned off, whose refresh keeps each command beside the release its settings and its record name then. */
+const stepped = () => {
+  const w = world({ installs: [{ scope: 'project', project: 'mine', version: '0.7.25' }, { scope: 'user', version: '0.7.25', enabled: false }] });
+  const d = setUp(w, { source: { source: 'github', repo: REPO, ref: 'v0.7.20' } });
+  const root = w.product('mine');
+  const project = path.join(root, '.claude', 'settings.json');
+  const refOf = (entry) => entry.source.ref ?? 'none';
+  const held = () => `${refOf(d.now().extraKnownMarketplaces[CAT.marketplace])}, ${refOf(d.record().wrote)}`;
+  const steps = [];
+  const run = (act = (_words) => {}) => {
+    const r = refreshBy(w, root, (args, o) => {
+      const words = args.join(' ');
+      if (words !== 'plugin list --json') steps.push(`${words.replace(CAT.key, 'P').replace(CAT.marketplace, 'M').replace(`${REPO}@`, '')} | ${held()}`);
+      act(words);
+      const c = spawnSync(path.join(w.base, 'bin', 'claude'), args, { ...o, encoding: 'utf8' });
+      return { status: c.status, stdout: c.stdout, stderr: c.stderr, error: null };
+    });
+    return { code: r.code, line: r.line.replace(`the plugin's refresh to v0.7.26: ${w.account}: `, '').split('; before it, ')[0] };
+  };
+  return { w, d, project, steps, held, run, before: [read(d.file), read(project), accountsRecorded(w.home)], now: () => [read(d.file), read(project), accountsRecorded(w.home)] };
+};
+const laidAt = (ref, held) => [`plugin marketplace add ${ref} | ${held}`, `plugin install P --scope project --json | ${held}`, `plugin install P --scope user --json | ${held}`, `plugin disable P --scope user | ${held}`];
+const failedAdd = (ref) => `claude plugin marketplace add ${REPO}@${ref} failed (the stand-in refuses plugin marketplace add ${REPO}@${ref})`;
+
+// protects: a refresh whose writes, commands or words change order, so a stop between two of them leaves another state (integration)
+test('[2895-f669d7] a refresh writes the settings and the record, then moves the plugin; one that cannot write them moves nothing', (t) => {
+  const s = stepped();
+  const r = s.run();
+  assert.deepEqual(r, { code: 0, line: `followed v0.7.25 → v0.7.26, 2 installation(s) of ${CAT.key}; ${s.d.file} now declares ${CAT.marketplace} on ${REPO}@v0.7.26; put back as they were: ${s.project}: a session started before loads it once restarted` });
+  assert.deepEqual(s.steps, ['plugin marketplace remove M | v0.7.26, v0.7.26', ...laidAt('v0.7.26', 'v0.7.26, v0.7.26')]);
+  assert.deepEqual([versions(s.w), read(s.project)], [['project mine 0.7.26', 'user 0.7.26 off'], s.before[1]]);
+
+  const none = stepped();
+  const write = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (f, ...o) => {
+    if (String(f).startsWith(none.d.file)) throw new Error('ENOSPC: no space left on device');
+    return write(f, ...o);
+  });
+  assert.deepEqual(none.run(), { code: 1, line: `${none.d.file} declares extraKnownMarketplaces.${CAT.marketplace} and cannot be written (ENOSPC: no space left on device): nothing moved` });
+  assert.deepEqual([none.steps, none.now()], [[], none.before]);
+});
+
+// protects: a put-back that leaves the settings, the record or an installation turned off at the release it left, or says it did not (integration)
+test('[2895-f669d7] a refresh that fails midway is put back in order, and one whose put-back fails too says each thing left', () => {
+  const s = stepped();
+  s.w.failOn(`marketplace add ${REPO}@v0.7.26`);
+  assert.deepEqual(s.run(), { code: 1, line: `${failedAdd('v0.7.26')}; put back at ${REPO}@v0.7.25; put back as they were: ${s.project}, ${s.d.file}` });
+  const tried = ['plugin marketplace remove M | v0.7.26, v0.7.26', 'plugin marketplace add v0.7.26 | v0.7.26, v0.7.26', 'plugin marketplace remove M | v0.7.26, v0.7.26'];
+  assert.deepEqual(s.steps, [...tried, ...laidAt('v0.7.25', 'none, v0.7.26')], 'the settings go back before the prior marketplace, the record after the last command');
+  assert.deepEqual([s.now(), versions(s.w)], [s.before, ['project mine 0.7.25', 'user 0.7.25 off']]);
+
+  const lost = stepped();
+  lost.w.failOn(`marketplace add ${REPO}@v0.7.2`);
+  const r = lost.run((words) => {
+    if (words !== `plugin marketplace add ${REPO}@v0.7.25`) return;
+    const db = new DatabaseSync(stateDbFile(lost.w.home));
+    db.exec("CREATE TRIGGER full BEFORE UPDATE ON state BEGIN SELECT RAISE(ABORT, 'the disk is full'); END");
+    db.close();
+  });
+  assert.deepEqual(r, { code: 1, line: `${failedAdd('v0.7.26')}; NOT put back (${failedAdd('v0.7.25')}): claude plugin marketplace add ${REPO}@v0.7.25, then claude plugin install ${CAT.key} --scope <scope> in each project; put back as they were: ${lost.project}, ${lost.d.file}; the record of what the setup wrote into ${lost.d.file} is NOT put back (the disk is full)` });
+  assert.deepEqual(lost.steps, [...tried, 'plugin marketplace add v0.7.25 | none, v0.7.26']);
+  assert.deepEqual([lost.now().slice(0, 2), lost.held(), versions(lost.w)], [lost.before.slice(0, 2), 'none, v0.7.26', []]);
+});
 
 for (const name of ['theirs', 'mine']) {
   // protects: [2592-9dbc47] a worktree removed while the marketplace downloads ending the put-back, and with it every installation of the account

@@ -22,6 +22,7 @@ import { redOf } from './core/model.mjs';
 import { fetcher, LOOK_MS } from './hub-fetch.mjs';
 import { resumer } from './hub-upgrade.mjs';
 import { addressFile, claimAddress, FIRST, ownerOf, removeAddress, SUPERVISED } from './hub-address.mjs';
+import { viewerOf } from './viewer.mjs';
 
 const ADDRESS = /Factory Center on http:\/\/127\.0\.0\.1:(\d+)\//;
 const ABSOLUTE_URL = /(['"`])\/(?:core\/|events|refresh|train-quality|view\.json|can-post|refused-posts)/;
@@ -540,6 +541,13 @@ const soleReady = (known) => {
   return p?.state === 'ready' && !more.length ? p.id : null;
 };
 
+/** The hub's own answers, for which no project's server is started. @param {Hub} hub @param {string} pathname */
+function ownAnswer(hub, pathname) {
+  if (pathname === '/hub.json') return { pid: process.pid, ...hub.code, supervised: hub.supervised, service: hub.service, servers: Object.fromEntries([...hub.kids].map(([id, kid]) => [id, kid.started])), restarted: Object.fromEntries(hub.restarted) };
+  if (pathname === '/viewer.json') return viewerOf({ home: hub.home, version: hub.code.version, rows: [...projectsOf(hub).values()].map((p) => ({ ...p, folder: folderOf(p, hub.home) })) });
+  return null;
+}
+
 /** @param {Hub} hub @param {http.IncomingMessage} req @param {http.ServerResponse} res */
 function handle(hub, req, res) {
   if (!ours(req, req.socket.localPort ?? 0)) {
@@ -559,7 +567,8 @@ function handle(hub, req, res) {
     res.writeHead(302, { location: `/d/${only}/`, 'cache-control': 'no-store' });
     return res.end();
   }
-  if (req.method === 'GET' && url.pathname === '/hub.json') return reply(res, 200, 'application/json; charset=utf-8', JSON.stringify({ pid: process.pid, ...hub.code, supervised: hub.supervised, service: hub.service, servers: Object.fromEntries([...hub.kids].map(([id, kid]) => [id, kid.started])), restarted: Object.fromEntries(hub.restarted) }));
+  const own = req.method === 'GET' ? ownAnswer(hub, url.pathname) : null;
+  if (own) return reply(res, 200, 'application/json; charset=utf-8', JSON.stringify(own));
   if (req.method === 'GET' && url.pathname === '/deployments.json') {
     hub.open += 1;
     res.on('close', () => (hub.open -= 1));

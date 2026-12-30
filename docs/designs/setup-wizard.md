@@ -102,8 +102,8 @@ from the wizard without a terminal, and a `yes` command only on its relayed
    follows it. Its last line is `rt setup` again, which then starts the
    product's own wizard ([what it does by what is there](binary-install.md#rt-setup-2672)).
 
-   **The other ways to the same commit** are the plugin, whose `rt-setup` skill
-   runs the plugin's own bootstrap (#764), and a checkout of the system:
+   **The other way to the same commit** is a checkout of the system; the
+   plugin's `rt-setup` skill runs `rt setup` too (#2869):
 
    ```
    rt setup [the options below]
@@ -562,7 +562,7 @@ shown, since it may quote a value. A `--yes` id no step returned is ❌ too.
 | `25-claude-access.mjs` | claude-access | the keys step's Claude (the subscription, the API key or none), `RT_CLAUDE_ACCESS`, and whether `ANTHROPIC_API_KEY` is in `rational-trains.env` | nothing | `RT_CLAUDE_ACCESS=api-key` where the keys step found the key in that file and no subscription | none | #206 |
 | `30-deployment.mjs` | deployment | the origin, the Google Cloud project, the Gemini job | the deployment's name, its trains' display name (#470), cloud or local journal, the board (or a new one, #1104), the reviewers the keys allow | `rational-trains.env`, the product file's display name (#1415) and reviewer lines | none | #200 |
 | `40-product.mjs` | product | the product's tree: its package, scripts, version, changelog, migrations | the version line, where a release is served, the test script | `rational-trains.product.conf`, every project key a value or `none` | none | #199 |
-| `45-plugin.mjs` | plugin | `.claude/settings.json` (a file that does not parse is ❌, never written over), whether it enables `rational-trains@rational-delivery` with the rule's overrides, the source the pin names, else the copy's record (#2827) | the plugin for the whole team, default yes, a quick start asks it; asked again only under `--only plugin` once registered; it names a teammate's one install command and the access it needs (#871) | `.claude/settings.json`, merged: the marketplace, the plugin, the skill-loading rule's overrides, every other key kept, in Claude Code's order (`enabledPlugins`, then `extraKnownMarketplaces`, last); a new file is marked for git (`add --intent-to-add`) | none; the teammates' install command as a Next steps item | #763 |
+| `45-plugin.mjs` | plugin | `.claude/settings.json` (a file that does not parse is ❌, never written over), whether it enables `rational-trains@rational-delivery` with the rule's overrides, the source the pin names, else the copy's record (#2827); each Claude account's own settings, and the release of every deployment here (#2869) | who gets the plugin, `project` (the default), `user` or `skip` (#2869), a quick start asks it; asked again only under `--only plugin` once registered; it names a teammate's commands and the access they need (#871) | `.claude/settings.json`, merged: the marketplace, the plugin, the skill-loading rule's overrides, every other key kept, in Claude Code's order (`enabledPlugins`, then `extraKnownMarketplaces`, last); a new file is marked for git (`add --intent-to-add`); or, for `user`, each account's own `settings.json` and the record of it (#2869) | none; the teammates' commands, or the person's own, as Next steps items | #763, #2869 |
 | `50-cloud.mjs` | cloud | the project, billing, APIs, the dataset, its tables and views, the three buckets, the runner's Docker repository (`RT_RUNNER_REPOSITORY`, `rt-tools` for a new install, #609), the two service accounts and their roles (cloud mode only) | nothing | nothing | `terminal`: the APIs, the creates and `setup.sh`; `person`: the project, billing, the dataset (unless gcloud's account may make it, #591), the image repository (the same, #675), the accounts and a key, every grant | #201 |
 | `60-machine-install.mjs` | machine-install | the pin, else the copy, merged into `main` (the same blob, else the install pull request's state), the wizard's product file and anchor on `origin/main` (#592), and `.claude/settings.json` where the plugin's entries are its only change (#763), Claude Code's folder trust in every account, the push topic in `notify.env`; after its commands, `dispatch.sh --status`, the check's "This machine" items and `push-guard.mjs --status` (#1870) | the push, default yes, of every deployment without its own `WATCHDOG_NOTIFY_CMD` (#661) | `WATCHDOG_NOTIFY_CMD` (a path it builds) in `dispatch[-<deployment>].env`; the push guard's `pre-push` in the primary checkout's hooks folder, by the checkout's own `push-guard.mjs --install` (#1870) | `terminal`: `dispatch.sh --install`, the watchdog; `yes`: the install pull request's merge while it is open (#1178), `machine.mjs --tw` until installed (#732), `notify.sh --test`, and the commit and the push of the wizard's files while `origin/main` lacks them, on a branch with its pull request once the push guard is installed (#1870) | #202 |
 | `70-telemetry.mjs` | telemetry | `RT_TELEMETRY` in the local files, whether this machine's token file is there (registered), cloud or local | anonymous run data to Omicron, default yes, with an example; asked again only under `--only telemetry` once set | `RT_TELEMETRY`; on a yes, registers this machine with the receiver (`RT_TELEMETRY_URL`), its token in `~/.config/rt-train/`, unless the environment's `RT_TELEMETRY` says otherwise | none | #205 |
@@ -1022,7 +1022,9 @@ among them, with `system-smoke.mjs`'s blank smoke over the result.
 
 ## The plugin, and one listing per skill (#763)
 
-`steps/45-plugin.mjs` offers the plugin to everyone on the product's team (Discussion #757, A1): on a yes it
+`steps/45-plugin.mjs` asks who gets the plugin: `project`, the default, everyone on the product's team (Discussion #757, A1); `user`, one
+person ([below](#the-plugin-for-one-person-2869)); or `skip`, nobody yet. `yes` and `no`, its answers before #2869, are still read, from a
+kept file and from `--answers`, as `project` and `skip`. On `project` it
 **merges** into the product's committed `.claude/settings.json`
 `extraKnownMarketplaces["rational-delivery"] = { source: { source: "github", repo: "<the copy's source>", ref: "v<the copy's version>" } }`
 and `enabledPlugins["rational-trains@rational-delivery"] = true`, both names read from
@@ -1052,7 +1054,10 @@ file pins, then installs:
 `claude plugin marketplace add <its repository>@v<the copy's release>`, then
 `claude plugin install rational-trains@rational-delivery --scope project` (or `/plugin marketplace add` and
 `/plugin install` in Claude Code), with read access to the marketplace's repository and git signed in to GitHub
-(`gh auth setup-git`, or any credential helper: a private marketplace is cloned with git). The step's question and its
+(`gh auth setup-git`, or any credential helper: a private marketplace is cloned with git). **An account that already has the
+marketplace leaves the first command out** (#2900): held at another release, Claude Code 2.1.352 refuses it ("its source doesn't
+match its extraKnownMarketplaces entry in user or managed settings"). The second alone installs the plugin of the release the
+account holds, and where that is older than 0.8.14 the plugin's refresh follows. The Next step and the read-back line say so. The step's question and its
 read-back line name both, and a run that writes the registration adds them to the Next steps as the teammates' two items
 (`teammateSteps` in `lib/plugin-settings.mjs`, the source read from the file by `pinnedSource`). The file is written in
 Claude Code's own order, `enabledPlugins` then `extraKnownMarketplaces` last (2.1.323 re-adds both at the end; 2.1.321
@@ -1062,7 +1067,7 @@ every value still counted.
 
 **The skill-loading rule: each system skill is listed once in a session.** A skill reaches a session three ways:
 the product's project copy (`.claude/skills/<name>`, laid by bootstrap and the update's sync), a machine-wide pointer
-(`~/.claude/skills/<name>` and each `RT_CLAUDE_ACCOUNTS` folder's, #425) and the plugin (`rational-trains:<name>`).
+(`~/.claude/skills/<name>` and each `RT_CLAUDE_ACCOUNTS` folder's, #425, [what one holds](updating.md#the-skill-pointers-2865)) and the plugin (`rational-trains:<name>`).
 Claude Code lists a personal skill and a project skill of one name once (the personal one wins), and a plugin's skill
 apart, under its own name. So:
 
@@ -1075,12 +1080,25 @@ apart, under its own name. So:
 3. **Bootstrap and the update keep it.** `lib/skills.mjs --sync`, which both run from the new copy, writes the
    overrides of a skill the copy adds into a product that enables the plugin and prints `wrote .claude/settings.json`,
    the line the update's trial stages it by.
-4. **Pointers leave a plugin deployment out.** `pointerPlan` drops a deployment whose checkout enables the plugin, so
-   no pointer names its repository, and with no other deployment no pointer is written. Another deployment's pointers
-   stay on the machine, shared, and rule 2 hides them in the plugin product's sessions.
-5. **The checks say it.** `lib/skills.mjs` (exit 1) and the deployment check's "the plugin in
-   `.claude/settings.json`" name a skill whose overrides are missing, with `lib/skills.mjs --sync` as the fix; the
-   check reads an unregistered product as ✅, the plugin being optional.
+4. **An account's pointers leave a plugin deployment out.** `pointerPlan` drops a deployment whose checkout enables the
+   plugin, so with no other deployment no Claude account gets a pointer; `~/.agents/skills`, which the plugin never
+   reaches, has them all the same (#2865). Another deployment's pointers stay on the machine, shared, and rule 2 hides
+   them in the plugin product's sessions. An account whose own settings turn the plugin on gets none at all for the
+   skills it carries.
+5. **The checks say it.** `lib/skills.mjs` (exit 1) and the deployment check's "the plugin's registration" name a skill
+   whose overrides are missing in the product's file, with `lib/skills.mjs --sync` as the fix. The check says where the
+   plugin is on: the product, or the account it runs for (`CLAUDE_CONFIG_DIR`, else `~/.claude`), whose file it names
+   (#2870). Either is ✅, and so is neither, the plugin being optional. On in both is a ⚠️ that names the one to take out:
+   the account's, since the team loads the plugin by the product's, whatever the setup was answered before, with
+   the skill overrides the account's leaves behind; the product's only where it names no marketplace. What the product's
+   file lacks is ❌ first, on in both or not.
+   On in the account alone, the check reads the plugin the account installed, never the checkout's, which may be another
+   release (#2900): not installed, or its marketplace not registered or on another source than the settings declare, is a ⚠️
+   with the cause and the commands that repair it, and a skill the installed plugin lacks is the product's copy, listed once.
+   A skill listed twice there is a ⚠️ too, with `--only plugin` as the fix. A product that turns
+   the plugin on and names no marketplace, as an install from an unpacked folder leaves it, is ❌ until the step runs:
+   `project` writes what is missing, `user` makes it the ⚠️ above, and after `skip` it stays ❌, since the team's file
+   turns on a plugin no teammate can fetch.
 
 A teammate who has not run that command yet sees the system skills under none of the names, since
 rule 2 hides the others: `/plugin install rational-trains@rational-delivery` brings them. The rule rests on
@@ -1090,6 +1108,65 @@ Its tests are `cloud-reviewer/test/setup-plugin-settings.test.mjs`: the merge an
 file, each skill listed once after bootstrap, after an update that adds a skill, and beside a second deployment's
 pointers, the uninstall's removal, and the machine-install step's commit; `setup-bootstrap.test.mjs` bootstraps a
 product that enables the plugin, and `setup-smoke-689.test.mjs` walks the install with it to `origin/main`.
+
+## The plugin for one person (#2869)
+
+A person who works alone answers `user`. The plugin then goes into the settings of their own Claude accounts, `RT_CLAUDE_ACCOUNTS`' folders,
+else `~/.claude`, and **nothing in the product changes**. An account whose folder is not there is skipped and named. `lib/plugin-accounts.mjs`
+writes it, one account after another:
+
+- `extraKnownMarketplaces["rational-delivery"]` on the product's source with **no release**, since one plugin of pointers serves products on every
+  release ([updating](updating.md#two-channels-the-plugin-and-the-copy-778)). An entry that names no release already, a folder's too, is the person's
+  and stays; so does one at v0.8.14 or later, which an update's refresh leaves there;
+- `enabledPlugins["rational-trains@rational-delivery"] = true`;
+- the skill-loading rule's `skillOverrides`, so a product's own `.claude/skills` are not listed beside the plugin's.
+
+**The care is the product file's.** The dry run prints each line it would add. Every other key is kept. Every account is read before the first is
+written, so a file that does not parse stops the step with its name and nothing written. A write that fails names its file, which is as it was, and
+the accounts written before it; the step run again ends the rest. While an activation of this machine runs, nothing is written.
+
+**It is offered only where one plugin can serve them all**: this product and every deployment the machine's schedule names run 0.8.14 or later
+(`POINTER_READERS_SINCE`), and each was read. Otherwise `user` is not among the choices, the question's reason names those to update, and
+`--answers` with it is refused (exit 2) in the same words.
+
+**What is left to the person** is printed once per account, as Next steps: `claude plugin marketplace add <the source>`, unless the account has
+it from that source already, then `claude plugin install rational-trains@rational-delivery --scope user` (`update`, where the installed plugin is
+from before the pointers). A declaration alone does neither: with Claude Code 2.1.352, `claude plugin install` in an account that only declares the
+marketplace fails with "it hasn't been added" (tried on 2026-12-29 in an empty home). `marketplace add` over another source moves it and keeps
+what is installed. Until they have run, the account's sessions list the system's skills under no name, as a teammate's do.
+
+**Claude Desktop** asks no scope: its `/plugin install` installs for the user (#2281) and writes no overrides. The step asks all the same: `project`
+adds the team's entry, `user` the overrides.
+
+**No registration moves by itself.** A product registered at project scope keeps its entry on every answer and through every update; `user` in it
+says so, and which lines to take out by hand, the system skills' `skillOverrides` among them, which would hide the product's own copies from
+everyone. After `user`, a run while another deployment is older than 0.8.14, or is not read, has `skip` as its current answer (#2900): the
+product and the accounts stay as they are, and the question names what to update.
+
+**A skill shipped later.** Once the plugin an account installed lists a skill that was not there at the setup, the pointers' step
+(`lib/skills.mjs --pointers`, which a machine step runs, and each tick) adds its two overrides to the accounts the setup wrote into. Not before: a
+bare name turned off while the plugin lacks the skill would hide the product's copy. A name the person set stays as they set it, and one of the
+setup's they took out stays out. Its dry run writes nothing.
+
+**The record**, which lets it all be undone, is `plugin-accounts` in the machine's `state.db` (`lib/state-db.mjs`). The write of a file and of its
+record are one: where the record cannot be written, the file goes back.
+
+```json
+{ "<the account's real folder>": { "<container>": { "<key>": { "before": <what the key held>, "wrote": <what the setup wrote>, "empty": true } } } }
+```
+
+- the containers are `extraKnownMarketplaces`, `enabledPlugins` and `skillOverrides`, and only a key the setup changed is there;
+- `before` is left out where the key was not there. It is the first one: a later run changes `wrote` alone;
+- `empty` is there only where the container was, holding nothing: then it stays, empty, once its keys go;
+- an update's refresh that moves the marketplace's entry to its release moves `wrote` with it, only while the entry is still what the setup
+  wrote, and a refresh that fails puts both back (#2870);
+- an entry that already said the same is the person's: not written, not recorded. An account with nothing written is not in the record;
+- `restored(settings, account)` gives the settings with the writes undone: a value that is still `wrote` goes back to `before`, or out; any other is
+  the person's and stays; a container left empty goes. The uninstall of the machine's last deployment does it for each account, and takes the
+  account out of the record ([removing](removing.md#the-plugin-in-your-own-claude-accounts-2870)).
+
+Its tests are in `cloud-reviewer/test/setup-plugin-settings.test.mjs`, the refresh's in `ci/test/plugin-refresh.test.mjs` and the undo's in
+`cloud-reviewer/test/uninstall-plugin-2870.test.mjs`.
 
 ## Google Cloud
 
@@ -1781,7 +1858,7 @@ On both channels four rungs follow the last, N to N+1 and back to N:
 |---|---|---|
 | update | via the plugin, from a pinned install (#838: the clone's `.claude/settings.json` pins `rational-delivery` at its repository's `v<N>`, no `autoUpdate`, else ❌ before anything moves); first the deployment's settings files are read by their digests, never a value (#958: the clone's `rational-trains.env` and `.claude/settings.json`, and the deployment's `dispatch-<name>.env` and `notify.env` under the `HOME` update.mjs keeps them on, yours via the plugin from an N of 0.7.36 or later (#1484), else the one it runs on; not the product file, which rides the PRs and stays as `main` has it after a rollback, #953's expand, then contract); then the copy's own `train/update.mjs --to v<N+1> --source <its repository> --yes`, which opens its PR, merges it and runs the machine step itself; the plugin follows through `lib/plugin-refresh.mjs` in that machine step (#950), never through the rung. Any line under its "What is left for you" is ❌, each listed in the report: a step left for a person is what the rung finds. The lines under "What your teammates do", steps on each teammate's own machine and never this one's, are listed too and never ❌ (#2073). A failed update also lists the lines its updater printed above the summary, the last 30 but the items that block nothing, each setting's value out, then the summary's FAILED step (#2073). Only the two lines an N from before #1032 leaves for what the session hook takes over since, the pull (`pull main into your checkout, …`) and, via the plugin, each person's refresh (`once main is pulled, each person's plugin to v<N+1>, …`), are listed and never ❌ (#1052): the rung makes the pull and reads the plugin itself, below. Then the clone moves to `origin/main` fast-forward, as the session hook moves it at the next session start (#1032) | update.mjs exit 0 with nothing left, the clone on `origin/main` with its copy on N+1 and the machine's ledger closed; via the plugin also the pin at `v<N+1>`, the plugin at N+1 in the profile, the plugin and the copy read equal, and a session listing each skill once; and the check with no ❌ |
 | health | reads the verdict the update's health check (#948) kept, `health.json` in the deployment's state folder (via the plugin: your own `HOME` from an N of 0.7.36 or later, the profile's before it, #1484) | `health_passed` for N+1 and the dispatcher not paused; a failure is ❌ with its check, its push and the health check's hold, an unknown verdict or a missing one ❌ too |
-| rollback | #958: the same command one release back, `train/update.mjs --to v<N> --source <its repository> --yes`, #953's rollback: its PR restores N's copy and the pin, and the newer updater's controller restores the settings records newer than N, activates N and moves the plugin down. Any line left for a person is ❌, as in the update, and the teammates' steps and a failed trial's lines are listed as there (#2073); then the clone follows `origin/main` again | as the update's, at N: nothing left, the copy, and via the plugin the pin and the plugin, at N, the ledger closed, the check green; and each settings file the update rung read byte for byte as before the update, the values the rollback restored included (a file not so is ❌, named; while N predates #1064, a `.claude/settings.json` with the same parsed content in another key order is listed, #1092). Outside #950's window (an N before 0.7.26, or on another minor line than N+1's), the rollback names each teammate's plugin refresh under "What your teammates do", a step on their own machines: the rung lists it and says so in its ✅ once every check above passes, and a step left on this machine beside it is still ❌ (#2073) |
+| rollback | #958: the same command one release back, `train/update.mjs --to v<N> --source <its repository> --yes`, #953's rollback: its PR restores N's copy and the pin, and the newer updater's controller restores the settings records newer than N, activates N and moves a plugin with texts down; one of pointers stays at N+1, and the ✅ says so (#2867). Any line left for a person is ❌, as in the update, and the teammates' steps and a failed trial's lines are listed as there (#2073); then the clone follows `origin/main` again | as the update's, at N: nothing left, the copy, and via the plugin the pin and a plugin with texts, at N, the ledger closed, the check green; and each settings file the update rung read byte for byte as before the update, the values the rollback restored included (a file not so is ❌, named; while N predates #1064, a `.claude/settings.json` with the same parsed content in another key order is listed, #1092). Outside #950's window (an N before 0.7.26, or on another minor line than N+1's), the rollback names each teammate's plugin refresh under "What your teammates do", a step on their own machines: the rung lists it and says so in its ✅ once every check above passes, and a step left on this machine beside it is still ❌ (#2073) |
 | remove | from the rehearsal's own N+1, which outlives the copy the uninstall's commit takes away: `train/uninstall.mjs --root` on the clone, on your `HOME` (via the plugin: on the profile's, then on yours, #828), until its machine side reads back as gone; via the plugin then on the teammate's clone, and in each profile `claude plugin uninstall … --scope project` and `claude plugin marketplace remove rational-delivery`, each only while there. Each stage is kept in the state once done, so `--resume` goes on from the one that failed | nothing of the system left: in the clones the copy, `rational-trains.copy`, the pin and its `.gitignore` line (#2832), the env example, the skills' folders and the two keys of `.claude/settings.json`; in both profiles the marketplace, the installation, the plugin's cache and data folders and the skill pointers; on the machine the crontab line, the timer or LaunchAgents, the watchdog's copies, telemetry and any state file, `health.json`, the pause and its lock among them, and in the profile's `HOME` the plugin refresh's locks. What the uninstall keeps on purpose (every database, `reports`, the session hook's log, the install's receipt once marked removed, the dispatcher's and watchdog's logs, and in the profile's `HOME` the plugin refresh's `plugin-refresh.log`) is listed apart in the report, each with its path, and anything else is a ❌ naming it |
 
 **`--release-check`** (#957) is the system's own close-out's: from a

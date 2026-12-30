@@ -8,7 +8,7 @@
     "max-params": 88,
     "no-restricted-syntax": 42,
     "sonarjs/cognitive-complexity": 264,
-    "sonarjs/cognitive-complexity:excess": 3830,
+    "sonarjs/cognitive-complexity:excess": 3819,
     "sonarjs/no-identical-functions": 2,
     "sonarjs/prefer-immediate-return": 2
   },

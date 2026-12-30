@@ -17,7 +17,7 @@ import { PAUSED } from '../../train/dispatch-pause.mjs';
 import { compareVersions } from '../../ci/copy-refresh.mjs';
 import { copyUpdateCheck } from '../../train/copy-update.mjs';
 import { factoryRules, sameSettings } from '../../train/setup/claude-settings.mjs';
-import { catalog, CLAUDE_SETTINGS, pluginEntries, ruledIn, skillsIn, VERSIONS_ITEM, withoutPlugin, writeClaudeSettings } from '../../lib/plugin-settings.mjs';
+import { catalog, CLAUDE_SETTINGS, MARKETPLACE_FILE, pluginEntries, ruledIn, skillsIn, VERSIONS_ITEM, withoutPlugin, writeClaudeSettings } from '../../lib/plugin-settings.mjs';
 import { ROLLBACK_FLOOR, whereItStands } from '../../train/update-changes.mjs';
 import { migrateMachine } from '../../train/update-migrate.mjs';
 import { LOCAL_SETTINGS, runCommand, settingsStep, trialFolder } from '../../train/update-trial.mjs';
@@ -57,7 +57,8 @@ const release = (version, change = () => {}) => {
   git(SYSTEM, 'commit', '-qm', version);
   git(SYSTEM, 'tag', '-a', `v${version}`, '-m', version);
 };
-release(N);
+// Its plugin holds the skills' texts, whose teammates' steps these tests hold; one of pointers has none (#2867).
+release(N, () => edit(path.join(SYSTEM, MARKETPLACE_FILE), (t) => JSON.stringify(JSON.parse(t), (key, value) => (key === 'skills' ? undefined : value))));
 release(N1, () => {
   entries.push({ version: N1, settings: { renamed: [[OLD, NEW]], removed: [GONE] }, machine: [] });
   edit(path.join(SYSTEM, 'lib/settings.mjs'), (t) => t.replace(`variable: '${OLD}',`, `variable: '${NEW}', was: '${OLD}',`).split('\n').filter((l) => !l.includes(`variable: '${GONE}'`)).join('\n'));

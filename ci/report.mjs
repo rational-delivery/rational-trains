@@ -535,7 +535,7 @@ function readVitestRetries(dir) {
 function junitFacts(junit) {
   if (!junit) return {};
   const files = { total: junit.files.length, failed: junit.files.filter((f) => f.status === 'failed').length, ...(junit.unsupported ? { unsupported: junit.unsupported } : {}) };
-  const slowest = [...junit.files].sort((a, b) => b.seconds - a.seconds).slice(0, 10).map((f) => ({ file: f.path, seconds: f.seconds }));
+  const slowest = junit.files.flatMap((f) => (f.seconds === null ? [] : [{ ...f, seconds: f.seconds }])).sort((a, b) => b.seconds - a.seconds).slice(0, 10).map((f) => ({ file: f.path, seconds: f.seconds }));
   return { files, slowest, junit: { state: junit.state, reason: junit.reason, reports: junit.reports, unsupported: junit.unsupported, retried: junit.retried, retriedCases: junit.retriedCases } };
 }
 

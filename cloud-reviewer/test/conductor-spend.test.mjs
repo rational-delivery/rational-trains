@@ -7,6 +7,7 @@ import path from 'node:path';
 
 import { conductorsDir } from '../../lib/files.mjs';
 import { entryPrice, usageEntry } from '../../quality/sessions.mjs';
+import { localFacts } from '../../train/status/local-facts.mjs';
 import { conductorPlaces, loadSpend, projectOf, readTrain, saveSpend } from '../../train/watch/train-cost.mjs';
 
 const line = (/** @type {Record<string, any>} */ o) => `${JSON.stringify(o)}\n`;
@@ -67,4 +68,32 @@ test('#1376 a rates change between two loads recomputes the totals', async () =>
   const again = loadSpend(w.cacheFile);
   const { t } = await readTrain(again, 900, { projects: w.projects, places: w.places });
   assert.deepEqual([t?.tot.req, t?.tot.usd], [1, priced('r1', 40)]);
+});
+
+// protects: [2863-58a973] a train on the second account shown at no cost, or two accounts read as one (integration)
+test('[2863-58a973] the live cost and the conductor\'s spend read every account, and say accounts they cannot read', async (t) => {
+  const w = world();
+  t.after(() => fs.rmSync(w.home, { recursive: true, force: true }));
+  const env = { ...w.env, RT_CLAUDE_ACCOUNTS: 'main=~/.claude,second=~/.claude-second' };
+  fs.mkdirSync(w.projects, { recursive: true });
+  const dir = path.join(w.home, '.claude-second', 'projects', projectOf(path.join(conductorsDir(w.home, 'mine'), '900')));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'b.jsonl'), start(900) + reply('b1', 20));
+  const live = async () => (await readTrain({ heads: {}, trains: {} }, 900, { env, places: w.places })).t;
+  assert.deepEqual([(await live())?.tot.req, (await live())?.tot.out], [1, 20]);
+  w.transcript('mine', 'a.jsonl', start(900) + reply('a1', 10));
+  assert.deepEqual([(await live())?.tot.req, (await live())?.tot.out], [2, 30]);
+
+  const lanes = path.join(dir, 'b', 'subagents');
+  fs.mkdirSync(lanes, { recursive: true });
+  fs.writeFileSync(path.join(lanes, 'agent-x.jsonl'), reply('x1', 5));
+  fs.linkSync(path.join(dir, 'b.jsonl'), path.join(w.projects, path.basename(dir), 'b.jsonl'));
+  assert.deepEqual([(await live())?.tot.req, (await live())?.tot.out], [3, 35], "a conductor's transcript linked without its lanes hides none of them");
+
+  const facts = async (/** @type {NodeJS.ProcessEnv} */ e) => (await localFacts({ trains: [900], dir: w.home, deployment: 'mine', env: { ...e, DISPATCH_TMUX: path.join(w.home, 'no-tmux') }, cacheFile: w.cacheFile })).conductors[0];
+  const spend = await facts(env);
+  assert.deepEqual([spend.spend?.requests, spend.spend?.tokens.output, spend.spend_why], [3, 35, null]);
+  const unread = await facts({ ...env, RT_CLAUDE_ACCOUNTS: 'not a list' });
+  assert.equal(unread.spend, null);
+  assert.match(String(unread.spend_why), /^RT_CLAUDE_ACCOUNTS could not be read: /);
 });

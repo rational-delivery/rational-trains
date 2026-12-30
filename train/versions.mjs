@@ -10,7 +10,7 @@ import { isMain } from '../lib/main.mjs';
 import { isRelease } from '../lib/release.mjs';
 import { ConfigError, loadSettings, PRODUCT_FILE, REPO_ROOT } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
-import { noVersionFile, releaseFiles, withManifestVersion } from './release-files.mjs';
+import { manifestVersions, noVersionFile, releaseFiles, withManifestVersion, withOrca } from './release-files.mjs';
 import { CHANGE_KINDS, compare, parse, versionToken } from './version-words.mjs';
 
 export { compare, parse, versionToken };
@@ -161,7 +161,7 @@ export function writeVersion(version, { line = trainLine(), release = releaseFil
   if (!release.version) throw new Error(noVersionFile('versions.mjs write'));
   const at = (/** @type {string} */ f) => path.resolve(root, f);
   const writes = [[release.version, `${written(v, line)}\n`]];
-  if (release.manifest) writes.push([release.manifest, withManifestVersion(readFile(at(release.manifest)), manifestOf(v, line), release.manifest)]);
+  for (const [file, three] of manifestVersions(withOrca(release, (f) => fs.existsSync(at(f))), manifestOf(v, line))) writes.push([file, withManifestVersion(readFile(at(file)), three, file)]);
   for (const [file, text] of writes) writeFile(at(file), text);
   return writes.map(([file]) => file);
 }

@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import { isMain } from '../../lib/main.mjs';
 import { readJson } from '../../lib/files.mjs';
-import { sourceIn } from '../../lib/plugin-refresh.mjs';
+import { sourceIn } from '../../lib/marketplace-source.mjs';
 import { PIN_FILE } from '../../lib/pin.mjs';
 import { checkoutRoot, systemRoot } from '../../lib/system-root.mjs';
 import { inRange, outsideLine, reinstallLine, supportedRange } from '../../lib/version.mjs';

@@ -9,13 +9,13 @@ import { fileURLToPath } from 'node:url';
 import { OWN_PRODUCT_CONF } from '../../move/rehearse.mjs';
 import { loadSettings } from '../../lib/settings.mjs';
 import { checkDeployment, MARK } from '../../train/deployment.mjs';
-import { loadReleaseFiles } from '../../train/release-files.mjs';
+import { loadReleaseFiles, ORCA_MANIFEST, orcaVersion } from '../../train/release-files.mjs';
 import { announcement, releaseCar, retitle, stopHint, PR_HEAD_FIELDS } from '../../train/release-queue.mjs';
 import { tagName, tagRelease } from '../../train/release-tag.mjs';
 import { publishReleases } from '../../train/queue-artifacts.mjs';
 import { releasePlan, rootPlan, trainRelease } from '../../train/train-release.mjs';
 import { migrateProductFile } from '../../train/update-migrate.mjs';
-import { display, isTrainLine, manifestOf, next, NO_LINE, releaseVersion, SYSTEM_LINE, trainLine, written } from '../../train/versions.mjs';
+import { display, isTrainLine, manifestOf, next, NO_LINE, releaseVersion, SYSTEM_LINE, trainLine, writeVersion, written } from '../../train/versions.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 
 // The root's product file says none; set before any version is read, since the line is read once per process.
@@ -35,7 +35,7 @@ const OWN = loadSettings({ env: {}, root: null, localDir: null, repoRoot: CONF }
 const ROOT_RELEASE = loadReleaseFiles({ fact: (key) => OWN.get(key) ?? null });
 
 /** The system's own repository: its files at the root, main at `main`, a train branch with the cars' notes. */
-function rootRepo(notes, branch = 'train/0.7.5', main = '0.7.4') {
+function rootRepo(notes, branch = 'train/0.7.5', main = '0.7.4', base = {}) {
   const dir = tmp('rt-2208-repo-');
   execFileSync('git', ['init', '-q', '--bare', 'origin.git'], { cwd: dir });
   const work = path.join(dir, 'work');
@@ -52,6 +52,7 @@ function rootRepo(notes, branch = 'train/0.7.5', main = '0.7.4') {
   w('.claude-plugin/plugin.json', PLUGIN(main));
   w('CHANGELOG.md', CHANGELOG.replace('0.7.4', main));
   w('changelog.d/README.md', 'fragments\n');
+  for (const [f, t] of Object.entries(base)) w(f, t);
   g('add', '-A');
   g('commit', '-qm', 'base');
   g('remote', 'add', 'origin', path.join(dir, 'origin.git'));
@@ -335,6 +336,34 @@ test('a cart on 0.8.7.1 is released as 0.8.7.1 from train/0.8.7.1, through the t
     assert.throws(() => release(r, '**Version:** 0.8.8', {}), /this is train\/0\.8\.7\.1, but v0\.8\.8 is a train release, released from train\/0\.8\.8/);
   } finally {
     fs.rmSync(r.dir, { recursive: true, force: true });
+  }
+});
+
+/** One version's release files, the Orca plugin's manifest among them. @param {string} v @param {string} note */
+const releasedAs = (v, note) => ({ VERSION: `${v}\n`, '.claude-plugin/plugin.json': PLUGIN(v), [ORCA_MANIFEST]: PLUGIN(orcaVersion(v)), 'CHANGELOG.md': CHANGELOG.replace('-->\n', `-->\n\n## ${v} — 2026-11-01\n\n- ${note}\n`) });
+
+// protects: [2872-b85511] a release stopped by, or merged with, the Orca manifest's version of a hotfix main took first (integration)
+test('the queue moves the Orca manifest with the version, past a hotfix on main, and so does the version command', async () => {
+  const held = { [ORCA_MANIFEST]: PLUGIN('0.7.4') };
+  const without = ({ [ORCA_MANIFEST]: _, ...files }) => files;
+  for (const [mine, hotfix, want, files, base] of [['0.7.5', '0.7.4.1', '0.7.5', releasedAs('0.7.5', 'x'), held], ['0.7.4.1', '0.7.4.1', '0.7.4.2', releasedAs('0.7.4.1', 'x'), held], ['0.7.4.1', '0.7.5', '0.7.5.1', without(releasedAs('0.7.4.1', 'x')), {}]]) {
+    const branch = `train/${mine}`;
+    const r = rootRepo(files, branch, '0.7.4', base);
+    try {
+      r.g('checkout', '-q', 'main');
+      for (const [f, t] of Object.entries(releasedAs(hotfix, 'a hotfix'))) (fs.mkdirSync(path.dirname(path.join(r.work, f)), { recursive: true }), fs.writeFileSync(path.join(r.work, f), t));
+      r.g('add', '-A');
+      r.g('commit', '-qm', 'hotfix');
+      r.g('push', '-q', 'origin', 'main');
+      r.g('checkout', '-q', branch);
+      const q = rootQueue(r, {}, { branch, title: `v${mine} train: Root (#2210)` });
+      await q.run(false);
+      assert.deepEqual(['VERSION', '.claude-plugin/plugin.json', ORCA_MANIFEST].map((f) => q.g('show', `HEAD:${f}`)), [`${want}\n`, PLUGIN(want), PLUGIN(orcaVersion(want))], `${mine} onto ${hotfix}`);
+      assert.deepEqual(writeVersion('0.7.9.3', { release: ROOT_RELEASE, root: r.work }), ['VERSION', '.claude-plugin/plugin.json', ORCA_MANIFEST]);
+      assert.equal(r.read(ORCA_MANIFEST), PLUGIN('0.7.9+3'));
+    } finally {
+      fs.rmSync(r.dir, { recursive: true, force: true });
+    }
   }
 });
 

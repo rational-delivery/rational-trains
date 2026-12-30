@@ -153,7 +153,7 @@ the product's.
 - **The same five rules off**, for time, as the first product's: #672's measurement
   already held the system's four script folders, and none found anything.
 - **The targets are `RT_STATIC_SOURCE`'s folders** (`ci`, `cloud-reviewer`,
-  `hooks`, `lib`, `market`, `move`, `quality`, `report`, `train`, `types`),
+  `hooks`, `lib`, `market`, `move`, `orca`, `quality`, `report`, `train`, `types`),
   `ci/` among them, which the first product's scope leaves out. `.semgrepignore` takes out
   the tests (`test/`, `*.test.*`), the fixtures and the generated files; about
   530 files are left.

@@ -43,6 +43,7 @@ const SIDES = {
   'train/setup/templates.mjs': 'factory',
   'lib/lay.mjs': 'public',
   'train/update-pin.mjs': 'public',
+  'train/rt-skill.mjs': 'public',
   'lib/product.mjs': 'public',
   'train/pin-start.mjs': 'public',
   'train/reproduce.mjs': 'public',

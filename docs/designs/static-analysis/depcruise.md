@@ -99,6 +99,9 @@ names `depcruise`.
   only where the system is its `rational-trains/` (`ci/test/e2e.test.mjs`'s
   `tools/qa/`); either would be an import of the app's own the tool cannot
   follow.
+- **One module name is left out** (`exclude`, `^orca$`): Orca gives its plugin's panel a
+  module named `orca` (#2873), and unfollowed it would read as the folder `orca/`. The
+  folder's own files are cruised.
 - No boundary rule of the first product's applies: the factory has no `pages/` and no
   `shared/`. Its own two boundaries are the last two rows, both `error` and
   allowed 0: the baseline names neither.

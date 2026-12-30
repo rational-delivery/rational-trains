@@ -19,8 +19,8 @@ export const RETRIED_NAMED = 10;
 
 /** @typedef {{ dialect: string, glob: string, inventory: string | null }} Profile */
 /** @typedef {{ name: string, attrs: Record<string, string>, children: Element[] }} Element */
-/** @typedef {{ classname: string, name: string, file: string | null, suiteName: string, component: string | null, target: string | null, outcome: string, seconds: number, attempts: number, message: string }} Case */
-/** @typedef {{ path: string, suite: string | null, component: string | null, target: string | null, status: string, seconds: number, tests: number, tests_failed: number, tests_skipped: number }} FileResult */
+/** @typedef {{ classname: string, name: string, file: string | null, suiteName: string, component: string | null, target: string | null, outcome: string, seconds: number | null, attempts: number, message: string }} Case */
+/** @typedef {{ path: string, suite: string | null, component: string | null, target: string | null, status: string, seconds: number | null, tests: number, tests_failed: number, tests_skipped: number }} FileResult */
 
 /** @param {unknown} value @returns {Profile | null} */
 export function profileOf(value) {
@@ -116,6 +116,11 @@ export function parseXml(text) {
   return stack[0].children[0];
 }
 
+/** A case's `time`; an absent, blank or malformed one is null, unknown, never 0 (#2855). @param {string | undefined} time */
+const secondsOf = (time) => (time?.trim() && Number(time) >= 0 && Number.isFinite(Number(time)) ? Number(time) : null);
+/** @param {number | null} a @param {number | null} b */
+const added = (a, b) => (a === null || b === null ? null : a + b);
+
 /** @param {Element} el @param {Omit<Case, 'classname' | 'name' | 'outcome' | 'seconds' | 'attempts' | 'message'>} at @param {Case[]} out */
 function collect(el, at, out) {
   const prop = (/** @type {string} */ name) => el.children.find((c) => c.name === 'properties')?.children.find((p) => p.attrs.name === name)?.attrs.value;
@@ -128,7 +133,7 @@ function collect(el, at, out) {
     const failed = has('failure') ?? has('error');
     const outcome = failed ? 'failed' : has('skipped') ? 'skipped' : 'passed';
     const reruns = c.children.filter((x) => RERUNS.includes(x.name)).length;
-    out.push({ ...here, classname: c.attrs.classname ?? '', name: c.attrs.name, file: c.attrs.file ?? here.file, outcome, seconds: Number(c.attrs.time) || 0, attempts: 1 + reruns, message: failed?.attrs.message ?? '' });
+    out.push({ ...here, classname: c.attrs.classname ?? '', name: c.attrs.name, file: c.attrs.file ?? here.file, outcome, seconds: secondsOf(c.attrs.time), attempts: 1 + reruns, message: failed?.attrs.message ?? '' });
   }
 }
 
@@ -214,7 +219,7 @@ function merged(cases, dialect) {
   cases.forEach((c, i) => {
     const key = dialect === 'jest-junit' ? String(i) : JSON.stringify([c.component, c.target, c.classname, c.name, c.file]);
     const before = byCase.get(key);
-    byCase.set(key, before ? { ...c, attempts: before.attempts + c.attempts, seconds: before.seconds + c.seconds } : c);
+    byCase.set(key, before ? { ...c, attempts: before.attempts + c.attempts, seconds: added(before.seconds, c.seconds) } : c);
   });
   return [...byCase.values()];
 }
@@ -227,16 +232,17 @@ function filesOf(all, pathOf, suite) {
     const p = pathOf(c);
     if (!p) continue;
     const id = JSON.stringify([p, c.component, c.target]);
+    /** @type {FileResult} */
     const f = files.get(id) ?? { path: p, suite, component: c.component, target: c.target, status: 'passed', seconds: 0, tests: 0, tests_failed: 0, tests_skipped: 0 };
     f.tests += 1;
-    f.seconds += c.seconds;
+    f.seconds = added(f.seconds, c.seconds);
     if (c.outcome === 'failed') f.tests_failed += 1;
     if (c.outcome === 'skipped') f.tests_skipped += 1;
     files.set(id, f);
   }
   for (const f of files.values()) {
     f.status = f.tests_failed ? 'failed' : f.tests_skipped === f.tests ? 'skipped' : 'passed';
-    f.seconds = Math.round(f.seconds * 10) / 10;
+    if (f.seconds !== null) f.seconds = Math.round(f.seconds * 10) / 10;
   }
   return [...files.values()];
 }

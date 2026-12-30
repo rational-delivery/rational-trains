@@ -78,7 +78,8 @@ module.exports = {
     doNotFollow: { path: 'node_modules' },
     // #881: a tree under a test's fixtures/ is another product's, read as data; above the root, the first product's files
     // a test reads only where the system is its rational-trains/.
-    exclude: { path: ['(^|/)test/fixtures/[^/]+/', '^[.][.]/'] },
+    // `orca` alone is the module Orca gives its plugin's panel (#2873), not the folder of that name.
+    exclude: { path: ['(^|/)test/fixtures/[^/]+/', '^[.][.]/', '^orca$'] },
     enhancedResolveOptions: {
       extensions: ['.mjs', '.js', '.ts', '.mts', '.json'],
       exportsFields: ['exports'],

@@ -97,7 +97,7 @@ names; a step with nothing left to remove does nothing (#580).
    hold no file but those in `processed/`; one with a file not yet processed is kept and named (#759). A named deployment's
    `~/.config/rt-train/dispatch-<deployment>.env` goes too, and its copy under the folder's old name, `OLD_MACHINE_NAMES.dir`,
    but under `--keep-journal`, which keeps them, named, for the reinstall to carry on with (#2061).
-   The `RT_CLAUDE_ACCOUNTS` it names are read before it goes, for step 9 (#641).
+   The `RT_CLAUDE_ACCOUNTS` it names are read before it goes, for steps 9 and 10 (#641).
 8. The deployment's caches (#668), `~/.cache/rt-<what>-<deployment>[.<install id>]` (or under `XDG_CACHE_HOME`) and their names from
    before #453, `ratio-<what>-<deployment>`; the caches every deployment shared before 0.7.18, `ratio-<what>`, go
    with the last deployment here and are named by any other (#759); and its tmux sockets, `/tmp/tmux-<uid>/rt-trains-<deployment>` (or under
@@ -119,15 +119,22 @@ names; a step with nothing left to remove does nothing (#580).
    left, they are reconciled to it: its `SessionStart` entry, the hook's copy and its pointers stay, rewritten only
    where they already were (#1107): an uninstall on a `HOME` that never had them writes none. With none left,
    the system's marked `SessionStart` entry and the hook's copy are removed, and every marked skill pointer is pruned
-   from `~/.claude` and each `RT_CLAUDE_ACCOUNTS` folder; a `hooks` key the entry leaves empty goes with it (#759). A
-   hook or a skill without the system's mark is never touched.
+   from `~/.claude`, each `RT_CLAUDE_ACCOUNTS` folder and `~/.agents`, where Codex and Orca read them (#2865); a `hooks`
+   key the entry leaves empty goes with it (#759). A hook or a skill without the system's mark is never touched, and the
+   `skills` folders themselves stay.
+
+   A pointer runs `rt skill <name>` ([The skill pointers](updating.md#the-skill-pointers-2865)). A release before 0.8.14
+   does not know these: its own uninstall leaves them, so run the uninstall of 0.8.14 or later. Where every deployment
+   left is on such an older release, this step takes the new pointers back, and that release's next tick writes its own.
 
    And `tw`, the dashboard of every deployment's `train-watch` (#732): its copy, `~/.local/lib/rt-train/tw.sh`, and
    its link, `~/.local/bin/tw`, are the machine's, kept while another deployment is left (`kept: tw …`), and go with
    the last one, `~/.local/lib/rt-train` too once empty. A `~/.local/bin/tw` that is not the system's link, and your
    own `~/bin/tw`, are never touched. Its tmux socket, `/tmp/tmux-<uid>/watch` (#1189), is named as kept while
    another deployment is left, and goes with the last one once no server answers on it.
-10. With no deployment left here, the folders an install made, `~/.local/lib`, `~/.claude/logs` and `~/.config/rt-train`,
+10. The plugin's entries the setup wrote into your Claude accounts (#2870), below: given back with the last deployment,
+    kept and named with who uses them otherwise.
+11. With no deployment left here, the folders an install made, `~/.local/lib`, `~/.claude/logs` and `~/.config/rt-train`,
     once each is empty (#759): another deployment's schedule writes its log into `~/.claude/logs`. Then the link an
     update left at `~/.config/<OLD_MACHINE_NAMES.dir>`, once it leads nowhere (#828); while it leads to a folder that still holds a
     kept file, it is named as kept.
@@ -152,6 +159,27 @@ each listed with a `-` line in the dry run, and the exact pair of a skill a newe
 update added (#2156), a rule of yours beside them kept. Every other key stays, and a container those entries alone
 filled goes; a file they alone filled is removed. A settings file that does not parse is kept as it is, its plugin entries with it,
 on a `kept:` line that says why: the uninstall never writes over it.
+
+### The plugin in your own Claude accounts (#2870)
+
+The setup's answer `user` writes three things into each account's own `settings.json`: the marketplace, the plugin turned on, and the
+overrides that keep each skill listed once. It records each write in `state.db`, with what was there before
+([the record](setup-wizard.md#the-plugin-for-one-person-2869)). The uninstall undoes them by that record alone, never by what an entry
+looks like, since Claude Code writes the same ones:
+
+- **What it takes back.** An entry that is still what the setup wrote goes, or goes back to the value it replaced. Each is a `-` or `+` line,
+  the same in the dry run, and every other key keeps its bytes. An update that moved the marketplace's release moved the record with it, so
+  that entry is still the setup's.
+- **What it keeps, and says.** An entry you changed since (`kept in <file>, changed since the setup wrote it: …`), and one the setup did not
+  write (`kept in <file>, which the setup did not write: …`): one that was there before, or every one in an account with no record.
+- **When.** Only where nothing else on this machine uses the plugin: no other deployment is left in the schedule, and no other project's
+  `.claude/settings.json` or `.claude/settings.local.json` turns it on. The projects are those your accounts opened (`.claude.json`) or
+  installed the plugin in; another checkout of this product is not one. Otherwise nothing is taken, and one line names the files and who uses
+  them.
+- **While an update of the plugin runs in an account**, the uninstall waits up to a minute for it, since the update puts back the settings it
+  saved. Past that the account is left as it is with its record, on a `FAILED:` line: run the uninstall again.
+- **A file that does not parse** is left as it is with its record, on a `FAILED:` line, and the run exits 1. The other accounts are given
+  back, and the uninstall run again finishes it. One the setup never wrote into is only a `kept:` line.
 
 ### A pinned product (#2756)
 
@@ -303,15 +331,18 @@ cd <product> && gh pr create --head rational-trains/uninstall --title "Remove Ra
 
 The uninstall never removes the plugin itself (its only `claude` command is `claude plugin list --json`, which
 reads where the plugin is served): it ends with the plugin's own removal, printed for you to run from
-your own terminal, after the commit's lines:
+your own terminal, after the commit's lines. Each command names the scope the plugin was found at, and the account (#2870):
 
 ```bash
 cd <product> && claude plugin uninstall rational-trains@rational-delivery --scope project
+CLAUDE_CONFIG_DIR=<another account> claude plugin uninstall rational-trains@rational-delivery --scope user
 ```
 
-An installation of the local scope reads `--scope local` instead, as the listing below shows it. The project scope
+An installation of the local scope reads `--scope local`. The project scope
 names this product's installation alone, and `cd <product>` names the product it is for: from
-any other folder the same command reads another project's settings. The plugin's saved data
+any other folder the same command reads another project's settings. The user scope serves every project of its account, so its command
+is printed only where nothing else on this machine uses the plugin, by the rule [above](#the-plugin-in-your-own-claude-accounts-2870);
+otherwise a `Kept:` line names who does. An account with no installation for this product gets no command. The plugin's saved data
 (`~/.claude/plugins/data/<id>/`) normally goes only when its last installed scope does, subject to Claude Code's own
 retention rules; add `--keep-data` to keep it whatever the scope.
 
@@ -322,7 +353,7 @@ retention rules; add `--keep-data` to keep it whatever the scope.
 claude plugin marketplace remove rational-delivery
 ```
 
-only when no other installation takes a plugin from `rational-delivery`: a user scope, or a project or local
+only when no other installation takes a plugin from `rational-delivery`: a user scope still in use, or a project or local
 scope of another product. When one does, it names each one and keeps the marketplace. When the listing cannot be
 read, it says why, asks you to run `claude plugin list` first, and prints the command. Without `--scope`, the removal
 leaves every scope: every plugin installed from that marketplace is uninstalled, and their saved data can go with
@@ -332,7 +363,7 @@ Trusting the product's folder from another Claude account on this machine (the m
 own account) makes Claude Code add the product's marketplace and the plugin's cache to that account too (#1189).
 The uninstall reads each account of the machine (`~/.claude` and each `RT_CLAUDE_ACCOUNTS` folder) whose
 `plugins/known_marketplaces.json` holds `rational-delivery`, besides the one the listing read, and names the same
-removal for it (with `CLAUDE_CONFIG_DIR=<its folder>` for any but `~/.claude`) and the cache's `rm -rf`, when its
+removal for it (with `CLAUDE_CONFIG_DIR=<its folder>` for any but `~/.claude`) and the cache's `rm -rf`, after the plugin's own command there, when its
 `plugins/installed_plugins.json` holds no other installation from the marketplace; otherwise it names those and keeps it.
 
 ## Checked end to end (#610, #689)

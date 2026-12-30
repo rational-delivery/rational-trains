@@ -41,7 +41,8 @@ import { commitOwn, dropKept, keptTrial, remoteGone, repaired, retained, sinceOf
 import { isMove } from './move-words.mjs';
 import { idOf, moveCommand, movedAlready, movedMarkdown, movedNotes, moveStand, moveStands, othersOf, stepSaysMove, trialMove, wordOf } from './update-move.mjs';
 import { dropCommands, dropRemote, keptRun, LOCAL_SETTINGS, onOrigin, runCommand, STEPS, trial, trialOf, trialPlace } from './update-trial.mjs';
-import { begins, behindMain, beyond, earlierRun, end, firstOf, gitSteps, holdRefused, hookFollows, JOB_SYNC, keepHead, keepNewerNames, keptAfter, lastJson, logDiscard, machine, machineStep, mayMerge, newOutcome, NO_REPO, notDeployedHere, outcome, outcomeLine, outsideScopes, ownCheck, ownGh, pinUnwritten, pinWritten, prOf, pushOwn, QUEUE, queueCommand, reasonOf, recordNames, refuseIfRuns, RELEASE_STEP, releaseStep, releaseThroughQueue, runtimeRefused, settle, standing, startRefused, stateOf, teammatesDown, toCheck, trialSaid, unfinished, unmoved, untaken, versionOf } from './update-run.mjs';
+import { outsideScopes, servesTeammates } from './update-plugin.mjs';
+import { begins, behindMain, beyond, earlierRun, end, firstOf, gitSteps, holdRefused, hookFollows, JOB_SYNC, keepHead, keepNewerNames, keptAfter, lastJson, logDiscard, machine, machineStep, mayMerge, newOutcome, NO_REPO, notDeployedHere, outcome, outcomeLine, ownCheck, ownGh, pinUnwritten, pinWritten, prOf, pushOwn, QUEUE, queueCommand, reasonOf, recordNames, refuseIfRuns, RELEASE_STEP, releaseStep, releaseThroughQueue, runtimeRefused, settle, standing, startRefused, stateOf, teammatesDown, toCheck, trialSaid, unfinished, unmoved, untaken, versionOf } from './update-run.mjs';
 
 export { BRIDGE, NO_REPO } from './update-run.mjs';
 
@@ -763,6 +764,7 @@ function openPr(u, title, released) {
 function pinSaid(u, n) {
   const { stand } = u;
   u.s.did.push(`the plugin's pin: v${stand.to} in ${CLAUDE_SETTINGS}, in PR #${n} with the copy`);
+  if (servesTeammates(u)) return;
   const byHand = `node ${SYSTEM_DIR}/lib/plugin-refresh.mjs --refresh, then a restart of their session`;
   if (stand.down) teammatesDown(u, u.t.worktree, u.settingsBack);
   // #1045 C16: RT_PRIMARY_FOLLOWS_MAIN is this machine's alone, so the teammates' way stays; with the hook here it is no step of this person's (#1032).

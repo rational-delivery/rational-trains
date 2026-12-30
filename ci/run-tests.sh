@@ -236,7 +236,8 @@ system_lane() { # system_lane <name> <test dir>
     local reporters=()
     [ -f "$rt/ci/lane-files.mjs" ] && reporters=(--test-reporter=spec --test-reporter-destination=stdout "--test-reporter=./$rt/ci/lane-files.mjs" "--test-reporter-destination=$src/report/$1-files.jsonl")
     # The image's pnpm has no login, so its own tests run here; every other tool stays a stub (ci/test/fixtures/).
-    RT_TEST_REAL_TOOLS=${RT_TEST_REAL_TOOLS:-pnpm} ${tests_end:+by_end "$1" "$1 lane"} ${v8[@]+"${v8[@]}"} ${reach[@]+"${reach[@]}"} node --test --import ./$rt/lib/test-names.mjs ${reporters[@]+"${reporters[@]}"} "${tests[@]}" > "$src/report/$1.txt" 2>&1
+    # --watch writes down what the lane was waiting on before the stop ends it (#2854).
+    RT_TEST_REAL_TOOLS=${RT_TEST_REAL_TOOLS:-pnpm} ${tests_end:+by_end "$1" "$1 lane" node "$rt/ci/unfinished.mjs" --watch "$src/report" "$1"} ${v8[@]+"${v8[@]}"} ${reach[@]+"${reach[@]}"} node --test --import ./$rt/lib/test-names.mjs ${reporters[@]+"${reporters[@]}"} "${tests[@]}" > "$src/report/$1.txt" 2>&1
     local rc=$?
     echo "$rc" > "$src/report/$1.status"
     # What a stopped lane was given, for unfinished.mjs to count what never started.

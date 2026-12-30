@@ -1,16 +1,66 @@
 // One API request is logged as several lines, its output growing as it streams: counted once, by request id, across every file.
 // Transcripts never leave the machine; only per-car totals go to the journal.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
 import { cacheDir, deploymentOf } from '../lib/files.mjs';
 import { ConfigError, DEPLOYMENT_NAME, isDeployment, loadSettings } from '../lib/settings.mjs';
+import { accountsOf, defaultAccount, inHome } from '../train/usage.mjs';
 import { CATALOG as RATES, priceOf } from './rates/index.mjs';
 
 export { RATES };
-const ROOT = path.join(os.homedir(), '.claude', 'projects');
+
+/** cars.source of a merged car's row whose developer columns were read again from its transcript: the views (cars_latest) take them after the merge (#2863). */
+export const TRANSCRIPT_REPAIR = 'transcript-repair';
+
+const identityOf = (file) => {
+  try {
+    const { dev, ino } = fs.statSync(file, { bigint: true });
+    return `${dev}:${ino}`;
+  } catch {
+    return file;
+  }
+};
+
+const isLink = (file) => fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+
+/** Each file or folder once, by its inode: its own path before a link's, since what belongs to a transcript lies beside it. @param {string[]} files */
+export function onceEach(files) {
+  const links = files.filter(isLink);
+  const seen = new Set();
+  return [...files.filter((file) => !links.includes(file)), ...links].filter((file) => {
+    const id = identityOf(file);
+    return !seen.has(id) && seen.add(id);
+  });
+}
+
+/** A folder's entries, none where it is not there; one that is there and cannot be read throws: a part is never read as the whole. @param {string} dir */
+export function entriesOf(dir) {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true });
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes(/** @type {any} */ (error).code)) return [];
+    throw error;
+  }
+}
+
+/** The transcripts of every account here (#2863): ~/.claude's, each RT_CLAUDE_ACCOUNTS folder's, CLAUDE_CONFIG_DIR's. Throws where the accounts cannot be read. @param {NodeJS.ProcessEnv} [env] @returns {string | string[]} */
+export function transcriptRoots(env = process.env) {
+  const own = env.CLAUDE_CONFIG_DIR?.trim();
+  let listed;
+  try {
+    listed = accountsOf(env);
+  } catch (error) {
+    // The loader's words name the variable last, past where a line is cut.
+    throw new Error(`RT_CLAUDE_ACCOUNTS could not be read: ${String(/** @type {any} */ (error)?.message ?? error)}`, { cause: error });
+  }
+  const dirs = [defaultAccount(env).dir, ...listed.map((a) => a.dir), ...(own ? [inHome(own, env)] : [])];
+  return onceEach(dirs.map((dir) => path.join(dir, 'projects')));
+}
+
+/** @param {string | string[]} root one projects folder or several */
+const projectFolders = (root) => [root].flat().flatMap((r) => namesIn(r, isDir).map((name) => ({ name, dir: path.join(r, name) })));
 
 /** The first deployment's name where one is needed (the inbox's, the views'), so its prefix with none declared. */
 const UNNAMED_PREFIX = 'first-wt-';
@@ -325,13 +375,7 @@ async function readFile(file, prefix) {
 
 function listJsonl(dir) {
   const out = [];
-  let names = [];
-  try {
-    names = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return out;
-  }
-  for (const d of names) {
+  for (const d of entriesOf(dir)) {
     const p = path.join(dir, d.name);
     if (d.isDirectory()) out.push(...listJsonl(p));
     else if (d.name.endsWith('.jsonl')) out.push(p);
@@ -340,7 +384,7 @@ function listJsonl(dir) {
 }
 
 // A car's session with an unknown part (`unpriced` or `unmapped`) is unknown.
-export async function sessionUsage({ deployment = deploymentOf(), prefix = worktreePrefix(deployment), root = ROOT, cacheFile = cacheFileOf(deployment), rates = RATES, describe = descriptionOf } = {}) {
+export async function sessionUsage({ deployment = deploymentOf(), prefix = worktreePrefix(deployment), root = transcriptRoots(), cacheFile = cacheFileOf(deployment), rates = RATES, describe = descriptionOf } = {}) {
   const next = await readAll(root, readCache(cacheFile), prefix);
   writeCache(cacheFile, next);
   const byIssue = new Map();
@@ -371,7 +415,7 @@ function readCache(cacheFile) {
 
 async function readAll(root, cache, prefix) {
   const next = {};
-  for (const file of listJsonl(root)) {
+  for (const file of onceEach([root].flat().flatMap(listJsonl))) {
     const st = fs.statSync(file);
 // Bump the version when an entry's shape changes; the prefix is in the key so another prefix's entry is never served.
     const key = `${agentOf(file) ? 'v4' : 'v2'}:${st.size}:${Math.floor(st.mtimeMs)}:${prefix}`;
@@ -461,22 +505,16 @@ const addCounts = (into, from) => {
 export const isSessionId = (value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value ?? ''));
 
 /** @param {(d: fs.Dirent) => boolean} keep */
-function namesIn(dir, keep) {
-  try {
-    return fs.readdirSync(dir, { withFileTypes: true }).filter(keep).map((d) => d.name);
-  } catch {
-    return [];
-  }
-}
+const namesIn = (dir, keep) => entriesOf(dir).filter(keep).map((d) => d.name);
 
 const isDir = (d) => d.isDirectory();
 
-export function subagentFiles({ root = ROOT, session = null } = {}) {
+export function subagentFiles({ root = transcriptRoots(), session = null } = {}) {
   const out = [];
-  for (const p of namesIn(root, isDir)) {
-    for (const s of session ? [session] : namesIn(path.join(root, p), isDir)) out.push(...agentFiles(path.join(root, p, s, 'subagents')));
+  for (const { dir } of projectFolders(root)) {
+    for (const s of session ? [session] : namesIn(dir, isDir)) out.push(...agentFiles(path.join(dir, s, 'subagents')));
   }
-  return out.sort();
+  return onceEach(out).sort();
 }
 
 const agentFiles = (dir) => namesIn(dir, (d) => /^agent-[^/]+\.jsonl$/.test(d.name)).map((name) => path.join(dir, name));
@@ -508,21 +546,21 @@ function onlyCarOf(file, prefix) {
 }
 
 /** A car's top-level session transcripts (#2109): a session started in its worktree whose every turn stayed there; `car` null, any car's. */
-export function laneSessionFiles({ root = ROOT, car = null, prefix = worktreePrefix() } = {}) {
+export function laneSessionFiles({ root = transcriptRoots(), car = null, prefix = worktreePrefix() } = {}) {
   const out = [];
-  for (const p of namesIn(root, isDir)) {
-    const named = carsNamed(p, prefix);
+  for (const { name: project, dir } of projectFolders(root)) {
+    const named = carsNamed(project, prefix);
     if (!named.length || (car != null && !named.includes(Number(car)))) continue;
-    for (const name of sessionTranscripts(path.join(root, p))) {
-      const file = path.join(root, p, name);
+    for (const name of sessionTranscripts(dir)) {
+      const file = path.join(dir, name);
       const only = onlyCarOf(file, prefix);
       if (only != null && (car == null || only === Number(car))) out.push(file);
     }
   }
-  return out.sort();
+  return onceEach(out).sort();
 }
 
-export function developerRuns({ root = ROOT, session = null, describe = descriptionOf, files = null, deployment = deploymentOf(), prefix = worktreePrefix(deployment) } = {}) {
+export function developerRuns({ root = transcriptRoots(), session = null, describe = descriptionOf, files = null, deployment = deploymentOf(), prefix = worktreePrefix(deployment) } = {}) {
   const byCar = new Map();
   const lanes = files || session ? [] : laneSessionFiles({ root, prefix });
   for (const file of files ?? [...subagentFiles({ root, session }).filter(notHelper(lanes)), ...lanes]) {
@@ -554,8 +592,8 @@ function subagentRan(car, lanes, { root, describe, prefix }) {
 }
 
 // Null means the row says nothing of the developer, and cars_latest keeps an earlier row's value. CLAUDE_EFFORT is never read.
-/** @param {{ env?: NodeJS.ProcessEnv, car?: number | null, root?: string, describe?: typeof descriptionOf, deployment?: string | null }} [opts] */
-export function developerRan({ env = process.env, car = null, root = ROOT, describe = descriptionOf, deployment } = {}) {
+/** @param {{ env?: NodeJS.ProcessEnv, car?: number | null, root?: string | string[], describe?: typeof descriptionOf, deployment?: string | null }} [opts] */
+export function developerRan({ env = process.env, car = null, root = transcriptRoots(env), describe = descriptionOf, deployment } = {}) {
   const session = env?.CLAUDE_CODE_SESSION_ID;
   if (!isSessionId(session) || !(Number(car) > 0)) return null;
   const named = deployment === undefined ? deploymentOf(env) : deployment;

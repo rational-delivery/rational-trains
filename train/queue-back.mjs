@@ -1,5 +1,5 @@
 import { moveLaid } from '../lib/lay-worktree.mjs';
-import { releaseFiles } from './release-files.mjs';
+import { releaseFiles, withOrca, writtenFiles } from './release-files.mjs';
 
 /** The branch at `head` again, with the release that commit pins: the merge may have laid another (#2752). @param {(cmd: string, args: string[]) => string} sh @param {string} head @param {string} root */
 function putBack(sh, head, root) {
@@ -41,7 +41,7 @@ export function pushLanded({ sh, ref, head }) {
 
 export function leaveAsFound({ sh, carHead, log, release = releaseFiles(), root = process.cwd() }) {
   try {
-    const written = sh('git', ['status', '--porcelain', '--', ...release.list]).split('\n').filter(Boolean).map((l) => l.slice(3));
+    const written = sh('git', ['status', '--porcelain', '--', ...writtenFiles(withOrca(release, () => true))]).split('\n').filter(Boolean).map((l) => l.slice(3));
     if (written.length) sh('git', ['checkout', '-q', 'HEAD', '--', ...written]);
     if (sh('git', ['rev-parse', 'HEAD']).trim() !== carHead) putBack(sh, carHead, root);
     // Named, never removed: a file is not the queue's to delete.

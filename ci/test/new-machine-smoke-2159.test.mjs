@@ -12,6 +12,7 @@ import { fixPushes, loopPast } from '../../cloud-reviewer/lib/ladder.mjs';
 import { entryFilesAt, loadInstructions, SESSIONS_POINTER, SESSIONS_RULE_SINCE, todoRuleFilesAt } from '../../lib/instructions.mjs';
 import { fakeHost } from '../../lib/code-host/fake.mjs';
 import { descriptionBudget, listedBytes } from '../../lib/skills.mjs';
+import { POINTER_READERS_SINCE } from '../../lib/plugin-version.mjs';
 import { MARKER } from '../../lib/skill-pointers.mjs';
 import { namesIn, sessionsBack } from '../../lib/update-migrations.mjs';
 import { defaultIo, runChecks } from '../../train/doctor.mjs';
@@ -42,7 +43,9 @@ function freshProduct() {
   put(path.join(root, CLAUDE_SETTINGS), JSON.stringify(OWN, null, 2));
   put(path.join(root, 'AGENTS.md'), '# Our rules\n\nKeep the tests green.\n');
   for (const [rel, text] of Object.entries(entryFilesAt(root))) put(path.join(root, rel), text);
-  const env = { ...process.env, HOME: home, RT_PRODUCT_ROOT: root };
+  const crontab = path.join(home, 'crontab');
+  fs.writeFileSync(crontab, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const env = { ...process.env, HOME: home, RT_PRODUCT_ROOT: root, DISPATCH_CRONTAB: crontab };
   delete env.CLAUDE_CONFIG_DIR;
   const node = (/** @type {string} */ script, /** @type {string[]} */ ...args) => spawnSync(process.execPath, [path.join(copy, script), ...args], { cwd: root, env, encoding: 'utf8' });
   assert.equal(node('lib/skills.mjs', '--sync', root).status, 0);
@@ -85,6 +88,34 @@ test("[2159-82da80] a fresh installation: the team's settings and the override s
   for (const start of [`skills: ${shipped.length} listed, `, 'session hook: 0 bytes', `mcp: ${CAT.key} enabled, 1 server(s) read as metadata, none started`, '  trains: instructions, eager: ', '  trains: ', 'whole start, app: ', 'whole start, conductor: ']) assert.ok(lines.some((l) => l.startsWith(start)), `${start}\n${tokens.stdout}`);
   assert.ok(!lines.some((l) => l.includes('listed twice')), tokens.stdout);
   for (const n of shipped) assert.ok(listedBytes(String(/^description: (.*)$/m.exec(fs.readFileSync(path.join(p.root, '.claude', 'skills', n, 'SKILL.md'), 'utf8'))?.[1])) <= descriptionBudget(), n);
+});
+
+// protects: #2865's R1C1: a person whose own account turned the plugin on told to write thirty overrides by hand, or a command that leaves a skill listed twice (integration)
+test('[2870-5f205b] an account that turned the plugin on by itself gets one command, and after it the doctor finds each skill once', () => {
+  const p = freshProduct();
+  const [main] = p.accounts;
+  put(path.join(p.copy, 'VERSION'), `${POINTER_READERS_SINCE}\n`);
+  put(path.join(p.root, 'rational-trains.copy'), 'source example-owner/example-system\ncommit 0000000\n');
+  git(p.root, 'init', '-q', '-b', 'main');
+  const own = { theme: 'dark', enabledPlugins: { [CAT.key]: true }, extraKnownMarketplaces: { [CAT.marketplace]: { source: { source: 'github', repo: 'example-owner/example-system' } } } };
+  const file = path.join(main.dir, 'settings.json');
+  put(file, JSON.stringify(own));
+  const doctor = defaultIo({ env: { HOME: p.home, USER: 'u', RT_PRODUCT_ROOT: p.root }, root: p.root, accounts: () => [main] });
+  const row = () => runChecks(doctor, CORE.filter((c) => c.id === 'skills.listed-once')).checks[0];
+  put(path.join(main.dir, 'plugins/known_marketplaces.json'), JSON.stringify(own.extraKnownMarketplaces));
+  put(path.join(main.dir, 'plugins/installed_plugins.json'), JSON.stringify({ version: 2, plugins: { [CAT.key]: [{ scope: 'user', installPath: p.copy }] } }));
+  assert.equal(row().level, 'warn');
+  const [, script, only] = /^node \S*?(train\/setup\/wizard\.mjs) --only (\w+), and answer user: /.exec(String(row().fix)) ?? [];
+  assert.ok(script, String(row().fix));
+
+  const answers = path.join(p.home, 'answers.json');
+  put(answers, JSON.stringify({ 'plugin.register': 'user' }));
+  const ran = p.node(script, '--only', only, '--answers', answers);
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  assert.deepEqual([row().level, row().found.includes('each listed once')], ['ok', true], row().found);
+  const { skillOverrides, ...rest } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(rest, own);
+  assert.equal(skillOverrides['train-groom'], 'off');
 });
 
 // protects: an existing installation whose update, rollback and update again lose the product's own rules or settings, leave the session rules unreachable or doubled, or lose the team's value under this machine's override

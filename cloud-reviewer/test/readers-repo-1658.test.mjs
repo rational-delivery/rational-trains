@@ -269,6 +269,7 @@ const READER_FILES = {
   'quality/prod-verify.mjs': 0,
   'quality/effort-check.mjs': 0,
   'quality/coupling.mjs': 0,
+  'quality/suite-time.mjs': 0,
 };
 
 test('each reader file: a repository condition for every table it reads', () => {
@@ -284,7 +285,7 @@ test('each reader file: a repository condition for every table it reads', () => 
 test("the weekly report's queries: this deployment's rows, the shared ones named", () => {
   const text = read('report/queries.sql');
   const queries = text.split(/\n(?=-- \d+\. )/).slice(1);
-  assert.equal(queries.length, 30);
+  assert.equal(queries.length, 31);
   assert.equal(queries.some((q) => q.startsWith('-- 11. ')), false, 'query 11, a product dataset, is retired (#493)');
   for (const q of queries) {
     const n = Number(q.match(/^-- (\d+)\./)[1]);

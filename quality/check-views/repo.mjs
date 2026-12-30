@@ -1,4 +1,6 @@
 // The same rows in two repositories must each read as they read alone: a join that forgot `repo` mixes them.
+import { bqIso } from '../../lib/time.mjs';
+import { TRANSCRIPT_REPAIR } from '../sessions.mjs';
 import { body, FIRST_REPO, Q, rowsOf } from './fixture.mjs';
 
 export const SECOND_REPO = 'fx-owner/second-deployment';
@@ -34,7 +36,7 @@ export function crossReviewCases() {
 /** @param {Record<string, any>[]} rows @param {string} repo */
 export const ofRepo = (rows, repo) => rows.filter((r) => String(r.repo) === repo).map(({ repo: _, ...rest }) => rest);
 
-export const CAR_ROW_TYPES = { pr: 'INT64', recorded_at: 'TIMESTAMP', title: 'STRING', merged_at: 'TIMESTAMP', developer_effort: 'STRING', developer_model: 'STRING', developer_effort_turns: 'STRING', set_max_code_lines: 'INT64', set_reviewers: 'STRING', set_developer_executor: 'STRING', set_size_lines: 'INT64', set_size_captured: 'BOOL', repo: 'STRING' };
+export const CAR_ROW_TYPES = { pr: 'INT64', recorded_at: 'TIMESTAMP', source: 'STRING', title: 'STRING', merged_at: 'TIMESTAMP', developer_effort: 'STRING', developer_model: 'STRING', developer_effort_turns: 'STRING', state: 'STRING', merge_commit: 'STRING', set_developer_effort: 'STRING', set_max_code_lines: 'INT64', set_reviewers: 'STRING', set_developer_executor: 'STRING', set_size_lines: 'INT64', set_size_captured: 'BOOL', repo: 'STRING' };
 
 // The first deployment's raw rows carry repo NULL, as its writers send them.
 export const LATEST_REPO_CASE = {
@@ -83,6 +85,45 @@ export async function checkLatestCap({ sql, query, token, say }) {
     const got = (await query(latestCapSql(sql.cars_latest), { token })).map((r) => [Number(r.pr), r.set_max_code_lines == null ? null : Number(r.set_max_code_lines)]);
     const ok = JSON.stringify(got) === JSON.stringify(LATEST_CAP_CASE.want);
     say(ok, `${what}: ${ok ? "the newest open row's, never a row written after the merge, its 500 or its NULL" : `got ${JSON.stringify(got)}, want ${JSON.stringify(LATEST_CAP_CASE.want)}`}`);
+  } catch (error) {
+    say(false, `${what}: ${/** @type {Error} */ (error).message}`);
+  }
+}
+
+const MERGED = '2026-12-28 10:30:00';
+// #2863: a transcript's repair after the merge is served; an ordinary sync after it is not, before the repair or behind it.
+export const LATEST_REPAIR_CASE = {
+  rows: [
+    { pr: 9621, recorded_at: '2026-12-28 10:00:00', source: 'sync', title: 'open, unread' },
+    { pr: 9621, recorded_at: '2026-12-28 11:00:00', source: TRANSCRIPT_REPAIR, title: 'repaired', merged_at: MERGED, developer_effort: 'xhigh', developer_model: 'model-a', developer_effort_turns: 'xhigh 9' },
+    { pr: 9621, recorded_at: '2026-12-28 12:00:00', source: 'sync', title: 'synced again', merged_at: MERGED, developer_effort: 'low', developer_model: 'model-b', developer_effort_turns: 'low 2' },
+    { pr: 9623, recorded_at: '2026-12-28 10:00:00', source: 'sync', title: 'open, unread', state: 'OPEN', set_developer_effort: 'high' },
+    { pr: 9623, recorded_at: '2026-12-28 11:00:00', source: TRANSCRIPT_REPAIR, title: 'repaired, never synced after the merge', state: 'MERGED', merge_commit: 'c1', merged_at: MERGED, developer_effort: 'high', developer_model: 'model-a', developer_effort_turns: 'high 3' },
+    { pr: 9622, recorded_at: '2026-12-28 10:00:00', source: 'sync', title: 'open, unread' },
+    { pr: 9622, recorded_at: '2026-12-28 11:00:00', source: 'sync', title: 'merged, synced', merged_at: MERGED, developer_effort: 'low', developer_model: 'model-b', developer_effort_turns: 'low 2' },
+  ],
+  /** [pr, developer_effort, developer_model, developer_effort_turns, merged_at, state, merge_commit, set_developer_effort] */
+  want: [
+    [9621, 'xhigh', 'model-a', 'xhigh 9', '2026-12-28T10:30:00Z', null, null, null],
+    [9622, null, null, null, '2026-12-28T10:30:00Z', null, null, null],
+    [9623, 'high', 'model-a', 'high 3', '2026-12-28T10:30:00Z', 'MERGED', 'c1', 'high'],
+  ],
+};
+
+/** @param {Record<string, any>[]} rows */
+export const repairRows = (rows) => rows.map((r) => [Number(r.pr), r.developer_effort ?? null, r.developer_model ?? null, r.developer_effort_turns ?? null, String(bqIso(r.merged_at)).replace('.000Z', 'Z'), r.state ?? null, r.merge_commit ?? null, r.set_developer_effort ?? null]);
+
+/** @param {string} view */
+const latestRepairSql = (view, c = LATEST_REPAIR_CASE) =>
+  [`WITH fx_cars_raw AS (${rowsOf(c.rows, CAR_ROW_TYPES)})`, `SELECT pr, developer_effort, developer_model, developer_effort_turns, merged_at, state, merge_commit, set_developer_effort FROM (${body(view).replaceAll(`\`${Q}.cars\``, 'fx_cars_raw')}) ORDER BY pr`].join('\n');
+
+/** @param {{ sql: Record<string, string>, query: (sql: string, o: { token: string }) => Promise<Record<string, any>[]>, token: string, say: (ok: boolean, line: string) => void }} o */
+export async function checkLatestRepair({ sql, query, token, say }) {
+  const what = "cars_latest on fixtures, a merged car's repaired model and effort (#2863)";
+  try {
+    const got = repairRows(await query(latestRepairSql(sql.cars_latest), { token }));
+    const ok = JSON.stringify(got) === JSON.stringify(LATEST_REPAIR_CASE.want);
+    say(ok, `${what}: ${ok ? "the transcript's, never an ordinary sync's after the merge" : `got ${JSON.stringify(got)}, want ${JSON.stringify(LATEST_REPAIR_CASE.want)}`}`);
   } catch (error) {
     say(false, `${what}: ${/** @type {Error} */ (error).message}`);
   }

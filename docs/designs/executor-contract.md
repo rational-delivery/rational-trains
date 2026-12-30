@@ -91,7 +91,7 @@ Two more are the driver's, not the executor's, whatever the executor:
   developer's, one `turn_usage` row per turn, PR or not, whatever the turn
   ended in ([Quality metrics](quality-metrics.md#a-developer-turns-usage-turn_usage-1752), #1752).
   A Claude Code developer's cost is read today from its transcripts under
-  `~/.claude/projects` by the worktree's name (`quality/sessions.mjs`). No
+  every account's `projects/` by the worktree's name (`quality/sessions.mjs`). No
   other executor writes there.
 
 ## 2. The roles
@@ -212,7 +212,7 @@ records. §4 gives the developer the same split.
 | skills (`train-review`, `train-polish`, …) | the review steps of a lane | commands the driver runs; a skill's rules that the model must follow go into its prompt |
 | hooks: `hooks/self-wait-guard.mjs` (PreToolUse), the SessionStart hook (`lib/session-hook.mjs`) | refusing a self-matching wait; moving the primary checkout to `origin/main` | the driver owns every wait, so the executor writes none; `brief-check.mjs` still refuses a brief with a self-matching wait |
 | `SendMessage`, `TaskStop`, `run_in_background` | the conductor's control of a lane; background steps | the driver's process control: `lane-run.mjs`, `lane-stop.mjs`, `wait-for.mjs` |
-| transcripts under `~/.claude/projects` | the car's developer cost (`quality/sessions.mjs`) | the executor's usage events, priced and journalled by the driver |
+| transcripts under each account's `projects/` (`~/.claude`, `RT_CLAUDE_ACCOUNTS`, #2863) | the car's developer cost (`quality/sessions.mjs`) | the executor's usage events, priced and journalled by the driver |
 | the account folders and their usage windows (`train/usage.mjs`, the gate) | admission before a car | the executor's own limit: Codex's plan limit (`usage_limit_reached`) is read as "not run", never as a failure of the car |
 | `CLAUDE.md` | the project's standing rules | `AGENTS.md`, which this repository already keeps as the system's rules and which Codex reads by itself |
 | the tmux TUI, Remote Control | the conductor only | stays the conductor's (§2.1) |

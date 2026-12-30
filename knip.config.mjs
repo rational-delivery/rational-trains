@@ -24,10 +24,10 @@ function walk(rel) {
   });
 }
 
-/** Code's starters that are not code: a shell script, an executable with no extension, a Dockerfile, the hooks' manifest. @param {string} rel */
+/** Code's starters that are not code: a shell script, an executable with no extension, a Dockerfile, the hooks' manifest, Orca's. @param {string} rel */
 function isStarter(rel) {
   const name = path.basename(rel);
-  if (name.endsWith('.sh') || ['Dockerfile', 'hooks.json'].includes(name)) return true;
+  if (name.endsWith('.sh') || ['Dockerfile', 'hooks.json', 'orca-plugin.json'].includes(name)) return true;
   return !path.extname(name) && (fs.statSync(path.join(ROOT, rel)).mode & 0o111) !== 0;
 }
 
@@ -74,6 +74,8 @@ export default {
     'vitest',
     // The engine's own kit, which `claude plugin test` gives a render test (#1644).
     'claude-code',
+    // The module Orca gives its own plugin's panel (#2873).
+    'orca',
   ],
   // The machine's commands and the cloud's and the reviewers' CLIs, never npm packages.
   ignoreBinaries: ['codex', 'crontab', 'flock', 'gcloud', 'gemini', 'mutator', 'oras', 'plutil', 'script', 'taskset', 'xattr'],

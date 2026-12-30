@@ -8,7 +8,7 @@ set -eu
 
 main() {
   # This file's own number, raised by hand with each change of it.
-  launcher=4
+  launcher=5
   install='curl -fsSL https://github.com/rational-delivery/rational-trains/releases/latest/download/install.sh | sh'
   stop() {
     printf 'rt: %s\n' "$*" >&2
@@ -56,11 +56,15 @@ main() {
   }
   absent() { [ -n "$outside" ] && [ ! -f "${tree%/*}/manifest.json" ]; }
   pick() { # <command>
-    machine='' pin=''
-    case $1 in setup | check | upgrade | prune | lay | tick) machine=1 ;; esac
-    if [ -n "${RT_VERSION:-}" ]; then
-      is_version "${RT_VERSION#v}" || stop "RT_VERSION takes a release, as 0.8.9: '$RT_VERSION' is none"
-      laid "${RT_VERSION#v}"
+    machine='' pin='' named=${RT_VERSION:-}
+    case $1 in
+      setup | check | upgrade | prune | lay | tick) machine=1 ;;
+      # RT_VERSION names the release whose text it prints, which train/rt-skill.mjs reads: one from before the command has a text too.
+      skill) machine=1 named='' ;;
+    esac
+    if [ -n "$named" ]; then
+      is_version "${named#v}" || stop "RT_VERSION takes a release, as 0.8.9: '$named' is none"
+      laid "${named#v}"
       rule='RT_VERSION names it'
     elif [ -z "$machine" ] && [ -n "$checkout" ] && is_system "$checkout"; then
       held "$checkout"

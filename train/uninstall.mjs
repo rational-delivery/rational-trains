@@ -29,10 +29,11 @@ import { catalog, CLAUDE_SETTINGS, changeLines, readClaudeSettings, ruledIn, ski
 import { releasedTemplates } from './setup/templates.mjs';
 import { defaultAccount } from './usage.mjs';
 import { DROP_EDITS, dropLaid, laidForHub, laidRefusal, nextSupplier, pinnedAt, pinnedLines, shippedSkills, skillsRefusal, unignored } from './uninstall-pin.mjs';
+import { giveBackAccounts, removalLines } from './uninstall-plugin.mjs';
 import { guardOf, heldBack, lockHeld, SANDBOX, worktreesOf } from './worktree-reaper.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { markObsolete, movedWords, OBSOLETE_FILE, obsoleteOf, predating, SKIPPERS } from '../lib/deployment-obsolete.mjs';
-import { listed, listPlugins, servesHere } from '../lib/plugin-version.mjs';
+import { listPlugins } from '../lib/plugin-version.mjs';
 import { activationLock, conductorsDir, DEPLOYMENTS_DIR, dispatcherWorktrees, INSTALL_FILE, installOf, keyed, markRemoved, named, OLD_CACHES, readJson, refuseRealHome, stateDir, stateRoot, upgradeLock, whatRuns } from '../lib/files.mjs';
 import { tokenCacheDir } from '../lib/gcloud.mjs';
 import { PROCESSED } from '../lib/inbox.mjs';
@@ -43,8 +44,8 @@ import { holdsPath, LOCKS, LOG as REFRESH_LOG } from '../lib/plugin-refresh.mjs'
 import { doorbellTrain, processesUnder } from '../lib/processes.mjs';
 import { AFTER_LOG, REFRESH_LOG as SESSION_REFRESH_LOG } from '../lib/session-hook.mjs';
 import { applyHook, hookPlan, MARK } from '../lib/session-hook-install.mjs';
-import { ENV_FILE, inboxSpec, LOCAL_FILES, loadSettings, localFilesOf, MACHINE_DIR, MACHINE_NAMES, machinePath, OLD_MACHINE_NAMES, parseRemote, primaryCheckout, PRODUCT_FILE, readIfThere } from '../lib/settings.mjs';
-import { applyPointers, configFolders, dispatcherSystems, MARKER, pointerPlan, writePointers } from '../lib/skill-pointers.mjs';
+import { ENV_FILE, inboxSpec, LOCAL_FILES, loadSettings, localFilesOf, MACHINE_DIR, MACHINE_NAMES, machinePath, OLD_MACHINE_NAMES, parseRemote, primaryCheckout, PRODUCT_FILE } from '../lib/settings.mjs';
+import { dispatcherSystems, uninstallPointers } from '../lib/skill-pointers.mjs';
 import { skillOf, SKILLS_HOST } from '../lib/skills.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
 import { sourceOf, systemRoot } from '../lib/system-root.mjs';
@@ -166,9 +167,9 @@ function pullSide({ deployment, home, crontab, run, dry, say, failed }) {
 
 /**
  * The machine's side, in the order a tick could notice: the schedule, the worktrees, the watchdog, the state, telemetry and folders, then the shared hook and pointers.
- * @param {{ own: any, root: string, home: string, env: NodeJS.ProcessEnv, run: Run, dry: boolean, say: (line: string) => void, system?: string, keep: { repo: string | null } | null }} o @returns {boolean} failed
+ * @param {{ own: any, root: string, home: string, env: NodeJS.ProcessEnv, run: Run, dry: boolean, say: (line: string) => void, system?: string, keep: { repo: string | null } | null, cat: import('../lib/plugin-settings.mjs').Catalog | string }} o @returns {boolean} failed
  */
-function machineSide({ own, root, home, env, run, dry, say, system = systemRoot(), keep }) {
+function machineSide({ own, root, home, env, run, dry, say, system = systemRoot(), keep, cat }) {
   const { deployment, primary, c, wt, wts = [wt] } = own;
   let failed = false;
   const would = (/** @type {string} */ what) => say(`${dry ? 'would remove' : 'removed'} ${what}`);
@@ -236,7 +237,8 @@ function machineSide({ own, root, home, env, run, dry, say, system = systemRoot(
     oldSharedCaches({ deployment, home, env, last, dry, say, would, seen });
     claudeTrust({ folders: trusted, home, env, accounts, say });
   }
-  const shared = sharedSide({ root, home, env, run, dry, schedule, say, accounts });
+  // The hook's step first, which writes the same settings files.
+  const shared = [sharedSide({ root, home, env, run, dry, schedule, say, accounts }), giveBackAccounts({ root, home, env, dry, schedule, say, accounts, cat, system })].includes(true);
   twSide({ home, last, dry, say, would, seen });
   twSocket({ env, run, last, dry, say, would });
   // After the shared side, whose pointers take the activation lock again.
@@ -745,10 +747,7 @@ function sharedSide({ root, home, env, run, dry, schedule, say, accounts = accou
     if (accounts.error) throw accounts.error;
     if (accounts.value) envHome.RT_CLAUDE_ACCOUNTS = String(accounts.value);
     for (const line of applyHook(hookWhereThere(hookPlan({ env: envHome, home, run, schedule })), { dryRun: dry }).lines) say(line);
-    const plan = pointerPlan({ env: envHome, run, schedule });
-    // Today's refresh writes nothing with no deployment left: #436 G7 prunes every marked pointer then.
-    const lines = plan.deployments.length || plan.unread.length ? [...new Set(plan.folders.flatMap((f) => writePointers({ plan: { ...plan, folders: [f], texts: pointersIn(f, plan.texts) }, dryRun: dry }).lines))] : [...applyPointers({ texts: new Map(), folders: configFolders(envHome), prune: true, dryRun: dry }).lines, 'skill pointers: no deployment left here, every marked pointer pruned'];
-    for (const line of lines) say(line);
+    for (const line of uninstallPointers({ env: envHome, run, schedule, dryRun: dry })) say(line);
     return false;
   } catch (error) {
     say(`FAILED: the session hook and skill pointers (${firstOf(error)}): fix it, then run the uninstall again`);
@@ -762,9 +761,6 @@ function hookWhereThere(p) {
   const copy = p.copy === 'write' && !fs.existsSync(p.dir) ? 'keep' : p.copy;
   return { ...p, copy, version: copy === p.copy ? p.version : null, writes: p.writes.filter((e) => e.before?.includes(MARK)) };
 }
-
-/** #1107: the pointers a folder already holds, rewritten; none added. @param {string} folder @param {Map<string, string>} texts */
-const pointersIn = (folder, texts) => new Map([...texts].filter(([name]) => readIfThere(path.join(folder, 'skills', name, 'SKILL.md'))?.includes(MARKER)));
 
 /** @param {unknown} error */
 const firstOf = (error) => String(/** @type {Error} */ (error)?.message ?? error).split('\n')[0].slice(0, 160);
@@ -834,53 +830,6 @@ const keptFor = (root, asked) => {
 
 /** #1982: the deployment an uninstall --keep-journal just marked, else null. @param {string} home @param {string | null | undefined} deployment */
 const keptBy = (home, deployment) => (deployment && installOf(home, deployment)?.keep ? deployment : null);
-
-/**
- * #778: the plugin's own removal, printed and never run: its project scope, then the marketplace only where no other installation
- * of this account takes a plugin from it. @param {{ root: string, cat: import('../lib/plugin-settings.mjs').Catalog, env?: Record<string, string | undefined>, list?: import('../lib/plugin-version.mjs').List }} o
- */
-export function pluginLines({ root, cat, env = process.env, list = listPlugins }) {
-  const entries = listed(list(root, env));
-  const from = Array.isArray(entries) ? entries.filter((e) => typeof e?.id === 'string' && e.id.endsWith(`@${cat.marketplace}`)) : [];
-  const here = (/** @type {any} */ e) => e.id === cat.key && (e.scope === 'project' || e.scope === 'local') && servesHere(e, root);
-  const others = from.filter((e) => !here(e));
-  const scopes = [...new Set(from.filter(here).map((e) => String(e.scope)))];
-  const lines = [
-    "Then the plugin, which this command never removes (from your own terminal):",
-    ...(scopes.length ? scopes : ['project']).map((scope) => `  cd ${quote(root)} && claude plugin uninstall ${cat.key} --scope ${scope}`),
-    '  Its saved data goes only with its last installed scope (Claude keeps some by its own rules); add --keep-data to keep it.',
-  ];
-  if (!Array.isArray(entries)) lines.push(`Optional, shared: the marketplace ${cat.marketplace}; whether another installation needs it could not be read (${entries}): run \`claude plugin list\` first.`);
-  else if (others.length) return [...lines, `Kept: the marketplace ${cat.marketplace}, which ${others.length} other installation${others.length === 1 ? '' : 's'} still use${others.length === 1 ? 's' : ''} (${others.map((e) => `${e.id}, ${e.scope}${e.projectPath ? ` in ${e.projectPath}` : ''}`).join('; ')}).`];
-  else lines.push(`Optional, shared: the marketplace ${cat.marketplace}, which no other installation uses:`);
-  return [
-    ...lines,
-    `  claude plugin marketplace remove ${cat.marketplace}`,
-    '  Without --scope it leaves every scope: every plugin installed from it is uninstalled, and their saved data can go with them.',
-  ];
-}
-
-/**
- * #1189: trusting the product's folder in another account of this machine adds its marketplace and cache there, which
- * `claude plugin list` above never reads: each named with its command where no other installation there takes a plugin from it.
- * @param {{ root: string, home: string, env: NodeJS.ProcessEnv, accounts: { value?: unknown }, cat: import('../lib/plugin-settings.mjs').Catalog }} o @returns {string[]}
- */
-function accountMarketplaces({ root, home, env, accounts, cat }) {
-  const listedHere = path.resolve(env.CLAUDE_CONFIG_DIR?.trim() || path.join(env.HOME || home, '.claude'));
-  const own = path.resolve(defaultAccount({ HOME: home }).dir);
-  const dirs = [...new Set([...(tried(() => gateAccounts(/** @type {any} */ ({ get: () => accounts.value }), { ...env, HOME: home }).map((a) => path.resolve(a.dir))) ?? []), own])];
-  return dirs.filter((dir) => dir !== listedHere && readJson(path.join(dir, 'plugins', 'known_marketplaces.json'), {})?.[cat.marketplace]).flatMap((dir) => {
-    const plugins = readJson(path.join(dir, 'plugins', 'installed_plugins.json'), {})?.plugins ?? {};
-    const from = Object.entries(plugins).filter(([id, list]) => id.endsWith(`@${cat.marketplace}`) && Array.isArray(list)).flatMap(([id, list]) => list.map((/** @type {any} */ e) => ({ ...e, id })));
-    const others = from.filter((e) => !(e.id === cat.key && (e.scope === 'project' || e.scope === 'local') && servesHere(e, root)));
-    if (others.length) return [`Kept: the marketplace ${cat.marketplace} in ${dir}, which ${others.length} other installation(s) there still use (${others.map((e) => `${e.id}, ${e.scope}${e.projectPath ? ` in ${e.projectPath}` : ''}`).join('; ')}).`];
-    const cache = path.join(dir, 'plugins', 'cache', cat.marketplace);
-    return [
-      `Optional: the marketplace ${cat.marketplace} in ${dir} too (Claude Code adds it where the product's folder is trusted), which no other installation there uses:`,
-      `  ${dir === own ? 'env -u CLAUDE_CONFIG_DIR ' : `CLAUDE_CONFIG_DIR=${quote(dir)} `}claude plugin marketplace remove ${cat.marketplace}${fs.existsSync(cache) ? ` && rm -rf ${quote(cache)}` : ''}`,
-    ];
-  });
-}
 
 /** @template T @param {() => T} f @returns {T | null} */
 const tried = (f) => {
@@ -985,7 +934,7 @@ function removeIt(x, own) {
   x.say(`uninstall: ${x.root}${x.dry ? ' (a dry run, nothing written)' : ''}`);
   const indented = (/** @type {string} */ line) => x.say(`  ${line}`);
   offerMark(own, x.dry, indented);
-  const machineFailed = machineSideOf(x, own, indented);
+  const machineFailed = machineSideOf(x, own, indented, r.cat);
   sayKept(r, x.say);
   const repoFailed = repositorySide(x, r);
   if (x.dry) return 0;
@@ -1020,11 +969,11 @@ function catalogRead(root, system) {
   }
 }
 
-/** Whether the machine side failed. @param {Removal} x @param {any} own @param {(line: string) => void} indented */
-function machineSideOf({ root, env, home, run, dry, system, keepJournal }, own, indented) {
+/** Whether the machine side failed. @param {Removal} x @param {any} own @param {(line: string) => void} indented @param {import('../lib/plugin-settings.mjs').Catalog | string} cat */
+function machineSideOf({ root, env, home, run, dry, system, keepJournal }, own, indented, cat) {
   if (!own.c) return (indented(`the machine: skipped, this checkout is not a deployment here (${own.away})`), false);
   try {
-    return machineSide({ own, root, home, env, run, dry, say: indented, system, keep: keptFor(root, keepJournal) });
+    return machineSide({ own, root, home, env, run, dry, say: indented, system, keep: keptFor(root, keepJournal), cat });
   } catch (error) {
     indented(`FAILED: the machine side (${firstOf(error)}): fix it, then run the uninstall again`);
     return true;
@@ -1065,12 +1014,12 @@ function sayPluginEntry(plugin, say) {
 const saidMade = (made, say) => (made ? (say(`  committed on ${BRANCH}: ${made}`), made) : made);
 
 /** The way back, and the plugin's own removal. @param {Removal} x @param {any} own @param {ReturnType<typeof readsBefore>} r */
-function sayNext({ root, env, home, say, system, list }, own, { source, cat, accounts, pinned }) {
+function sayNext({ root, env, home, run, say, system, list }, own, { source, cat, accounts, pinned }) {
   say('Next, to reinstall:');
   for (const line of reinstallLines({ root, system, source, kept: keptBy(home, own.deployment), copied: !pinned })) say(`  ${line}`);
   say(`Or, to keep it removed: git -C ${root} push -u origin ${BRANCH}, and open its PR`);
-  if (typeof cat === 'string') say(`The plugin: its name could not be read (${cat}): \`claude plugin list\` shows it, and \`claude plugin uninstall <it> --scope project\` from ${root} removes it`);
-  else for (const line of [...pluginLines({ root, cat, env, list }), ...accountMarketplaces({ root, home, env, accounts, cat })]) say(line);
+  if (typeof cat === 'string') say(`The plugin: its name could not be read (${cat}): \`claude plugin list\` shows it and its scope, and \`claude plugin uninstall <it> --scope <its scope>\` from ${root} removes it`);
+  else for (const line of removalLines({ root, home, env, run, accounts, cat, list })) say(line);
 }
 
 if (isMain(import.meta.url)) process.exitCode = main(process.argv.slice(2));
