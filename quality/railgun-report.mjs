@@ -5,7 +5,8 @@
 import { parseArgs } from 'node:util';
 
 import { ofRepo, query, readToken } from './journal.mjs';
-import { ghText as ghRetry } from './gh.mjs';
+import { ownComment, portsOn, putOwnComment, whyOf } from './host.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
 import { config } from '../lib/config.mjs';
 import { isMain } from '../lib/main.mjs';
 import { bqIso, utcMinute } from '../lib/time.mjs';
@@ -14,7 +15,6 @@ import { systemPrefix } from '../lib/system-root.mjs';
 import { notReadLine } from './read-refusals.mjs';
 
 const Q = '`{{project}}.{{dataset}}';
-const gh = (args, input) => ghRetry(args, input);
 
 export const NOT_MEASURED = 'not measured';
 export const DISCOVERY_LABEL = 'review-discovery';
@@ -285,30 +285,26 @@ const HISTORY_LABEL = 'quality-history';
 
 // The oldest labelled issue that is not the Quality history, told apart by labels, never by a body.
 export function pickDiscoveryIssue(labelled) {
-  const issues = (Array.isArray(labelled) ? labelled : []).filter((i) => Number.isInteger(i?.number) && i.number > 0 && !(i.labels ?? []).some((l) => l?.name === HISTORY_LABEL));
+  const issues = (Array.isArray(labelled) ? labelled : []).filter((i) => Number.isInteger(i?.number) && i.number > 0 && !(i.labels ?? []).some((l) => (l?.name ?? l) === HISTORY_LABEL));
   if (!issues.length) return { skip: `no issue carries the label ${DISCOVERY_LABEL}` };
   return { number: issues.map((i) => i.number).sort((x, y) => x - y)[0] };
 }
 
 // Never throws: a failure warns and leaves the issue as it was.
-export function postDiscovery(body, { ghImpl = gh } = {}) {
+/** @param {string} body @param {{ ghImpl?: import('./host.mjs').Gh, tracker?: import('./host.mjs').Tracker }} [o] */
+export function postDiscovery(body, { ghImpl, tracker } = {}) {
   try {
-    const pick = pickDiscoveryIssue(JSON.parse(ghImpl(['issue', 'list', '--label', DISCOVERY_LABEL, '--state', 'all', '--limit', '20', '--json', 'number,labels']) || '[]'));
+    const on = tracker ?? portsOn(ghImpl).tracker;
+    const pick = pickDiscoveryIssue(valueOf(on.issues({ state: 'all', labels: [DISCOVERY_LABEL], limit: 20 }, ['number', 'labels'])));
     if (pick.skip) {
       process.stderr.write(`== discovery: ${pick.skip}; nothing posted\n`);
       return { ok: false, skipped: pick.skip };
     }
-    const me = ghImpl(['api', 'user', '--jq', '.login']);
-    const comments = ghImpl(['api', '--paginate', `repos/{owner}/{repo}/issues/${pick.number}/comments?per_page=100`, '--jq', '.[] | {id, body, login: .user.login}'])
-      .split('\n')
-      .filter(Boolean)
-      .map((l) => JSON.parse(l));
-    const mine = comments.find((c) => c.login === me && String(c.body ?? '').startsWith(SLICES_MARK));
-    if (mine) ghImpl(['api', '-X', 'PATCH', `repos/{owner}/{repo}/issues/comments/${mine.id}`, '-f', `body=${body}`]);
-    else ghImpl(['issue', 'comment', String(pick.number), '--body-file', '-'], body);
+    const mine = ownComment(on, pick.number, SLICES_MARK);
+    putOwnComment(on, pick.number, body, mine);
     return { ok: true, issue: pick.number, edited: Boolean(mine) };
   } catch (error) {
-    const reason = String(error?.message ?? error).split('\n')[0].slice(0, 200);
+    const reason = whyOf(error);
     process.stderr.write(`== discovery: not posted (${reason}); nothing else is affected\n`);
     return { ok: false, error: reason };
   }

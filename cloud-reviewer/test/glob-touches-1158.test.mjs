@@ -29,11 +29,11 @@ const TRAIN_970 = {
 
 test('#1158: a glob touch holds #859 beside #1108 in pages/property/', () => {
   const t = standIn(TRAIN_970);
-  const r = startCheck({ train: 970, car: 859, sh: t.sh, readStatusImpl: t.readStatusImpl });
+  const r = startCheck({ train: 970, car: 859, ...t });
   assert.deepEqual(r.held.map((m) => [m.car, m.shared]), [[1108, [PROPERTY]]]);
-  const tests = startCheck({ train: 970, car: 866, sh: t.sh, readStatusImpl: t.readStatusImpl });
+  const tests = startCheck({ train: 970, car: 866, ...t });
   assert.deepEqual(tests.held.map((m) => [m.car, m.shared]), [[1108, ['apps/web/src/test/property/suggest.test.jsx']]]);
-  const icons = startCheck({ train: 970, car: 1090, sh: t.sh, readStatusImpl: t.readStatusImpl });
+  const icons = startCheck({ train: 970, car: 1090, ...t });
   assert.deepEqual(icons.held.map((m) => [m.car, m.source, m.shared]), [[1200, 'its planned touches', ['apps/web/public/* ~ apps/web/public/icons/icon-192.png']]]);
 });
 
@@ -97,15 +97,15 @@ test('#1158: touchesMeet with globs on either side', () => {
 test('#1158: a planned touch naming no file is warned about at the start, and holds nothing', () => {
   const t = standIn(TRAIN_970);
   const files = ['apps/web/src/pages/holdings/watchlistApi.js', 'apps/web/src/pages/holdings/watchlist/useWatchlist.js', 'apps/web/src/pages/holdings/AccountTabs.js'];
-  const r = startCheck({ train: 970, car: 878, sh: t.sh, readStatusImpl: t.readStatusImpl, files });
+  const r = startCheck({ train: 970, car: 878, ...t, files });
   assert.deepEqual(plannedTouches(TRAIN_970.body)[878], ['pages/holdings/watchlistApi.js', 'watchlist/**', 'AccountTabs.js']);
   assert.deepEqual(r.unmatched, ['pages/holdings/watchlistApi.js', 'watchlist/**']);
   assert.deepEqual(r.held, []);
-  const out = report({ train: 970, car: 878, sh: t.sh, readStatusImpl: t.readStatusImpl, files, hot: [] });
+  const out = report({ train: 970, car: 878, ...t, files, hot: [] });
   assert.equal(out.code, 0);
   assert.match(out.lines[0], /^touches: warning: car #878's planned touch pages\/holdings\/watchlistApi\.js names no file in the repository/);
   assert.match(out.lines.at(-1), /^touches: clear/);
-  assert.deepEqual(startCheck({ train: 970, car: 878, sh: t.sh, readStatusImpl: t.readStatusImpl }).unmatched, []);
+  assert.deepEqual(startCheck({ train: 970, car: 878, ...t }).unmatched, []);
 });
 
 test('#1158: parseEnvFile reads `NAME=   # note` as empty, as bash does', () => {
@@ -137,7 +137,7 @@ test('#1492 C1: a ticked glob touch starting with `*` or carrying `?` reaches th
   };
   assert.deepEqual(plannedTouches(train.body)[901], ['*.sql', '**/*.test.js', 'apps/a?.js']);
   const t = standIn(train);
-  const r = startCheck({ train: 1447, car: 901, sh: t.sh, readStatusImpl: t.readStatusImpl });
+  const r = startCheck({ train: 1447, car: 901, ...t });
   assert.deepEqual(r.held.map((m) => [m.car, m.shared]), [[902, ['supabase/migrations/x.sql']]]);
 });
 
@@ -169,7 +169,7 @@ test('#94: a bare touch that is a root file is that file, beside a folder or a g
     branches: ['main', 'train/0.7.17'],
   };
   const t = standIn(train);
-  const check = (files) => startCheck({ train: 89, car: 81, sh: t.sh, readStatusImpl: t.readStatusImpl, files }).held.map((m) => [m.car, m.shared]);
+  const check = (files) => startCheck({ train: 89, car: 81, ...t, files }).held.map((m) => [m.car, m.shared]);
   assert.deepEqual(check(['README.md', 'docs/README.md', 'skills/train-review/SKILL.md']), []);
   assert.deepEqual(check(['docs/README.md']), [[83, ['README.md ~ skills/']]]);
 });

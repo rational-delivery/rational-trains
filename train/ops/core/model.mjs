@@ -1,3 +1,4 @@
+import { LEGACY, sourceRepo, templatesOf } from '../../../lib/code-host/remotes.mjs';
 import { isFinished } from '../../train-states.mjs';
 import { byVersion, heldBy, iconOf, indexOf, isAuthority, livenessOf, nowOf, num, progressView, rosterOf, round, sumKnown, trainSummary, vnum, whole } from './base.mjs';
 import { carTable, closeoutReviews, reviewTable } from './cars.mjs';
@@ -115,7 +116,17 @@ function readAt(raw, ix, kept) {
   return { snapshot: ix.snap?.at ?? null, mcp: raw?.fetched_at ?? null, journal: raw?.heavy_at ?? kept ?? null, todo: raw?.todo?.read_at ?? null, todo_edited: raw?.todo?.data?.updatedAt ?? null, usage: ix.S?.machine?.windows?.read_at ?? null, health: raw?.health_at ?? null };
 }
 
-const identityOf = (raw, ix) => ({ model: MODEL_VERSION, repo: ix.snap?.repo ?? null, version: raw?.server?.version ?? null, versions: ix.S?.deployment?.versions ?? null, activation: ix.S?.deployment?.activation ?? null, system_name: systemNameOf(ix) });
+/** #2924: the snapshot's address templates, null where it says its host could not be read; one written before it had them is of the host it was then. With no snapshot, undefined: it says nothing of them. */
+function urlsOf(ix) {
+  const urls = ix.S?.deployment?.urls;
+  if (urls !== undefined) return urls;
+  return ix.snap?.repo ? LEGACY.templates(ix.snap.repo) : undefined;
+}
+
+/** A release's issue, wherever the product is: its `{owner}/{name}` is the source the release came from. */
+const SYSTEM_ISSUE = templatesOf(sourceRepo('{owner}/{name}')).issue;
+
+const identityOf = (raw, ix) => ({ model: MODEL_VERSION, repo: ix.snap?.repo ?? null, urls: urlsOf(ix), system_urls: { issue: SYSTEM_ISSUE, glossary: raw?.glossary ?? null }, version: raw?.server?.version ?? null, versions: ix.S?.deployment?.versions ?? null, activation: ix.S?.deployment?.activation ?? null, system_name: systemNameOf(ix) });
 const copyOf = (v) => ({ store: v?.store ?? null, synced_at: v?.synced_at ?? null, stale: v?.stale === true });
 const sourceOf = ([name, v]) => ({ name, label: name === 'local' ? 'session' : name, ok: !!v?.ok, age_s: v?.age_s ?? null, read_at: v?.read_at ?? null, error: v?.error ?? null, ...(name === 'journal' ? copyOf(v) : {}) });
 

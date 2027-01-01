@@ -6,6 +6,7 @@ import path from 'node:path';
 
 import { itemsOf, knownIssuesTrain, readKnown, renderList } from '../../train/ambulance.mjs';
 import { productRoot } from '../../lib/system-root.mjs';
+import { issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const read = (/** @type {string} */ rel) => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -16,8 +17,8 @@ const BODY = ['From the Shrink step: coupling.mjs, then /deslop-shared-libs.', '
 /** gh as readKnown asks it: the open issues, one body, no comments. @param {string[]} args */
 const gh = (args) => {
   const a = args.join(' ');
-  if (args[0] === 'issue' && args[1] === 'list') return JSON.stringify([{ number: 2201, title: TITLE, url: `${URL}/2201`, createdAt: '2026-10-31T00:00:00Z' }, { number: 2202, title: 'Shrink the bundle', url: `${URL}/2202`, createdAt: '2026-10-31T00:00:00Z' }]);
-  if (/issues\/2201 --jq \{body\}$/.test(a)) return JSON.stringify({ body: BODY });
+  if (args[0] === 'issue' && args[1] === 'list') return JSON.stringify([[2201, TITLE, BODY], [2202, 'Shrink the bundle', '']].map(([number, title, body]) => ({ number, title, url: `${URL}/${number}`, createdAt: '2026-10-31T00:00:00Z', body, labels: [] })));
+  if (a.startsWith('issue view 2201 ')) return issueSaid(BODY, { number: 2201 });
   if (/issues\/2201\/comments/.test(a)) return '';
   throw new Error(`unexpected gh ${a}`);
 };

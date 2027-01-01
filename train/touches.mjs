@@ -5,13 +5,15 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 
+import { queueExec, sleepSync } from './gh-bounded.mjs';
+import { portsOver } from './queue-ci.mjs';
 import { hotFiles, namedOverlap, parseCars, plannedTouches, rowsWithoutTouches, startCheck, unreadableCars } from './release-queue.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
 import { isMain } from '../lib/main.mjs';
 import { carSide, copyEdits, heldAs, layoutOf, recordIn, SIDE_LABELS, sideOfLabel, treeFiles } from '../lib/boundary.mjs';
 import { COPY_FILE } from '../ci/copy-integrity.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
 import { REPO_ROOT } from '../lib/product.mjs';
-import { ghText } from '../quality/gh.mjs';
 
 export const EXIT = { clear: 0, held: 2, unreadable: 3, usage: 64 };
 
@@ -132,36 +134,37 @@ export function sidesReport({ plan, files, labelsOf = null, train = null }) {
   return { code: EXIT.clear, lines };
 }
 
-const liveLabels = (car) => JSON.parse(ghText(['issue', 'view', String(car), '--json', 'labels', '--jq', '[.labels[].name]']));
+const live = { sh: (cmd, args, opts) => queueExec(execFileSync, sleepSync)(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000, ...opts }) };
+
+function liveLabels(car) {
+  const found = valueOf(portsOver(live.sh).tracker.issue(car, ['labels']));
+  if (!found) throw new Error(`the tracker has no issue #${car}`);
+  return found.labels;
+}
 
 /** `journal: true` reads the Statuses from this machine's journal, as a live check does (#2711). */
 export function standIn(s) {
   /** @type {((cmd: string, args: string[]) => string) & { fetched?: string }} */
   const sh = (cmd, args) => {
-    const a = args.join(' ');
-    if (cmd === 'gh' && args[0] === 'api' && /\/sub_issues/.test(args[1])) return JSON.stringify(s.cars ?? []);
-    if (cmd === 'gh' && args[0] === 'issue' && args[1] === 'view') return s.body ?? '';
-    if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'list') return JSON.stringify(s.prs ?? []);
-    const files = a.match(/\/pulls\/(\d+)\/files/);
-    if (cmd === 'gh' && files) return (s.prFiles?.[files[1]] ?? []).join('\n');
     if (cmd === 'git' && args[0] === 'ls-remote') return (s.branches ?? []).map((b) => `0\trefs/heads/${b}`).join('\n');
     if (cmd === 'git' && args[0] === 'fetch') {
       sh.fetched = args.at(-1);
       return '';
     }
     if (cmd === 'git' && args[0] === 'diff') return (s.diffs?.[sh.fetched] ?? []).join('\n');
-    throw new Error(`the stand-in has no answer for ${cmd} ${a}`);
+    throw new Error(`the stand-in has no answer for ${cmd} ${args.join(' ')}`);
   };
-  return { sh, readStatusImpl: s.journal ? undefined : (n) => ({ status: s.statuses?.[n] ?? null }) };
+  const said = (value) => ({ ok: true, value });
+  const host = { openPrs: () => said((s.prs ?? []).map((p) => ({ number: p.number, title: p.title ?? '', branch: p.headRefName ?? '' }))), files: (pr) => said(s.prFiles?.[pr] ?? []) };
+  const tracker = { issue: () => said({ body: s.body ?? '' }), carsOf: () => said((s.cars ?? []).map((number) => ({ number }))) };
+  return { sh, host, tracker, readStatusImpl: s.journal ? undefined : (n) => ({ status: s.statuses?.[n] ?? null }) };
 }
 
-const live = { sh: (cmd, args) => (cmd === 'gh' ? ghText(args) : execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 })) };
-
-/** @param {{ train: any, car: any, allow?: any[], sh?: any, readStatusImpl?: any, hot?: any, files?: any }} o */
-export function report({ train, car, allow = [], sh = live.sh, readStatusImpl, hot = hotFiles(), files = null }) {
+/** @param {{ train: any, car: any, allow?: any[], sh?: any, host?: any, tracker?: any, readStatusImpl?: any, hot?: any, files?: any }} o */
+export function report({ train, car, allow = [], sh = live.sh, host, tracker, readStatusImpl, hot = hotFiles(), files = null }) {
   let r;
   try {
-    r = startCheck({ train, car, allow, sh, readStatusImpl, files });
+    r = startCheck({ train, car, allow, sh, host, tracker, readStatusImpl, files });
   } catch (error) {
     return { code: EXIT.unreadable, lines: [`touches: unreadable: train #${train}'s cars could not be read (${String(error?.message ?? error).split('\n')[0].slice(0, 160)}); run the gate again`] };
   }

@@ -67,8 +67,16 @@ meaning, in [the glossary](glossary.md).
 - [Install and update from the release](designs/binary-install.md): the
   design of the one-command install and update, the `rt` launcher, and the
   Orca adapter, approved and not built yet.
-- [The code-host port](designs/code-host-port.md): the release queue's reads,
-  checks and merge behind one interface.
+- [The code-host port](designs/code-host-port.md): what the trains ask of the
+  host of the code, its CI and its issues, behind three interfaces, with a page
+  for each on what GitHub, GitLab, Forgejo and Bitbucket have for it:
+  [the code host](designs/code-host/code-host.md),
+  [the CI](designs/code-host/ci.md),
+  [the issue tracker](designs/code-host/tracker.md) and its optional
+  [board](designs/code-host/board.md); what [shows who approved a
+  train](designs/code-host/go.md); [the one command an agent
+  runs](designs/code-host/command.md); and [how the calls meet GitHub's rate
+  limits](designs/code-host/transport.md).
 - [The train dispatcher](designs/train-dispatcher.md): the signal, and the
   start on green.
 - [Train lanes](designs/train-lanes.md): one conductor, independent cars in

@@ -11,6 +11,7 @@ import { build } from '../../train/snapshot.mjs';
 import { indexOf, trainSummary } from '../../train/ops/core/base.mjs';
 import { validateSnapshot } from '../../lib/status-schema.mjs';
 import { restTrains } from './fixtures/rest-trains.mjs';
+import { carsAsked, carsSaid } from './fixtures/issue-gh.mjs';
 
 const READY_AT = '2026-12-02T19:12:46.000Z';
 const OBSERVED_AT = '2026-12-02T19:26:00.000Z';
@@ -24,7 +25,7 @@ async function observe(state, at = OBSERVED_AT) {
     projectItems: { nodes: [] }, subIssues: { nodes: [] } };
   const gh = (args) => {
     const q = args.find((s) => s.startsWith('query=')) ?? '';
-    if (q.includes('subIssues')) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: [] } } } } });
+    if (carsAsked(q)) return carsSaid([]);
     // #2216: readAll over REST.
     return restTrains({ board: [issue] })(args) ?? '{}';
   };

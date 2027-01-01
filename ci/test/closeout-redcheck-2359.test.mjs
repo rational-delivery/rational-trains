@@ -3,8 +3,8 @@ import '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { fakeHost } from '../../lib/code-host/fake.mjs';
-import { githubHost } from '../../lib/code-host/github/pr.mjs';
+import { fakeCi } from '../../lib/code-host/fake.mjs';
+import { githubCi } from '../../lib/code-host/github/ci.mjs';
 import { checkRedChecks } from '../../train/queue-red-checks.mjs';
 import { releaseHoldOf } from '../../train/queue-release-review.mjs';
 
@@ -25,7 +25,7 @@ const flow = (name, suite, conclusion, attempt = 1) => ({ id: suite, workflow_id
 /** A check run of one suite. @param {string} name @param {number} id @param {string} conclusion @param {number} suite */
 const job = (name, id, conclusion, suite) => ({ id, name, head_sha: HEAD, status: 'completed', conclusion, html_url: `https://github.com/o/r/actions/runs/${suite}/job/${id}`, check_suite: { id: suite } });
 
-/** The GitHub host over simulated `gh` answers: the PR, its workflow files, their runs, the check runs and each rerun's jobs. @param {{ runs: any[], checkRuns: any[], jobs?: any[] }} o */
+/** GitHub's CI over simulated `gh` answers: the PR, its workflow files, their runs, the check runs and each rerun's jobs. @param {{ runs: any[], checkRuns: any[], jobs?: any[] }} o */
 function github({ runs, checkRuns, jobs = [] }) {
   const page = (/** @type {string} */ key, /** @type {any[]} */ items, extra = {}) => JSON.stringify({ ...extra, total_count: items.length, [key]: items });
   const tree = { data: { repository: { object: { entries: Object.entries(WORKFLOWS).map(([name, text]) => ({ name, path: `.github/workflows/${name}`, type: 'blob', object: { text } })) } } } };
@@ -41,22 +41,22 @@ function github({ runs, checkRuns, jobs = [] }) {
     if (/check-runs\?/.test(at)) return page('check_runs', checkRuns);
     throw new Error(`unexpected: gh ${args.join(' ')}`);
   };
-  return githubHost({ sh: (_cmd, args) => answer(args) });
+  return githubCi({ sh: (_cmd, args) => answer(args) });
 }
 
-/** @param {any} host @param {string} [body] */
-async function gate(host, body = '') {
+/** @param {any} ci @param {string} [body] */
+async function gate(ci, body = '') {
   const log = /** @type {string[]} */ ([]);
-  const out = await checkRedChecks({ pr: PR, train: TRAIN, head: HEAD, host, readBody: () => body, log: (l) => log.push(l), minutes: 1, clock: clock() }).catch((/** @type {any} */ e) => e);
+  const out = await checkRedChecks({ pr: PR, train: TRAIN, head: HEAD, ci, readBody: () => body, log: (l) => log.push(l), minutes: 1, clock: clock() }).catch((/** @type {any} */ e) => e);
   return { out, log };
 }
 
 const GREEN_CI = { runs: [flow('ci', 50, 'success')], checkRuns: [job('build', 1, 'success', 50)] };
 
-// protects: [2359-37c260] a run's conclusion or attempt dropped between the code host and the gate, so a failed run reads as a quiet one
+// protects: [2359-37c260] a run's conclusion or attempt dropped between the CI and the gate, so a failed run reads as a quiet one
 test('[2359-37c260] the producer of a run carries its attempt and conclusion through the GitHub adapter and the fake', () => {
-  const host = github({ runs: [flow('ci', 50, 'success'), flow('lint', 60, 'startup_failure', 2), { ...flow('docs', 70, ''), status: 'in_progress', conclusion: null }], checkRuns: [] });
-  const r = host.registration(PR, HEAD);
+  const ci = github({ runs: [flow('ci', 50, 'success'), flow('lint', 60, 'startup_failure', 2), { ...flow('docs', 70, ''), status: 'in_progress', conclusion: null }], checkRuns: [] });
+  const r = ci.registration(PR, HEAD);
   assert.ok(r.ok);
   assert.deepEqual(r.value.producers, [
     { name: 'ci', run: 50, attempt: 1, done: true, conclusion: 'success' },
@@ -64,7 +64,7 @@ test('[2359-37c260] the producer of a run carries its attempt and conclusion thr
     { name: 'docs', run: 70, attempt: 1, done: false, conclusion: '' },
   ]);
   const producers = [{ name: 'lint', run: 60, attempt: 2, done: true, conclusion: 'startup_failure' }];
-  const fake = fakeHost({ prs: [{ number: PR, head: HEAD, state: 'OPEN', title: 'x', branch: 'train/0.8.4' }], registrations: { [HEAD]: { state: 'complete', producers, reason: '' } } });
+  const fake = fakeCi({ prs: [{ number: PR, head: HEAD, state: 'OPEN', title: 'x', branch: 'train/0.8.4' }], registrations: { [HEAD]: { state: 'complete', producers, reason: '' } } });
   assert.deepEqual(fake.registration(PR, HEAD).ok && fake.registration(PR, HEAD).value.producers, producers);
 });
 
@@ -82,7 +82,7 @@ test('[2359-80064d] a finished run with no check of its attempt holds as red, a 
   assert.deepEqual(allowed.log, [`== Allowed red: the workflow lint is red with no job (startup_failure) on ${AT}, and the owner's line lets it through: ${why}`, `== the checks on ${AT}: none failed, unrun or unsettled but those the owner let through`]);
   assert.deepEqual((await gate(cancelled, `**Allowed red:** lint: ${why}`)).out, ['lint not run']);
 
-  const hold = releaseHoldOf({ today: true, branch: 'train/0.8.4', train: TRAIN, pr: PR, red: checkRedChecks, host: startup, body: () => `**Allowed red:** lint: ${why}`, clock: clock(), log: () => {} });
+  const hold = releaseHoldOf({ today: true, branch: 'train/0.8.4', train: TRAIN, pr: PR, red: checkRedChecks, ci: startup, body: () => `**Allowed red:** lint: ${why}`, clock: clock(), log: () => {} });
   await hold.candidate({ head: HEAD, carHead: HEAD, run: { carHead: HEAD, made: null, pushing: false }, dryRun: false, publish: () => assert.fail('the head is published') });
   assert.equal(hold.letThrough(), " The owner's **Allowed red:** lines let through lint red (#2155).");
 });
@@ -109,6 +109,6 @@ test("[2359-80064d] a workflow's name lets through only its run with no job: a r
 
   const producers = [{ name: 'lint', run: 60, attempt: 1, done: true, conclusion: 'startup_failure' }];
   const world = { prs: [{ number: PR, head: HEAD, state: 'OPEN', title: 'x', branch: 'train/0.8.4' }], registrations: { [HEAD]: { state: 'complete', producers, reason: '' } } };
-  assert.equal((await gate(fakeHost(world))).out.message, holdOf('lint failed with no job: startup_failure'), 'the fake holds as GitHub does');
-  assert.equal((await gate(fakeHost({ ...world, fail: { checks: 'error' } }))).out.message, holdOf('the checks could not be read in 1 min (checks failed)'));
+  assert.equal((await gate(fakeCi(world))).out.message, holdOf('lint failed with no job: startup_failure'), 'the fake holds as GitHub does');
+  assert.equal((await gate(fakeCi({ ...world, fail: { checks: 'error' } }))).out.message, holdOf('the checks could not be read in 1 min (checks failed)'));
 });

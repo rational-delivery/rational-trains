@@ -4,7 +4,8 @@
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { buildCar, findingsOf, myReport, postedData, recordCar } from '../cloud-reviewer/car-report.mjs';
+import { buildCar, findingsOf, postedData, recordCar } from '../cloud-reviewer/car-report.mjs';
+import { myReport } from '../cloud-reviewer/lib/report-comment.mjs';
 import { loadRounds } from '../cloud-reviewer/lib/round-loader.mjs';
 import { keyRounds } from '../cloud-reviewer/lib/finding-key.mjs';
 import { REVIEWER_KEYS, findingRows, idParts, reviewRunRows } from './reviews.mjs';
@@ -12,16 +13,11 @@ import { isMain } from '../lib/main.mjs';
 import { NAMES } from '../lib/reviewers.mjs';
 import { readJson } from '../lib/files.mjs';
 import { carIssueOf } from '../lib/car-issue.mjs';
-import { ghText } from './gh.mjs';
+import { viewOf } from '../cloud-reviewer/lib/pr-checkout.mjs';
+import { productPorts, valueOf } from '../lib/code-host/hosts.mjs';
 
-const gh = (...args) => ghText(args, undefined, { timeout: 120_000 });
-
-function carPrs() {
-  const repo = JSON.parse(gh('repo', 'view', '--json', 'nameWithOwner')).nameWithOwner;
-  return JSON.parse(gh('search', 'prs', '--repo', repo, '"Car report" in:comments', '--json', 'number', '--limit', '500'))
-    .map((p) => p.number)
-    .sort((x, y) => x - y);
-}
+/** The most pull requests the default run looks at. */
+const REPORTS_MOST = 500;
 
 const FIELDS = [
   ['kept', 'kept'],
@@ -115,29 +111,34 @@ export async function backfillCar(pr, car, posted, { head, dryRun = false, gemin
   return written.ok && synced.ok ? null : (written.error ?? synced.error);
 }
 
+/** One pull request's rebuilt rows, written; else why not. @param {number} pr @param {Required<Pick<Backfill, 'dryRun' | 'host' | 'buildImpl' | 'record' | 'log'>> & { loadRounds: NonNullable<Backfill['loadImpl']> }} o @returns {Promise<string | null>} */
+async function backfillPr(pr, { dryRun, host, loadRounds, buildImpl, record, log }) {
+  const posted = postedData(myReport(pr, host)?.body);
+  if (!posted) return 'no car report';
+  const view = viewOf(pr, ['headRefName', 'headRefOid'], host);
+  const { refusal } = await loadRounds(pr);
+  if (refusal) return refusal;
+  // No recorded time: an old round has none, and the backfill does not invent one.
+  const car = buildImpl({ pr, view, version: posted.version, at: null });
+  return backfillCar(pr, car, posted, { head: view.headRefOid, dryRun, record, log, carIssue: carIssueOf({ branch: view.headRefName }) });
+}
 
-if (isMain(import.meta.url)) {
-  const { values: a } = parseArgs({ options: { prs: { type: 'string' }, 'dry-run': { type: 'boolean', default: false } } });
-  const prs = a.prs ? a.prs.split(',').map((n) => Number(n.trim())).filter(Boolean) : carPrs();
+/** @typedef {{ prs?: number[], dryRun?: boolean, host?: import('../lib/code-host/port.mjs').CodeHost, loadImpl?: (pr: number) => Promise<{ refusal?: string | null }>, buildImpl?: (o: any) => any, record?: typeof recordCar, log?: (line: string) => void }} Backfill */
+
+/** @param {Backfill} [o] prs: unset, every pull request with a car report @returns {Promise<{ wrote: number, skipped: string[] }>} */
+export async function backfillReviews({ prs, dryRun = false, host = productPorts({ timeout: 120_000 }).codeHost, loadImpl = loadRounds, buildImpl = buildCar, record = recordCar, log = console.log } = {}) {
   const skipped = [];
   let wrote = 0;
-  for (const pr of prs) {
-    const posted = postedData(myReport(pr)?.body);
-    if (!posted) {
-      skipped.push(`#${pr}: no car report`);
-      continue;
-    }
-    const view = JSON.parse(gh('pr', 'view', String(pr), '--json', 'headRefName,headRefOid'));
-    const { refusal } = await loadRounds(pr);
-    if (refusal) {
-      skipped.push(`#${pr}: ${refusal}`);
-      continue;
-    }
-    // No recorded time: an old round has none, and the backfill does not invent one.
-    const car = buildCar({ pr, view, version: posted.version, at: null });
-    const why = await backfillCar(pr, car, posted, { head: view.headRefOid, dryRun: a['dry-run'], carIssue: carIssueOf({ branch: view.headRefName }) });
+  for (const pr of prs ?? valueOf(host.prsSaying('Car report', REPORTS_MOST))) {
+    const why = await backfillPr(pr, { dryRun, host, loadRounds: loadImpl, buildImpl, record, log });
     if (why) skipped.push(`#${pr}: ${why}`);
     else wrote += 1;
   }
-  console.log(`\n${a['dry-run'] ? 'dry run: ' : ''}${wrote} car(s) ${a['dry-run'] ? 'would be written' : 'written'}${skipped.length ? `; not written:\n  ${skipped.join('\n  ')}` : ''}`);
+  log(`\n${dryRun ? 'dry run: ' : ''}${wrote} car(s) ${dryRun ? 'would be written' : 'written'}${skipped.length ? `; not written:\n  ${skipped.join('\n  ')}` : ''}`);
+  return { wrote, skipped };
+}
+
+if (isMain(import.meta.url)) {
+  const { values: a } = parseArgs({ options: { prs: { type: 'string' }, 'dry-run': { type: 'boolean', default: false } } });
+  await backfillReviews({ prs: a.prs ? a.prs.split(',').map((n) => Number(n.trim())).filter(Boolean) : undefined, dryRun: a['dry-run'] });
 }

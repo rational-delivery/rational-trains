@@ -17,6 +17,7 @@ import { FIELDS } from '../../train/signal.mjs';
 import { collect as flagContext } from '../../ci/flag-context.mjs';
 import { OLD_WORKTREE_PREFIX } from '../../lib/product.mjs';
 import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
+import { accountSaid, issueGh } from '../../ci/test/fixtures/issue-gh.mjs';
 
 // Their transcripts are the first product's, whose prefix its product declares (the 0.8.0 update pins it, #1973).
 process.env.RT_WORKTREE_PREFIX = OLD_WORKTREE_PREFIX;
@@ -146,12 +147,12 @@ test('#728: RT_FLAG_BASE overrides the base, and the PR is still read', () => {
     if (args[0] === 'cat-file') throw new Error('no registry at the merge base');
     throw new Error(`unexpected git ${a}`);
   };
-  const pr = { number: 43, baseRefName: 'main', state: 'OPEN', body: '## Why\n\n- [x] Flags removed: launch-a (#500)\n' };
-  const gh = (args) => {
-    if (args[0] === 'pr' && args[1] === 'view' && args[2] === 'fix/9-hotfix' && args.includes(REPO)) return JSON.stringify(pr);
-    throw new Error(`unexpected gh ${args.join(' ')}`);
+  const pr = { number: 43, base: 'main', state: 'OPEN', body: '## Why\n\n- [x] Flags removed: launch-a (#500)\n' };
+  const ask = (name, branch) => {
+    if (name === 'ownPr' && branch === 'fix/9-hotfix') return pr;
+    throw new Error(`unexpected read ${name}`);
   };
-  const ctx = flagContext({ env: { RT_FLAG_BASE: 'origin/main' }, git, gh });
+  const ctx = flagContext({ env: { RT_FLAG_BASE: 'origin/main' }, git, ask });
   assert.deepEqual([ctx.base.ref, ctx.base.from], ['origin/main', 'RT_FLAG_BASE']);
   assert.equal(ctx.pr?.number, 43);
   assert.deepEqual(ctx.approvals, { source: 'PR #43', removed: ['launch-a'], changed: [], unticked: { removed: [], changed: [] } });
@@ -200,40 +201,40 @@ function world() {
   let next = 990;
   let nextComment = 9000;
   const url = (n) => `${URL}/${n}`;
-  const node = (i) => ({ number: i.number, title: i.title, state: i.state, body: i.body, projectItems: { nodes: i.fields ? [{ id: `item-${i.number}`, project: { number: 2 }, fieldValues: { nodes: board(i.fields) } }] : [] }, subIssues: { nodes: i.subs.map((n) => ({ number: n, state: 'OPEN' })) } });
+  const node = (i) => ({ number: i.number, title: i.title, state: i.state, body: i.body, milestone: { title: 'Phase 5' }, projectItems: { nodes: i.fields ? [{ id: `item-${i.number}`, project: { number: 2 }, fieldValues: { nodes: board(i.fields) } }] : [] }, subIssues: { nodes: i.subs.map((n) => ({ number: n, state: 'OPEN' })) } });
   const comment = (id) => [...issues.values()].flatMap((i) => i.comments.map((c) => [i, c])).find(([, c]) => c.id === Number(id));
   const gh = (args, input) => {
     const a = args.join(' ');
     let m;
-    if (a === 'api user --jq .login') return 'example-owner';
+    if (a === 'api user') return accountSaid('example-owner');
     // #2216: readAll over REST.
     const rest = restTrains({ board: [...issues.values()].filter((i) => i.fields).map(node), issues: [...issues.values()].map(node) })(args);
     if (rest != null) return rest;
+    const said = issueGh(args, (n) => (issues.has(n) ? node(issues.get(n)) : null));
+    if (said != null) return said;
     if (args[0] === 'api' && args[1] === 'graphql') {
       const q = args.find((x) => x.startsWith('query='));
-      const one = q.match(/issue\(number: (\d+)\) \{ (?:number title state body|projectItems\(first: 10\))/);
-      if (one) return JSON.stringify({ data: { repository: { issue: node(issues.get(Number(one[1]))) } } });
+      const one = q.match(/issue\(number: (\d+)\) \{ projectItems\(first: 10\)/);
+      if (one) return JSON.stringify({ data: { repository: { issue: { id: `I_${one[1]}`, ...node(issues.get(Number(one[1]))) } } } });
       if (q.startsWith('query=query($owner')) return JSON.stringify({ data: { repository: { issue: { url: url(Number(args.at(-1).slice(2))), projectItems: { nodes: [] } } } } });
       if (q.startsWith('query=mutation')) return writes.push(['board']), '{}';
       throw new Error(`unexpected query: ${q.slice(0, 80)}`);
     }
     if (args[0] === 'issue' && args[1] === 'list') {
-      if (args.includes('--search')) return JSON.stringify([...issues.values()].map((i) => ({ number: i.number, body: i.body })));
+      if (args.includes('--search')) return JSON.stringify([...issues.values()].map((i) => ({ number: i.number, title: i.title, body: i.body })));
       const open = [...issues.values()].filter((i) => i.state === 'OPEN' && (!a.includes('--label blocks-trains') || i.labels.includes('blocks-trains')));
-      return JSON.stringify(open.map((i) => ({ number: i.number, title: i.title, url: url(i.number), createdAt: i.createdAt, labels: [] })));
+      return JSON.stringify(open.map((i) => ({ number: i.number, title: i.title, url: url(i.number), createdAt: i.createdAt, body: i.body, labels: [] })));
     }
     if ((m = a.match(/^api --paginate repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments\?per_page=100 --jq /))) return issues.get(Number(m[1])).comments.map((c) => JSON.stringify({ id: c.id, url: `${url(Number(m[1]))}#issuecomment-${c.id}`, created: c.created, body: c.body, login: 'example-owner' })).join('\n');
-    if ((m = a.match(/^api repos\/[^/]+\/[^/]+\/issues\/(\d+) --jq \{body\}$/))) return JSON.stringify({ body: issues.get(Number(m[1])).body });
     if ((m = a.match(/^api repos\/[^/]+\/[^/]+\/issues\/(\d+) --jq \.id$/))) return String(100_000 + Number(m[1]));
     if ((m = a.match(/^api -X PATCH repos\/[^/]+\/[^/]+\/issues\/comments\/(\d+) --input -$/))) return writes.push(['edit comment']), (comment(m[1])[1].body = JSON.parse(input).body), '{}';
-    if ((m = a.match(/^api -X PATCH repos\/[^/]+\/[^/]+\/issues\/(\d+) --input -$/))) return writes.push(['edit body', Number(m[1])]), (issues.get(Number(m[1])).body = JSON.parse(input).body), '{}';
-    if ((m = a.match(/^api -X POST repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments --input -$/))) {
+    if ((m = a.match(/^issue edit (\d+) --repo \S+ --body-file -$/))) return writes.push(['edit body', Number(m[1])]), (issues.get(Number(m[1])).body = input), '';
+    if ((m = a.match(/^issue comment (\d+) --repo \S+ --body-file -$/))) {
       const id = nextComment++;
-      issues.get(Number(m[1])).comments.push({ id, created: NOW.toISOString(), body: JSON.parse(input).body });
-      return writes.push(['comment']), JSON.stringify({ id });
+      issues.get(Number(m[1])).comments.push({ id, created: NOW.toISOString(), body: input });
+      return writes.push(['comment']), `${url(m[1])}#issuecomment-${id}\n`;
     }
     if ((m = a.match(/^api -X POST repos\/[^/]+\/[^/]+\/issues\/(\d+)\/sub_issues -F sub_issue_id=(\d+) -F replace_parent=true$/))) return writes.push(['sub-issue', Number(m[1]), Number(m[2]) - 100_000]), issues.get(Number(m[1])).subs.push(Number(m[2]) - 100_000), '{}';
-    if (a === `issue view 960 --repo ${REPO} --json milestone`) return JSON.stringify({ milestone: { title: 'Phase 5' } });
     if (args[0] === 'issue' && args[1] === 'create') {
       const n = next++;
       add(n, args[args.indexOf('--title') + 1], input, { labels: ['P3'] });

@@ -3,7 +3,7 @@
   "execution": "trusted-worker",
   "id": "rational-trains",
   "name": "Rational Trains",
-  "version": "0.8.14",
+  "version": "0.8.15",
   "description": "The trains of your deployments in the status bar and in a panel: what waits for you, the train that runs, the release that is ready. It reads the hub's own small answer and starts nothing.",
   "author": {
     "name": "Andrei Fralou"

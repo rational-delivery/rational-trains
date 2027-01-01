@@ -56,7 +56,7 @@ test('[2333-7d8f19] closeCarried leaves a known-issues list open, by marker or b
     ...Array.from({ length: byTitle.length + 1 }, (_, i) => `== #${2001 + i} left open: a known-issues list (train #1425) closes when its lines are decided, never as carried by car #1460`),
     `== closed #${plain}: carried by car #1460, whose train #1600 is released`,
   ]);
-  assert.deepEqual(asked.map((a) => a.at(-1)), asked.map(() => 'state,body,title'), 'one read an issue');
+  assert.deepEqual(asked.map((a) => a.at(-1)), asked.map(() => 'state,body,title,url'), 'one read an issue');
   assert.equal(asked.length, byTitle.length + 2);
 });
 

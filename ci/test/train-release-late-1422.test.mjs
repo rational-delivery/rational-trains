@@ -71,12 +71,12 @@ function repo(base, branch, notes) {
 const HOP = [['0.7.5', 'A renamed setting'], ['0.7.5', 'A late rename'], ['0.1.4', 'A late rename']].map(([version, match]) => ({ version, match, id: match, kind: /** @type {const} */ ('new') }));
 
 /** @param {ReturnType<typeof repo>} r */
-function run(r, { train, body, cars, open = 'https://github.com/o/r/pull/900', ...extra }) {
+function run(r, { train, body, cars, open = 'https://github.com/o/r/pull/900', fork = false, ...extra }) {
   const calls = [];
   const lines = [];
   const sh = (cmd, args) => {
     calls.push([cmd, ...args]);
-    if (cmd === 'gh') return args[1] === 'list' ? `${open}\n` : 'https://github.com/o/r/pull/901\n';
+    if (cmd === 'gh') return args[1] === 'list' ? JSON.stringify([...(fork ? [{ url: 'https://github.com/o/r/pull/902', isCrossRepository: true }] : []), ...(open ? [{ url: open, isCrossRepository: false }] : [])]) : 'https://github.com/o/r/pull/901\n';
     return execFileSync(cmd, args, { cwd: r.work, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   };
   const cwd = process.cwd();
@@ -129,6 +129,8 @@ test('#1422 at the root: one run, a late car, a second run: one entry with every
     assert.equal(r.g('rev-parse', 'HEAD').trim(), head);
     assert.equal(r.read('CHANGELOG.md').match(/^## 0\.7\.5 — /gm)?.length, 1);
     assert.deepEqual([third.out.url, third.gh], ['https://github.com/o/r/pull/901', ['list', 'create']], 'a first run whose PR was not opened gets it now');
+    const forked = [rootRun(r, { fork: true }), rootRun(r, { fork: true, open: '' })];
+    assert.deepEqual(forked.map((f) => f.out.url), ['https://github.com/o/r/pull/900', 'https://github.com/o/r/pull/901'], "a fork's branch of the train's name is never its release");
     assert.deepEqual(rootRun(r, { dryRun: true }).gh, []);
     assert.ok(third.lines.includes(`== v0.7.5's release commit ${released.slice(0, 8)} is on train/0.7.5, and no note was merged since: nothing to add`), third.lines.join('\n'));
   } finally {

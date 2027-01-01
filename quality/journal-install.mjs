@@ -23,6 +23,7 @@ import { append, Contended, gcloudToken, journalName, patchFields, patchView, pu
 import { billConfig, billLine, billSetting, billState, isBillingView } from './billing.mjs';
 import { seedMoments } from './policy-moments.mjs';
 import { qualityOff } from './record.mjs';
+import { withHostUrls } from './host-url-projections.mjs';
 import { INDEXES, journalTables, SCHEMA_DIR, tableSchema } from './sqlite-schema.mjs';
 import { newerStamp } from './sqlite-views.mjs';
 import { IDENTITY, identitySql, LEGACY_KEY, otherOwner, OWNER_NAME, ownersViews } from './views-owner.mjs';
@@ -374,7 +375,7 @@ const ownedBy = (version) => (version ? `rt_version ${version}` : 'no rt_version
 /** @param {string} view @param {string | null} [legacy] @param {BillState | null} [bill] the billing views' export (#1986) */
 const viewSql = (view, legacy = null, bill = null) => {
   const cfg = legacy ? Object.create(config(), { repo: { value: legacy } }) : config();
-  return body(renderTemplate(fs.readFileSync(path.join(VIEWS_DIR, `${view}.sql`), 'utf8'), bill && isBillingView(view) ? billConfig(cfg, bill) : cfg)).trim();
+  return body(renderTemplate(withHostUrls(fs.readFileSync(path.join(VIEWS_DIR, `${view}.sql`), 'utf8'), 'bigquery'), bill && isBillingView(view) ? billConfig(cfg, bill) : cfg)).trim();
 };
 
 /** `otherOwner` for this checkout. @param {string | null} legacy */

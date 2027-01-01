@@ -10,6 +10,7 @@ import * as watchdog from '../../train/watchdog.mjs';
 import { hostSleepNote, modelStats, renderCar, renderTrain, reviewTime, rideSleeps, totalsOf, findingsOf } from '../car-report.mjs';
 import { carRide, carSections } from '../../quality/ride.mjs';
 import { productRoot, systemPrefix } from '../../lib/system-root.mjs';
+import { restCarsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const repoFile = (f) => fs.readFileSync(path.join(productRoot(), f), 'utf8');
 const MIN = 60_000;
@@ -154,7 +155,7 @@ test('a watchdog run sends the sleep, once, and keeps the reading in the file', 
   }
 });
 
-const BOARD = { gh: () => JSON.stringify([822]), readStatusImpl: () => ({ status: 'In Progress' }), statusImpl: async () => {} };
+const BOARD = { gh: () => restCarsSaid([822]), readStatusImpl: () => ({ status: 'In Progress' }), statusImpl: async () => {} };
 
 test('a beat keeps the clocks, and the beat after a sleep names it', async () => {
   const dir = tmp('beat-893-');
@@ -394,7 +395,7 @@ test('the chain only moves forward, and a beat reads the clocks when it writes',
     assert.equal(link().monoMs, 7000);
 
     const order = [];
-    const board = { ...BOARD, gh: () => (order.push('board'), JSON.stringify([822])) };
+    const board = { ...BOARD, gh: () => (order.push('board'), restCarsSaid([822])) };
     const s = await beat(849, { ...board, dir, now: () => (order.push('now'), at(100)), clock: () => (order.push('clock'), { wallMs: t0 + 100 * MIN, monoMs: 607_000, bootId: null }) });
     assert.deepEqual(order, ['board', 'board', 'now', 'clock'], "the board and the cars' open PRs (#2157) are read before the clocks");
     assert.equal(s.line, '0 of 1 done; in progress: #822');

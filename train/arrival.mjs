@@ -249,7 +249,7 @@ export function arrivalPushes(arrived, { saved = null, now = new Date() } = {}) 
 
 /**
  * Null when it could not be told, never the mark; a journal not showing `arrived` yet still has its steps read.
- * @param {number} train @param {{ gh?: typeof import('../quality/gh.mjs').ghText, manualImpl?: typeof readManual, tokenImpl?: () => string }} [options]
+ * @param {number} train @param {{ gh?: import('../lib/code-host/hosts.mjs').Runner, manualImpl?: typeof readManual, tokenImpl?: () => string }} [options]
  */
 export async function arrivalManual(train, { gh, manualImpl = readManual, tokenImpl = gcloudToken } = {}) {
   let token;
@@ -301,7 +301,7 @@ export const trainArrivalLine = (t, manual, { cars = () => null } = {}) => arriv
 
 /**
  * Never throws; each new arrival is saved before the manual readings, so a killed signal still leaves a push to say.
- * @param {object[] | null} arrivedTrains @param {{ post?: boolean, file?: string, notify?: (line: string) => boolean | null | 0, now?: Date, gh?: typeof import('../quality/gh.mjs').ghText, manualImpl?: typeof arrivalManual, cars?: Parameters<typeof trainArrivalLine>[2]['cars'], manualBudgetMs?: number, closeOut?: CloseOut }} [options]
+ * @param {object[] | null} arrivedTrains @param {{ post?: boolean, file?: string, notify?: (line: string) => boolean | null | 0, now?: Date, gh?: import('../lib/code-host/hosts.mjs').Runner, manualImpl?: typeof arrivalManual, cars?: Parameters<typeof trainArrivalLine>[2]['cars'], manualBudgetMs?: number, closeOut?: CloseOut }} [options]
  */
 export async function arrivalStep(arrivedTrains, { post = false, file, notify, now = new Date(), gh, manualImpl = arrivalManual, cars = () => null, manualBudgetMs = ARRIVAL_MANUAL_BUDGET_MS, closeOut } = {}) {
   const warnings = [];

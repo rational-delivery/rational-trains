@@ -14,6 +14,7 @@ import { trainRelease } from '../../train/train-release.mjs';
 import { mainVersion } from '../../train/versions.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 import { oneSide, productSettings, productTextCheck } from '../../ci/test/fixtures/product.mjs';
+import { trackerAnswer } from '../../ci/test/fixtures/tracker-gh.mjs';
 
 const textCheck = await productTextCheck();
 
@@ -104,7 +105,8 @@ function standIn(work) {
       if (args[1] === 'view' && args.includes('state')) return 'MERGED\n';
       if (args[1] === 'view' && args.includes('headRefName')) return execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: work, encoding: 'utf8' });
       if (args[1] === 'view' && args.includes('headRefOid')) return `${pushed}\n`;
-      if (args[0] === 'api' && /\/sub_issues/.test(args[1])) return '[]\n';
+      const tracked = trackerAnswer(args);
+      if (tracked !== null) return tracked;
       if (args[1] === 'create') return 'https://github.com/o/r/pull/1600\n';
       return '';
     }

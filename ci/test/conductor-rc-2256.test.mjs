@@ -12,6 +12,7 @@ import { localFacts } from '../../train/status/local-facts.mjs';
 import { healthOf, journalUnread, snapshotReads } from '../../train/status/health-view.mjs';
 import { indexOf, trainSummary } from '../../train/ops/core/base.mjs';
 import { validateSnapshot } from '../../lib/status-schema.mjs';
+import { COMMENTED, issueSaid } from './fixtures/issue-gh.mjs';
 
 const NOW = new Date('2026-12-16T10:00:00Z');
 const EMAIL = 'owner@example.com';
@@ -24,8 +25,8 @@ function machine({ access = null, email = EMAIL } = {}) {
   const w = { home, c, comments: /** @type {string[]} */ ([]), up: false };
   const r = (status, stdout = '') => ({ status, stdout, stderr: '', error: null });
   w.run = (cmd, args, opts = {}) => {
-    if (cmd === 'GH' && args[1] === 'view') return r(0, `**Short name:** T\n**State:** ${w.state ?? 'ready'}\n`);
-    if (cmd === 'GH' && args[1] === 'comment') return w.comments.push(opts.input), r(0);
+    if (cmd === 'GH' && args[1] === 'view') return r(0, issueSaid(`**Short name:** T\n**State:** ${w.state ?? 'ready'}\n`));
+    if (cmd === 'GH' && args[1] === 'comment') return w.comments.push(opts.input), r(0, COMMENTED);
     if (cmd === 'SIGNAL' && args.includes('--set-state')) return (w.state = 'running'), r(0);
     if (cmd === 'TMUX' && args[2] === 'has-session') return r(w.up ? 0 : 1);
     if (cmd === 'TMUX' && args[2] === 'new-session') return (w.up = true), r(0);

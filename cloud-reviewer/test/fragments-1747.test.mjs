@@ -11,6 +11,7 @@ import { PR_HEAD_FIELDS, releaseCar, retrySafe } from '../../train/release-queue
 import { OLD_PRODUCT_LABEL } from '../../lib/product.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 import { oneSide } from '../../ci/test/fixtures/product.mjs';
+import { trackerAnswer } from '../../ci/test/fixtures/tracker-gh.mjs';
 
 const T = 'train/0.5.x';
 const refusal = (side, brought, texts = {}, issue = 9) => noteRefusal({ target: T, issue, side, brought, textOf: (f) => texts[f] ?? '- a thing (#9)\n' });
@@ -61,7 +62,7 @@ test("the check over a car's diff reads its labels and its fragments at its head
     calls.push([cmd, ...args]);
     if (cmd === 'gh') {
       if (labels === null) throw new Error('gh: unreachable');
-      return `${labels.join('\n')}\n`;
+      return trackerAnswer(args, { issues: { 9: { labels: labels.map((name) => ({ name })) } } });
     }
     return '**Change:** breaking\n- x\n';
   };
@@ -89,7 +90,7 @@ test('at the root, every car is the system\'s: its note with its kind, the produ
     assert.match(relabel, new RegExp(String.raw`^a car labelled ${OLD_PRODUCT_LABEL} into train\/0\.5\.x: this repository is the system, .*: label it rational-trains$`));
     assert.doesNotMatch(relabel, /move it/);
   }
-  const sh = (cmd) => (cmd === 'gh' ? `${OLD_PRODUCT_LABEL}\n` : '**Change:** fix\n- x\n');
+  const sh = (cmd, args) => (cmd === 'gh' ? trackerAnswer(args, { issues: { 9: { labels: [{ name: OLD_PRODUCT_LABEL }] } } }) : '**Change:** fix\n- x\n');
   assert.match(carNoteRefusal({ sh, target: T, issue: 9, status: [['A', 'changelog.d/9.md']], head: 'abc', copy: false, prefix: '' }), /label it rational-trains$/);
 });
 
@@ -135,12 +136,12 @@ test('the release queue holds a system car at start until its note is in its fol
     const sh = (cmd, args) => {
       calls.push([cmd, ...args]);
       if (cmd === 'gh') {
-        if (args[0] === 'issue' && args.includes('labels')) return 'P2\nrational-trains\n';
         if (args.includes(PR_HEAD_FIELDS)) return JSON.stringify({ headRefName: 'feat/9-thing', headRefOid: g('rev-parse', 'HEAD').trim(), title: '' });
         if (args[1] === 'view' && args.includes('headRefName')) return 'feat/9-thing\n';
         if (args[1] === 'view' && args.includes('headRefOid')) return `${pushed}\n`;
         if (args[1] === 'view' && args.includes('state')) return 'MERGED\n';
-        if (args[0] === 'api' && /\/sub_issues/.test(args[1])) return '[]\n';
+        const tracked = trackerAnswer(args, { issues: { 9: { labels: [{ name: 'P2' }, { name: 'rational-trains' }] } } });
+        if (tracked !== null) return tracked;
         return '';
       }
       if (cmd === `${systemPrefix()}ci/cloud-test.sh` || cmd === 'node') return '';
@@ -235,11 +236,11 @@ test("#752 the queue reads the car from the PR, holds a checkout off the PR's he
       calls.push([cmd, ...args]);
       if (cmd === 'gh') {
         if (args.includes(PR_HEAD_FIELDS)) return readPr();
-        if (args[0] === 'issue' && args.includes('labels')) return 'rational-trains\n';
         if (args[1] === 'view' && args.includes('headRefName')) return `${pr.headRefName}\n`;
         if (args[1] === 'view' && args.includes('headRefOid')) return `${pr.headRefOid}\n`;
         if (args[1] === 'view' && args.includes('state')) return 'MERGED\n';
-        if (args[0] === 'api' && /\/sub_issues/.test(args[1])) return '[]\n';
+        const tracked = trackerAnswer(args, { issues: { 9: { labels: [{ name: 'rational-trains' }] } } });
+        if (tracked !== null) return tracked;
         return '';
       }
       if (cmd === `${systemPrefix()}ci/cloud-test.sh`) return tests();

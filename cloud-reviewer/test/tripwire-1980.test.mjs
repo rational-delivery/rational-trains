@@ -99,11 +99,12 @@ test('[1980-b407cf] a car whose diff edits a workflow, a migration or a policy f
 
 // protects: a queue check weakened or the tripwire itself changed without a hold, in the system's own repository or in a product's copy
 test('[1980-b407cf] the paths that trip it: workflows, the migrations folder, the queue and its checks, the tripwire, the grant and the review policy in either layout, and RT_TRIPWIRE_PATHS', () => {
-  const policy = ['instructions/release.md', 'instructions/reviews.md', 'lib/reviewers.mjs', 'train/release-queue.mjs', 'train/queue-reviews.mjs', 'train/tripwire.mjs', 'train/plan-digest.mjs', 'train/signal.mjs', 'train/ingest.mjs'];
+  const policy = ['instructions/release.md', 'instructions/reviews.md', 'lib/reviewers.mjs', 'train/release-queue.mjs', 'train/queue-reviews.mjs', 'train/tripwire.mjs', ...['hosts.mjs', 'port.mjs', 'github/adapter.mjs', 'github/ports.mjs', 'github/ci.mjs', 'github/ci-policy.mjs', 'github/gh/calls.mjs'].map((f) => `lib/code-host/${f}`), 'train/plan-digest.mjs', 'train/signal.mjs', 'train/ingest.mjs'];
   const copy = pathTrips({ prefix: 'rational-trains/', migrations: 'db/migrations/', extra: productPaths('policies/*.sql infra/**') });
   for (const p of policy) assert.deepEqual([ROOT(p), copy(`rational-trains/${p}`), copy(p)], ['policy', 'policy', null], p);
   const kinds = ['.github/workflows/ci.yml', '.github/workflows/.hidden.yml', 'db/migrations/1_a.sql', 'db/migrations', 'policies/rls.sql', 'infra/a/b.tf', 'infra/.env', 'infra/.cache/state.tf', 'src/app.js', 'db/migrations-old/1.sql', 'train/settings.mjs', 'policies/a/rls.sql', 'src/.env'].map(copy);
   assert.deepEqual(kinds, ['workflow', 'workflow', 'migration', 'migration', 'product', 'product', 'product', 'product', null, null, null, null, null]);
+  assert.equal(ROOT('lib/code-host/github/web.mjs'), null, 'an address decides no merge');
   assert.deepEqual([productPaths(null), productPaths('none')], [[], []]);
   assert.equal(pathTrips({ prefix: '', migrations: null, extra: [] })('supabase/migrations/1_a.sql'), null, 'no migrations folder, no migration');
 });

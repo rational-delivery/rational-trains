@@ -6,7 +6,8 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { loadConfig, renderTemplate } from '../../lib/config.mjs';
+import { loadConfig } from '../../lib/config.mjs';
+import { renderBuild } from '../cloud-checkout.mjs';
 import { NAMES_ENV } from '../../lib/test-names.mjs';
 import { scopeColumns } from '../../quality/testRuns.mjs';
 import { runScope } from '../run-scope.mjs';
@@ -19,7 +20,7 @@ const GIT_ENV = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, env: { ...process.env, ...GIT_ENV }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 /** @param {Record<string, string>} [names] @param {ReturnType<typeof productSettings>} [settings] the fixture product's, where this repository's product file would name the trains */
-const build = (names = NAMES_ENV, settings = undefined) => JSON.parse(renderTemplate(fs.readFileSync(path.join(ci, 'nightly-train-build.json'), 'utf8'), loadConfig({ root: null, env: names, ...(settings ? { settings } : {}) })));
+const build = (names = NAMES_ENV, settings = undefined) => JSON.parse(renderBuild(fs.readFileSync(path.join(ci, 'nightly-train-build.json'), 'utf8'), loadConfig({ root: null, env: names, ...(settings ? { settings } : {}) })));
 
 /**
  * One step of the rendered build as Cloud Build runs it ($$ to $), /workspace in `ws`, `remote` in place of GitHub.

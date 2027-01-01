@@ -27,12 +27,9 @@ function repo() {
   return { dir, git, write, commit };
 }
 
-const ghStub = (answers) => (args) => {
-  const key = args[0] === 'api' ? 'search' : `${args[0]} ${args[1]}`;
-  const answer = answers[key];
-  if (answer === undefined) throw Object.assign(new Error('gh failed'), { stderr: `no answer for gh ${args.join(' ')}` });
-  if (answer instanceof Error) throw answer;
-  return typeof answer === 'string' ? answer : JSON.stringify(answer);
+const askStub = (answers) => (name) => {
+  if (answers[name] === undefined) throw new Error(`no answer for ${name}`);
+  return answers[name];
 };
 const TRAIN_BODY = '**Version:** 0.5.9. The train branch is `train/0.5.9`.\n\n## Before the start: the owner\'s go\n\n- [x] **Flags removed:** launch-b (#606)\n- [ ] Flags changed: launch-a (#500)\n\n## Authority\n';
 
@@ -54,8 +51,8 @@ test('a car: its train branch at the merge base, and the train issue', () => {
   r.git('update-ref', 'refs/remotes/origin/train/0.5.9', 'HEAD');
   r.git('checkout', '-q', 'feat/1-x');
 
-  const search = [{ number: 5, body: 'a car of train 0.5.9, Version: see #999' }, { number: 999, body: TRAIN_BODY }];
-  const ctx = collect({ cwd: r.dir, env: {}, gh: ghStub({ search }) });
+  const issues = [{ number: 5, body: 'a car of train 0.5.9, Version: see #999' }, { number: 999, body: TRAIN_BODY }];
+  const ctx = collect({ cwd: r.dir, env: {}, ask: askStub({ issues }) });
   assert.equal(ctx.branch, 'feat/1-x');
   assert.equal(ctx.base.ref, 'origin/train/0.5.9');
   assert.match(ctx.base.from, /nearest/);
@@ -66,21 +63,21 @@ test('a car: its train branch at the merge base, and the train issue', () => {
   const head = flagsFromSource(fs.readFileSync(path.join(r.dir, REGISTRY), 'utf8'));
   assert.deepEqual(compareFlags({ base: ctx.base.flags, head, approvals: ctx.approvals, train: 999 }).problems, []);
 
-  const pr = { number: 42, baseRefName: 'train/0.5.9', body: '- [x] Flags removed: launch-a (#500)', state: 'OPEN' };
-  const withPr = collect({ cwd: r.dir, env: {}, gh: ghStub({ search, 'pr view': pr }) });
+  const pr = { number: 42, base: 'train/0.5.9', body: '- [x] Flags removed: launch-a (#500)', state: 'OPEN' };
+  const withPr = collect({ cwd: r.dir, env: {}, ask: askStub({ issues, ownPr: pr }) });
   assert.equal(withPr.base.from, 'PR #42');
   assert.equal(withPr.approvals.source, 'train #999');
   assert.deepEqual(forUpload(withPr).pr, { number: 42, base: 'train/0.5.9', state: 'OPEN' }, 'the body stays on this machine');
 
-  const twice = collect({ cwd: r.dir, env: {}, gh: ghStub({ search: [{ number: 1, body: TRAIN_BODY }, { number: 2, body: TRAIN_BODY }] }) });
+  const twice = collect({ cwd: r.dir, env: {}, ask: askStub({ issues: [{ number: 1, body: TRAIN_BODY }, { number: 2, body: TRAIN_BODY }] }) });
   assert.match(twice.approvals.error, /#1, #2 all say Version 0\.5\.9/);
-  const down = collect({ cwd: r.dir, env: {}, gh: ghStub({}) });
-  assert.ok(down.approvals.error, 'gh down');
+  const down = collect({ cwd: r.dir, env: {}, ask: askStub({}) });
+  assert.ok(down.approvals.error, 'the host down');
   assert.deepEqual(Object.keys(down.base.flags), ['launch-a', 'launch-b'], 'git alone still gives the base');
 
-  const named = collect({ cwd: r.dir, env: { RT_TRAIN: '#999' }, gh: ghStub({ 'issue view': { body: TRAIN_BODY } }) });
+  const named = collect({ cwd: r.dir, env: { RT_TRAIN: '#999' }, ask: askStub({ issue: { body: TRAIN_BODY } }) });
   assert.equal(named.approvals.source, 'train #999');
-  const wrong = collect({ cwd: r.dir, env: { RT_TRAIN: '707' }, gh: ghStub({ 'issue view': { body: '**Version:** 0.5.2' } }) });
+  const wrong = collect({ cwd: r.dir, env: { RT_TRAIN: '707' }, ask: askStub({ issue: { body: '**Version:** 0.5.2' } }) });
   assert.match(wrong.approvals.error, /says Version 0\.5\.2, but this is train\/0\.5\.9/);
   fs.rmSync(r.dir, { recursive: true, force: true });
 });
@@ -93,7 +90,7 @@ test('a hotfix: the PR body; a base with no registry; no checkout', () => {
   r.git('checkout', '-q', '-b', 'fix/2-y');
   r.write({ 'launch-a': A });
   r.commit('a flag');
-  const early = collect({ cwd: r.dir, env: {}, gh: ghStub({}) });
+  const early = collect({ cwd: r.dir, env: {}, ask: askStub({}) });
   assert.equal(early.base.ref, 'origin/main');
   assert.equal(early.base.registry, false);
   assert.deepEqual(early.base.flags, {});
@@ -107,13 +104,13 @@ test('a hotfix: the PR body; a base with no registry; no checkout', () => {
   r.git('checkout', '-q', '-b', 'fix/3-z');
   r.write({});
   r.commit('remove it');
-  const pr = { number: 43, baseRefName: 'main', body: '## Why\n\n- [x] Flags removed: launch-a (#500)\n', state: 'OPEN' };
-  const hotfix = collect({ cwd: r.dir, env: {}, gh: ghStub({ 'pr view': pr }) });
+  const pr = { number: 43, base: 'main', body: '## Why\n\n- [x] Flags removed: launch-a (#500)\n', state: 'OPEN' };
+  const hotfix = collect({ cwd: r.dir, env: {}, ask: askStub({ ownPr: pr }) });
   assert.deepEqual(hotfix.approvals, { source: 'PR #43', removed: ['launch-a'], changed: [], unticked: { removed: [], changed: [] } });
   assert.deepEqual(compareFlags({ base: hotfix.base.flags, head: {}, approvals: hotfix.approvals }).problems, []);
   fs.rmSync(r.dir, { recursive: true, force: true });
 
   const nowhere = fs.mkdtempSync(path.join(os.tmpdir(), 'flag-context-none-'));
-  assert.match(collect({ cwd: nowhere, env: {}, gh: ghStub({}) }).base.error, /not a git checkout/);
+  assert.match(collect({ cwd: nowhere, env: {}, ask: askStub({}) }).base.error, /not a git checkout/);
   fs.rmSync(nowhere, { recursive: true, force: true });
 });

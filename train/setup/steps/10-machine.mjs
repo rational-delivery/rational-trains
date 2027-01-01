@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { signedIn } from '../../../lib/claude-login.mjs';
-import { ghLogin, INSTALL as GH_INSTALL } from '../../../lib/code-host/github/doctor.mjs';
+import { chosenHost, hostFor } from '../../../lib/code-host/hosts.mjs';
 import { claudeCli, defaultLogins, desktopCliDir } from '../../../lib/config.mjs';
 import { isWsl, PlatformError, platformOf, standIn } from '../../../lib/platform.mjs';
 import { runtimeVerdict } from '../../../lib/runtime.mjs';
@@ -24,10 +24,9 @@ const GCLOUD = 'https://cloud.google.com/sdk/docs/install';
 const PROJECT = /^[a-z][a-z0-9:.-]*[a-z0-9]$/;
 const SERVICE_UP = /^(?:running|degraded|starting|initializing)$/;
 
-/** [macOS, Linux]; null where the OS needs none. The core rows are the doctor's (#1505), gh's its code host adapter's (#1506). */
+/** [macOS, Linux]; null where the OS needs none. The core rows are the doctor's (#1505); the code host's come with its part of this step (#2920). */
 export const INSTALL = Object.freeze({
   ...CORE_INSTALL,
-  gh: GH_INSTALL,
   gcloud: [GCLOUD, GCLOUD],
   bq: ['gcloud components install bq', 'sudo apt install google-cloud-cli'],
 });
@@ -62,16 +61,16 @@ function claudeFound(io, platform, install) {
 }
 
 /**
- * @param {{ loginsOf?: typeof defaultLogins, wsl?: () => boolean, node?: string, cores?: () => number, memory?: () => number }} [o]
+ * @param {{ host?: import('../../../lib/code-host/hosts.mjs').Adapter, loginsOf?: typeof defaultLogins, wsl?: () => boolean, node?: string, cores?: () => number, memory?: () => number }} [o]
  * @returns {import('../wizard.mjs').Step}
  */
-export function machineStep({ loginsOf = defaultLogins, wsl = () => isWsl(), node = process.versions.node, cores = coresOf, memory = os.totalmem } = {}) {
+export function machineStep({ host, loginsOf = defaultLogins, wsl = () => isWsl(), node = process.versions.node, cores = coresOf, memory = os.totalmem } = {}) {
   // The facts hold verdicts alone, so #200 and the plan see no login's output; the lines wait here for apply.
   /** @type {WeakMap<object, Line[]>} */
   const held = new WeakMap();
   return {
     id: 'machine',
-    title: 'This machine: the tools the trains need (Node, git, GitHub CLI, Claude Code, Google Cloud CLI, tmux), its service manager, and how much work it can take at once',
+    title: `This machine: the tools the trains need (Node, git, ${(host ?? chosenHost()).setup.cli}, Claude Code, Google Cloud CLI, tmux), its service manager, and how much work it can take at once`,
     detect: (io) => {
       /** @type {Line[]} */
       const lines = [];
@@ -91,14 +90,15 @@ export function machineStep({ loginsOf = defaultLogins, wsl = () => isWsl(), nod
       const onWsl = !mac && wsl();
       ok(`OS: ${mac ? 'macOS' : onWsl ? 'Linux (WSL)' : 'Linux'}${io.env.RT_PLATFORM_STANDIN ? ', stood in for a test' : ''}`);
       const install = (/** @type {Tool} */ tool) => INSTALL[tool][mac ? 0 : 1];
-      const has = (/** @type {Tool} */ tool) => io.run('sh', ['-c', 'command -v "$1"', 'sh', tool]).status === 0;
-      /** @param {Tool} name @param {boolean} required */
-      const tool = (name, required) => {
+      const has = (/** @type {string} */ tool) => io.run('sh', ['-c', 'command -v "$1"', 'sh', tool]).status === 0;
+      /** @param {string} name @param {string} by @param {boolean} required */
+      const look = (name, by, required) => {
         const found = has(name);
         if (found) ok(`${name}: found`);
-        else (required ? bad : none)(`${name}: missing: ${/^https:/.test(install(name)) ? `install it from ${install(name)}` : install(name)}, ${AGAIN}`);
+        else (required ? bad : none)(`${name}: missing: ${/^https:/.test(by) ? `install it from ${by}` : by}, ${AGAIN}`);
         return found;
       };
+      const tool = (/** @type {Tool} */ name, /** @type {boolean} */ required) => look(name, String(install(name)), required);
       /** @type {ReturnType<typeof defaultLogins> | undefined} */
       let logins;
       const login = (/** @type {'claude' | 'gcloud'} */ name) => Boolean((logins ??= loginsOf(io.settings(), io.env, io.root))[name]());
@@ -108,21 +108,14 @@ export function machineStep({ loginsOf = defaultLogins, wsl = () => isWsl(), nod
       (runtime ? ok : bad)(runtime ? `Node ${node}: ok${verdict.warn ? ", though this SQLite is newer than the trains' records are tested on" : ''}` : `Node ${node} cannot run this release (${verdict.reason}): ${install('node')}, ${AGAIN}`);
 
       const git = tool('git', true);
-      const gh = { installed: tool('gh', true), signedIn: false, repo: false, project: false, gitCredential: false };
-      if (gh.installed) {
-        const r = io.run('gh', ['auth', 'status']);
-        const login = ghLogin(`${r.stdout}\n${r.stderr}`);
-        gh.signedIn = login.signedIn;
-        gh.repo = Boolean(login.scopes?.includes('repo'));
-        gh.project = Boolean(login.scopes?.includes('project'));
-        if (!login.signedIn) bad(`gh: not signed in to github.com: gh auth login, ${AGAIN}`);
-        else if (login.scopes === null) none('gh: the token lists no scopes (a fine-grained token?), so `repo` is not confirmed');
-        else (gh.repo ? ok : bad)(`gh: signed in, ${gh.repo ? 'with' : 'without'} the \`repo\` scope${gh.repo ? '' : `: gh auth refresh -s repo, ${AGAIN}`}`);
-        if (login.signedIn) (gh.project ? ok : none)(`gh: ${gh.project ? 'with' : 'no'} \`project\` scope${gh.project ? '' : `, which a board needs: gh auth refresh -s project, ${AGAIN}`}`);
-      }
+      const hosts = (host ?? hostFor(io)).setup.machine({
+        run: io.run,
+        tool: (name, by) => look(name, by[mac ? 0 : 1], true),
+        git,
+        say: (right, text) => (right === null ? none : right ? ok : bad)(text),
+        again: AGAIN,
+      });
       if (git) {
-        gh.gitCredential = io.run('git', ['config', '--get-urlmatch', 'credential.helper', 'https://github.com']).status === 0;
-        (gh.gitCredential ? ok : bad)(`git: ${gh.gitCredential ? 'a' : 'no'} credential helper for https://github.com${gh.gitCredential ? '' : `, which the first copy of Rational Trains needs: gh auth setup-git, ${AGAIN}`}`);
         const identity = IDENTITY.every((args) => io.run('git', [...(io.root ? ['-C', io.root] : []), ...args]).status === 0);
         (identity ? ok : bad)(identity ? 'git: a name and email for commits' : `git: ${NO_IDENTITY}, ${AGAIN}`);
       }
@@ -191,7 +184,7 @@ export function machineStep({ loginsOf = defaultLogins, wsl = () => isWsl(), nod
       const { lanes, workers } = suggestLanes(n, memory());
       lines.push({ mark: '', text: `suggested: ${lanes} lane${lanes > 1 ? 's' : ''}, ${workers} test workers each (${n} cores, ${memoryGiB} GiB)` });
 
-      const facts = { platform, wsl: onWsl, node, runtime, git, gh, claude, gcloud, cloud, tmux, curl, crontab, flock, serviceManager, cores: n, memoryGiB, lanes, workers };
+      const facts = { platform, wsl: onWsl, node, runtime, git, ...hosts, claude, gcloud, cloud, tmux, curl, crontab, flock, serviceManager, cores: n, memoryGiB, lanes, workers };
       held.set(facts, lines);
       return facts;
     },

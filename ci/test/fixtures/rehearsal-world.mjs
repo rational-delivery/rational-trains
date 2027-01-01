@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { COMMIT } from './gh-answers.mjs';
 import { copySystem } from './product.mjs';
 import { alias } from '../../reach-trace.mjs';
 import { MACHINE_NAMES, OLD_MACHINE_NAMES, STATE_HOME } from '../../../lib/settings.mjs';
@@ -102,19 +103,23 @@ if (a[0] === 'issue' && a[1] === 'create') { const f = bare(opt('--repo')) + '.i
 const issuesOf = (full) => { const f = bare(full) + '.issues.titles'; return { f, all: fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\\n').map((l) => JSON.parse(l)) : [] }; };
 if (a[0] === 'issue' && a[1] === 'list') done(JSON.stringify(issuesOf(opt('--repo')).all.map(({ number, title }) => ({ number, title }))));
 if (a[0] === 'issue' && a[1] === 'edit') { const { f, all } = issuesOf(opt('--repo')); const body = fs.readFileSync(0, 'utf8'); fs.writeFileSync(f, all.map((i) => JSON.stringify(String(i.number) === a[2] ? { ...i, body } : i)).join('\\n') + '\\n'); done(); }
+const viewed = a[0] === 'issue' && a[1] === 'view' && issuesOf(opt('--repo')).all.find((i) => i.number === Number(a[2]));
+if (viewed) done(JSON.stringify({ ...viewed, state: 'OPEN', url: 'https://github.com/' + opt('--repo') + '/issues/' + viewed.number }));
 const asked = a[0] === 'api' && a[1] === 'graphql' && /repository\\(owner: "([^"]+)", name: "([^"]+)"\\) \\{ issue\\(number: (\\d+)\\)/.exec(a.find((x) => x.startsWith('query=')) ?? '');
 const one = asked && issuesOf(asked[1] + '/' + asked[2]).all.find((i) => i.number === Number(asked[3]));
 if (one) done(JSON.stringify({ data: { repository: { issue: { ...one, id: 'I_' + one.number, state: 'OPEN', repository: { nameWithOwner: asked[1] + '/' + asked[2] }, subIssues: { nodes: [] } } } } }));
 if (a[0] === 'api' && /^repos\\/.+\\/issues\\/\\d+$/.test(a[1])) done(a[1].split('/').at(-1) + '\\n');
 if (a[0] === 'api' && a[1] === '-X' && /\\/sub_issues$/.test(a[3])) done('{}');
-const labels = bare(opt('--repo') ?? '') + '.labels'; const milestones = (a[1] ?? '').replace(/^repos\\/(.+)\\/milestones.*$/, (_, r) => bare(r) + '.milestones');
+const labels = bare(opt('--repo') ?? '') + '.labels'; const wanted = (a[1] === '--paginate' ? a[2] : a[1]) ?? ''; const milestones = wanted.replace(/^repos\\/(.+)\\/milestones.*$/, (_, r) => bare(r) + '.milestones');
 if (a[0] === 'label' && a[1] === 'list') done(JSON.stringify(fs.existsSync(labels) ? fs.readFileSync(labels, 'utf8').split('\\n').filter(Boolean).map((name) => ({ name })) : []));
 if (a[0] === 'label' && a[1] === 'create') { fs.appendFileSync(labels, a[2] + '\\n'); done(); }
 if (a[0] === 'api' && /milestones/.test(a[1]) && a.includes('-f')) { fs.writeFileSync(milestones, '1'); done('{}'); }
+if (a[0] === 'api' && a[1] === '--paginate' && /milestones/.test(wanted)) done(fs.existsSync(milestones) ? JSON.stringify({ title: 'Phase 1', dueOn: null }) + '\\n' : '');
 if (a[0] === 'api' && /milestones/.test(a[1])) done(a.includes('length') ? (fs.existsSync(milestones) ? '1' : '0') + '\\n' : '{}');
+if (a[0] === 'api' && /^repos\\/[^/]+\\/[^/]+$/.test(a[1]) && !a.includes('--jq')) { const [, login, name] = a[1].split('/'); done(JSON.stringify({ owner: { login, type: 'User' }, name, html_url: 'https://github.com/' + login + '/' + name, visibility: 'private' })); }
 if (a[0] === 'api' && /^repos\\/[^/]+\\/[^/]+$/.test(a[1])) done(a[1].slice(6) + '\\n');
-if (a[0] === 'api' && a[1] === 'user') done(process.env.STANDIN_OWNER + '\\n');
-if (a[0] === 'api' && /\\/commits\\/refs\\/tags\\//.test(a[1])) { const [, full, tag] = /^repos\\/(.+)\\/commits\\/refs\\/tags\\/(.+)$/.exec(a[1]); done(execFileSync('git', ['--git-dir', bare(full), 'rev-parse', tag + '^{commit}'], { encoding: 'utf8' })); }
+if (a[0] === 'api' && a[1] === 'user') done(a.includes('--jq') ? process.env.STANDIN_OWNER + '\\n' : JSON.stringify({ id: 7, login: process.env.STANDIN_OWNER }));
+if (a[0] === 'api' && /\\/commits\\/refs\\/tags\\//.test(a[1])) { const [, full, tag] = /^repos\\/(.+)\\/commits\\/refs\\/tags\\/(.+)$/.exec(a[1]); done(JSON.stringify({ sha: execFileSync('git', ['--git-dir', bare(full), 'rev-parse', tag + '^{commit}'], { encoding: 'utf8' }).trim(), ...${JSON.stringify(COMMIT)} })); }
 if (a[0] === 'release' && a[1] === 'list') { const d = path.join(hub, opt('--repo') + '.releases'); done(JSON.stringify(fs.existsSync(d) ? fs.readdirSync(d).map((tagName) => ({ tagName })) : [])); }
 if (a[0] === 'release' && ['view', 'download'].includes(a[1]) && !fs.existsSync(rel(opt('--repo'), a[2]))) { console.error('release not found'); process.exit(1); }
 if (a[0] === 'release' && a[1] === 'view') done(JSON.stringify({ isDraft: false, isImmutable: true, assets: fs.readdirSync(rel(opt('--repo'), a[2])).map((name) => ({ name })) }));

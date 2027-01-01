@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 
+import { commentsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
+
 // Reach the private reader without changing its implementation or writing a copy of the module.
 // An alias also works if the fix makes subjectOf a public export.
 const verifierUrl = new URL('../verify-findings.mjs?locked-test-2358', import.meta.url).href;
@@ -18,6 +20,7 @@ const verifier = await import(verifierUrl);
 const { readSubjectForTest: subjectOf, kindsPart, answerOf } = verifier;
 
 const VIEW = { headRefName: 'fix/2358-verifier-other', baseRefName: 'train/0.8.4', title: 'Verifier evidence (#2358)' };
+const COMMENTS_OF = '/issues/2358/comments';
 const ITEMS = [{ id: 'S1', severity: 'P2', where: 'src/caller.js:3' }];
 const OWN_KINDS = ['regression', 'in-subject'];
 const CHANGED_FUNCTION = 'diff --git a/src/callee.js b/src/callee.js\n@@ -1 +1 @@\n-export const enabled = true;\n+export const enabled = false;';
@@ -34,13 +37,13 @@ function reader({ full = CHANGED_FUNCTION, perFile = '', failure = null } = {}) 
   const gh = (args) => {
     ghCalls.push(args);
     const endpoint = args.find((arg) => arg.startsWith('repos/'));
-    if (endpoint?.endsWith('/issues/2358')) {
+    if (args[1] === 'view' && args[2] === '2358') {
       if (failure === 'issue') throw new Error('fixture issue unavailable');
-      return JSON.stringify(['fixture-owner', 'OWNER', 'The subject includes the caller behaviour.', 'Verifier evidence']);
+      return JSON.stringify({ author: { login: 'fixture-owner' }, title: 'Verifier evidence', body: 'The subject includes the caller behaviour.', url: 'https://github.com/o/r/issues/2358' });
     }
-    if (endpoint?.endsWith('/issues/2358/comments')) {
+    if (endpoint?.includes(COMMENTS_OF)) {
       if (failure === 'comments') throw new Error('fixture comments unavailable');
-      return JSON.stringify(['fixture-owner', 'OWNER', 'Keep the changed callee in view.']);
+      return commentsSaid([{ id: 1, login: 'fixture-owner', body: 'Keep the changed callee in view.' }]);
     }
     if (endpoint?.endsWith('/collaborators')) return 'fixture-owner';
     assert.fail(`unexpected forge read: ${JSON.stringify(args)}`);
@@ -85,7 +88,7 @@ for (const failure of ['issue', 'comments']) {
     const fixture = reader({ failure });
     let got;
     const part = kindsPart(ITEMS, (files) => (got = fixture.read(files)));
-    assert.ok(fixture.ghCalls.some((args) => args.some((arg) => arg.endsWith(failure === 'issue' ? '/issues/2358' : '/issues/2358/comments'))), 'the intended forge read was attempted');
+    assert.ok(fixture.ghCalls.some((args) => (failure === 'issue' ? args[1] === 'view' && args[2] === '2358' : args.some((arg) => arg.includes(COMMENTS_OF)))), 'the intended forge read was attempted');
     assert.ok(fixture.gitCalls.length > 0, 'the diff read succeeded independently');
     assert.match(got.subject, /could not be read/);
     staysHeld(part);

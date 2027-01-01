@@ -31,6 +31,7 @@ import { progressOf } from '../../train/status/progress.mjs';
 import { productRoot, systemRoot } from '../../lib/system-root.mjs';
 import { OLD_PRODUCT_LABEL } from '../../lib/product.mjs';
 import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
+import { carsAsked, carsSaid, commentsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const AT = '2026-11-10T10:00:00.000Z';
 const LATER = '2026-11-10T11:00:00.000Z';
@@ -288,8 +289,7 @@ test('#833 schema 2: validated, every field traced, neutral names, and schema 1 
 
 /** A stand-in `gh` that answers the board with these trains, each with no sub-issue. @param {(string | number)[][]} road */
 const roadGh = (road) => (/** @type {string[]} */ args) => {
-  const q = args.find((a) => a.startsWith('query=')) ?? '';
-  if (/subIssues/.test(q) && /issue\(number/.test(q)) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: [] } } } } });
+  if (carsAsked(args.find((a) => a.startsWith('query=')) ?? '')) return carsSaid([]);
   // #2216: readAll over REST.
   return restTrains({ board: road.map(([n, state, v]) => ({ number: n, title: `Autopilot train: #${n}`, body: `**Kind:** standard\n**Version:** ${v}.\n**State:** ${state}.\n`, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } })) })(args) ?? '{}';
 };
@@ -390,7 +390,7 @@ test('#1263 the go boxes by name: a row per box on the first tick, a removed one
 test('#907 a recorded train whose Manual line names steps the journal lacks: its tail reads unread, its mark unmoved', async () => {
   const issue = { body: '**Manual:** Owner installs the backup cron.', subIssues: [] };
   const journal = { trains: new Map([[950, { train: 950, state: 'arrived', stateAt: AT, kind: null, shortName: 'X', version: '0.9.5' }]]), steps: new Map() };
-  const reading = await readManual(950, { issue, journal, gh: () => '', queryImpl: async () => [] });
+  const reading = await readManual(950, { issue, journal, gh: () => '[]', queryImpl: async () => [] });
   assert.deepEqual([reading.manual, reading.unread], [false, [`${UNRECORDED}Owner installs the backup cron`]]);
   const rows = valuesOf([{ train: 950, manual: reading }]).map((v) => trainInputRow({ ...v, saidAt: AT }));
   const tail = tailOf(/** @type {any} */ (inputsOf(rows, null).get(950)), []);
@@ -815,9 +815,9 @@ test("#1266 a tick's GitHub reads: one per 25 unmerged car PRs, one per open clo
   const gh = (/** @type {string[]} */ args) => {
     const q = args.find((a) => a.startsWith('query=')) ?? '';
     if (/pullRequest\(/.test(q)) return (calls.push('diffs'), JSON.stringify({ data: { repository: Object.fromEntries([...q.matchAll(/pr(\d+): pullRequest/g)].map((m) => [`pr${m[1]}`, prNode(Number(m[1]))])) } }));
-    if (args[0] === 'issue' && args[1] === 'view') return (calls.push(`comments #${args[2]}`), JSON.stringify({ comments: [{ body: REVIEWS.codex }] }));
-    calls.push('road');
-    return road(args);
+    const commented = args[2]?.match(/issues\/(\d+)\/comments/);
+    if (commented) return (calls.push(`comments #${commented[1]}`), commentsSaid([{ id: 1, body: REVIEWS.codex }]));
+    return (calls.push('road'), road(args));
   };
   const open = Array.from({ length: 30 }, (_, i) => 2001 + i);
   const merged = diffValues(/** @type {any} */ (diffOf(prNode(1890, { state: 'MERGED', merged: AT }), [])));

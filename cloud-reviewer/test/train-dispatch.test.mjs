@@ -22,6 +22,7 @@ import { stateDir } from '../../lib/files.mjs';
 import { writeUi } from '../../train/watch/ui-settings.mjs';
 import { questionIn, STATE_FILE } from '../../train/question-wait.mjs';
 import { loadSettings, OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
+import { COMMENTED, issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const DISPATCH = path.join(systemRoot(), 'train/dispatch.sh');
@@ -78,11 +79,11 @@ function world({ signal = GREEN, states = { 708: 'ready' }, sessions = [], oldSe
       w.duringSignal?.();
       return r(w.signal[0], w.signal[1]);
     }
-    if (cmd === 'GH' && args[1] === 'view') return w.states[args[2]] === undefined ? r(1, '', 'GraphQL: Could not resolve to an issue\n') : r(0, `**Short name:** T\n**State:** ${w.states[args[2]]}\n${w.bodies[args[2]] ?? ''}`);
+    if (cmd === 'GH' && args[1] === 'view') return w.states[args[2]] === undefined ? r(1, '', 'GraphQL: Could not resolve to an issue\n') : r(0, issueSaid(`**Short name:** T\n**State:** ${w.states[args[2]]}\n${w.bodies[args[2]] ?? ''}`));
     if (cmd === 'GH' && args[1] === 'comment') {
       if (!w.commentsOk) return r(1, '', 'HTTP 502');
       w.comments.push([Number(args[2]), opts.input]);
-      return r(0);
+      return r(0, COMMENTED);
     }
     const on = cmd === 'TMUX' && args[1] === OLD_MACHINE_NAMES.socket ? w.oldSessions : w.sessions;
     if (cmd === 'TMUX' && args[2] === 'has-session') return r(on.has(args[4].replace(/^=/, '')) ? 0 : 1, '', 'no server running');
@@ -701,7 +702,7 @@ module.exports = (name) => {
   const exit = (code, out = '', err = '') => { process.stdout.write(out); process.stderr.write(err); process.exit(code); };
   if (name === 'signal' && args[0] === '--set-state') { world.states[args[1]] = args[2]; save(); return exit(0, '== moved\\n'); }
   if (name === 'signal') return exit(world.signal[0], world.signal[1]);
-  if (name === 'gh' && args[1] === 'view') return world.states[args[2]] ? exit(0, '**State:** ' + world.states[args[2]] + '\\n') : exit(1, '', 'no issue\\n');
+  if (name === 'gh' && args[1] === 'view') return world.states[args[2]] ? exit(0, JSON.stringify({ body: '**State:** ' + world.states[args[2]] + '\\n', url: 'https://github.com/x/issues/' + args[2] })) : exit(1, '', 'no issue\\n');
   if (name === 'gh' && args[1] === 'comment') return exit(0, 'https://github.com/x/issues/1#issuecomment-1\\n');
   // oldSessions: on the socket's name before #494.
   const on = name === 'tmux' && args[1] === ${JSON.stringify(OLD_MACHINE_NAMES.socket)} ? world.oldSessions || [] : world.sessions;
@@ -2871,11 +2872,11 @@ test('#1736 the train is read through the wrapper: DISPATCH_GH answers over REST
     const calls = [];
     const run = (cmd, args) => {
       calls.push([cmd, ...args].join(' '));
-      if (args[0] === 'api') return { status: 0, stdout: JSON.stringify({ number: 708, body: '**Short name:** T\n**State:** ready\n' }), stderr: '', error: null };
+      if (args[0] === 'api') return { status: 0, stdout: JSON.stringify({ number: 708, body: '**Short name:** T\n**State:** ready\n', html_url: 'u' }), stderr: '', error: null };
       return { status: 1, stdout: '', stderr: 'GraphQL: API rate limit exceeded for user ID 1.\n', error: null };
     };
     assert.deepEqual(readTrain(w.c, run, 708), { state: 'ready', body: '**Short name:** T\n**State:** ready' });
-    assert.deepEqual(calls, [`GH issue view 708 --repo ${REPO} --json body --jq .body`, `GH api repos/${REPO}/issues/708`]);
+    assert.deepEqual(calls, [`GH issue view 708 --repo ${REPO} --json body,url`, `GH api repos/${REPO}/issues/708`]);
   } finally {
     w.done();
   }

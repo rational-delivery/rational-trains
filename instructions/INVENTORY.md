@@ -121,7 +121,7 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | "the to-do rule, before it ends or writes the to-do list" | always | #1294: the pointer setup and the update put below the file's own lines, so every session reads `instructions/todo.md` |
 | "the session rules, before its first change" | always | #2139: the pointer setup and the update crossing 0.8.4 put below the file's own lines, and a rollback below 0.8.4 takes out, so every session reads `instructions/sessions.md` |
 | "The product's direction is" | always | #1578: the pointer the deployment step and the update crossing 0.7.40 put below the file's own lines, naming `RT_PRODUCT_DOC` and `RT_PRINCIPLES_DOC` |
-| "After the merge: `gh pr merge` without `--delete-branch`" | instructions/release.md | a merge is the release's step; in a train the queue does it |
+| "After the merge: `node rational-trains/train/host.mjs pr merge` without `--delete-branch`" | instructions/release.md | a merge is the release's step; in a train the queue does it |
 | § Documentation | always | |
 | **update the relevant page as part of the change** | always | with "never a project ref, token, password or real amount" |
 | **Decisions live in issues. Configuration lives in files.** | always | #990: the owner's line of 2026-10-14, written in when the settings page landed; its train form (a car's head lines, `dispatch.env`) stays in `instructions/trains.md` |
@@ -201,7 +201,7 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 | **Every wait ends: by its event, by its timeout, or by the ceiling** | instructions/trains.md | #1587: `wait-for.mjs` with `--timeout`, a background step under `lane-run.mjs`, never a hand-written loop |
 | **A blocked car may leave a stub, and the train goes on** | instructions/trains.md | #2143, the owner's rule of 2026-10-04 (the audit #2131): a stub car keeps the contract later cars need with a neutral value, `STUB(#N)` and a shape test, `Refs #N`; the cars it serves depend on it, not on #N; a plan change (#2141, a fresh go only in `soft`, #2193); #N retried after the last runnable car and never Done until complete, else a follow-up outside the train; no release into `main` over a stub without the owner naming it. The template's Rules point here |
 | **A push that needs the owner is urgent** | instructions/trains.md | #1545: `notify.sh --urgent`, its first words `⛔ BLOCK` or `⏳ DECIDE` |
-| **Times and ids in a train's comments are read, never written from memory** | instructions/trains.md | #2140 (the audit #2131): `date -u`, the board, `gh api` or `git` at the moment of writing; train #698's comments carried remembered ones |
+| **Times and ids in a train's comments are read, never written from memory** | instructions/trains.md | #2140 (the audit #2131): `date -u`, the board, `train/host.mjs` or `git` at the moment of writing; train #698's comments carried remembered ones |
 | **Never edit a script while it runs** | instructions/trains.md | #2140: bash reads a script as it goes (#421); a change to a running train's bash scripts waits for the run to end, or goes into a copy; a script read whole first, as `dispatch.sh`'s `main`, is safe |
 | **A check is shown to fail once before it is trusted** | instructions/trains.md | #2140: #983's channel rule made general; in the same block, a probe reads the content type and the body, not only the status code |
 
@@ -304,7 +304,7 @@ never a gate ([Market evaluation](/docs/designs/market-evaluation.md)).
 |---|---|---|
 | § A git write runs alone | instructions/sessions.md | #2139: its own serialized invocation, named paths, never `git add -A`; a lane keeps its literal `git -C` contract, any other session checks its directory first and reads HEAD and the branch after |
 | § A long body is written from a file | instructions/sessions.md | #2139: the forge's file or stream input, never `$(…)` or a body-valued argument; generated before it is submitted, and checked against the body just read |
-| § A SHA is read, never typed | instructions/sessions.md | #2139: from `git rev-parse` or `gh` in the same step; it links the instances `train-groom`, `train-polish` and `todo.md` already said |
+| § A SHA is read, never typed | instructions/sessions.md | #2139: from `git rev-parse` or `train/host.mjs` in the same step; it links the instances `train-groom`, `train-polish` and `todo.md` already said |
 
 ## `docs/designs/conductor-rules.md`
 

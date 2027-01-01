@@ -9,7 +9,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { loadConfig, renderTemplate } from '../../lib/config.mjs';
+import { loadConfig } from '../../lib/config.mjs';
+import { renderBuild } from '../cloud-checkout.mjs';
 import { sha256 } from '../../lib/laid.mjs';
 import { laySnippet } from '../../lib/pin-line.mjs';
 import { PUBLIC_SOURCE, SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
@@ -73,7 +74,7 @@ function origin(files) {
 }
 
 /** @param {'coverage' | 'train'} kind @returns {Build} */
-const body = (kind) => JSON.parse(renderTemplate(own(`ci/${BODIES[kind]}`), loadConfig({ root: null, env: NAMES_ENV })));
+const body = (kind) => JSON.parse(renderBuild(own(`ci/${BODIES[kind]}`), loadConfig({ root: null, env: NAMES_ENV })));
 
 /** The build as Cloud Build runs it: each step's $$ a $, /workspace the test's own, and nothing after a step that fails. @param {Build} build @param {string} remote */
 function night(build, remote) {

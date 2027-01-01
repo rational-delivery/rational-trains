@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { ghText, restFallback } from '../../quality/gh.mjs';
+import { ghText } from '../../lib/code-host/github/gh/run.mjs';
+import { restFallback } from '../../lib/code-host/github/gh/twins.mjs';
 
 const SYSTEM = path.resolve(import.meta.dirname, '../..');
 const ISSUE = 'repos/{owner}/{repo}/issues/12';
@@ -126,6 +127,10 @@ function github({ issue = REST_ISSUE, comments = REST_COMMENTS } = {}) {
 }
 const view = (json, jq) => ['issue', 'view', '12', '--json', json, ...(jq === undefined ? [] : ['--jq', jq])];
 
+/** The tracker's port, whose callers name the fields (#2907): one call, held with every field the port has. */
+const PORT = 'lib/code-host/github/tracker.mjs';
+const PORT_FIELDS = 'number,title,body,state,url,labels,milestone,author,createdAt,updatedAt,closedAt';
+
 /** Every `issue view` call in the system's own code, as its fields and jq. */
 function requestsInCode() {
   const CALL = /'issue', 'view', [^'\n]+, (?:'--repo', [^'\n]+, )?'--json', '([^'\n]+)'(?:, '--jq', '([^'\n]+)')?\]/g;
@@ -135,7 +140,7 @@ function requestsInCode() {
     const file = path.relative(SYSTEM, path.join(e.parentPath, e.name));
     if (!/\.(?:mjs|js|ts)$/.test(file) || /(?:^|\/)(?:node_modules|tests?|fixtures|\.[^/]+)\//.test(file) || !e.isFile()) continue;
     const text = fs.readFileSync(path.join(SYSTEM, file), 'utf8');
-    const calls = [...text.matchAll(CALL)].map(([, json, jq]) => ({ file, json, jq }));
+    const calls = file === PORT ? [{ file, json: PORT_FIELDS }] : [...text.matchAll(CALL)].map(([, json, jq]) => ({ file, json, jq }));
     if (calls.length !== [...text.matchAll(/['"`]issue['"`],\s*['"`]view['"`]/g)].length) unread.push(file);
     found.push(...calls);
   }
@@ -146,7 +151,7 @@ function requestsInCode() {
 test('[2299-fd7648] every issue view the system makes is answered over REST as gh answers it', () => {
   const { found, unread } = requestsInCode();
   assert.deepEqual(unread, [], 'an issue view this search cannot read');
-  assert.ok(found.length > 20, `${found.length} calls found`);
+  assert.ok(found.some((c) => c.file === PORT) && found.length > 1, `the search found ${found.map((c) => c.file).join(', ') || 'nothing'}: the port's own view, and those of the tools not on it yet, are to be there`);
   for (const { file, json, jq } of found) {
     const said = `${file}: --json ${json}${jq ? ` --jq '${jq}'` : ''}`;
     const printed = github().ask(view(json, jq));

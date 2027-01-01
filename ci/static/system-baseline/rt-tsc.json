@@ -4,8 +4,8 @@
   "note": "The first baseline (#285): TypeScript's checkJs over the system's own code on 2026-11-03, on train/0.7.11 after its other cars. Its counts come from the car's cloud run, approved for this first baseline only (#285's comment). The config is tsconfig.json; docs/designs/static-analysis/rt-tsc.md has the codes.",
   "rules": {
     "TS18047": 1,
-    "TS2322": 19,
-    "TS2345": 24,
+    "TS2322": 18,
+    "TS2345": 23,
     "TS2353": 1,
     "TS2362": 2,
     "TS2363": 2,
@@ -15,7 +15,7 @@
     "TS2554": 11,
     "TS2698": 1,
     "TS2769": 1,
-    "TS4104": 2,
+    "TS4104": 1,
     "strict/TS2322": 2,
     "strict/TS2345": 2
   },

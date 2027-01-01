@@ -2,9 +2,8 @@ import '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ghRun } from '../../quality/gh.mjs';
-import { readBatch } from '../../lib/code-host/github/batch.mjs';
-import { prFields } from '../../train/watch/train-railgun.mjs';
+import { ghRun } from '../../lib/code-host/github/gh/run.mjs';
+import { partly, prFields, readBatch } from '../../lib/code-host/github/batch.mjs';
 import { prFiles } from '../../quality/project-fields.mjs';
 import { authorityEdit, bodiesAt, goEdit, readIssues } from '../../train/signal.mjs';
 import { ghVia } from '../../train/plan-check.mjs';
@@ -78,11 +77,11 @@ function graphql(query) {
   const missing = [];
   for (const m of query.matchAll(/(\w+): (issue|pullRequest|issueOrPullRequest)\(number: (\d+)\) \{/g)) {
     const known = issueOf.has(Number(m[3])) || prOf.has(Number(m[3]));
-    if (!known) missing.push(m[1]);
     repository[m[1]] = known ? nodeOf(m[2], Number(m[3]), braced(query, m.index + m[0].length - 1)) : null;
+    if (!repository[m[1]]) missing.push(m[1]);
   }
   if (!missing.length) return { data: { repository } };
-  throw Object.assign(new Error('gh: GraphQL: Could not resolve'), { stdout: JSON.stringify({ data: { repository } }), stderr: `GraphQL: Could not resolve to a node (${missing.join(', ')})` });
+  throw Object.assign(new Error('gh: GraphQL: Could not resolve'), { stdout: JSON.stringify({ data: { repository }, errors: missing.map((alias) => ({ type: 'NOT_FOUND', path: ['repository', alias] })) }), stderr: `GraphQL: Could not resolve to a node (${missing.join(', ')})` });
 }
 
 function rest(path) {
@@ -189,7 +188,7 @@ test('[2294] the approval history and a selection REST lacks stay GraphQL\'s: re
     assert.deepEqual(g.paths, [], `${transport}: no REST read stands in for them`);
   }
   const g = github();
-  assert.deepEqual(readBatch(`x: issue(number: ${PRS[0].number}) { number }`, { gh: ghOver('rest', g) }).data.repository, { x: null }, "an issue's number that is a pull request's: REST declines and GraphQL answers");
+  assert.deepEqual(partly(() => readBatch(`x: issue(number: ${PRS[0].number}) { number }`, { gh: ghOver('rest', g) })).data.repository, { x: null }, "an issue's number that is a pull request's: REST declines and GraphQL answers");
   assert.equal(g.queries.length, 1);
 });
 

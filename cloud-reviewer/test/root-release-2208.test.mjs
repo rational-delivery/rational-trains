@@ -17,6 +17,7 @@ import { releasePlan, rootPlan, trainRelease } from '../../train/train-release.m
 import { migrateProductFile } from '../../train/update-migrate.mjs';
 import { display, isTrainLine, manifestOf, next, NO_LINE, releaseVersion, SYSTEM_LINE, trainLine, writeVersion, written } from '../../train/versions.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
+import { trackerAnswer } from '../../ci/test/fixtures/tracker-gh.mjs';
 
 // The root's product file says none; set before any version is read, since the line is read once per process.
 process.env.RT_VERSION_LINE = 'none';
@@ -71,7 +72,7 @@ function release(r, head, extra = {}) {
   const lines = [];
   const sh = (cmd, args) => {
     calls.push([cmd, ...args]);
-    if (cmd === 'gh') return 'https://github.com/o/r/pull/900\n';
+    if (cmd === 'gh') return args[1] === 'list' ? '[]' : 'https://github.com/o/r/pull/900\n';
     return execFileSync(cmd, args, { cwd: r.work, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   };
   const body = `**Short name:** Root\n${head}\n\n| # | car |\n|---|---|\n| 1 | #613: x |\n| 2 | #614: y |\n`;
@@ -226,7 +227,7 @@ function rootQueue(r, extra = {}, { branch = 'train/0.7.5', title = 'v0.7.5 trai
       if (args[1] === 'view' && args.includes('headRefName')) return `${branch}\n`;
       if (args[1] === 'view' && args.includes('headRefOid')) return `${g('rev-parse', 'HEAD').trim()}\n`;
       if (args[1] === 'view' && args.includes('mergeCommit')) return `${merged}\n`;
-      return '';
+      return trackerAnswer(args) ?? '';
     }
     if (cmd === 'git' && args[0] === 'push') return '';
     return g(...args);
@@ -269,6 +270,7 @@ function fakeReleases(store, { fails = [] } = {}) {
   const gh = (args) => {
     calls.push(args);
     const [, verb, tag] = args;
+    if (args[0] === 'api') return { status: 0, stdout: 'o/r', stderr: '' };
     if (fails.includes(verb)) return { status: 1, stdout: '', stderr: `HTTP 502: ${verb} is down\n` };
     const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' });
     const at = path.join(store, tag ?? '');

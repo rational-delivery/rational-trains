@@ -134,7 +134,7 @@ test('#1084 the rows: raw lines in the shape of their tables, a merge commit kep
   assert.throws(() => commitRows({ pr: null, head: H, commits: [] }), /PR and head/);
 });
 
-const fakeGh = ({ files = [{ filename: 'src/a.js', status: 'modified', additions: 5, deletions: 1 }], commits = [{ sha: C1, parents: [{ sha: M }], commit: { committer: { date: '2026-10-16T10:00:00Z' } } }], failFiles = false } = {}) => {
+const fakeGh = ({ files = [{ filename: 'src/a.js', status: 'modified', additions: 5, deletions: 1 }], commits = [{ sha: C1, parents: [{ sha: M }], commit: { message: 'm', author: { date: '2026-10-16T10:00:00Z' }, committer: { date: '2026-10-16T10:00:00Z' } } }], failFiles = false } = {}) => {
   const calls = [];
   const gh = (args) => {
     calls.push(args.join(' '));
@@ -206,7 +206,7 @@ test('#1084 recordRailgun: once per head, REST only, after the merge, never thro
   assert.match(odd.error, /not a list/);
   assert.equal(writes.length, 3);
 
-  const merged = fakeGh({ commits: [{ sha: M, parents: [{ sha: C1 }, { sha: C2 }], commit: { committer: { date: '2026-10-16T11:00:00Z' } } }] });
+  const merged = fakeGh({ commits: [{ sha: M, parents: [{ sha: C1 }, { sha: C2 }], commit: { message: 'm', author: { date: '2026-10-16T11:00:00Z' }, committer: { date: '2026-10-16T11:00:00Z' } } }] });
   await recordRailgun({ ...NODE, headRefOid: H2 }, { gh: merged.gh, recordImpl, env: {}, seenImpl: async () => ({ diffs: 0, commits: 0 }) });
   assert.ok(!merged.calls.some((c) => c.includes(`/commits/${M}`)));
   assert.deepEqual(writes[3].car_commits.map((r) => [r.path, r.parents, r.additions]), [[null, 2, null]]);

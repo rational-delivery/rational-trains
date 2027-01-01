@@ -1,47 +1,53 @@
 // @ts-check
+import { chosenHost, hostFor } from '../../../lib/code-host/hosts.mjs';
 import { systemPrefix } from '../../../lib/system-root.mjs';
 import { quote } from '../../../lib/command-result.mjs';
 import { checkDeployment, defaultIo, MARK } from '../../deployment.mjs';
 import { doctor as runDoctor } from '../../doctor.mjs';
 
-/** null: the system's own code, no step's. */
-export const OWNERS = Object.freeze({
+/** @typedef {import('../../../lib/code-host/hosts.mjs').Adapter} Adapter */
+
+/** Each group's step, null the system's own code, no step's; the code host's group by its name. @param {Adapter} host @returns {Readonly<Record<string, string | null>>} */
+const ownersOn = ({ needs }) => Object.freeze({
   'The checkout': 'deployment',
   "The product's file": 'product',
-  GitHub: 'deployment',
+  [needs.name]: 'deployment',
   'Google Cloud': 'cloud',
   'This machine': 'machine-install',
   'In the code': null,
 });
+export const OWNERS = ownersOn(chosenHost());
 
 /** #733: the items another step than their group's repairs, by the label's start. */
 const OWNED = Object.freeze([
   ["the product's install (RT_INSTALL_COMMAND)", 'product'],
   ["the wizard's changes on origin/main", 'machine-install'],
 ]);
-/** @param {string} label @param {string} group @returns {string | null} */
-const ownerOf = (label, group) => OWNED.find(([start]) => label.startsWith(start))?.[1] ?? /** @type {Record<string, string | null>} */ (OWNERS)[group] ?? null;
+/** @param {string} label @param {string} group @param {Adapter} host @returns {string | null} */
+const ownerOf = (label, group, host) => OWNED.find(([start]) => label.startsWith(start))?.[1] ?? ownersOn(host)[group] ?? null;
 
 const LABELS = Object.freeze(['train/deployment.mjs', '--labels']);
-/** #723: the GitHub items no step sets up, each with what makes it. tool: a system script, argv: a person's own command. */
-export const MAKERS = Object.freeze({
-  'gh logged in': { argv: ['gh', 'auth', 'login'], does: 'signs gh in' },
+/** @typedef {{ tool?: readonly string[], argv?: readonly string[], does: string }} Maker */
+
+/** #723: the code host's items no step sets up, each with what makes it. tool: a system script, argv: a person's own command. @param {Adapter} host @returns {Readonly<Record<string, Maker>>} */
+const makersOn = ({ needs: { name, login }, setup }) => Object.freeze({
+  [login.label]: { argv: setup.commands.signIn, does: `signs ${login.key} in` },
   'the labels the tools file and look up by': { tool: LABELS, does: 'prints the commands that make them: run them' },
   'an open milestone (a train and its cars share one)': { tool: LABELS, does: 'prints the command that makes it: run it' },
-  "the board's fields (Status, Train state, Train, Car #, the times and figures)": { does: "the board's own settings on GitHub: a board the wizard's deployment step makes has them all; on a board of your own, add what the check's words above name" },
-  "the Gemini reviewer's token reaches the repository": { does: "the token's access on GitHub, which no step sets up: the check's words above say what it lacks" },
+  "the board's fields (Status, Train state, Train, Car #, the times and figures)": { does: `the board's own settings on ${name}: a board the wizard's deployment step makes has them all; on a board of your own, add what the check's words above name` },
+  "the Gemini reviewer's token reaches the repository": { does: `the token's access on ${name}, which no step sets up: the check's words above say what it lacks` },
 });
-
-/** @typedef {{ tool?: readonly string[], argv?: readonly string[], does: string }} Maker */
+export const MAKERS = makersOn(chosenHost());
 
 /** @typedef {Awaited<ReturnType<typeof checkDeployment>>} Checked */
 
 /**
  * Each ❌ with its group's step or its maker; one that needs a setting first goes to the deployment step, which writes them all.
  * A check stopped by its settings has no verdicts, only its first line.
- * @param {Checked} checked @returns {{ label: string, owner: string | null, make?: Maker }[]}
+ * @param {Checked} checked @param {Adapter} [host] @returns {{ label: string, owner: string | null, make?: Maker }[]}
  */
-export function failedItems({ lines, verdicts, status }) {
+export function failedItems({ lines, verdicts, status }, host = chosenHost()) {
+  const makers = makersOn(host);
   const items = [];
   let group = '';
   for (const line of lines.slice(1)) {
@@ -50,8 +56,8 @@ export function failedItems({ lines, verdicts, status }) {
   }
   const failed = verdicts.flatMap((v, i) => {
     if (v.ok !== false) return [];
-    const make = /** @type {Record<string, Maker>} */ (MAKERS)[v.label];
-    if (items[i].text.includes(`${v.label}: needs `) || !make) return [{ label: v.label, owner: ownerOf(v.label, items[i].group) }];
+    const make = makers[v.label];
+    if (items[i].text.includes(`${v.label}: needs `) || !make) return [{ label: v.label, owner: ownerOf(v.label, items[i].group, host) }];
     return [{ label: v.label, owner: null, make }];
   });
   return failed.length || !status ? failed : [{ label: 'the settings', owner: 'deployment' }];
@@ -142,7 +148,7 @@ export const checkStep = (check = (root, env) => checkDeployment(defaultIo({ roo
     const doctored = doctor(io.root, io.env);
     const unwell = doctored.checks.filter((c) => c.level === 'fail');
     const checked = await check(io.root, io.env);
-    const failed = failedItems(checked).map((f) => ({ ...f, label: plainWords(f.label) }));
+    const failed = failedItems(checked, hostFor(io)).map((f) => ({ ...f, label: plainWords(f.label) }));
     const wizard = `node ${systemPrefix()}train/setup/wizard.mjs`;
     const fix = (/** @type {(typeof failed)[number]} */ f) => {
       if (f.make?.tool) return `\`node ${systemPrefix()}${f.make.tool.join(' ')}\` ${f.make.does}`;

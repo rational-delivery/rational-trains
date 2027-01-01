@@ -12,6 +12,7 @@ import { ingestInputs, latestSql, onceEach, readRoad, STATE_FILE, valuesOf } fro
 import { inTouch, normalTouches, plannedTouches } from '../../train/release-queue.mjs';
 import { effectiveValues } from '../../train/settings.mjs';
 import { restTrains } from './fixtures/rest-trains.mjs';
+import { carsAsked, carsSaid } from './fixtures/issue-gh.mjs';
 
 process.env.RT_GCP_PROJECT = 'none';
 
@@ -35,7 +36,7 @@ function road(body, { subs = [FIRST, SECOND] } = {}) {
   const cars = { [FIRST]: '**Developer effort:** high', [SECOND]: '## What\n\nA car.' };
   const gh = (/** @type {string[]} */ args) => {
     const q = args.find((a) => a.startsWith('query=')) ?? '';
-    if (/issue\(number: \d+\) \{ subIssues/.test(q)) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: subs.map((n) => ({ number: n, state: 'OPEN', body: cars[n] })) } } } } });
+    if (carsAsked(q)) return carsSaid(subs.map((n) => ({ number: n, state: 'OPEN', body: cars[n] ?? '' })));
     // #2216: readAll over REST.
     return restTrains({ board: [{ number: TRAIN, title: `Autopilot train: #${TRAIN}`, body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args) ?? '{}';
   };

@@ -1,3 +1,4 @@
+import { argvOf, sourceRepo } from '../lib/code-host/remotes.mjs';
 import { compareReleases, isRelease } from '../lib/release.mjs';
 import { allViews, lineView } from '../train/ops/core/model.mjs';
 import { starPill, starView } from '../train/ops/core/star.mjs';
@@ -242,11 +243,11 @@ const unreadWhy = (u) => `${cut(u.why)}${u.kept ? ` · the reading of ${hms(u.ke
 /** The head says an unread status, so the foot does not say it again. @param {any} m @param {Unread | null | undefined} unread */
 const footMeta = (m, unread) => (unread ? { ...m, status_error: null } : m);
 
-/** @param {unknown} repo @param {number} n */
-const issueUrl = (repo, n) => (/^[\w.-]+\/[\w.-]+$/.test(String(repo ?? '')) ? `https://github.com/${repo}/issues/${n}` : null);
-/** @param {unknown} repo @param {number} n */
-function issueMd(repo, n) {
-  const url = issueUrl(repo, n);
+/** By the snapshot's own addresses (#2924). @param {any} meta @param {number} n @returns {string | null} */
+const issueUrl = (meta, n) => meta.urls?.issue?.replace('{n}', String(n)) ?? null;
+/** @param {any} meta @param {number} n */
+function issueMd(meta, n) {
+  const url = issueUrl(meta, n);
   return url ? `[#${n}](${url})` : `#${n}`;
 }
 
@@ -280,7 +281,7 @@ function signalSaid(r, n, { now, old }) {
 
 /** #2012: what a draft or ready train waits for, its go first, then the signal's reading of it. @param {any} t @param {any} d @param {any} views @param {{ now: number, old: boolean }} o @returns {Line} */
 function nextLine(t, d, views, o) {
-  const on = `Next for ${issueMd(views.line.meta.repo, t.n)}`;
+  const on = `Next for ${issueMd(views.line.meta, t.n)}`;
   if (!t.go_all) return { md: `👉 ${on}: your go, tick its go boxes${d?.go_of ? ` (${d.go_ticked} of ${d.go_of} ticked)` : ''}` };
   if (t.state === 'draft') return { md: `👉 ${on}: its State line still reads draft, and the signal starts a ready train only` };
   const [icon, said] = signalSaid(views.line.signal?.reading, t.n, o);
@@ -290,9 +291,9 @@ function nextLine(t, d, views, o) {
 /** #2012: other trains' open manual steps, drawn in the head while nothing rides or has arrived. @param {any} views @param {any} t */
 const headSteps = (views, t) => (t?.state === 'running' || t?.state === 'arrived' ? [] : (views.line.manual ?? []).filter((/** @type {any} */ s) => s.train !== t?.n));
 
-/** @param {any} s @param {unknown} repo @returns {Line} */
-function stepLine(s, repo) {
-  const url = issueUrl(repo, s.issue);
+/** @param {any} s @param {any} meta @returns {Line} */
+function stepLine(s, meta) {
+  const url = issueUrl(meta, s.issue);
   return { md: `🔨 #${s.train}${s.id ? ` · **${s.id}**` : ''} ${cut(String(s.md ?? ''))}${url ? ` · [#${s.issue} ↗](${url})` : ''}` };
 }
 
@@ -326,7 +327,7 @@ function headOf(E, views, t, { cols, now, old, unread }) {
   const row = (/** @type {any[]} */ children) => E.Box({ flexDirection: 'row', gap: 'sm', alignItems: 'center', flexWrap: 'wrap', children });
   const said = unread ? [E.Text({ size: 'footnote', color: 'warning', children: `The status could not be read: ${unreadWhy(unread)}` })] : [];
   const unreadBadge = /** @type {[string, string]} */ (['UNREAD', 'warning']);
-  const steps = headSteps(views, t).map((/** @type {any} */ s) => lineOf(E, stepLine(s, m.repo)));
+  const steps = headSteps(views, t).map((/** @type {any} */ s) => lineOf(E, stepLine(s, m)));
   if (!t) return emptyHead(E, { title: E.Text({ size: 'title', weight: 'bold', children: `🚅 ${m.system_name ?? m.repo ?? 'Rational Trains'}` }), badge, row, said, steps, unread: !!unread, stop: Boolean(m.activation) });
   const d = views.details[t.n];
   const body = t.state === 'closed' ? [E.Text({ size: 'footnote', dimColor: true, children: `#${t.n} closed · nothing rides` })] : ribbonOf(E, t, d, cols);
@@ -483,16 +484,17 @@ async function readEvery($, slot, now, { script, ms }) {
   }
 }
 
-/** #1654: a press stars the system's repository through the person's gh, then thanks for a few seconds, and the block is gone. @param {any} $ @param {Star} star */
+/** #1654: a press stars the system's repository through the person's own tool for its host, then thanks for a few seconds, and the block is gone. @param {any} $ @param {Star} star */
 export async function pressStar($, star) {
   const repo = String(star.data?.repo ?? '');
   if (star.pressing || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return;
   Object.assign(star, { pressing: true, failed: null });
   $.ui.invalidate('ui.render');
   try {
-    const run = await $.process.run(['gh', 'api', '-X', 'PUT', `user/starred/${repo}`], { timeoutMs: 30_000 });
+    const argv = argvOf(sourceRepo(repo)).star;
+    const run = await $.process.run([...argv], { timeoutMs: 30_000 });
     if (run.exitCode !== 0) {
-      star.failed = cut(String(run.stderr ?? '').trim()) || `gh exited ${run.exitCode}`;
+      star.failed = cut(String(run.stderr ?? '').trim()) || `${argv[0]} exited ${run.exitCode}`;
       return;
     }
     star.thanked = true;

@@ -8,6 +8,7 @@ import { postedData, renderCar, renderTrain } from '../car-report.mjs';
 import { findingsOf } from '../lib/report-findings.mjs';
 import { carList, withRequested } from '../lib/report-reviewers.mjs';
 import { roundsByRule } from '../../quality/summary.mjs';
+import { issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const H1 = '1'.repeat(40);
 const H2 = '2'.repeat(40);
@@ -27,7 +28,7 @@ function deploymentList(value) {
 const report = (list) => renderCar({ pr: 7, head: H1, tests, sonnet, rows: findingsOf({ sonnet }), version: null, due: list.due, dueFrom: list, started: NONE_STARTED });
 
 /** A car issue's body by its number; the issue gh view answers. */
-const issues = (bodies) => (args) => ({ body: bodies[args[2]] ?? '**Developer effort:** high\n' });
+const issues = (bodies) => (args) => issueSaid(bodies[args[2]] ?? '**Developer effort:** high\n');
 
 // protects: an empty "did not run" Gemini column, and a Gemini "not run" line, on every car of a deployment that never asked for it
 test("[2096-5a6e63] with RT_CAR_REVIEWERS=sonnet the car report has no Gemini column and roundsByRule owes no Gemini line; with sonnet,gemini it has the column", () => {

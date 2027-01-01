@@ -8,6 +8,7 @@ import path from 'node:path';
 import { config, filesOf, HAND, tick } from '../../train/dispatch.mjs';
 import { questionIn } from '../../train/question-wait.mjs';
 import { promptAt, startupState } from '../../train/conductor-pane.mjs';
+import { COMMENTED, issueSaid } from './fixtures/issue-gh.mjs';
 
 const NOW = new Date('2026-12-16T10:00:00Z');
 const NO_REPO = { head: () => 'c0ffee00'.padEnd(40, '0'), files: () => [], resolve: () => null, version: () => null };
@@ -37,8 +38,8 @@ function machine(panes) {
   const c = config({ HOME: home, DISPATCH_CHECKOUT: checkout, DISPATCH_SIGNAL: 'SIGNAL', DISPATCH_GH: 'GH', DISPATCH_TMUX: 'TMUX', DISPATCH_GATE: 'GATE', DISPATCH_CLAUDE: '/fixture/claude', DISPATCH_START_CHECK_MS: '5000' });
   const w = { home, c, panes, said: true, up: false, state: 'ready', reads: 0, waited: 0, comments: [], notices: [] };
   const answers = {
-    'GH view': () => result(0, `**Short name:** T\n**State:** ${w.state}\n`),
-    'GH comment': (_, opts) => (w.said ? (w.comments.push(opts.input), result()) : result(1)),
+    'GH view': () => result(0, issueSaid(`**Short name:** T\n**State:** ${w.state}\n`)),
+    'GH comment': (_, opts) => (w.said ? (w.comments.push(opts.input), result(0, COMMENTED)) : result(1)),
     'SIGNAL --set-state': (args) => ((w.state = args[2]), result()),
     'SIGNAL ': () => result(4, '#698 🔴 red: 1. #708 (Cart 0.5.3) is running\n'),
     'TMUX has-session': () => result(w.up ? 0 : 1),

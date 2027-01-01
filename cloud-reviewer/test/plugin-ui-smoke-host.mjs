@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
+import { sourceAnswer } from '../../ci/test/fixtures/gh-answers.mjs';
 import { register } from '../../hooks/trains-status.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { linkOf } from '../../train/ops/hub-address.mjs';
@@ -37,7 +38,7 @@ function mcpOf(seen) {
 function ghStandIn(dir) {
   const file = path.join(dir, 'gh');
   const log = path.join(dir, 'gh.log');
-  fs.writeFileSync(file, `#!${process.execPath}\nconst a = process.argv.slice(2);\nrequire('fs').appendFileSync(${JSON.stringify(log)}, a.join(' ') + '\\n');\nif (a[1].startsWith('repos/')) console.log('false');\nelse { process.stderr.write('gh: Not Found (HTTP 404)'); process.exit(1); }\n`, { mode: 0o755 });
+  fs.writeFileSync(file, `#!${process.execPath}\nconst a = process.argv.slice(2);\nrequire('fs').appendFileSync(${JSON.stringify(log)}, a.join(' ') + '\\n');\nif (a[1].startsWith('repos/')) console.log(${JSON.stringify(sourceAnswer())});\nelse { process.stderr.write('gh: Not Found (HTTP 404)'); process.exit(1); }\n`, { mode: 0o755 });
   return { gh: file, asked: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []) };
 }
 

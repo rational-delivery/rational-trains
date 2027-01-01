@@ -14,6 +14,7 @@ import { withChatGo } from '../../train/head-lines.mjs';
 import { ingestInputs, onceEach, readRoad, STATE_FILE } from '../../train/ingest.mjs';
 import { coveredOf, digestOf, goVerdict } from '../../train/plan-digest.mjs';
 import { restTrains } from './fixtures/rest-trains.mjs';
+import { carsAsked, carsSaid, COMMENTED, issueSaid } from './fixtures/issue-gh.mjs';
 
 process.env.RT_GCP_PROJECT = 'none';
 
@@ -68,7 +69,7 @@ function github(edits) {
       const nodes = edits.slice(from, from + first).map((e) => ({ id: e.id, editedAt: e.at, updatedAt: e.updated ?? e.at, editor: { login: e.by }, diff: e.body }));
       return repository({ issue: { createdAt: edits.at(-1)?.at, author: { login: 'ada-owner' }, body, userContentEdits: { pageInfo: { hasNextPage: from + first < edits.length, endCursor: String(from + first) }, nodes } } });
     }
-    if (/issue\(number: \d+\) \{ subIssues/.test(q)) return repository({ issue: { subIssues: { nodes: [{ number: CAR, state: 'OPEN', body: '' }] } } });
+    if (carsAsked(q)) return carsSaid([{ number: CAR, state: 'OPEN', body: '' }]);
     return restTrains({ board: [{ number: TRAIN, title: `Autopilot train: #${TRAIN}`, body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args) ?? '{}';
   };
   return { gh: onceEach(gh), issue: { body, roster: planRoster(body), cars: [CAR], subIssues: [{ number: CAR, title: null, open: true }] } };
@@ -160,7 +161,7 @@ test('[2361-445c9e] a chat go recorded by go-record in one edit reads as the own
   const record = (body) => {
     /** @type {string[]} */
     const wrote = [];
-    const gh = (/** @type {string[]} */ args, /** @type {string | undefined} */ input) => (args[1] === 'edit' && wrote.push(String(input)), args[1] === 'view' ? `${body}\n` : '');
+    const gh = (/** @type {string[]} */ args, /** @type {string | undefined} */ input) => (args[1] === 'edit' && wrote.push(String(input)), args[1] === 'view' ? issueSaid(body) : args[1] === 'comment' ? COMMENTED : '');
     recordGo({ train: TRAIN, owner: 'ada-owner', words: CHAT.words, at: SAID, authority: true, gh, owners: OWNERS, repo: REPO });
     return /** @type {string} */ (wrote.at(-1));
   };

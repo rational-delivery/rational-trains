@@ -10,6 +10,7 @@ import { PUBLIC_SOURCE } from '../../lib/system-root.mjs';
 import { fileInSystem } from '../known-issue.mjs';
 import { itemsOf, readKnown } from '../../train/ambulance.mjs';
 import { auditText, contradictions } from '../../train/side-audit.mjs';
+import { issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const TREE = ['rational-trains/train/gate.sh', 'rational-trains/train/usage.mjs', 'apps/web/src/a.jsx', 'docs/README.md'];
 const COPY = [...TREE, 'rational-trains.copy'];
@@ -86,8 +87,8 @@ test("the system's list of known issues reported from a product is collected", (
   });
   const gh = (/** @type {string[]} */ args) => {
     const a = args.join(' ');
-    if (args[1] === 'list') return JSON.stringify([{ number: 900, title: made[0].title, url: 'https://github.com/o/rt/issues/900', createdAt: '2026-11-02T00:00:00Z' }]);
-    if (/issues\/900 --jq \{body\}$/.test(a)) return JSON.stringify({ body: made[0].body });
+    if (args[1] === 'list') return JSON.stringify([{ number: 900, title: made[0].title, url: 'https://github.com/o/rt/issues/900', createdAt: '2026-11-02T00:00:00Z', body: made[0].body, labels: [] }]);
+    if (a.startsWith('issue view 900 ')) return issueSaid(made[0].body, { number: 900 });
     if (/issues\/900\/comments/.test(a)) return '';
     throw new Error(`unexpected gh ${a}`);
   };

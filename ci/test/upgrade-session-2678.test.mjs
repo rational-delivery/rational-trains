@@ -163,7 +163,7 @@ test('[2678-68decf] the rules passed to the command refuse a merge, a settings k
   const resume = resumeOf(m);
   const refused = {
     Bash: [
-      'gh pr merge 7 --merge', 'gh pr merge 7 --admin', 'gh api -X PUT repos/example/shop/pulls/7/merge', 'git merge origin/main', 'git push origin main', `git push origin ${BRANCH}:main`, `git push --force origin ${BRANCH}`,
+      'gh pr merge 7 --merge', 'gh pr merge 7 --admin', 'gh api -X PUT repos/example/shop/pulls/7/merge', 'node rational-trains/train/host.mjs pr merge 7', 'git merge origin/main', 'git push origin main', `git push origin ${BRANCH}:main`, `git push --force origin ${BRANCH}`,
       'node rational-trains/train/release-queue.mjs --pr 7', 'node rational-trains/train/update.mjs --yes', 'node rational-trains/train/update.mjs --machine', `${resume} --yes`, `${resume} --all`, resume.replace('shop', 'blog'), `git commit -m x && gh pr merge 7`, `git add -A; git push origin main`,
       'node rational-trains/train/settings.mjs --set RT_AUTOPILOT=full', 'sed -i s/soft/full/ rational-trains.product.conf', `RT_AUTOPILOT=full ${resume}`,
       `git -C ${m.primary} commit -m x`, `cp src/app.js ${m.primary}/src/app.js`, 'rt upgrade --all', 'npx supabase db push', 'psql -c "drop table x"',

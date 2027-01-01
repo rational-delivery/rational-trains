@@ -11,6 +11,7 @@ import { releasedSystemVersion, tagName, tagRelease } from '../../train/release-
 import { releaseCar, PR_HEAD_FIELDS } from '../../train/release-queue.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 import { oneSide, productTextCheck } from '../../ci/test/fixtures/product.mjs';
+import { trackerAnswer } from '../../ci/test/fixtures/tracker-gh.mjs';
 
 const textCheck = await productTextCheck();
 
@@ -330,7 +331,8 @@ function queueRepo(target) {
       if (args[1] === 'view' && args.includes('state')) return 'MERGED\n';
       if (args[1] === 'view' && args.includes('headRefName')) return 'feat/9-car\n';
       if (args[1] === 'view' && args.includes('headRefOid')) return `${pushed}\n`;
-      if (args[0] === 'api' && /\/sub_issues/.test(args[1])) return '[]\n';
+      const tracked = trackerAnswer(args);
+      if (tracked !== null) return tracked;
       return '';
     }
     if (cmd === 'git' && args[0] === 'push') {

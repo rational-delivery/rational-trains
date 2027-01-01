@@ -8,6 +8,7 @@ import path from 'node:path';
 import { config, filesOf, tick } from '../../train/dispatch.mjs';
 import { heartbeatFile } from '../../train/beat-file.mjs';
 import { standingAt, startupState } from '../../train/conductor-pane.mjs';
+import { COMMENTED, issueSaid } from './fixtures/issue-gh.mjs';
 
 const START = '2026-12-20T23:00:00.000Z';
 const BEAT = '2026-12-21T00:20:00.000Z';
@@ -52,10 +53,10 @@ function machine(t, saved = {}) {
   const run = (cmd, args, opts = {}) => {
     w.calls.push({ cmd, args: [...args], env: opts.env });
     if (cmd === 'SIGNAL') return args[0] === '--weekly-window' ? result(0, 'default\n') : result(4, '#698 🔴 red: 1. #708 (Cart 0.5.3) is running\n');
-    if (cmd === 'GH' && args[1] === 'view') return result(0, '**Short name:** T\n**State:** running\n');
+    if (cmd === 'GH' && args[1] === 'view') return result(0, issueSaid('**Short name:** T\n**State:** running\n'));
     if (cmd === 'GH' && args[1] === 'comment') {
       w.comments.push(opts.input);
-      return result();
+      return result(0, COMMENTED);
     }
     if (cmd === 'GATE') return w.gate;
     if (cmd === 'PS') return result(0, `4242 1 02:30:00 /fixture/claude\n${w.loop}`);

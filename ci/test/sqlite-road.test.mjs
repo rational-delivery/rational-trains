@@ -218,7 +218,8 @@ test("journal-check's queries on a fixture journal: every check reads its rows, 
       test_runs_cars: mine([{ car_pr: 9320, run_id: 'run-9320' }]),
     },
   });
-  const gh = (args) => (args[0] === 'pr' ? [{ number: 9320, headRefName: 'feat/218-x', title: 'x' }] : String(args[1]).endsWith('/sub_issues?per_page=100') ? [218, 219] : { body: '**State:** running.' });
+  const repository = { nameWithOwner: 'example-owner/example-repo' };
+  const gh = (args) => (args[0] === 'pr' ? [{ number: 9320, headRefName: 'feat/218-x', title: 'x' }] : args[1] === 'graphql' ? { data: { repository: { issue: { repository, subIssues: { nodes: [218, 219].map((number) => ({ number, repository })) } } } } } : { body: '**State:** running.', url: 'https://github.com/example-owner/example-repo/issues/9218' });
   const { lines, gaps } = await checkJournal({ trains: [9218], token, queryImpl: async (sql, o) => fx.query(sql, o?.params ?? null), gh, deployment: null, box });
   assert.deepEqual(lines.slice(0, -1), [
     'OK    #9218: 1 merged car PR, each with its car, merge, review and test rows',

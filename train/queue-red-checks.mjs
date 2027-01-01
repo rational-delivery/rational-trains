@@ -1,10 +1,11 @@
 // @ts-check
 // A train's release PR merges into main over no red check (#2155): every check on the merge candidate, read through the
-// code-host port and not only the CI that RT_TEST_SOURCE names, holds the merge while it failed, was not run or has not
+// CI port and not only the CI that RT_TEST_SOURCE names, holds the merge while it failed, was not run or has not
 // settled, unless the owner's `**Allowed red:** <check name>: <why>` line on the train issue names it.
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { current, MINUTES } from '../ci/ci-status.mjs';
+import { isOf } from '../lib/code-host/port.mjs';
 
 const POLL_MS = 30_000;
 const GREEN = new Set(['skipped', 'neutral']);
@@ -12,7 +13,7 @@ const PASSED = new Set(['success', ...GREEN]);
 const RULE = '`**Allowed red:** <check name>: <why>`';
 
 /** @typedef {import('../ci/ci-status.mjs').HostCheck} HostCheck */
-/** @typedef {import('../lib/code-host/port.mjs').CodeHost} CodeHost */
+/** @typedef {import('../lib/code-host/port.mjs').Ci} Ci */
 /** @typedef {import('../lib/code-host/port.mjs').Registration} Registration */
 /** @typedef {{ name: string, why: string }} Allowance */
 /** @typedef {{ now?: () => number, sleep?: (ms: number) => Promise<unknown>, pollMs?: number }} Clock */
@@ -45,10 +46,10 @@ const urlOf = (c) => (c.url ? ` (${c.url})` : '');
 /** @param {import('../lib/code-host/port.mjs').Result<unknown>} r */
 const whyNot = (r) => (r.ok ? '' : /** @type {import('../lib/code-host/port.mjs').Refusal} */ (r).reason);
 
-/** The registration first: a run it reads as done has every check in the read after it. @param {CodeHost} host @param {number} pr @param {string} sha @returns {Reading} */
-function readAt(host, pr, sha) {
-  const registration = host.registration(pr, sha);
-  const checks = host.checks(sha);
+/** The registration first: a run it reads as done has every check in the read after it. @param {Ci} ci @param {number} pr @param {string} sha @returns {Reading} */
+function readAt(ci, pr, sha) {
+  const registration = ci.registration(pr, sha);
+  const checks = ci.checks(sha);
   return {
     checks: checks.ok ? current(checks.value.filter((c) => c.sha === sha)) : null,
     checksWhy: whyNot(checks),
@@ -83,9 +84,9 @@ function pendingWait(c, minutes) {
  */
 function startingWaits(r, names, minutes) {
   const checks = r.checks ?? [];
-  const running = new Set(checks.filter((c) => !names.has(c.name) && outcomeOf(c) === 'pending').map((c) => c.run));
-  return (r.registration?.producers ?? []).filter((p) => !p.done && !running.has(p.run)).map((p) => {
-    const own = checks.filter((c) => c.run === p.run);
+  const running = checks.filter((c) => !names.has(c.name) && outcomeOf(c) === 'pending');
+  return (r.registration?.producers ?? []).filter((p) => !p.done && !running.some((c) => isOf(c, p))).map((p) => {
+    const own = checks.filter((c) => isOf(c, p));
     const allowedRun = own.length && own.every((c) => names.has(c.name)) ? { allowedRun: p.name } : {};
     return { now: `${p.name} is still starting its jobs`, end: `${p.name} still starting its jobs after ${minutes} min`, ...allowedRun };
   });
@@ -97,7 +98,7 @@ function startingWaits(r, names, minutes) {
 function joblessRuns(r) {
   const checks = r.checks;
   if (!checks) return [];
-  const reported = (/** @type {import('../lib/code-host/port.mjs').Producer} */ p) => checks.some((c) => c.run === p.run && (p.attempt === undefined || c.attempt === p.attempt));
+  const reported = (/** @type {import('../lib/code-host/port.mjs').Producer} */ p) => checks.some((c) => isOf(c, p) && (p.attempt === undefined || c.attempt === p.attempt));
   return (r.registration?.producers ?? [])
     .filter((p) => p.done && typeof p.conclusion === 'string' && !PASSED.has(p.conclusion) && !reported(p))
     .map((p) => ({ name: p.name, word: p.conclusion === 'cancelled' ? 'not run' : 'red', conclusion: String(p.conclusion) }));
@@ -145,10 +146,10 @@ function holdError({ v, over, head, train }) {
  * Reads the candidate's checks until one not allowed fails or was not run, every one has registered and settled, or
  * `minutes` pass; a dry run reads once. Throws the hold, naming each check, its URL and the commit; returns what the
  * owner's lines let through, for the release comment.
- * @param {{ pr: number, train: number, head: string, host: CodeHost, readBody: (train: number) => string, log: (line: string) => void, dryRun?: boolean, minutes?: number, clock?: Clock }} o
+ * @param {{ pr: number, train: number, head: string, ci: Ci, readBody: (train: number) => string, log: (line: string) => void, dryRun?: boolean, minutes?: number, clock?: Clock }} o
  * @returns {Promise<string[]>}
  */
-export async function checkRedChecks({ pr, train, head, host, readBody, log, dryRun = false, minutes = MINUTES, clock = {} }) {
+export async function checkRedChecks({ pr, train, head, ci, readBody, log, dryRun = false, minutes = MINUTES, clock = {} }) {
   const { now = Date.now, sleep = delay, pollMs = POLL_MS } = clock;
   /** @type {Allowance[]} */
   let allowed;
@@ -159,7 +160,7 @@ export async function checkRedChecks({ pr, train, head, host, readBody, log, dry
   }
   const until = now() + (dryRun ? 0 : minutes * 60_000);
   for (let told = false; ; told = true) {
-    const v = judge(readAt(host, pr, head), allowed, minutes);
+    const v = judge(readAt(ci, pr, head), allowed, minutes);
     const over = now() >= until && !dryRun;
     const blocking = over ? v.waits.filter((w) => !w.allowedRun) : v.waits;
     if (v.holds.length || (over && blocking.length)) throw holdError({ v: { ...v, waits: blocking }, over, head, train });

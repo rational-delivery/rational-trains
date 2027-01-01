@@ -15,6 +15,7 @@ import { compare } from '../../train/versions.mjs';
 import { runCommand, trialFolder } from '../../train/update-trial.mjs';
 import { cloudTests, MACHINE_AGAIN, releaseQueue, update } from '../../train/update.mjs';
 import { copySystem } from './fixtures/product.mjs';
+import { branchPr, OWN_PR } from './fixtures/gh-answers.mjs';
 
 const BLANK = fileURLToPath(new URL('fixtures/blank-product', import.meta.url));
 const SOURCE = 'example-owner/example-system';
@@ -97,6 +98,11 @@ const github = (p) => {
     git(tmp, 'push', '-q', 'origin', 'main');
     g.merged = true;
   };
+  const view = (args) => {
+    if (args.includes('title')) return `${g.title}\n`;
+    if (g.stateFails) throw new Error('HTTP 502: Bad Gateway');
+    return g.merged ? 'MERGED\n' : 'OPEN\n';
+  };
   g.gh = (args) => {
     g.calls.push(args.slice(0, 2).join(' '));
     const url = args.find((a) => a.startsWith('repos/'));
@@ -108,11 +114,8 @@ const github = (p) => {
       return 'https://github.com/example-owner/example-product/pull/7\n';
     }
     if (args[0] === 'pr' && args[1] === 'merge') return (g.merge(), '');
-    if (args[0] === 'pr' && args[1] === 'view' && args.includes('title')) return `${g.title}\n`;
-    if (args[0] === 'pr' && args[1] === 'view') {
-      if (g.stateFails) throw new Error('HTTP 502: Bad Gateway');
-      return g.merged ? 'MERGED\n' : 'OPEN\n';
-    }
+    if (args[0] === 'pr' && args.includes(OWN_PR)) return branchPr(g);
+    if (args[0] === 'pr' && args[1] === 'view') return view(args);
     throw new Error(`gh: unexpected ${args.join(' ')}`);
   };
   return g;
@@ -341,7 +344,7 @@ test("#500 the update's cloud run and queue take the product's repository as GH_
     assert.ok(r.out.includes(`  GH_REPO=${PRODUCT} node ${SYSTEM_FOLDER}/quality/prod-verify.mjs --version 1.0.0.2 --pr 7`), r.text);
     const pr = seen.filter((a) => a[0] === 'pr');
     assert.ok(pr.some((a) => a.includes('title')), pr.join('\n'));
-    for (const a of pr) assert.deepEqual(a.slice(-2), ['-R', PRODUCT], a.join(' '));
+    for (const a of pr) assert.deepEqual(a.flatMap((x, i) => (['-R', '--repo'].includes(x) ? [a[i + 1]] : [])), [PRODUCT], a.join(' '));
     const spawned = [];
     const spawn = (cmd, args, options) => (spawned.push([options.env.GH_REPO, options.env.RT_PRODUCT_ROOT]), { status: 0 });
     releaseQueue({ worktree: p.trial, pr: '7', repo: PRODUCT }, spawn);

@@ -6,11 +6,13 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { checkoutRoot, ConfigError, ENV_FILE, EXAMPLE_FILE, KEYS, loadConfig, parseEnvFile, parseRemote, FACT_PLACEHOLDERS, placeholdersOf, PLACEHOLDERS, primaryCheckout, renderTemplate } from '../../lib/config.mjs';
+import { renderBuild } from '../../ci/cloud-checkout.mjs';
 import { FAKE, NAMES_ENV } from '../../lib/test-names.mjs';
 import { loadSettings, TEST_CHECKOUT, TEST_REAL_HOME } from '../../lib/settings.mjs';
 import { repoOf } from '../../train/watchdog.mjs';
 import { repoEnv } from '../../train/signal.mjs';
 import { viewName } from '../../quality/check-views.mjs';
+import { withHostUrls } from '../../quality/host-url-projections.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { readProduct } from '../../ci/test/fixtures/product.mjs';
 import { stubbedPath } from '../../ci/test/fixtures/stubs.mjs';
@@ -245,9 +247,9 @@ const TEMPLATES = [
 test('the templates: known placeholders only, every table under the configured project', () => {
   const c = loadConfig({ root: null, env: NAMES_ENV, probes: NONE });
   for (const file of TEMPLATES) {
-    const text = fs.readFileSync(path.join(root, file), 'utf8');
-    for (const name of placeholdersOf(text)) assert.ok(Object.hasOwn(PLACEHOLDERS, name) || Object.hasOwn(FACT_PLACEHOLDERS, name), `${file}: {{${name}}}`);
-    const rendered = renderTemplate(text, c);
+    const text = withHostUrls(fs.readFileSync(path.join(root, file), 'utf8'), 'bigquery');
+    for (const name of placeholdersOf(text)) assert.ok(Object.hasOwn(PLACEHOLDERS, name) || Object.hasOwn(FACT_PLACEHOLDERS, name) || (file.endsWith('-build.json') && ['checkout_remote', 'checkout_known_hosts'].includes(name)), `${file}: {{${name}}}`);
+    const rendered = renderBuild(text, c);
     assert.doesNotMatch(rendered, /\{\{|\}\}/, file);
     if (file.endsWith('.json')) assert.doesNotThrow(() => JSON.parse(rendered), file);
     if (!file.endsWith('.sql')) {

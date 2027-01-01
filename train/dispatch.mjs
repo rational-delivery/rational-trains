@@ -10,17 +10,16 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { attachLine, sessionOf, watchSaid } from './arrival.mjs';
-import { boardOf, dependsOn, EXIT, headOf, kindRefusal, LIGHTS, notifyCmd, primeStatuses, readAll, readIssues, readTrain as readTrainIssue } from './signal.mjs';
-import { ghText } from '../quality/gh.mjs';
-import { readBatch } from '../lib/code-host/github/batch.mjs';
+import { boardOf, dependsOn, EXIT, headOf, kindRefusal, LIGHTS, notifyCmd, primeStatuses, readAll, readIssues } from './signal.mjs';
+import { boards, portsAt, productRepo, valueOf, webOf } from '../lib/code-host/hosts.mjs';
+import { hostHere, hostRunner } from './gh-bounded.mjs';
 import { boardId } from './board-id.mjs';
 import { planOrder } from '../quality/train-board.mjs';
-import { NAMED_ITEMS } from '../lib/code-host/github/board.mjs';
 // `config` is this file's own name for the tick's settings.
 import { config as deployment, repoOf } from '../lib/config.mjs';
 import { carLines, configuredRoles, EFFORTS, overriddenSaid, refusalText, ROLE_ENV, ROLES, systemDefault, trainLines } from './settings.mjs';
 import { accountOf, choiceOf, configDirOf, envWords, executorPrompt, executorSaid, keyFlags, lastSeen, newSession, onKey, onRelease, prepared, recoveryOf, remoteAccess, remoteSaid, resumeHint, resumeLost, resumeTrain, shellLine, startAfterLock, startByHand, startHeld, trainRoles } from './conductor-start.mjs';
-import { checkPlan, ghOrNull, ghVia, gitRepo, isStale, makeUpAtStart, notCheckedComment, planComment, planSummary } from './plan-check.mjs';
+import { checkPlan, ghVia, gitRepo, isStale, makeUpAtStart, notCheckedComment, planComment, planSummary } from './plan-check.mjs';
 import { plannedTouches, rowsWithoutTouches, touchCells } from './release-queue.mjs';
 import { headLine, lanesWhy, visibleLines, whatsNewRead } from './head-lines.mjs';
 import { collaboratorsOf } from './night-hazards.mjs';
@@ -102,9 +101,13 @@ function runSignal(c, run, { post, env = null }) {
 /** The `**State:**` line is the truth; `none` for no readable line, null when the issue could not be read. */
 const trainState = (c, run, n) => readTrain(c, run, n)?.state ?? null;
 
+/** The product's tracker, by the tick's own tool and time limits; `c.trainRepo` another product's (#670), `c.tracker` one that needs neither. @returns {import('../lib/code-host/port.mjs').IssueTracker} */
+const trackerOf = (c, run) => c.tracker ?? portsAt(hostHere(), c.trainRepo ?? deployment().repo, { gh: ghVia(c.gh, run) }).tracker;
+
 export function readTrain(c, run, n) {
-  const body = ghOrNull(c.gh, run, ['issue', 'view', String(Number(n)), '--repo', c.trainRepo ?? deployment().repo, '--json', 'body', '--jq', '.body']);
-  if (body == null) return null;
+  const r = trackerOf(c, run).issue(Number(n), ['body']);
+  if (!r.ok || !r.value) return null;
+  const body = r.value.body.trim();
   return { state: headOf(body).state ?? 'none', body };
 }
 
@@ -151,7 +154,7 @@ const levelsSaid = (r) => {
 };
 
 function comment(c, run, n, body) {
-  return ghOrNull(c.gh, run, ['issue', 'comment', String(Number(n)), '--repo', deployment().repo, '--body-file', '-'], body) != null;
+  return trackerOf(c, run).comment(Number(n), body).ok;
 }
 
 const FOOTER = `<sub>\`${systemPrefix()}train/dispatch.sh\` (#706); \`docs/designs/train-dispatcher.md\` has the rules.</sub>`;
@@ -405,7 +408,7 @@ function watchPrompt(c, run, notify, n, { dry, now, startedAt = null, sleep = sl
     not = answered.not;
   }
   if (dry) return `would say #${n}'s conductor is at a question for ${minutes} min: ${named.replace(/`/g, '"')}`;
-  const autoMode = AUTO_MODE_DIALOG.test(p.question ?? '') ? ` For Claude Code's "Teach auto mode about your environment?", **Don't show again** is the lasting answer, and the owner's one machine-wide setting ([Train dispatcher](https://github.com/${deployment().repo}/blob/main/docs/designs/train-dispatcher.md)).` : '';
+  const autoMode = AUTO_MODE_DIALOG.test(p.question ?? '') ? ` For Claude Code's "Teach auto mode about your environment?", **Don't show again** is the lasting answer, and the owner's one machine-wide setting ([Train dispatcher](${webOf(productRepo()).file('docs/designs/train-dispatcher.md', 'main')})).` : '';
   const never = p.permission ? `the dispatcher answers a permission prompt No and never Yes (#1534), and this one is still open: ${not}` : 'the dispatcher never answers it (#832)';
   const body = `⏸️ **#${n}'s conductor is waiting at a question** (${utcMinute(now)}): its pane has shown ${named} for ${minutes} min. An unattended conductor stands there until a person answers, and ${never}. Answer it in the pane (\`${attachLine(n, c.deployment, socketFor(c, n))}\`) or from Remote Control "${remoteName(n, c.deployment, c.systemName)}".${autoMode}\n\n${FOOTER}`;
   const push = `Train dispatcher: #${n}'s conductor is waiting at a question for ${minutes} min: "${key}". ${p.permission ? `It is a permission prompt the dispatcher could not answer No (${not}).` : 'Nobody has answered it; the dispatcher never does.'}`;
@@ -425,48 +428,50 @@ export function planOf(body, train = null) {
   return { train: train == null ? null : Number(train), baseline: baselineOf(body), version: headOf(body).version, touches: plannedTouches(body), order: planOrder(body), depends, cells: touchCells(body), noTouchesCell: rowsWithoutTouches(body) };
 }
 
-const carFields = (on) => `number title state body updatedAt milestone { title } labels(first: 30) { nodes { name } }${on ? ` ${NAMED_ITEMS}` : ''}`;
+const CAR_FIELDS = /** @type {const} */ (['number', 'title', 'state', 'body', 'bodyRevision', 'milestone', 'labels']);
 
 const lanesOf = (body) => Number(visibleLines(body).map(([, line]) => line.replace(/\*\*|__/g, '').match(/^\s*[-*+]\s+\[[ xX]\]\s+Lanes\s*:\s*(\d+)\b/i)?.[1]).find(Boolean)) || null;
 
-/** Reads only; throws when the train, its cars or main cannot be read. */
-export function makeUpOf(n, { gh = ghText, repo, read }) {
+/** Reads only; throws when the train, its cars or main cannot be read. Each call names the repository: cron starts the tick outside any checkout. */
+export function makeUpOf(n, { gh = hostRunner, ports = undefined, repo, read = undefined }) {
   const boardNode = boardId({ gh });
-  const issue = readTrainIssue(n, { gh, on: boardNode != null });
-  const body = issue.body ?? '';
+  const { tracker, codeHost } = ports ?? portsAt(hostHere(), deployment().repo, { gh });
+  const issue = valueOf(tracker.issue(Number(n), ['title', 'body', 'milestone']));
+  if (!issue) throw new Error(`no issue #${n}`);
+  const { body } = issue;
   const plan = planOf(body, n);
-  const subIssues = (issue.subIssues?.nodes ?? []).map((s) => ({ number: Number(s.number), open: s.state === 'OPEN' }));
+  const subs = valueOf(tracker.carsOf(Number(n), CAR_FIELDS));
+  const subIssues = subs.map((s) => ({ number: s.number, open: s.state === 'OPEN' }));
+  const others = plan.order.filter((c) => !subs.some((s) => s.number === c));
+  const found = [...subs, ...(others.length ? valueOf(tracker.issuesOf(others, CAR_FIELDS)).map(valueOf) : [])].filter((x) => x != null);
   const numbers = [...new Set([...plan.order, ...subIssues.map((s) => s.number)])];
-  const parts = numbers.map((c) => `c${c}: issueOrPullRequest(number: ${c}) { ... on Issue { ${carFields(boardNode != null)} } }`);
-  const d = readBatch(`t: issue(number: ${Number(n)}) { milestone { title } } ${parts.join(' ')}`, { gh })?.data?.repository;
-  if (!d?.t) throw new Error(`#${n}'s milestone and cars could not be read`);
+  const items = boardNode == null || !found.length ? null : boards.boardItems(gh, found.map((x) => x.number));
   if (boardNode == null) primeStatuses(numbers, { read });
   const cars = {};
-  for (const c of numbers.filter((x) => d[`c${x}`]?.number)) {
-    const node = d[`c${c}`];
-    const lines = carLines(node.body ?? '', c);
-    const board = boardOf(node, boardNode, null, { read });
-    cars[c] = { title: node.title, body: node.body ?? '', updatedAt: node.updatedAt, open: node.state === 'OPEN', effort: lines.set.developerEffort ?? null, size: lines.set.size ?? null, refused: lines.refused, labels: (node.labels?.nodes ?? []).map((l) => l.name), milestone: node.milestone?.title ?? null, onBoard: Boolean(board.itemId), status: board.Status ?? null };
+  for (const { number: c, title, body: text, bodyRevision, state, labels, milestone } of found) {
+    const lines = carLines(text, c);
+    const board = boardOf({ number: c, projectItems: items?.get(c) }, boardNode, null, { read });
+    cars[c] = { title, body: text, bodyRevision, open: state === 'OPEN', effort: lines.set.developerEffort ?? null, size: lines.set.size ?? null, refused: lines.refused, labels, milestone, onBoard: Boolean(board.itemId), status: board.Status ?? null };
   }
   const outside = [...new Set(Object.values(plan.depends).flat())].filter((x) => !numbers.includes(x) && x !== Number(n));
   // What changed under the cars is the start's re-read, never an item of the make-up.
   const check = checkPlan(plan, repo, { changed: false });
   return {
     train: Number(n),
-    title: issue.title ?? '',
+    title: issue.title,
     head: { ...headOf(body), kindRefusal: kindRefusal(body, n), shortName: headLine(body, 'Short name'), manual: headLine(body, 'Manual'), refused: trainLines(body, n).refused },
     whatsNew: whatsNewRead(body),
     lanes: lanesOf(body),
     lanesWhy: lanesWhy(body),
     body,
-    collaborators: collaboratorsOf(gh, deployment().repo),
-    milestone: d.t.milestone?.title ?? null,
+    collaborators: collaboratorsOf(gh, deployment().repo, codeHost),
+    milestone: issue.milestone,
     plan,
     subIssues,
     cars,
-    outside: outside.length ? readIssues(outside, { gh, board: boardNode, read }) : {},
-    vehicles: readAll({ gh, board: boardNode, read }).trains.filter((t) => t.number !== Number(n)).map((t) => ({ number: t.number, state: t.state, kind: t.kind, version: t.version })),
-    prs: JSON.parse(gh(['pr', 'list', '--repo', deployment().repo, '--state', 'open', '--limit', '200', '--json', 'number,title,headRefName,isDraft'])),
+    outside: outside.length ? readIssues(outside, { gh, ports, board: boardNode, read }) : {},
+    vehicles: readAll({ gh, tracker: ports?.tracker, board: boardNode, read }).trains.filter((t) => t.number !== Number(n)).map((t) => ({ number: t.number, state: t.state, kind: t.kind, version: t.version })),
+    prs: valueOf(codeHost.prs({ state: 'open', own: true }, ['number', 'title', 'branch', 'draft'])).map(({ branch, draft, ...pr }) => ({ ...pr, headRefName: branch, isDraft: draft })),
     check,
     files: repo.files(check.head),
   };

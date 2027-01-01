@@ -8,7 +8,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { ghJson, ghText } from '../quality/gh.mjs';
 import { boardOn } from '../quality/board.mjs';
 import { isMain } from '../lib/main.mjs';
 import { DEFAULT_ROUNDS } from '../cloud-reviewer/lib/ladder.mjs';
@@ -21,8 +20,8 @@ import { CAR_DEFAULT, CAR_KEYS, carReviewers, GATING_REVIEWER } from '../lib/rev
 import { modelLabel } from '../lib/model-label.mjs';
 import { ACCOUNT_NAME, ConfigError, EFFORTS, isClaudeName, isEffort, isModelName, loadSettings, overridesOf, PRODUCT_FILE } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
-import { STATUS_ITEMS } from '../lib/code-host/github/board.mjs';
-import { subIssuesOf } from '../lib/code-host/github/issues.mjs';
+import { boards, issueHere, portsOf, productRepo, valueOf } from '../lib/code-host/hosts.mjs';
+import { hostRunner, restTracker } from './gh-bounded.mjs';
 
 // Any other effort the CLI ignores with a warning and runs at its default, which nobody reads in a detached pane.
 export { EFFORTS, isEffort, isModelName };
@@ -355,13 +354,21 @@ export function settingsLines({ car, train = null, settings, version = null }) {
   return lines;
 }
 
-/** A failed read or a refused line is the default, said on stderr: the stricter ladder, never a round nobody allowed. */
-export function lastRoundOf(pr, { gh = ghJson } = {}) {
+/** @typedef {import('../lib/code-host/hosts.mjs').Runner} Runner */
+/** @typedef {import('../lib/code-host/port.mjs').IssueTracker} IssueTracker */
+
+/** The product's ports, on the caller's own runner. @param {Runner} [gh] */
+const portsHere = (gh) => portsOf(productRepo(), { gh });
+
+/** @param {number} car @param {IssueTracker} tracker */
+const linesOf = (car, tracker) => carLines(issueHere(tracker, car, ['body']).body, car);
+
+/** A failed read or a refused line is the default, said on stderr: the stricter ladder, never a round nobody allowed. @param {number | string} pr @param {{ gh?: Runner, ports?: Pick<import('../lib/code-host/hosts.mjs').Ports, 'codeHost' | 'tracker'> }} [o] */
+export function lastRoundOf(pr, { gh, ports = portsHere(gh) } = {}) {
   try {
-    const view = gh(['pr', 'view', String(pr), '--json', 'headRefName,closingIssuesReferences']);
-    const car = Number(String(view.headRefName ?? '').match(/(?:^|\/)(\d+)-/)?.[1]) || view.closingIssuesReferences?.[0]?.number;
+    const car = valueOf(ports.codeHost.carOf(Number(pr)));
     if (!car) return DEFAULT_ROUNDS;
-    const { set, refused } = carLines(gh(['issue', 'view', String(car), '--json', 'body']).body, car);
+    const { set, refused } = linesOf(car, ports.tracker);
     for (const r of refused.filter((r) => r.key === 'reviewRounds')) process.stderr.write(`== ${refusalText(r)}: ${DEFAULT_ROUNDS} rounds\n`);
     return set.reviewRounds ?? DEFAULT_ROUNDS;
   } catch (error) {
@@ -373,18 +380,18 @@ export function lastRoundOf(pr, { gh = ghJson } = {}) {
 /**
  * Null without one or with one carLines refuses; throws when the issue cannot be read.
  * @param {number} issue
- * @param {{ gh?: (args: string[]) => any }} [o]
+ * @param {{ gh?: Runner, tracker?: IssueTracker }} [o]
  * @returns {CarSize | null}
  */
-export const carSizeOf = (issue, { gh = ghJson } = {}) => carLines(gh(['issue', 'view', String(issue), '--json', 'body']).body, issue).set.size ?? null;
+export const carSizeOf = (issue, { gh, tracker = portsHere(gh).tracker } = {}) => linesOf(issue, tracker).set.size ?? null;
 
 /**
  * #2096: the car's own **Reviewers:** line, null without one or with one carLines refuses; throws when the issue cannot be read.
  * @param {number} issue
- * @param {{ gh?: (args: string[]) => any }} [o]
+ * @param {{ gh?: Runner, tracker?: IssueTracker }} [o]
  * @returns {string[] | null}
  */
-export const carReviewersOf = (issue, { gh = ghJson } = {}) => carLines(gh(['issue', 'view', String(issue), '--json', 'body']).body, issue).set.reviewers ?? null;
+export const carReviewersOf = (issue, { gh, tracker = portsHere(gh).tracker } = {}) => linesOf(issue, tracker).set.reviewers ?? null;
 
 export const EXIT = { go: 0, unreadable: 1, hold: 2, stop: 3, usage: 64 };
 
@@ -612,28 +619,34 @@ export function table({ train, post = false, io, defaults, quiet = false }) {
 }
 
 /**
- * #2293: the train's body and each car's, with its Status (the board's, else the journal's `statuses`), by the reader.
- * @param {number} train @param {{ gh?: typeof ghText, on?: boolean, statuses?: ((issues: number[]) => Map<number, { status: string | null }>) | null }} [o]
+ * #2293: the train's body and each car's, with its Status: the board's, in the same read, else the journal's `statuses`.
+ * @param {number} train @param {{ gh?: Runner, tracker?: IssueTracker, on?: boolean, statuses?: ((issues: number[]) => Map<number, { status: string | null }>) | null }} [o]
  */
-export function trainAndCars(train, { gh = ghText, on = boardOn(), statuses = null } = {}) {
-  if (!on && !statuses) throw new Error("no board: the cars' Status is the journal's, and no reader of it was given (liveIoOf gives one)");
-  const { issue, nodes } = subIssuesOf(train, ['number', 'body', ...(on ? [STATUS_ITEMS] : [])], { own: ['body'], gh });
-  const journal = on ? null : statuses?.(nodes.map((n) => n.number));
-  const statusOf = (n) => (journal ? journal.get(n.number)?.status ?? null : (n.projectItems?.nodes ?? []).find((i) => i?.project?.number === config().boardNumber)?.fieldValueByName?.name ?? null);
-  return { body: issue.body ?? '', cars: nodes.map((n) => ({ number: n.number, body: n.body ?? '', status: statusOf(n) })) };
+export function trainAndCars(train, { gh = hostRunner, tracker = portsHere(gh).tracker, on = boardOn(), statuses = null } = {}) {
+  if (on) {
+    const { issue, nodes } = boards.trainOnBoard(train, { gh });
+    const statusOf = (n) => (n.projectItems?.nodes ?? []).find((i) => i?.project?.number === config().boardNumber)?.fieldValueByName?.name ?? null;
+    return { body: issue.body ?? '', cars: nodes.map((n) => ({ number: n.number, body: n.body ?? '', status: statusOf(n) })) };
+  }
+  if (!statuses) throw new Error("no board: the cars' Status is the journal's, and no reader of it was given (liveIoOf gives one)");
+  const { issue, cars } = valueOf(tracker.withCars(Number(train), ['body'], ['number', 'body']));
+  const journal = statuses(cars.map((c) => c.number));
+  return { body: issue.body, cars: cars.map((c) => ({ ...c, status: journal.get(c.number)?.status ?? null })) };
 }
 
-const liveIo = {
-  body: (n) => ghText(['issue', 'view', String(Number(n)), '--repo', config().repo, '--json', 'body', '--jq', '.body']),
-  trainAndCars,
-  edit: (n, body) => ghText(['issue', 'edit', String(Number(n)), '--repo', config().repo, '--body-file', '-'], body),
-};
+/** What `table` reads and writes, through the tracker. @param {{ tracker: IssueTracker } & Omit<Parameters<typeof trainAndCars>[1], 'tracker'>} o */
+export const trackerIo = ({ tracker, ...o }) => ({
+  body: (n) => issueHere(tracker, n, ['body']).body,
+  trainAndCars: (train) => trainAndCars(train, { tracker, ...o }),
+  edit: (n, body) => valueOf(tracker.editIssue(Number(n), { body })),
+});
 
 /** journal-statuses.mjs is loaded only with no board: the gate's own read of its settings stays this light. */
 async function liveIoOf(on = boardOn()) {
-  if (on) return liveIo;
+  const { tracker } = portsHere();
+  if (on) return trackerIo({ tracker, on });
   const { journalStatuses } = await import('../quality/journal-statuses.mjs');
-  return { ...liveIo, trainAndCars: (/** @type {number} */ train) => trainAndCars(train, { on, statuses: (issues) => journalStatuses(issues) }) };
+  return trackerIo({ tracker, on, statuses: (issues) => journalStatuses(issues) });
 }
 
 /** A body it lacks is an issue that could not be read; an edit is written back into the file. */
@@ -663,7 +676,7 @@ const USAGE = 'usage: ' + systemPrefix() + 'train/settings.mjs --car <N> [--trai
 const refusedConfig = (error) => `settings: REFUSED ${error.message} The configuration is fixed where it was set; nothing starts on a default in its place (#1441)`;
 
 /** The gate answers now: over REST, with no wait on a rate limit. @param {number} train */
-const bodyNow = (train) => ghText(['api', `repos/${config().repo}/issues/${train}`, '--jq', '.body // ""'], undefined, { waits: [], timeout: 20_000 });
+const bodyNow = (train) => issueHere(restTracker((args, input, opts) => hostRunner(args, input, { ...opts, waits: [], timeout: 20_000 })), train, ['body']).body;
 
 /**
  * #2597: who runs the train's lanes, for their share of the reserve; `why` when that is not known, `refused` for a line

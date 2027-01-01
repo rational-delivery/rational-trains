@@ -60,10 +60,10 @@ Every run is also kept under its id in `~/.rational-trains/market/<run>/` (`--ru
 Owner and repository: `node rational-trains/lib/config.mjs --show` (`RT_REPO_OWNER`, `RT_REPO_NAME`).
 
 ```bash
-gh api graphql -f query='query($o:String!,$r:String!){repository(owner:$o,name:$r){id discussionCategories(first:25){nodes{id name}}}}' -f o=<owner> -f r=<repo>
-gh api graphql -f query='mutation($repo:ID!,$cat:ID!,$title:String!,$body:String!){createDiscussion(input:{repositoryId:$repo,categoryId:$cat,title:$title,body:$body}){discussion{id url}}}' \
+node rational-trains/train/host.mjs api graphql -f query='query($o:String!,$r:String!){repository(owner:$o,name:$r){id discussionCategories(first:25){nodes{id name}}}}' -f o=<owner> -f r=<repo>
+node rational-trains/train/host.mjs api graphql -f query='mutation($repo:ID!,$cat:ID!,$title:String!,$body:String!){createDiscussion(input:{repositoryId:$repo,categoryId:$cat,title:$title,body:$body}){discussion{id url}}}' \
   -f repo=<repository id> -f cat=<the Ideas category id> -f title="<the printed title>" -F body=@<out>/discussion.md
-gh api graphql -f query='mutation($d:ID!,$body:String!){addDiscussionComment(input:{discussionId:$d,body:$body}){comment{url}}}' \
+node rational-trains/train/host.mjs api graphql -f query='mutation($d:ID!,$body:String!){addDiscussionComment(input:{discussionId:$d,body:$body}){comment{url}}}' \
   -f d=<the discussion id> -F body=@<out>/method.md
 ```
 

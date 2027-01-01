@@ -10,6 +10,9 @@ const restFieldId = (key) => 9100 + KEYS.indexOf(key);
 /** The board's fields as REST lists them: each FIELDS key under its node id. */
 const restFields = () => KEYS.map((name) => ({ id: restFieldId(name), node_id: FIELDS[name], name, data_type: name === 'Version' ? 'text' : 'single_select' }));
 
+/** @param {any} n */
+const homeOf = (n) => n.repository?.nameWithOwner ?? config().repo;
+
 /** An issue as REST answers it. @param {any} n */
 const restOf = (n) => ({
   number: n.number,
@@ -17,7 +20,8 @@ const restOf = (n) => ({
   state: String(n.state ?? 'OPEN').toLowerCase(),
   body: n.body ?? '',
   node_id: n.id ?? `I_${n.number}`,
-  ...(n.repository?.nameWithOwner ? { repository_url: `https://api.github.com/repos/${n.repository.nameWithOwner}` } : {}),
+  html_url: `https://github.com/${homeOf(n)}/issues/${n.number}`,
+  repository_url: `https://api.github.com/repos/${homeOf(n)}`,
 });
 
 /** The REST item of an issue: its item on `board` (or one naming no project), the values keyed by REST field id. @param {any} n @param {string | null} board */
@@ -67,7 +71,7 @@ export function restTrains(w) {
     [/^(users|orgs)\/[^/]+\/projectsV2\/\d+\/fields$/, () => [w.fields ?? restFields()]],
     [/^(users|orgs)\/[^/]+\/projectsV2\/\d+\/items$/, (_, p) => boardItems(p)],
     [/^search\/issues$/, (_, p, args) => search(p, args)],
-    [/^repos\/[^/]+\/[^/]+\/issues\/(\d+)\/sub_issues$/, (m) => [(byNumber(m[1])?.subIssues?.nodes ?? []).map((/** @type {any} */ s) => ({ number: s.number, state: String(s.state).toLowerCase() }))]],
+    [/^repos\/[^/]+\/[^/]+\/issues\/(\d+)\/sub_issues$/, (m) => [(byNumber(m[1])?.subIssues?.nodes ?? []).map((/** @type {any} */ s) => ({ ...restOf(s), parent_issue_url: `https://api.github.com/repos/${config().repo}/issues/${m[1]}` }))]],
     [/^repos\/[^/]+\/[^/]+\/issues$/, (_, p) => (p.get('labels') === 'blocks-trains' ? [blockers] : null)],
     [/^repos\/[^/]+\/[^/]+\/issues\/(\d+)$/, (m, _, args) => (args.some((a) => /^(--method|-X)$/.test(String(a))) || !byNumber(m[1]) ? null : restOf(byNumber(m[1])))],
   ];

@@ -51,10 +51,14 @@ async function wizard(root, { machine = NO_GCLOUD, keys = SUBSCRIPTION, answers 
         const r = spawnSync(file, args, { encoding: 'utf8' });
         return { status: r.status, stdout: r.stdout, stderr: r.stderr };
       }
-      if (file === 'gh' && args.join(' ') === 'api user --jq .login') return { status: login ? 0 : 1, stdout: login ? `${login}\n` : '', stderr: '' };
       return { status: 0, stdout: file === 'gcloud' && job ? `${GEMINI_JOB}\n` : '', stderr: '' };
     },
-    gh: () => assert.fail('gh was asked'),
+    gh: (args) => {
+      ran.push(['gh', ...args]);
+      if (args.join(' ') !== 'api user') return assert.fail(`gh was asked ${args.join(' ')}`);
+      if (!login) throw new Error('gh names no one');
+      return JSON.stringify({ id: 7, login });
+    },
     say: (line) => said.push(line),
     ask: async (question) => (said.push(question), tty),
     prompt: async () => '',

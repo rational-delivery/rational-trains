@@ -22,7 +22,7 @@ import { methodologyVersion } from '../lib/methodology.mjs';
 import { reviewsDir } from '../lib/reviewers.mjs';
 import { bqIso, utcMinute } from '../lib/time.mjs';
 import { prompt } from '../lib/prompts.mjs';
-import { ghRun } from '../quality/gh.mjs';
+import { productPorts } from '../lib/code-host/hosts.mjs';
 import { CODEX_RATES_FILE, priceOf, rateWarning as warningOf, readLocal } from '../quality/rates/index.mjs';
 
 export { scrub, scrubPosted } from './lib/scrub.mjs';
@@ -562,9 +562,7 @@ async function main() {
   if (unpriced) process.stderr.write(`${unpriced}\n`);
   const extra = { model: a.model, effort: a.effort, timeoutMs: Number(a.timeout) * 1000, rates, login };
   if (release) {
-    // Loaded here: the Gemini job's image holds this file and not the code host's adapter.
-    const { githubHost } = await import('../lib/code-host/github/pr.mjs');
-    const host = githubHost({ sh: (_cmd, args) => ghRun(args, NET) });
+    const host = productPorts(NET).codeHost;
     const done = await releaseReview({ pr: release.pr, trainIssue: release.train, repo, host, out, post: a.post, extra });
     return void process.stdout.write(JSON.stringify({ kind: 'codex-release-review', ...done }) + '\n');
   }

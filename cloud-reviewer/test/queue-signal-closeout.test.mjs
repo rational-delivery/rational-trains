@@ -13,6 +13,8 @@ import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs
 import { copySystem, oneSide } from '../../ci/test/fixtures/product.mjs';
 import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
 import { OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
+import { COMMENTED, issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
+import { trackerAnswer } from '../../ci/test/fixtures/tracker-gh.mjs';
 
 const ROOT = productRoot();
 const git = (cwd) => (...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -94,7 +96,8 @@ function standIn(work, { lag, onLook = () => {} }) {
       }
       if (args[1] === 'view' && args.includes('state')) return merged ? 'MERGED\n' : 'OPEN\n';
       if (args[1] === 'view' && args.includes('mergeCommit')) return `${'c'.repeat(40)}\n`;
-      if (args[0] === 'api' && /\/sub_issues/.test(args[1])) return '[]\n';
+      const tracked = trackerAnswer(args);
+      if (tracked !== null) return tracked;
       return '';
     }
     if (cmd === 'git' && args[0] === 'push') {
@@ -246,8 +249,8 @@ function dispatcher({ duringSignal = () => {} } = {}) {
       duringSignal(c);
       return r(0, GREEN);
     }
-    if (cmd === 'GH' && args[1] === 'view') return r(0, '**Short name:** Cart\n**State:** ready\n');
-    if (cmd === 'GH' && args[1] === 'comment') return r(0);
+    if (cmd === 'GH' && args[1] === 'view') return r(0, issueSaid('**Short name:** Cart\n**State:** ready\n'));
+    if (cmd === 'GH' && args[1] === 'comment') return r(0, COMMENTED);
     if (cmd === 'TMUX' && args[2] === 'has-session') return r(sessions.has(args[4].replace(/^=/, '')) ? 0 : 1, '', 'no server running');
     if (cmd === 'TMUX' && args[2] === 'new-session') return sessions.add(args[args.indexOf('-s') + 1]), r(0);
     if (cmd === 'TMUX' && args[2] === 'list-sessions') return r(1, '', `no server running on /tmp/tmux-1000/${OLD_MACHINE_NAMES.socket}\n`);

@@ -122,7 +122,7 @@ function standIn() {
   fs.writeFileSync(path.join(repo, 'src/app.js'), 'export const a = 2;\n');
   git(repo, 'commit', '-q', '-am', 'change');
   const head = git(repo, 'rev-parse', 'HEAD');
-  const view = { number: 7, title: `A change ${KEY}`, headRefOid: head, baseRefName: 'main', state: 'OPEN' };
+  const view = { number: 7, title: `A change ${KEY}`, headRefOid: head, headRefName: 'a-branch', baseRefName: 'main', state: 'OPEN' };
   fs.writeFileSync(path.join(bin, 'gh'), `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(JSON.stringify(view))});\n`, { mode: 0o755 });
   const claude = `#!${process.execPath}
 const fs = require('fs');

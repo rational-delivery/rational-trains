@@ -10,9 +10,11 @@ import { pressStar, starAsk, starBox } from '../../hooks/train-pane.mjs';
 import { PUBLIC_SOURCE, systemRoot } from '../../lib/system-root.mjs';
 import { starPill, starView } from '../../train/ops/core/star.mjs';
 import { readStar, STAR_EVERY_MS, STAR_FILE, STAR_RETRY_MS, starFile, starSource } from '../../train/ops/node/star-source.mjs';
+import { sourceAnswer } from './fixtures/gh-answers.mjs';
 
 const ROOT = systemRoot();
 const REPO = PUBLIC_SOURCE;
+const PAGE = `https://github.com/${REPO}`;
 const QUIET = { ok: true, findings: [] };
 const RED = { ok: true, findings: [{ id: 'f', signal: 's', severity: 'red', what: 'x' }] };
 const E = new Proxy({}, { get: (_, type) => (props) => ({ type, props }) });
@@ -26,7 +28,7 @@ const withDir = async (fn) => {
   }
 };
 
-/** A gh that logs each ask and answers the private flag, then the star with `starred` (204 or 404), or exits `code`. */
+/** A gh that logs each ask and answers the repository, then the star with `starred` (204 or 404), or exits `code`. */
 function standIn(dir, { starred = '204', code = 0 } = {}) {
   const file = path.join(dir, `gh-${starred}-${code}`);
   const asked = path.join(dir, 'asked.log');
@@ -34,7 +36,7 @@ function standIn(dir, { starred = '204', code = 0 } = {}) {
 const a = process.argv.slice(2);
 require('fs').appendFileSync(${JSON.stringify(asked)}, a.join(' ') + '\\n');
 if (${code}) { process.stderr.write('To get started with GitHub CLI, please run:  gh auth login'); process.exit(${code}); }
-if (a[1].startsWith('repos/')) console.log('false');
+if (a[1].startsWith('repos/')) console.log(${JSON.stringify(sourceAnswer())});
 else if (${JSON.stringify(starred)} === '204') process.exit(0);
 else { process.stderr.write('gh: Not Found (HTTP 404)'); process.exit(1); }
 `, { mode: 0o755 });
@@ -44,7 +46,7 @@ else { process.stderr.write('gh: Not Found (HTTP 404)'); process.exit(1); }
 const nodesOf = (n) => (n == null ? [] : [n, ...[n.props?.children ?? []].flat().flatMap((c) => (c && typeof c === 'object' ? nodesOf(c) : []))]);
 const kinds = (n) => nodesOf(n).map((x) => x.type);
 const star = (data) => ({ data, at: 0, reading: false, pressing: false, thanked: false, gone: false, failed: null });
-const answer = (state, more = {}) => ({ state, error: null, repo: REPO, ms: 1, read_at: new Date().toISOString(), gh: true, ...more });
+const answer = (state, more = {}) => ({ state, error: null, repo: REPO, url: PAGE, ms: 1, read_at: new Date().toISOString(), gh: true, ...more });
 
 /** A fake `$`: `gh` the PUT's exit, and the star source's `--now` answer. */
 function fake({ gh = 0, now = answer('starred') } = {}) {
@@ -138,7 +140,7 @@ test('#1654 a read that started before the press cannot undo the press in the sh
   const slow = path.join(dir, 'gh-slow');
   fs.writeFileSync(slow, `#!${process.execPath}
 const fs = require('fs');
-const answer = () => (process.argv[3].startsWith('repos/') ? console.log('false') : (process.stderr.write('gh: Not Found (HTTP 404)'), process.exit(1)));
+const answer = () => (process.argv[3].startsWith('repos/') ? console.log(${JSON.stringify(sourceAnswer())}) : (process.stderr.write('gh: Not Found (HTTP 404)'), process.exit(1)));
 const wait = () => (fs.existsSync(${JSON.stringify(open)}) ? answer() : setTimeout(wait, 20));
 wait();
 `, { mode: 0o755 });

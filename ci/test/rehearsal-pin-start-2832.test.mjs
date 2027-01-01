@@ -33,6 +33,7 @@ async function removed() {
   fs.renameSync(path.join(bin, 'gh'), path.join(bin, 'gh-of-the-world'));
   fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
 case "$*" in
+  *--paginate*/milestones*) ;;
   *search/issues*|*graphql*|*--paginate*) [ ! -f '${offline}' ] || { echo 'could not reach GitHub' >&2; exit 1; }; SEAMLESS_HUB='${w.hub}' exec '${process.execPath}' '${FAKES}' gh "$@" ;;
   'project view'*) echo PVT_1; exit ;;
 esac

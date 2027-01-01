@@ -187,7 +187,7 @@ function world(store) {
   const [bin, answers] = [path.join(home, 'bin'), path.join(home, 'answers')];
   write(path.join(bin, 'oras'), `#!/bin/sh\n[ "$1" = resolve ] && echo '${DIGEST}'\n`);
   fs.chmodSync(path.join(bin, 'oras'), 0o755);
-  write(path.join(answers, 'gh.out'), `${PR}\n`);
+  write(path.join(answers, 'gh.out'), `${JSON.stringify([{ number: PR }])}\n`);
   write(path.join(answers, 'gcloud.out'), 'stand-in-token\n');
   const cloud = path.join(home, 'cloud.db');
   const journal = store === 'sqlite' ? path.join(stateDir(home, null), 'journal.db') : cloud;

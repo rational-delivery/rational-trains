@@ -7,7 +7,7 @@ import path from 'node:path';
 
 import { fakeHost } from '../../lib/code-host/fake.mjs';
 import { loadSettings, TRANSPORTS } from '../../lib/settings.mjs';
-import { ghRun } from '../../quality/gh.mjs';
+import { ghRun } from '../../lib/code-host/github/gh/run.mjs';
 
 const ISSUE = { number: 12, title: 'A car', body: 'b', state: 'open', labels: [], html_url: 'https://github.com/o/r/issues/12' };
 const VIEW = ['issue', 'view', '12', '--repo', 'o/r', '--json', 'title', '--jq', '.title'];

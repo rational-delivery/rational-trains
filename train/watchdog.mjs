@@ -247,7 +247,7 @@ function beats({ dir, now = new Date(), staleMin, dryRun = false, notify = defau
       sent.push({ train: hb.train, ...s, delivered: false });
       continue;
     }
-    const delivered = notify(hb.train, s.message, hb.repo, { systemName: hb.systemName, episode: `heartbeat ${hb.at}` }) === true;
+    const delivered = notify(hb.train, s.message, hb.repo, { systemName: hb.systemName, episode: `heartbeat ${hb.at}`, host: hb.host }) === true;
     // A beat written during the notice is newer than what was read: keep it, not marked as reported.
     const fresh = readHeartbeat(file);
     if (delivered && fresh?.at === hb.at) fs.writeFileSync(file, JSON.stringify({ ...fresh, notifiedAt: now.toISOString() }));
@@ -281,11 +281,21 @@ function pushHeld(severity, root = stateRoot()) {
   return !LETS_THROUGH[Object.hasOwn(LETS_THROUGH, level) ? level : 'important'].includes(severity);
 }
 
-/** True when the comment went; null where none was tried. */
-function commentOn(train, repo, message) {
-  if (!repo) return null;
+/** For a beat of a release before #2914, which names no host: every such one is on GitHub. @param {string} repo @param {number | string} train */
+const beforeHosts = (repo, train) => ['gh', 'issue', 'comment', String(train), '--repo', repo, '--body'];
+
+/** The command that comments on the train, in its beat's own words. @param {HostWords | null | undefined} host @param {string | null} repo @param {number | string} train @returns {string[]} */
+function commandOf(host, repo, train) {
+  if (!host) return repo ? beforeHosts(repo, train) : [];
+  const { comment } = host;
+  return Array.isArray(comment) && comment.every((a) => typeof a === 'string') ? comment : [];
+}
+
+/** True when the comment went; null where none was tried. @param {string[]} argv @param {string} message */
+function commentOn([tool, ...args], message) {
+  if (!tool) return null;
   try {
-    execFileSync('gh', ['issue', 'comment', String(train), '--repo', repo, '--body', `⚠️ ${message}`], { stdio: 'ignore', timeout: 60_000 });
+    execFileSync(tool, [...args, `⚠️ ${message}`], { stdio: 'ignore', timeout: 60_000 });
     return true;
   } catch {
     // The other channel may still reach him.
@@ -293,11 +303,13 @@ function commentOn(train, repo, message) {
   }
 }
 
-/** True when at least one channel took the message; a held push (#1651) is said only where no comment was tried (#1766). */
-function defaultNotify(train, message, fromBeat = null, { systemName = null, episode = message } = {}) {
+/** @typedef {{ issue?: string, comment?: string[] }} HostWords the beat's `host` (#2914): an issue's address and the command that comments on the train */
+
+/** True when at least one channel took the message; a held push (#1651) is said only where no comment was tried (#1766). @param {number | string} train @param {string} message @param {string | null} [fromBeat] @param {{ systemName?: string | null, episode?: string, host?: HostWords | null }} [o] */
+function defaultNotify(train, message, fromBeat = null, { systemName = null, episode = message, host = null } = {}) {
   const repo = repoOf(fromBeat);
-  const commented = commentOn(train, repo, message);
-  const pushed = pushOf(message, { repo, systemName, train: Number(train) || null, episode });
+  const commented = commentOn(commandOf(host, repo, train), message);
+  const pushed = pushOf(message, { repo, issueUrl: host?.issue, systemName, train: Number(train) || null, episode });
   return commented === true || pushed.delivered || (pushed.held && commented === null);
 }
 
@@ -310,14 +322,14 @@ const pushAction = (message) => {
 /**
  * The push channel at severity action: whether it took the message, and whether the level (#1651) held it. With no command, or
  * notify.sh's no topic, the push is handed to the running conductor (#2378); an empty command, the owner's No, sends nothing.
- * @param {string} message @param {{ repo: string | null, systemName: string | null, train?: number | null, episode?: string }} o
+ * @param {string} message @param {{ repo: string | null, issueUrl?: string | null, systemName: string | null, train?: number | null, episode?: string }} o
  */
-function pushOf(message, { repo, systemName, train = null, episode = message }) {
+function pushOf(message, { repo, issueUrl = null, systemName, train = null, episode = message }) {
   const deployment = ownDeployment();
   // #1651: a conductor gone silent waits for the owner.
   const held = pushHeld('action');
   if (held || pushOff(deployment, process.env)) return { delivered: false, held };
-  const r = pushRun(message, { repo, deployment, systemName });
+  const r = pushRun(message, { repo, issueUrl, deployment, systemName });
   if (r?.status === 0) return { delivered: true, held };
   return { delivered: pushHanded(r, message, { train, deployment, episode }), held };
 }
@@ -325,10 +337,10 @@ function pushOf(message, { repo, systemName, train = null, episode = message }) 
 /** The deployment's own No, or an empty command, the owner's No: nothing is sent. @param {string | undefined} deployment @param {NodeJS.ProcessEnv} env */
 export const pushOff = (deployment, env) => (deployment !== undefined && pushDeclined(deployment)) || (Object.hasOwn(env, 'WATCHDOG_NOTIFY_CMD') && !env.WATCHDOG_NOTIFY_CMD?.trim());
 
-/** null where no command is set. @param {string} message @param {{ repo: string | null, deployment: string | undefined, systemName: string | null }} o */
-function pushRun(message, { repo, deployment, systemName }) {
+/** null where no command is set. @param {string} message @param {{ repo: string | null, issueUrl: string | null, deployment: string | undefined, systemName: string | null }} o */
+function pushRun(message, { repo, issueUrl, deployment, systemName }) {
   const cmd = notifyCommand();
-  return cmd ? spawnSync('sh', ['-c', cmd], { input: message, env: pushEnv(repo, deployment, systemName), stdio: ['pipe', 'ignore', 'ignore'], timeout: 60_000 }) : null;
+  return cmd ? spawnSync('sh', ['-c', cmd], { input: message, env: pushEnv(repo, deployment, systemName, { ...process.env, ...(issueUrl ? { RT_ISSUE_URL: issueUrl } : {}) }), stdio: ['pipe', 'ignore', 'ignore'], timeout: 60_000 }) : null;
 }
 
 /**

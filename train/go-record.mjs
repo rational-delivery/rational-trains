@@ -5,10 +5,11 @@
 import { parseArgs } from 'node:util';
 
 import { isMain } from '../lib/main.mjs';
-import { identity, notOwner } from '../lib/code-host/github/owners.mjs';
+import { issueHere, portsAt, valueOf } from '../lib/code-host/hosts.mjs';
+import { wordsHere } from '../lib/code-host/words.mjs';
 import { config } from '../lib/config.mjs';
-import { ghText } from '../quality/gh.mjs';
-import { chatLine, chatOf, chatsOf, goAgain, trainBodyNow, withChatGo } from './head-lines.mjs';
+import { hostHere } from './gh-bounded.mjs';
+import { chatLine, chatOf, chatsOf, goAgain, withChatGo } from './head-lines.mjs';
 import { ownersNow } from './plan-digest.mjs';
 
 /** @typedef {import('./head-lines.mjs').Chat} Chat */
@@ -23,7 +24,7 @@ export const AUTHORITY_CHAT = 'authority_chat:';
 const WINDOW = Object.freeze({ before: 10 * 60_000, after: 2 * 3_600_000 });
 
 /** The go section's link, never the bare issue. @param {string} repo owner/name @param {number} train */
-export const goLink = (repo, train) => `https://github.com/${repo}/issues/${Number(train)}#${GO_ANCHOR}`;
+export const goLink = (repo, train) => `${hostHere().web(repo).issue(Number(train))}#${GO_ANCHOR}`;
 
 const oneLine = (/** @type {string} */ s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
@@ -50,10 +51,11 @@ export const chatValue = (chat, digest = null) =>
 /**
  * #2302: the go the owner gave in this session's chat, recorded where the go is read: the edit that ticks the boxes
  * carries the words, and a comment says who, when and what. Throws before any write on a refusal.
- * @param {{ train: number, owner: string, words: string, at?: string, authority?: boolean, gh?: typeof ghText, owners?: string[] | null, repo?: string }} o
+ * @param {{ train: number, owner: string, words: string, at?: string, authority?: boolean, gh?: import('../lib/code-host/hosts.mjs').Runner, repo?: string, tracker?: import('../lib/code-host/port.mjs').IssueTracker, owners?: string[] | null }} o
  */
-export function recordGo({ train, owner, words, at = new Date().toISOString(), authority = false, gh = ghText, owners = ownersNow(), repo = config().repo }) {
+export function recordGo({ train, owner, words, at = new Date().toISOString(), authority = false, gh, repo = config().repo, tracker = portsAt(hostHere(), repo, { gh }).tracker, owners = ownersNow() }) {
   if (!Number.isInteger(train) || train <= 0) throw new Error('--train: the train is its issue number');
+  const { identity, notOwner } = wordsHere();
   const who = identity(owner);
   if (!who) throw new Error(`--owner: "${owner}" is no login`);
   if (!oneLine(words)) throw new Error("--words: the owner's words, quoted, are the record");
@@ -62,13 +64,13 @@ export function recordGo({ train, owner, words, at = new Date().toISOString(), a
   const refused = notOwner(who, owners);
   if (refused) throw new Error(`${refused} is not one of RT_OWNERS (${owners?.join(', ')}): only an owner's word gives the go`);
   const chat = { owner: who, at: when.toISOString(), words: oneLine(words), authority };
-  const edit = (/** @type {string} */ body) => gh(['issue', 'edit', String(train), '--repo', repo, '--body-file', '-'], body);
-  const now = trainBodyNow(train, { gh, repo });
+  const edit = (/** @type {string} */ body) => valueOf(tracker.editIssue(train, { body }));
+  const now = issueHere(tracker, train, ['body']).body;
   const again = goAgain(now);
   if (again) edit(again);
   edit(withChatGo(again ?? now, chat));
   const said = `${chatLine(chat)}\n\nRecorded by a session on the owner's direct instruction in its own conversation (#2302). Authority: ${authority ? 'ticked on these words, which hand over the merges' : 'not ticked on these words, which do not hand over the merges'}.`;
-  gh(['issue', 'comment', String(train), '--repo', repo, '--body-file', '-'], said);
+  valueOf(tracker.comment(train, said));
   return [`== #${train}: ${chatLine(chat)}`, `== the go's grant names ${who}; the edit's author is the recorder. The next ingestion records it as ${GO_CHAT}<edit>: ${goLink(repo, train)}`];
 }
 

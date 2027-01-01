@@ -247,7 +247,7 @@ test('#1719 L3: a post is refused when the journal is the authority and its roun
   assert.doesNotThrow(() => roundsWritten(93, { own: { ok: false } }, { from: 'file', rounds: [{ head: H1 }] }), 'before the activation the file is the authority');
   assert.doesNotThrow(() => roundsWritten(93, null, { from: 'journal', rounds: [] }), 'no round, nothing to write');
   const src = fs.readFileSync(path.join(systemRoot(), 'cloud-reviewer/car-report.mjs'), 'utf8');
-  assert.match(src, /= await recordedBody\(pr, car, view\.headRefOid(?:, \{ carIssue[^\n]* \})?\);\n {4}roundsWritten\(pr, recorded\.rounds, \{ from: loaded\.from, rounds: car\.rounds \}\);\n(?:.*\n){0,3} {4}if \(mine\) gh\(/, 'before the comment');
+  assert.match(src, /= await recordedBody\(pr, car, view\.headRefOid(?:, \{ carIssue[^\n]* \})?\);\n {4}roundsWritten\(pr, recorded\.rounds, \{ from: loaded\.from, rounds: car\.rounds \}\);\n(?:.*\n){0,3} {4}postReport\(pr, body, codeHost\);/, 'before the comment');
 });
 
 // protects: the journal's scrubbed copy standing for this host's raw round, so a repeated finding takes a new key and an older verdict wins (#1719, Claude's L2, Codex's C1)

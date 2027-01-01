@@ -4,15 +4,17 @@
 // the write store, never the local copy (#1339), to decide a forward move. A stale read can only repeat a move, which
 // timings() takes as the first In Progress and the last Ready before Done: the second exception to journal.mjs's
 // "a writer never reads back its own write".
-import { ghText } from './gh.mjs';
+import { hostText } from './host.mjs';
 import { journalStatuses, statusesSql } from './journal-statuses.mjs';
 import { querySync } from './journal-sync.mjs';
 import { record } from './record.mjs';
 import { eventRow } from './reviews.mjs';
 import { BOARD, boardFields, boardOn, fieldOf, itemState } from './board.mjs';
-import { statusItemOf, writeValues } from '../lib/code-host/github/board.mjs';
+import { boards } from '../lib/code-host/hosts.mjs';
 import { STATUS_STAGES as STAGE_OF } from './board-fields.mjs';
 import { STATUS_ORDER as ORDER } from '../lib/board-names.mjs';
+
+const { statusItemOf, writeValues } = boards;
 
 export { STAGE_OF };
 export { journalStatuses, statusesSql };
@@ -45,7 +47,7 @@ export function primeStatuses(issues, { read = querySync } = {}) {
   for (const [n, seen] of journalStatuses(issues, { read })) known.set(n, seen);
 }
 
-export function readStatus(issue, { gh = ghText, on = boardOn(), read = querySync } = {}) {
+export function readStatus(issue, { gh = hostText, on = boardOn(), read = querySync } = {}) {
   if (!on) {
     const n = Number(issue);
     if (!known.has(n)) primeStatuses([n], { read });
@@ -113,8 +115,8 @@ async function moveOnBoard(issue, status, { gh, recordImpl, now, source, from, k
 
 // Never throws. A Status the tools do not know (a person's "Paused") is refused, never overwritten. `reopen`: Ready or
 // Done back to In Progress only, the one backward move.
-/** @param {number | string} issue @param {string} status @param {{ gh?: typeof ghText, recordImpl?: typeof record, now?: Date | string, source?: string, from?: string[] | null, key?: string | number | null, on?: boolean | null, read?: typeof querySync, car?: boolean, reopen?: boolean }} [opts] */
-export async function moveStatus(issue, status, { gh = ghText, recordImpl = record, now = new Date(), source, from = null, key = null, on = null, read = writeStoreRead, car = false, reopen = false } = {}) {
+/** @param {number | string} issue @param {string} status @param {{ gh?: typeof hostText, recordImpl?: typeof record, now?: Date | string, source?: string, from?: string[] | null, key?: string | number | null, on?: boolean | null, read?: typeof querySync, car?: boolean, reopen?: boolean }} [opts] */
+export async function moveStatus(issue, status, { gh = hostText, recordImpl = record, now = new Date(), source, from = null, key = null, on = null, read = writeStoreRead, car = false, reopen = false } = {}) {
   try {
     if (!STAGE_OF[status]) throw new Error(`not a status the tools set: ${status}`);
     if (!(on ?? boardOn())) return await moveInJournal(issue, status, { recordImpl, now, source, from, key, read, car, reopen });

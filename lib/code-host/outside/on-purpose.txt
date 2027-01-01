@@ -1,0 +1,133 @@
+# What stays outside the ports on purpose (#2905): each group of lines under its reason.
+
+# It moves a repository between two GitHub homes: both of its ends are GitHub.
+move/ * *
+
+# It makes GitHub repositories to rehearse an installation on, and deletes them.
+train/setup/rehearsal.mjs * *
+train/setup/rehearsal-machine.mjs * *
+train/setup/rehearsal-pin.mjs * *
+train/setup/rehearsal-repos.mjs * *
+
+# The line that installs the system from its public release page, whose home is GitHub wherever the product's own repository is.
+bin/rt address 23ff49d7384c
+bin/rt-node address 9834a085e0eb
+ci/coverage-daily-build.json address 55fe02169843
+ci/macos-check.mjs address dfd9d6c2ddd0
+ci/nightly-train-build.json address d23a5eaec541
+lib/instructions.mjs address 146d98e6f0f4
+lib/session-hook.mjs address dc8309bf2032
+plugin/skills/engineering-principles/SKILL.md address 8bcebfd967c8
+plugin/skills/factory/SKILL.md address 8bcebfd967c8
+plugin/skills/market-evaluation/SKILL.md address 8bcebfd967c8
+plugin/skills/report-pdf/SKILL.md address 8bcebfd967c8
+plugin/skills/rt-setup/SKILL.md address 8bcebfd967c8
+plugin/skills/train-depot/SKILL.md address 8bcebfd967c8
+plugin/skills/train-grill/SKILL.md address 8bcebfd967c8
+plugin/skills/train-groom/SKILL.md address 8bcebfd967c8
+plugin/skills/train-polish/SKILL.md address 8bcebfd967c8
+plugin/skills/train-review/SKILL.md address 8bcebfd967c8
+plugin/skills/train-weekly-report/SKILL.md address 8bcebfd967c8
+plugin/skills/writing-tests/SKILL.md address 8bcebfd967c8
+public/docs/getting-started.md address 5dce12a44705
+public/docs/getting-started.md address 9dd33636bf14
+public/README.md address 5dce12a44705
+public/README.md address 9dd33636bf14
+README.md address 5dce12a44705
+README.md address 9dd33636bf14
+README.md address 5f621bb9e459
+skills/rt-setup/SKILL.md address 5dce12a44705
+skills/rt-setup/SKILL.md address bcac9588aaf0
+train/watch/schedule-line.mjs address b78649bbdf5d
+
+# The script that reads the system's own public release, laid beside the installer that runs it and the pin that names its address.
+bin/install.sh import 607848e6b9d8
+lib/pin-line.mjs import 8158ede2c2d9
+
+# A download of another project's tool, from where that project releases it.
+ci/test-runner.Dockerfile address 203417f0087e
+ci/test-runner.Dockerfile address 8deef460a23e
+ci/test-runner.Dockerfile address 76dc1d95d4ab
+ci/test-runner.Dockerfile address e6238bb15042
+ci/test-runner.Dockerfile address a971c8f82a46
+ci/test-runner.Dockerfile address 4a19658095e2
+ci/test-runner.Dockerfile address 631cddba27f2
+lib/image-tools.mjs address c2a4fdc65d8f
+lib/image-tools.mjs address fdc6d155f924
+lib/image-tools.mjs address 495cd46ae640
+lib/test-executor/bundle.mjs address 7dc4e803c230
+quality/bench/evaluate.mjs address 3d27c5a59f78
+
+# Another project's own page.
+README.md address 0938541fd221
+
+# The board's type: no other of the four hosts gives a board's own fields by an API, so its shape is GitHub's module.
+lib/code-host/port.mjs import 356441b7ebfb
+
+# The table of CI hosts a product's declaration may name: where their adapters are named, so that no other file names one.
+lib/code-host/ci-hosts.mjs import 1eb6e3fb1ed1
+
+# A record: the comment by which the owner approved a decision, where it was written.
+ci/check-decisions.json address 8cdfcfb8de50
+
+# The registry of hosts and the chooser: where the adapters are named, so that no other file names one.
+lib/code-host/hosts.mjs import 613f6530e050
+lib/code-host/hosts.mjs import facb9a623cba
+lib/code-host/remotes.mjs import d3c18aaa9efd
+lib/code-host/remotes.mjs import f7078fe533bb
+lib/code-host/words.mjs import c36a176bc9d0
+
+# Another tool's words: gcloud's list of its accounts, which reads as gh's does.
+lib/config.mjs command 8ca3a7ea761e
+
+# The registry of the settings names the file that reads each of them.
+lib/settings.mjs import 48d3ded1128a
+lib/settings.mjs import a95b1f60a059
+
+# A setting that is GitHub's own: its token, and a to-do list in a Discussion, which no other of the four hosts has.
+lib/settings.mjs address 6258c284a154
+lib/settings.mjs command 72b62a217edf
+
+# How a person reads and sets what GitHub itself keeps: the board's fields and an Actions variable.
+lib/settings-page.mjs command ad3f568464f3
+lib/settings-page.mjs command 6f87f8838b56
+lib/settings-page.mjs command 2eb6315b0544
+lib/settings-page.mjs command f8de9bd78f23
+
+# The comment on a silent train whose heartbeat an older release wrote (#2914): it names no host, and is on GitHub; it goes once no update starts below 0.8.15.
+train/watchdog.mjs command 7f870e22ab76
+
+# A person's sign-in to GitHub, and the check that it and their repository are there, before the system is installed.
+public/docs/getting-started.md command 899dfb1acd93
+public/docs/getting-started.md command d20970b33da1
+public/README.md command 5c64a604b113
+README.md command 6bd00aaaf0d0
+README.md command f48b60a8b888
+README.md address 12145286a5cd
+README.md command 85006d81e19f
+skills/rt-setup/SKILL.md command b586a92fed81
+
+# The setup's own next step, as it prints it, while the system is not yet on the product's main branch.
+skills/rt-setup/SKILL.md command 06405a609a94
+
+# The system's own issues and discussions, which are on GitHub wherever the product's repository is.
+instructions/roadmap.md address 4dc086f6c876
+skills/rt-setup/SKILL.md command 2eb4e4304b36
+
+# The rehearsal's repositories, which it makes on GitHub: the owner deletes them by hand.
+.github/ISSUE_TEMPLATE/train-close-out.md command c1acabfcf005
+
+# GitHub's own rate limits.
+skills/train-depot/SKILL.md command caecd2756b29
+
+# The guard of a car's identity, which reads gh's own arguments and refuses them by name.
+train/car-identity.mjs command 65647febf5b0
+train/car-identity.mjs command 7c853c0fd243
+train/car-identity.mjs command c939dd2e61bf
+train/car-identity.mjs command 96c45f208590
+train/car-identity.mjs command 1e974db799ac
+train/car-identity.mjs command bc0b64e32b15
+train/car-identity.mjs command f01b017b64a5
+train/car-identity.mjs command 313d92705360
+train/car-identity.mjs command 54c0f0d90ebf
+train/car-identity.mjs command e25db0d730d3

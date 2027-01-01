@@ -9,6 +9,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { registrationOf } from '../../lib/code-host/github/workflows.mjs';
+import { chosenHost, portsAt } from '../../lib/code-host/hosts.mjs';
+import { wordsOf } from '../../lib/code-host/words.mjs';
 import { PRODUCT_FILE } from '../../lib/settings.mjs';
 import { findEspree, messageOnly } from '../static/comment-only.mjs';
 import { mainStart } from '../../train/copy-update.mjs';
@@ -24,6 +26,9 @@ const TOP = fs.mkdtempSync(path.join(os.tmpdir(), 'static-excess-2355-'));
 const NO_CONFIG = path.join(TOP, 'gitconfig');
 fs.writeFileSync(NO_CONFIG, '');
 Object.assign(process.env, { GIT_CONFIG_GLOBAL: NO_CONFIG, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' });
+
+/** The product's code host over a stand-in gh. @param {(args: string[]) => string} gh */
+const forge = (gh) => () => portsAt(chosenHost(), 'example-owner/example-product', { gh }).codeHost;
 
 // protects: [2355-b2c960] a merge into main read as a copy update, a rules-out PR or a car's version by the wrong branch
 test('[2355-b2c960] mainStart: the rules out, a copy update, a car version, and each refusal of the start step', () => {
@@ -167,7 +172,7 @@ function product() {
 
 /** @param {ReturnType<typeof product>} p @param {Record<string, any>} [over] @param {string[]} [logs] */
 async function rollback(p, over = {}, logs = []) {
-  const o = { root: p.base, base: p.base, deployment: null, from: '0.8.4', to: '0.8.3', check: false, yes: true, repo: 'example-owner/example-product', pinned: 'GH_REPO=example-owner/example-product', git, own: () => 'https://github.com/example-owner/example-product/pull/7\n', state: () => 'MERGED', ask: async () => false, queue: async () => ({ status: 0 }), run: runCommand, log: (/** @type {string} */ l) => logs.push(l), ...over };
+  const o = { root: p.base, base: p.base, deployment: null, from: '0.8.4', to: '0.8.3', check: false, yes: true, repo: 'example-owner/example-product', pinned: 'GH_REPO=example-owner/example-product', git, own: forge(() => 'https://github.com/example-owner/example-product/pull/7\n'), words: wordsOf(chosenHost()), state: () => 'MERGED', ask: async () => false, queue: async () => ({ status: 0 }), run: runCommand, log: (/** @type {string} */ l) => logs.push(l), ...over };
   return allowOutFirst(/** @type {any} */ (o));
 }
 
@@ -210,9 +215,9 @@ test('[2355-b2c960] allowOutFirst: nothing to take out, the check, a refused tri
   assert.deepEqual(noPush, { code: 1, did: [`${WHAT}: git push failed (denied); nothing was changed`], left: [`fix what it names, ${AGAIN}`] });
   const noCommit = await rollback(p, { git: failing((dir, args) => dir !== p.base && args[0] === 'commit', { stdout: 'nothing to commit', stderr: '' }) });
   assert.deepEqual(noCommit.did, [`${WHAT}: git commit failed (nothing to commit); nothing was changed`]);
-  const noPr = await rollback(p, { own: () => { throw new Error('HTTP 502\nlater'); } });
+  const noPr = await rollback(p, { own: forge(() => { throw new Error('HTTP 502\nlater'); }) });
   assert.deepEqual([noPr.code, noPr.did, remote(p)], [1, [`${WHAT}: gh pr create failed (HTTP 502); nothing was changed`], ''], 'its pushed branch deleted');
-  const noLink = await rollback(p, { own: () => 'created\n' });
+  const noLink = await rollback(p, { own: forge(() => 'created\n') });
   assert.deepEqual([noLink.code, noLink.did], [1, [`${WHAT}: gh pr create printed no PR link; nothing was changed`]]);
   assert.ok(!fs.existsSync(p.worktree) && remote(p) === '');
 });

@@ -8,7 +8,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ConfigError, ENV_FILE, loadSettings, parseEnvLines, PROJECT_SECTION, REGISTRY, TEST_REAL_HOME } from '../../lib/settings.mjs';
-import { checkSettings, EXAMPLE_FILE, GROUPS } from '../../lib/config.mjs';
+import { HOSTS } from '../../lib/code-host/remotes.mjs';
+import { checkSettings, EXAMPLE_FILE, groupsFor } from '../../lib/config.mjs';
 import { LoginError, NOT_LOGGED_IN, readKey } from '../lib/deepseek.mjs';
 import { readToken } from '../../quality/migration-ledger.mjs';
 import { productRoot, SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
@@ -46,6 +47,7 @@ const NOT_SETTINGS = {
   RT_CHANGED_FILE: "run-tests.sh names the file of the paths a cmd: suite's change reaches (#458): the tests seam's contract, never configured",
   RT_NOTIFY_URGENT: "commandPush hands the push command what waits for the owner through it, as notify.sh --urgent does (#1545): the push's context, never configured",
   RT_NOTICE_SEVERITY: "notify() hands the push command the notice's severity through it, which notify.sh's level reads (#1651): the push's context, never configured",
+  RT_ISSUE_URL: "the push's senders hand notify.sh the issue's address for its link through it (#2914): the push's context, never configured",
   RT_TICKS_HOME: "the rehearsal hands update.mjs, and update.mjs and activate.mjs their machine step, the ticks' HOME through it (#1484): one run's, never configured",
   RT_TICK_MINUTE_READ: "activate.mjs hands its machine step, whose tick-minute step reads it, that the check after it reads a deployment's own minute (#2537): one run's, never configured",
   RT_HUB_SUPERVISED: "the Factory Center hub's unit and LaunchAgent hand the hub they start its supervision through it (#2011): the service's, never configured",
@@ -160,6 +162,7 @@ test("rational-trains.env's project part: the project's names pass, a system nam
 const logins = (found) => Object.fromEntries(['claude', 'gh', 'gcloud', 'codex', 'wrangler', 'deepseekFile', 'supabaseFile'].map((k) => [k, () => found]));
 
 test('--check: every group, set or missing, required or optional; no value printed; exit 1 on a missing requirement', () => {
+  const GROUPS = groupsFor(HOSTS.github.needs);
   const listed = new Set(GROUPS.flatMap((g) => g.items.flatMap((i) => i.variables ?? [])));
   for (const variable of MINE) assert.ok(listed.has(variable), `${variable} is in a named group`);
   assert.deepEqual(GROUPS.filter((g) => g.required).map((g) => g.name), ['Claude', 'GitHub']);
@@ -246,7 +249,7 @@ test('the CLI: config.mjs --check prints the groups, never a value', () => {
   const dir = tmp('rt-check-cli-');
   try {
     fs.mkdirSync(path.join(dir, '.git'));
-    for (const rel of ['rational-trains/lib/release.mjs', 'rational-trains/lib/settings.mjs', 'rational-trains/lib/env-names.mjs', 'rational-trains/lib/pin.mjs', 'rational-trains/lib/config.mjs', 'rational-trains/lib/system-root.mjs', 'rational-trains/settings.defaults.conf', 'rational-trains.product.conf']) write(path.join(dir, rel), fs.readFileSync(checkoutFile(rel), 'utf8'));
+    for (const rel of ['rational-trains/lib/release.mjs', 'rational-trains/lib/settings.mjs', 'rational-trains/lib/env-names.mjs', 'rational-trains/lib/pin.mjs', 'rational-trains/lib/config.mjs', 'rational-trains/lib/code-host/remotes.mjs', 'rational-trains/lib/code-host/github/web.mjs', 'rational-trains/lib/code-host/github/gh/calls.mjs', 'rational-trains/lib/system-root.mjs', 'rational-trains/settings.defaults.conf', 'rational-trains.product.conf']) write(path.join(dir, rel), fs.readFileSync(checkoutFile(rel), 'utf8'));
     write(path.join(dir, ENV_FILE), `RT_REPO_OWNER=example-owner\nRT_REPO_NAME=example-repo\nCLOUDFLARE_API_TOKEN=${SECRET}\n`, 0o600);
     const bin = path.join(dir, 'bin');
     write(path.join(bin, 'claude'), '#!/bin/sh\necho \'{"loggedIn":true,"authMethod":"claude.ai","email":"someone@example.com"}\'\n', 0o755);

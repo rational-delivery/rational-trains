@@ -8,7 +8,6 @@ import { systemRoot } from '../../lib/system-root.mjs';
 
 const SYSTEM = systemRoot();
 const DIRS = ['train', 'quality', 'cloud-reviewer/lib'];
-const WRAPPER = 'quality/gh.mjs';
 
 const BARE = [/\b(?:execFileSync|execFile|execSync|exec|spawnSync|spawn)\(\s*['"`]gh\b/, /\b(?:realSh|sh)\(\s*['"`]gh['"`]/, /\brun\(\s*c\.gh\b/];
 
@@ -17,10 +16,9 @@ const BARE = [/\b(?:execFileSync|execFile|execSync|exec|spawnSync|spawn)\(\s*['"
  * @type {{ file: string, allows: RegExp | null, holds: string, reason: string }[]}
  */
 const ALLOWED = [
-  { file: 'train/release-queue.mjs', allows: /\b(?:realSh|sh)\('gh'/, holds: 'queueExec(exec, sleep)(cmd, args', reason: "its `sh` is liveSh, which hands every gh call to ghRun (gh-bounded.mjs's queueExec)" },
-  { file: 'train/queue-notes.mjs', allows: /\bsh\('gh'/, holds: 'export function carNoteRefusal({ sh,', reason: "its `sh` is handed in by release-queue.mjs: liveSh, which hands every gh call to ghRun (gh-bounded.mjs's queueExec)" },
-  { file: 'train/queue-ci.mjs', allows: /\bsh\('gh'/, holds: 'export function publishHead({ sh,', reason: "its `sh` is handed in by release-queue.mjs: liveSh, which hands every gh call to ghRun (gh-bounded.mjs's queueExec)" },
-  { file: 'train/train-release.mjs', allows: /\bsh\('gh'/, holds: "cmd === 'gh' ? ghText(args)", reason: 'its `sh` is realSh, which hands every gh call to ghText' },
+  { file: 'train/release-queue.mjs', allows: null, holds: 'queueExec(exec, sleep)(cmd, args', reason: "its `sh` is liveSh, which hands every gh call to ghRun (gh-bounded.mjs's queueExec)" },
+  { file: 'train/train-release.mjs', allows: null, holds: 'queueExec(execFileSync, sleepSync)(cmd, args', reason: "its `sh`, which the ports call gh through, hands every gh call to ghRun (gh-bounded.mjs's queueExec)" },
+  { file: 'train/touches.mjs', allows: null, holds: 'queueExec(', reason: "its `sh`, which the ports call gh through, hands every gh call to ghRun (gh-bounded.mjs's queueExec)" },
   { file: 'train/watchdog.mjs', allows: /execFileSync\('gh', \['issue', 'comment', String\(train\), '--repo', repo,/, holds: 'It imports nothing from the repo', reason: 'the timer runs an installed copy of it that imports nothing from the repo (no checkout can break it), and its push is the second channel' },
   { file: 'train/car-identity.mjs', allows: null, holds: 'spawnSync(command[0], command.slice(1)', reason: "a person's own gh command, run under the car's token with inherited output: a pass-through, not a call of ours" },
 ];
@@ -34,7 +32,6 @@ function bareCalls(root) {
   for (const dir of DIRS) {
     for (const name of fs.readdirSync(path.join(root, dir), { recursive: true }).filter((f) => /\.(?:mjs|m?ts)$/.test(f)).sort()) {
       const file = `${dir}/${name.split(path.sep).join('/')}`;
-      if (file === WRAPPER) continue;
       const allowed = ALLOWED.filter((a) => a.file === file && a.allows);
       fs.readFileSync(path.join(root, file), 'utf8')
         .split('\n')

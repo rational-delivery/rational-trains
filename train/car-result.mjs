@@ -21,6 +21,7 @@ import { productRoot, systemPrefix } from '../lib/system-root.mjs';
 import { qualityOff } from '../quality/record.mjs';
 import { eventRow, text } from '../quality/reviews.mjs';
 import { placesOf } from './dispatch-cron.mjs';
+import { hostHere } from './gh-bounded.mjs';
 
 const KIND = 'car-result';
 export const STAGE = 'handed_back';
@@ -77,7 +78,7 @@ export function carResult({ car, pr, head, branch = null, status, block = null, 
   /** @param {string} id @param {{ detail?: string | null, reviewer?: string | null, link?: string | null }} o */
   const row = (id, o) => /** @type {Record<string, unknown>} */ (eventRow({ id, stage: STAGE, ts: now, pr, branch, head, source: SOURCE, recordedAt: now.toISOString(), ...o }));
   const rows = [
-    row(base, { detail: why ? `blocked: ${why}` : status, link: `https://github.com/${repo}/pull/${pr}` }),
+    row(base, { detail: why ? `blocked: ${why}` : status, link: hostHere().web(repo).pr(pr) }),
     ...words.map((w, i) => row(`${base}:refused:${i + 1}`, { detail: w })),
     ...reviewers.map((key) => row(`${base}:running:${key}`, { reviewer: key, detail: 'running' })),
   ];

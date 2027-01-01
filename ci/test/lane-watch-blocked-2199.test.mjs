@@ -74,7 +74,7 @@ const put = (dir, { pr, head }) => {
 /** @param {string} dir @param {{ pr: number | null, head: string, git?: number }} now */
 const lookup = (dir, { pr, head, git = 0 }) => {
   const run = (cmd, args, o) => (cmd === 'git' ? { status: git, stdout: args.includes('--abbrev-ref') ? 'fix/2199-lane-watch\n' : `${head}\n`, stderr: '' } : spawnSync(cmd, args, o));
-  return handBackOfCar(2199, '/nowhere', { gh: () => (pr ? `${pr}\n` : ''), run: /** @type {any} */ (run), env: { ...process.env, RT_INBOX: `folder:${dir}` } });
+  return handBackOfCar(2199, '/nowhere', { gh: () => JSON.stringify(pr ? [{ number: pr }] : []), run: /** @type {any} */ (run), env: { ...process.env, RT_INBOX: `folder:${dir}` } });
 };
 
 test('the lookup reads the hand-back at the current PR and head only: an older head or PR never suppresses silence', () => {
@@ -95,7 +95,7 @@ test('the lookup reads the hand-back at the current PR and head only: an older h
 
 test('an inbox the child cannot read, or a PR that cannot be listed, throws', () => {
   const run = /** @type {any} */ ((cmd) => (cmd === 'git' ? { status: 0, stdout: `${HEAD}\n`, stderr: '' } : { status: 3, stdout: '', stderr: 'lane watch: the hand-backs were not read (EACCES)\n' }));
-  assert.throws(() => handBackOfCar(2199, '/nowhere', { gh: () => '20\n', run, env: process.env }), /hand-backs of #2199 were not read \(lane watch: the hand-backs were not read \(EACCES\)\)/);
+  assert.throws(() => handBackOfCar(2199, '/nowhere', { gh: () => '[{"number":20}]', run, env: process.env }), /hand-backs of #2199 were not read \(lane watch: the hand-backs were not read \(EACCES\)\)/);
   const down = () => {
     throw new Error('gh: not signed in');
   };

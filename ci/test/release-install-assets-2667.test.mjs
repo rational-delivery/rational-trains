@@ -62,6 +62,7 @@ function published(from) {
   const gh = (args) => {
     const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' });
     if (args[1] === 'list') return ok('[]');
+    if (args.includes('.full_name')) return ok(args[1]);
     if (args[1] === 'create') {
       fs.mkdirSync(at);
       for (const file of args.filter((a) => path.isAbsolute(a))) fs.copyFileSync(file, path.join(at, path.basename(file)));

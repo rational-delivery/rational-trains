@@ -9,17 +9,18 @@ import { parseArgs } from 'node:util';
 import { isMain } from '../lib/main.mjs';
 import { guiDomain } from '../lib/launchd.mjs';
 import { platformOf } from '../lib/platform.mjs';
+import { hostFor } from '../lib/code-host/hosts.mjs';
+import { loadSettings } from '../lib/settings.mjs';
+
+export const { title: TITLE, line: refusalLine, of: refusalOf } = hostFor({ settings: loadSettings }).refusal;
 
 export const REFUSED = 3;
-export const TITLE = 'needs refused';
-const MARK = 'rt-refusal ';
 const HOSTED = 'github-hosted';
 const TOOL = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 const INSTALL = Object.freeze({ darwin: ['brew', 'install'] });
 const USAGE = "usage: node ci/needs-preflight.mjs --needs '<json>' --runner <github-hosted|self-hosted> --sha <commit> --run <run id> --attempt <n>";
 
 /** @typedef {{ platform?: 'linux' | 'darwin', arch?: string, tools: string[], session?: 'gui' }} Needs */
-/** @typedef {{ needs: string[], why: string, sha: string, run: number, attempt: number }} Refusal */
 /** @typedef {(command: string, args: string[]) => { status: number | null }} Run */
 /**
  * @typedef {{ platform: () => string, arch: string, has: (tool: string) => boolean, run: Run, guiSession: () => boolean }} Machine
@@ -37,31 +38,6 @@ export function parseNeeds(text) {
   if (doc.session !== undefined && doc.session !== 'gui') throw new Error('needs: session is gui');
   if (doc.arch !== undefined && typeof doc.arch !== 'string') throw new Error('needs: arch is a name, as Node gives it');
   return { ...doc, tools };
-}
-
-/** GitHub's workflow command escapes. @param {string} s */
-const escaped = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
-
-/** The refusal's line: GitHub keeps it as an annotation of the job's check run, the marker binding it to one commit, run and attempt. @param {Refusal} r */
-export function refusalLine(r) {
-  return `::error title=${TITLE}::${escaped(`${r.why} ${MARK}${JSON.stringify(r)}`)}`;
-}
-
-/**
- * The refusal an annotation carries, or null: only a failure annotation under the refusal's title whose marker parses whole.
- * @param {{ annotation_level?: string, title?: string | null, message?: string | null }} a @returns {Refusal | null}
- */
-export function refusalOf(a) {
-  if (a?.annotation_level !== 'failure' || a.title !== TITLE) return null;
-  const at = String(a.message ?? '').lastIndexOf(MARK);
-  if (at < 0) return null;
-  try {
-    const r = JSON.parse(String(a.message).slice(at + MARK.length));
-    const whole = Array.isArray(r?.needs) && r.needs.length && typeof r.why === 'string' && typeof r.sha === 'string' && Number.isInteger(r.run) && Number.isInteger(r.attempt);
-    return whole ? r : null;
-  } catch {
-    return null;
-  }
 }
 
 /** @type {Machine} */

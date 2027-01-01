@@ -4,10 +4,10 @@
 import { parseArgs } from 'node:util';
 
 import { gcloudToken, ofRepo, query } from './journal.mjs';
-import { ghText } from './gh.mjs';
+import { portsOn } from './host.mjs';
 import { record } from './record.mjs';
 import { statusEvent } from './statuses.mjs';
-import { config } from '../lib/config.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
 import { isMain } from '../lib/main.mjs';
 
 export function startsOf(comments) {
@@ -19,9 +19,9 @@ export function startsOf(comments) {
   return [...out.entries()];
 }
 
-/** @param {number} train @param {{ post?: boolean, gh?: typeof ghText, queryImpl?: typeof query, recordImpl?: typeof record, token?: string }} [opts] */
-async function backfill(train, { post = false, gh = ghText, queryImpl = query, recordImpl = record, token } = {}) {
-  const comments = JSON.parse(gh(['api', '--paginate', `repos/${config().repo}/issues/${Number(train)}/comments?per_page=100`, '--jq', '[.[] | {body, created_at}]']).replace(/\]\s*\[/g, ','));
+/** @param {number} train @param {{ post?: boolean, gh?: import('./host.mjs').Gh, tracker?: import('../lib/code-host/port.mjs').IssueTracker, queryImpl?: typeof query, recordImpl?: typeof record, token?: string }} [opts] */
+export async function backfill(train, { post = false, gh, tracker = portsOn(gh).tracker, queryImpl = query, recordImpl = record, token } = {}) {
+  const comments = valueOf(tracker.comments(Number(train))).map((c) => ({ body: c.body, created_at: c.createdAt }));
   const starts = startsOf(comments);
   if (!starts.length) return { rows: [] };
   const auth = token ?? gcloudToken();

@@ -157,7 +157,7 @@ test("[1823-3d495c] the wait reads the PR head's checks through the ci-status ho
   const base = 'api repos/{owner}/{repo}';
   /** @type {Record<string, unknown>} */
   const answers = {
-    'pr view 7 --json headRefOid': { headRefOid: SHA },
+    'pr view 7 --json headRefOid --jq .headRefOid': SHA,
     [`${base}/commits/${SHA}/status?per_page=100&page=1`]: { sha: SHA, total_count: 0, statuses: [] },
     [`${base}/actions/runs?head_sha=${SHA}&per_page=100&page=1`]: { total_count: 1, workflow_runs: [{ id: 5, run_attempt: 2, check_suite_id: 50, workflow_id: 500 }] },
     [`${base}/actions/runs/5/jobs?filter=all&per_page=100&page=1`]: { total_count: 4, jobs: [{ id: 11, run_attempt: 1 }, { id: 12, run_attempt: 1 }, { id: 21, run_attempt: 2 }, { id: 22, run_attempt: 2 }] },
@@ -174,7 +174,7 @@ test("[1823-3d495c] the wait reads the PR head's checks through the ci-status ho
     timeouts.push(Number(o.timeout));
     const answer = answers[args.join(' ')];
     if (!answer) throw new Error(`unexpected call: ${args.join(' ')}`);
-    return JSON.stringify(answer);
+    return typeof answer === 'string' ? answer : JSON.stringify(answer);
   };
   const found = checksOf({ pr: 7 }, 5000, /** @type {any} */ (text));
   assert.deepEqual(found.map((c) => [c.job, c.run, c.attempt, c.workflow]), [[11, 50, 1, 'workflow:500'], [12, 50, 1, 'workflow:500'], [21, 50, 2, 'workflow:500'], [22, 50, 2, 'workflow:500']]);
@@ -183,18 +183,34 @@ test("[1823-3d495c] the wait reads the PR head's checks through the ci-status ho
   assert.ok(timeouts.every((ms) => ms > 0 && ms <= 5000), String(timeouts));
 });
 
+// protects: another repository's pull request awaited by the checks of the one the command runs in (unit)
+test('#2911 --repo names that repository in each call', () => {
+  /** @type {string[]} */
+  const calls = [];
+  const text = (/** @type {string[]} */ args) => {
+    calls.push(args.join(' '));
+    if (args[0] === 'pr') return 'a'.repeat(40);
+    return JSON.stringify({ sha: 'a'.repeat(40), total_count: 0, statuses: [], workflow_runs: [], check_runs: [] });
+  };
+  assert.deepEqual(checksOf({ pr: 7, repo: 'other/one' }, 5000, /** @type {any} */ (text)), []);
+  assert.ok(calls.length > 1 && calls.every((c) => / (?:--repo |repos\/)other\/one\b/.test(c)), calls.join('\n'));
+});
+
 // protects: [2155-da2361] a cancelled check read through the shared reader reported as failed, or as a success, by the wait
 test('[2155-da2361] a cancelled check, as the shared reader reads it, ends the wait as not run with its reason and exit 5, never as failed', async () => {
   const SHA = 'c'.repeat(40);
   const base = 'api repos/{owner}/{repo}';
   /** @type {Record<string, unknown>} */
   const answers = {
-    'pr view 7 --json headRefOid': { headRefOid: SHA },
+    'pr view 7 --json headRefOid --jq .headRefOid': SHA,
     [`${base}/commits/${SHA}/status?per_page=100&page=1`]: { sha: SHA, total_count: 0, statuses: [] },
     [`${base}/actions/runs?head_sha=${SHA}&per_page=100&page=1`]: { total_count: 1, workflow_runs: [{ id: 5, run_attempt: 1, check_suite_id: 50, workflow_id: 500 }] },
     [`${base}/commits/${SHA}/check-runs?filter=all&per_page=100&page=1`]: { total_count: 1, check_runs: [{ id: 11, name: 'macos (24)', head_sha: SHA, status: 'completed', conclusion: 'cancelled', check_suite: { id: 50 } }] },
   };
-  const text = (/** @type {string[]} */ args) => JSON.stringify(answers[args.join(' ')] ?? assert.fail(`unexpected call: ${args.join(' ')}`));
+  const text = (/** @type {string[]} */ args) => {
+    const answer = answers[args.join(' ')] ?? assert.fail(`unexpected call: ${args.join(' ')}`);
+    return typeof answer === 'string' ? answer : JSON.stringify(answer);
+  };
   const found = checksOf({ pr: 7 }, 5000, /** @type {any} */ (text));
   assert.deepEqual(found.map((c) => [c.name, c.state, c.conclusion]), [['macos (24)', 'not run', 'cancelled']]);
   assert.equal(checkState(found, 'macos (24)'), 'not run (cancelled)');
@@ -230,7 +246,7 @@ test('#1823 --pr --check: a read sequence that outlives the timeout stops at it'
   const slow = (/** @type {string[]} */ args, /** @type {unknown} */ _input, /** @type {{ timeout?: number }} */ o = {}) => {
     given.push(Number(o.timeout));
     t.mock.timers.tick(80);
-    return JSON.stringify(args[0] === 'pr' ? { headRefOid: 'a'.repeat(40) } : { total_count: 0 });
+    return args[0] === 'pr' ? 'a'.repeat(40) : JSON.stringify({ total_count: 0 });
   };
   assert.equal(checksOf({ pr: 7 }, 100, /** @type {any} */ (slow)), null, 'out of time: no checks, no failure');
   assert.deepEqual(given, [100, 20], 'the second read is given what the first left, and none starts past the deadline');

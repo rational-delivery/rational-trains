@@ -55,13 +55,21 @@ export function countBlocks(blocks, views) {
 
 const measured = (url) => url.startsWith('file:') && !url.includes('/node_modules/') && !new URL(url).searchParams.has('node-test-mock') && !TEST_FILE.test(fileURLToPath(url));
 
+/** Equal shapes add up into one view: the memory follows the shapes, never the processes (#2952). */
+function addView(views, ranges, block) {
+  const shape = `${block}:${ranges.map((r) => `${r.start}:${r.end}`).join()}`;
+  const held = views.get(shape);
+  if (!held) views.set(shape, ranges);
+  else held.forEach((r, i) => (r.count += ranges[i].count));
+}
+
 function addFunctions(fns, functions) {
   for (const fn of functions) {
     const ranges = fn.ranges.map((r) => ({ start: r.startOffset, end: r.endOffset, count: r.count }));
     const key = `${ranges[0].start}:${ranges[0].end}`;
-    if (!fns.has(key)) fns.set(key, { top: ranges[0], block: false, views: [] });
+    if (!fns.has(key)) fns.set(key, { top: ranges[0], block: false, views: new Map() });
     const at = fns.get(key);
-    at.views.push(fn.isBlockCoverage ? ranges : [ranges[0]]);
+    addView(at.views, fn.isBlockCoverage ? ranges : [ranges[0]], fn.isBlockCoverage);
     at.block ||= fn.isBlockCoverage;
   }
 }
@@ -165,7 +173,8 @@ export function v8Lcov(dir, cwd = process.cwd()) {
     }
     const lines = linesOf(source);
     const brda = [];
-    for (const { top, block, views } of [...fns.values()].sort((a, b) => outerFirst(a.top, b.top))) {
+    for (const { top, block, views: shapes } of [...fns.values()].sort((a, b) => outerFirst(a.top, b.top))) {
+      const views = [...shapes.values()];
       countLines(lines, views);
       if (!block) continue;
       const blocks = blocksOf(views.flat());

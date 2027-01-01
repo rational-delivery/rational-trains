@@ -20,6 +20,7 @@ import { migrateSettings } from '../../train/update-migrate.mjs';
 import { runCommand } from '../../train/update-trial.mjs';
 import { update } from '../../train/update.mjs';
 import { copySystem } from './fixtures/product.mjs';
+import { branchPr, OWN_PR } from './fixtures/gh-answers.mjs';
 
 const ROOT = systemRoot();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'two-names-1969-'));
@@ -41,6 +42,7 @@ const SIDES = {
   'train/deployment.mjs': 'factory',
   'train/update.mjs': 'factory',
   'train/setup/templates.mjs': 'factory',
+  'train/ops/node/glossary.mjs': 'factory',
   'lib/lay.mjs': 'public',
   'train/update-pin.mjs': 'public',
   'train/rt-skill.mjs': 'public',
@@ -221,6 +223,18 @@ function product() {
 function github(p) {
   const g = { merged: false, head: '', tags: /** @type {string[]} */ ([]) };
   const tags = { [FACTORY_REPO]: [`v${OLD}`, `v${NEW}`], [PUBLIC_0_8_0]: [`v${NEW}`] };
+  /** @type {Record<string, (args: string[]) => string>} */
+  const opened = {
+    merge: () => {
+      const tmp = fs.mkdtempSync(path.join(p.base, 'merge-'));
+      git(tmp, 'clone', '-q', p.origin, '.');
+      git(tmp, 'merge', '-q', '--no-ff', '-m', 'Merge', `origin/${g.head}`);
+      git(tmp, 'push', '-q', 'origin', 'main');
+      g.merged = true;
+      return '';
+    },
+    view: (args) => (args.includes(OWN_PR) ? branchPr(g) : g.merged ? 'MERGED\n' : 'OPEN\n'),
+  };
   g.gh = (/** @type {string[]} */ args) => {
     const url = args.find((a) => a.startsWith('repos/'));
     const repo = Object.keys(tags).find((r) => url === `repos/${r}/git/matching-refs/tags/v`);
@@ -228,15 +242,8 @@ function github(p) {
     const at = url && /contents\/CHANGELOG\.md\?ref=(v[\d.]+)$/.exec(url)?.[1];
     if (at) return git(SYSTEM, 'show', `${at}:CHANGELOG.md`);
     if (args[0] === 'pr' && args[1] === 'create') return ((g.head = args[args.indexOf('--head') + 1]), 'https://github.com/example-owner/example-product/pull/7\n');
-    if (args[0] === 'pr' && args[1] === 'merge') {
-      const tmp = fs.mkdtempSync(path.join(p.base, 'merge-'));
-      git(tmp, 'clone', '-q', p.origin, '.');
-      git(tmp, 'merge', '-q', '--no-ff', '-m', 'Merge', `origin/${g.head}`);
-      git(tmp, 'push', '-q', 'origin', 'main');
-      g.merged = true;
-      return '';
-    }
-    if (args[0] === 'pr' && args[1] === 'view') return g.merged ? 'MERGED\n' : 'OPEN\n';
+    const answer = args[0] === 'pr' && opened[args[1]];
+    if (answer) return answer(args);
     const viewed = args[0] === 'release' && args[1] === 'view' ? args[args.indexOf('--repo') + 1] : null;
     if (viewed && tags[viewed]?.includes(args[2])) return JSON.stringify({ isDraft: false, assets: [...assetNames(args[2].slice(1)), MANIFEST, SUMS].map((name) => ({ name })) });
     throw new Error(`gh: unexpected ${args.join(' ')}`);

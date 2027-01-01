@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { catalog } from '../../../../lib/plugin-settings.mjs';
+import { commitAnswer } from '../gh-answers.mjs';
 
 const hub = String(process.env.SEAMLESS_HUB);
 const [tool, ...a] = process.argv.slice(2);
@@ -28,16 +29,18 @@ const answer = (value) => done(a.includes('--jq') ? `${opt('--jq').slice(1).spli
 const API = /** @type {const} */ ([
   [/^repos\/(.+?)\/git\/matching-refs\/tags\/v$/, (/** @type {string[]} */ m) => git(m[1], 'for-each-ref', '--format=%(refname)', 'refs/tags/v*')],
   [/^repos\/(.+?)\/contents\/CHANGELOG\.md\?ref=(.+)$/, (/** @type {string[]} */ m) => git(m[1], 'show', `${m[2]}:CHANGELOG.md`)],
-  [/^repos\/(.+?)\/commits\/refs\/tags\/(.+)$/, (/** @type {string[]} */ m) => git(m[1], 'rev-parse', `${m[2]}^{commit}`)],
-  [/^repos\/.+?\/milestones\?/, () => '0\n'],
+  [/^repos\/(.+?)\/commits\/refs\/tags\/(.+)$/, (/** @type {string[]} */ m) => { const sha = git(m[1], 'rev-parse', `${m[2]}^{commit}`); return opt('--jq') === '.sha' ? sha : commitAnswer(sha); }],
+  [/^repos\/.+?\/milestones\?/, () => (a.includes('length') ? '0\n' : '')],
+  [/^repos\/([^/]+)\/([^/]+)$/, (/** @type {string[]} */ [, login, name]) => (a.includes('.full_name') ? `${login}/${name}\n` : JSON.stringify({ name, html_url: `https://github.com/${login}/${name}`, visibility: 'private', owner: { login, type: 'User' } }))],
 ]);
 /** #1046: the signal reads an empty board, so the health check's dry run reads it; over REST (#2216). @param {string} url */
 const board = (url) => (url.startsWith('search/issues?') ? JSON.stringify(a.includes('--slurp') ? [{ total_count: 0, incomplete_results: false, items: [] }] : { total_count: 0, incomplete_results: false, items: [] }) : /^users\/[^/]+$/.test(url) ? JSON.stringify({ type: 'User' }) : /projectsV2\/\d+\/(fields|items)\?|labels=blocks-trains|\/sub_issues\?/.test(url) ? (a.includes('--jq') ? '[]' : '[[]]') : null);
 
-/** #2311: the title searches and the board's items, metadata alone, empty. */
+/** #2311: the title searches, the board's items and a train's cars, metadata alone, empty. */
 const EMPTY = [
   ['search(query:', '{"data":{"search":{"issueCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]}}}'],
   ['on ProjectV2 { items(', '{"data":{"node":{"items":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}'],
+  ['subIssues(first:', '{"data":{"repository":{"issue":{"repository":{"nameWithOwner":"o/r"},"subIssues":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}'],
 ];
 const metadata = () => EMPTY.find(([q]) => a.some((x) => x.includes(q)))?.[1] ?? null;
 
@@ -98,8 +101,8 @@ function issue() {
   const kept = json(path.join(hub, 'issues.json'), {})[String(a[2])];
   if (a[1] === 'comment') done();
   if (a[1] !== 'view' || kept == null) return;
-  const fields = typeof kept === 'string' ? { body: kept } : kept;
-  opt('--json') in fields ? answer(fields) : done();
+  const fields = { url: `https://github.com/example-owner/example-repo/issues/${a[2]}`, labels: [], ...(typeof kept === 'string' ? { body: kept } : kept) };
+  opt('--json').split(',').some((name) => name in fields) ? answer(fields) : done();
 }
 
 function gh() {

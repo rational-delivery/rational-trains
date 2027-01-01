@@ -1,7 +1,7 @@
 import '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ghJson } from '../../quality/gh.mjs';
+import { ghJson } from '../../lib/code-host/github/gh/run.mjs';
 import { stampTrainCars } from '../../quality/prod-verify.mjs';
 import { BRANCH, CAR, MERGE, PR, RELEASE_PR, T0, TRAIN, walkState } from './fixtures/rest-walk/state.mjs';
 
@@ -30,7 +30,7 @@ async function stamp(transport) {
   const base = `repos/${state.repo}`;
   const restIssue = (n) => {
     const i = state.issues[n];
-    return { number: n, title: i.title, body: i.body, state: i.closed ? 'closed' : 'open', created_at: i.created_at };
+    return { number: n, title: i.title, body: i.body, state: i.closed ? 'closed' : 'open', created_at: i.created_at, html_url: `https://github.com/${state.repo}/issues/${n}`, repository_url: `https://api.github.com/${base}` };
   };
   // Like #2297's fake GitHub, refuse every GraphQL request and answer REST from its walk state.
   const run = (_cmd, args) => {

@@ -211,7 +211,7 @@ The reasons are the product's Release Process page
   release into `main`; after a car, none
   (the queue: Release Process, "The release queue").
   It reads the PR's head branch, head commit and title at its start (#752),
-  and holds, nothing merged: a PR it cannot read (`gh pr view` tried three
+  and holds, nothing merged: a PR it cannot read (its read tried three
   times), a checkout whose HEAD is not the PR's head (both commits named:
   push the car first, run it from the car's worktree), and a car whose issue
   neither the PR's branch (`fix/<N>-…`) nor its title (`… (#<N>)` or
@@ -265,8 +265,8 @@ The reasons are the product's Release Process page
   settled, and says once, then ignores, a line whose check is green or not
   there. A session never writes that line: it is the owner's
   ([The code-host port](/docs/designs/code-host-port.md#the-red-check-hold-2155)).
-- After the merge: `gh pr merge` without `--delete-branch` (it fails from a
-  worktree), confirm `MERGED`, `git worktree remove ../<prefix><n> &&
+- After the merge: `node rational-trains/train/host.mjs pr merge` without
+  `--delete-branch` (it fails from a worktree), confirm `MERGED`, `git worktree remove ../<prefix><n> &&
   git worktree prune` (`<prefix>` the deployment's worktree prefix,
   `<deployment>-wt-` for a deployment that names itself, #1644, `trains.md`), delete the
   local branch. GitHub has already deleted

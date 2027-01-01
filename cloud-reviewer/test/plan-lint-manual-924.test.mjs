@@ -112,7 +112,7 @@ test('#924 the dispatcher stand-in path: --journal, and a journal-only step in t
     const calls = [];
     const run = (cmd, args) => {
       calls.push(args);
-      if (cmd === 'GH') return { status: 0, stdout: '[]\n', stderr: '' };
+      if (cmd === 'GH') return { status: 0, stdout: '{"labels":[],"url":"https://github.com/o/r/issues/889"}\n', stderr: '' };
       return { status: 0, stdout: '{"train":889,"ready":true,"errors":0,"warnings":0,"sections":[]}\n', stderr: '' };
     };
     makeUpOnStart(c, run, 889, { repo: { fetched: 'yes' }, read: () => facts() });

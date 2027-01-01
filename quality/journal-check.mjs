@@ -8,9 +8,10 @@ import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 
 import { gcloudToken, ofRepo, query, REPO_COLUMN, TRAIN_STATES } from './journal.mjs';
-import { ghJson } from './gh.mjs';
+import { portsOn } from './host.mjs';
 import { stateOf } from './project-fields.mjs';
 import { namedIssue } from './sync.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
 import { config } from '../lib/config.mjs';
 import { openInbox } from '../lib/inbox.mjs';
 import { isMain } from '../lib/main.mjs';
@@ -367,8 +368,8 @@ export async function checkInbox({ token, queryImpl = query, box, days = INBOX_D
   return lines;
 }
 
-/** Never throws: a read that fails is a `!!` line of its own. @param {{ trains?: number[], token?: string, queryImpl?: typeof query, gh?: (args: string[]) => any, deployment?: string | null, box?: import('../lib/inbox.mjs').Inbox }} [o] @returns {Promise<{ lines: string[], gaps: number }>} */
-export async function checkJournal({ trains = [], token, queryImpl = query, gh = (args) => ghJson(args), deployment, box } = {}) {
+/** Never throws: a read that fails is a `!!` line of its own. @param {{ trains?: number[], token?: string, queryImpl?: typeof query, gh?: import('./host.mjs').Gh, ports?: () => import('../lib/code-host/hosts.mjs').Ports, deployment?: string | null, box?: import('../lib/inbox.mjs').Inbox }} [o] @returns {Promise<{ lines: string[], gaps: number }>} */
+export async function checkJournal({ trains = [], token, queryImpl = query, gh, ports = () => portsOn(gh), deployment, box } = {}) {
   const lines = [];
   /** @param {Sql} sql */
   const run = (sql) => queryImpl(sql, { token: /** @type {string} */ (token ?? gcloudToken()), from: 'write' });
@@ -405,9 +406,9 @@ export async function checkJournal({ trains = [], token, queryImpl = query, gh =
   /** @type {{ number: number, headRefName?: string, title?: string }[] | null} */
   let merged = null;
   try {
-    merged = gh(['pr', 'list', '--repo', config().repo, '--state', 'merged', '--limit', String(MERGED_LIMIT), '--json', 'number,headRefName,title']);
+    merged = valueOf(ports().codeHost.prs({ state: 'merged', limit: MERGED_LIMIT }, ['number', 'branch', 'title'])).map((p) => ({ number: p.number, headRefName: p.branch, title: p.title }));
     // A list that fills its limit has dropped the oldest PRs: a car among them would read as no PR at all.
-    if (Array.isArray(merged) && merged.length >= MERGED_LIMIT) lines.push(`!!    GitHub's merged PRs: the list hit its limit of ${MERGED_LIMIT}, so older car PRs are not seen; raise MERGED_LIMIT in journal-check.mjs`);
+    if (merged.length >= MERGED_LIMIT) lines.push(`!!    GitHub's merged PRs: the list hit its limit of ${MERGED_LIMIT}, so older car PRs are not seen; raise MERGED_LIMIT in journal-check.mjs`);
   } catch (error) {
     failed("GitHub's merged PRs", error);
   }
@@ -415,7 +416,7 @@ export async function checkJournal({ trains = [], token, queryImpl = query, gh =
   for (const train of scope) {
     if (merged) {
       try {
-        const cars = /** @type {number[]} */ (gh(['api', `repos/${config().repo}/issues/${train}/sub_issues?per_page=100`, '--jq', '[.[].number]']));
+        const cars = valueOf(ports().tracker.carsOf(train, ['number'])).map((c) => c.number);
         const prs = carPrs(cars, merged);
         if (!prs.length) lines.push(`OK    #${train}: no merged car PR yet`);
         else {
@@ -427,7 +428,7 @@ export async function checkJournal({ trains = [], token, queryImpl = query, gh =
       }
     }
     try {
-      const issue = gh(['api', `repos/${config().repo}/issues/${train}`]);
+      const issue = valueOf(ports().tracker.issue(train, ['body']));
       const line = stateOf(issue?.body ?? '') ?? null;
       const rec = /** @type {{ state: string } | null} */ (recorded.find((r) => Number(r.train_issue) === train) ?? null);
       const gap = stateGap(train, { line, recorded: rec, since, lastCar: lastCar.get(train) ?? null });

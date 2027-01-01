@@ -1,5 +1,6 @@
 // @ts-check
 // What the tripwire trips on (#1980), and the trips a car's plan predicts, which the go approves as its scope (#2167).
+import { portsOf, productRepo, valueOf } from '../lib/code-host/hosts.mjs';
 import { globRe } from '../lib/glob.mjs';
 import { isTestPath } from '../lib/paths-of-tests.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
@@ -11,11 +12,10 @@ import { migrationsDir } from '../quality/migration-ledger.mjs';
 
 /** #2193: the system's defaults, whose RT_AUTOPILOT a base without the product's own sets the mode by. */
 export const DEFAULTS = 'settings.defaults.conf';
-/** What decides a merge: the queue and its checks, the tripwire and its matcher, the go's grant, Authority, the review policy; from the system's root. */
-const POLICY = Object.freeze(['instructions/release.md', 'instructions/reviews.md', 'lib/reviewers.mjs', 'lib/glob.mjs', 'train/release-queue.mjs', 'train/release-lock.mjs', 'train/queue-*.mjs', 'train/locked-reports.mjs', 'lib/car-issue.mjs', 'lib/paths-of-tests.mjs', 'train/tripwire.mjs', 'train/tripwire-scope.mjs', 'ci/static/comment-only.mjs', 'lib/strip-types.mjs', 'train/plan-digest.mjs', 'train/authority.mjs', 'train/signal.mjs', 'train/ingest.mjs', DEFAULTS]);
+/** What decides a merge: the queue and its checks, the tripwire, its matcher and the ports' part in them (#2911), the go's grant, Authority, the review policy; from the system's root. */
+const POLICY = Object.freeze(['instructions/release.md', 'instructions/reviews.md', 'lib/reviewers.mjs', 'lib/glob.mjs', 'train/release-queue.mjs', 'train/release-lock.mjs', 'train/queue-*.mjs', 'train/locked-reports.mjs', 'lib/car-issue.mjs', 'lib/paths-of-tests.mjs', 'train/tripwire.mjs', 'train/tripwire-scope.mjs', 'lib/code-host/hosts.mjs', 'lib/code-host/port.mjs', 'lib/code-host/*/adapter.mjs', 'lib/code-host/*/ports.mjs', 'lib/code-host/*/ci*.mjs', 'lib/code-host/*/gh/calls.mjs', 'ci/static/comment-only.mjs', 'lib/strip-types.mjs', 'train/plan-digest.mjs', 'train/authority.mjs', 'train/signal.mjs', 'train/ingest.mjs', DEFAULTS]);
 export const KINDS = Object.freeze({ workflow: 'a CI workflow', migration: 'a migration', policy: 'the merge and review policy', product: "the product's own paths (RT_TRIPWIRE_PATHS)", skip: 'a skip marker added to a test' });
 export const SKIP = /\.(?:skip|skipIf|skipif|todo|fixme)\b(?:\s*\(|\.\w)|\bx(?:it|describe|test)\s*\(|\b(?:skip|todo)\s*:|\bmark\.skip\b/;
-const WORKFLOWS = '.github/workflows/';
 /** #2167: an issue that says its tests will skip, in a marker or in words. */
 const SAYS_SKIP = /\bskip(?:s|ped|ping)?\b|\btodo\s*:/i;
 /** #2193: the settings keys whose change holds a car in either mode: a gate dropped from RT_GATES, the others changed. */
@@ -28,22 +28,26 @@ export const productPaths = (value = loadSettings().get('tripwirePaths')) => (va
 /** The file RT_CHECK_DECISIONS names (#2602), its value from the settings or a base's product file; null for none. @param {string | null} [value] */
 export const decisionRecord = (value = loadSettings().get('checkDecisions')) => (value && value !== NONE ? value : null);
 
-/** @typedef {{ prefix?: string, migrations?: string | null, extra?: string[] }} Where */
+/** Where the product's CI keeps its workflow files; throws where that cannot be read (#2911). */
+const workflowFolders = () => valueOf(portsOf(productRepo()).ci.workflowFolders());
+
+/** @typedef {{ prefix?: string, migrations?: string | null, extra?: string[], folders?: readonly string[] }} Where `folders` the CI port's `workflowFolders`, an entry a folder or one file */
 
 /** @param {Where} o */
-const placesOf = ({ prefix = systemPrefix(), migrations = migrationsDir(), extra = productPaths() } = {}) => ({ dir: migrations?.replace(/\/+$/, '') || null, policy: [PRODUCT_FILE, PIN_FILE, ...POLICY.map((p) => `${prefix}${p}`)], extra });
+const placesOf = ({ prefix = systemPrefix(), migrations = migrationsDir(), extra = productPaths(), folders = workflowFolders() } = {}) => ({ dir: migrations?.replace(/\/+$/, '') || null, flows: folders.map((f) => f.replace(/\/+$/, '')), policy: [PRODUCT_FILE, PIN_FILE, ...POLICY.map((p) => `${prefix}${p}`)], extra });
 
 /**
  * The kind a changed path trips, its path from the product's root; null for one that trips nothing.
  * @param {Where} [o] @returns {(file: string) => Trip['kind'] | null}
  */
 export function pathTrips(o = {}) {
-  const { dir, policy, extra } = placesOf(o);
+  const { dir, flows, policy, extra } = placesOf(o);
   // #2060: the product file sets RT_TRIPWIRE_PATHS and the queue reads the car's own, so it is policy at the product's root in either layout.
   // #2761: a changed pin replaces every file of POLICY at once, with none of them in the diff.
   const [mine, product] = [policy.map(globRe), extra.map(globRe)];
   const matches = (/** @type {string} */ file, /** @type {RegExp[]} */ res) => res.some((re) => re.test(file));
-  return (file) => (file.startsWith(WORKFLOWS) ? 'workflow' : dir && (file === dir || file.startsWith(`${dir}/`)) ? 'migration' : matches(file, mine) ? 'policy' : matches(file, product) ? 'product' : null);
+  const under = (/** @type {string} */ file, /** @type {string | null} */ place) => place != null && (file === place || file.startsWith(`${place}/`));
+  return (file) => (flows.some((f) => under(file, f)) ? 'workflow' : under(file, dir) ? 'migration' : matches(file, mine) ? 'policy' : matches(file, product) ? 'product' : null);
 }
 
 const isGlob = (/** @type {string} */ t) => /[*?]/.test(t);
@@ -69,9 +73,9 @@ function touchHolds(touch, file) {
  * @param {{ touches: string[], body?: string | null, decisions?: string | null } & Where} o @returns {Trip[]}
  */
 export function predictTrips({ touches, body = '', decisions = decisionRecord(), ...where }) {
-  const kindOf = pathTrips(where);
-  const { dir, policy, extra } = placesOf(where);
-  const places = /** @type {[Trip['kind'], string][]} */ ([['workflow', `${WORKFLOWS}x`], ...(dir ? [['migration', `${dir}/x`]] : []), ...[...policy, ...(decisions ? [decisions] : [])].map((p) => ['policy', p]), ...extra.map((p) => ['product', p])]);
+  const { dir, flows, policy, extra } = placesOf(where);
+  const kindOf = pathTrips({ ...where, folders: flows });
+  const places = /** @type {[Trip['kind'], string][]} */ ([...flows.map((f) => ['workflow', /\.ya?ml$/.test(f) ? f : `${f}/x`]), ...(dir ? [['migration', `${dir}/x`]] : []), ...[...policy, ...(decisions ? [decisions] : [])].map((p) => ['policy', p]), ...extra.map((p) => ['product', p])]);
   const said = SAYS_SKIP.test(String(body ?? ''));
   return touches.flatMap((touch) => {
     const kinds = new Set([kindOf(touch), ...places.filter(([, p]) => touchHolds(touch, p)).map(([k]) => k)]);

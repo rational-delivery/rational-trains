@@ -9,8 +9,9 @@ import path from 'node:path';
 import { ENV_FILE, loadSettings, parseEnvFile, stateFolder } from '../../lib/settings.mjs';
 import { ensureTrainOptionNamed, MANUAL_MARK, trainLabel } from '../../quality/train-options.mjs';
 import { boardIdFor } from '../../train/board-id.mjs';
-import { boardFieldsVerdict, FIELD_TYPES, FIELDS_QUERY, fieldsOf } from '../../train/deployment.mjs';
-import { ATTEMPT_FILE, BoardError, boardOf, createBoard, ghResult, graphql, PLACEHOLDER, TEMPLATE_TITLE, textOf } from '../../train/setup/board.mjs';
+import { FIELDS_QUERY, fieldsOf } from '../../lib/code-host/github/board.mjs';
+import { boardFieldsVerdict, FIELD_TYPES } from '../../train/deployment.mjs';
+import { ATTEMPT_FILE, BoardError, boardOf, createBoard, ghResult, PLACEHOLDER, resultOf, TEMPLATE_TITLE, textOf } from '../../train/setup/board.mjs';
 import { main as templateMain, makeTemplate } from '../../train/setup/board-template.mjs';
 import { deploymentStep } from '../../train/setup/steps/30-deployment.mjs';
 import { KEPT_ANSWERS, main } from '../../train/setup/wizard.mjs';
@@ -139,10 +140,14 @@ async function deployment(root, hub, { answers = {}, scopes = "'repo', 'project'
     run: (file, args) => {
       if (file === 'git') return spawnSync(file, args, { encoding: 'utf8' });
       if (file === 'gh' && args[0] === 'auth') return { status: 0, stdout: SCOPES(scopes), stderr: '' };
-      if (file === 'gh' && args[1] === 'user') return { status: 1, stdout: '', stderr: 'not asked here' };
-      return file === 'gh' ? hub.gh(args) : { status: 0, stdout: '', stderr: '' };
+      return { status: 0, stdout: '', stderr: '' };
     },
-    gh: () => assert.fail('io.gh was asked'),
+    gh: (args) => {
+      if (args[1] === 'user') throw new Error('not asked here');
+      const r = hub.gh(args);
+      if (r.status !== 0) throw Object.assign(new Error('gh failed'), r);
+      return r.stdout;
+    },
     say: (line) => said.push(line),
     ask: async () => false,
     prompt: async () => '',
@@ -387,14 +392,15 @@ test('#1104 the dry run says its + lines and writes nothing; yes and a number to
 });
 
 const answer = (status, stdout) => () => ({ status, stdout, stderr: '' });
+const graphql = (gh) => resultOf(gh());
 
 // protects: a dropped answer reads as lost, never as a refusal that would let a fallback make a second board
 test("#1104 GitHub's answer: data, a refusal in GitHub's words, or lost; gh's throw read as its exit", () => {
-  assert.deepEqual(graphql(answer(0, '{"data":{"a":1}}'), 'q'), { data: { a: 1 }, refused: null, lost: false });
-  assert.deepEqual(graphql(answer(1, '{"data":null,"errors":[{"message":"no"}]}'), 'q'), { data: null, refused: 'no', lost: false });
-  assert.deepEqual(graphql(answer(1, '{"message":"Bad credentials"}'), 'q'), { data: null, refused: 'Bad credentials', lost: false });
-  assert.deepEqual(graphql(answer(1, '{}'), 'q'), { data: null, refused: 'gh exit 1', lost: false });
-  for (const text of ['', '5', 'null']) assert.equal(graphql(answer(null, text), 'q').lost, true, text);
+  assert.deepEqual(graphql(answer(0, '{"data":{"a":1}}')), { data: { a: 1 }, refused: null, lost: false });
+  assert.deepEqual(graphql(answer(1, '{"data":null,"errors":[{"message":"no"}]}')), { data: null, refused: 'no', lost: false });
+  assert.deepEqual(graphql(answer(1, '{"message":"Bad credentials"}')), { data: null, refused: 'Bad credentials', lost: false });
+  assert.deepEqual(graphql(answer(1, '{}')), { data: null, refused: 'gh exit 1', lost: false });
+  for (const text of ['', '5', 'null']) assert.equal(graphql(answer(null, text)).lost, true, text);
   assert.throws(() => boardOf(answer(null, ''), 'PVT_x'), /GitHub gave no answer for the board/);
   assert.throws(() => textOf(answer(1, ''))(['x']), /refused an option list \(gh exit 1\)/);
   assert.deepEqual(ghResult(() => 'out')(['x']), { status: 0, stdout: 'out', stderr: '' });

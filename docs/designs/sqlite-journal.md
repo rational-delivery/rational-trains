@@ -343,6 +343,7 @@ of `quality/check-views.mjs`. `quality/sqlite-views.mjs` makes and checks them.
   | expansion | becomes |
   |---|---|
   | `{{columns:<table> [-<col> …] [@<alias>]}}` | the schema's columns in order, some left out (BigQuery's `* EXCEPT`), each `"<col>"` or `<alias>."<col>"`; a column the table lacks is an error |
+  | `{{host_url:issue <alias>.<column>}}`, `{{host_url:commit <alias>.<column>}}` | the address of that issue or commit on the row's own host (#2924): the BigQuery files name it the same, and `quality/host-url-projections.mjs` fills both ([Quality metrics](quality-metrics.md)) |
   | `{{time_zone}}` | `RT_TIME_ZONE`, the deployment's zone (`UTC` by default): the BigQuery views take it as the same `{{time_zone}}`, rendered by `config.mjs` (#68; the first product names its own), and a twin's test sets it to hold the twin to BigQuery's figures |
   | `{{release_files}}` | the product's release files' names as a regex alternation, from `train/release-files.mjs`, in `quality/railgun.mjs`'s order (the first product's give the BigQuery views' text); the version manifest is not one |
   | `{{old_live_project}}`, `{{production_mark}}` | `lib/product.mjs`'s `OLD_PRODUCTION.project` and `PRODUCTION_MARK`, which `v_cars` and `v_trains` match |

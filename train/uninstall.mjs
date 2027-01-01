@@ -15,7 +15,7 @@ import { COPY_FILE, SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { socketsOf } from './arrival.mjs';
 import { firstLine, quote, runner, withUserBus } from '../lib/command-result.mjs';
 import { conductorSessions, socketFor } from './conductor-pane.mjs';
-import { closeFinished } from './dispatch.mjs';
+import { closeFinished, config as dispatcherConfig } from './dispatch.mjs';
 import { removePull } from './journal-pull-schedule.mjs';
 import { lockOf, onMac, placesOf, TAG, taggedLines, uninstall as unschedule, withoutCronLine } from './dispatch-cron.mjs';
 import { linesOf, readSchedule } from '../lib/schedule.mjs';
@@ -48,6 +48,7 @@ import { ENV_FILE, inboxSpec, LOCAL_FILES, loadSettings, localFilesOf, MACHINE_D
 import { dispatcherSystems, uninstallPointers } from '../lib/skill-pointers.mjs';
 import { skillOf, SKILLS_HOST } from '../lib/skills.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
+import { releaseRepo } from '../lib/release-names.mjs';
 import { sourceOf, systemRoot } from '../lib/system-root.mjs';
 import { copyWord, rtVersion } from '../lib/version.mjs';
 import { nightlyScripts } from '../lib/test-executor/schedule.mjs';
@@ -382,7 +383,7 @@ function closeConductors({ c, root, home, env, run, dry, say, wts }) {
   } catch {
     trainRepo = null;
   }
-  const t = Object.create(c, { tmux: { value: env.DISPATCH_TMUX || 'tmux' }, gh: { value: env.DISPATCH_GH || 'gh' }, idleMinutes: { value: Math.min(IDLE_MINUTES, Number(settings.get('idleMinutes'))) }, trainRepo: { value: trainRepo } });
+  const t = Object.create(c, { tmux: { value: env.DISPATCH_TMUX || 'tmux' }, gh: { value: dispatcherConfig({ ...env, HOME: home }).gh }, idleMinutes: { value: Math.min(IDLE_MINUTES, Number(settings.get('idleMinutes'))) }, trainRepo: { value: trainRepo } });
   const stop = (/** @type {number} */ n) => `tmux -L ${socketFor(t, n)} kill-session -t =train-${n}`;
   const open = conductorSessions(t, run) ?? [];
   // Never this checkout's repository in its place: closeFinished would judge another product's trains.
@@ -818,7 +819,7 @@ function reinstallLines({ root, system, source, kept, copied }) {
   const setup = kept ? [`then /rt-setup in ${root}: its start question reads keep, so ${kept}'s install id and journal carry on (#1982); clean would leave them unread`] : [];
   if (!real(system).startsWith(real(root) + path.sep)) return [bootstrapOf(system, root, copied), ...setup];
   const beside = path.join(path.dirname(root), path.basename(source ?? SYSTEM_DIR));
-  const clone = fs.existsSync(path.join(beside, 'train/setup/bootstrap.mjs')) ? [] : [`git clone https://github.com/${source ?? '<owner>/<repository>'}.git ${beside}`];
+  const clone = fs.existsSync(path.join(beside, 'train/setup/bootstrap.mjs')) ? [] : [`git clone ${releaseRepo(source ?? '<owner>/<repository>')} ${beside}`];
   return [...clone, bootstrapOf(beside, root, copied), ...setup];
 }
 

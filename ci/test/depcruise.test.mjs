@@ -82,19 +82,19 @@ async function cruised(tree) {
 test('[2122-7866dc] lib-stays-below: a debt is one importer and one module, and any other upward import is a finding', { skip: noOwn }, async () => {
   assert.deepEqual(
     await cruised({
-      'lib/stops.mjs': ['quality/gh/limit.mjs', 'quality/gh.mjs', 'lib/new.mjs'],
-      'lib/bundle.mjs': ['cloud-reviewer/lib/scrub.mjs', 'quality/journal.mjs', 'quality/gh/limit.mjs'],
-      'lib/new.mjs': ['quality/gh/limit.mjs', 'train/a.mjs', 'ci/a.mjs', 'cloud-reviewer/a.mjs', 'move/a.mjs'],
+      'lib/issue-guard.mjs': ['train/night-hazards.mjs', 'quality/a.mjs', 'lib/new.mjs'],
+      'lib/bundle.mjs': ['cloud-reviewer/lib/scrub.mjs', 'quality/journal.mjs', 'quality/gh.mjs'],
+      'lib/new.mjs': ['quality/gh.mjs', 'train/a.mjs', 'ci/a.mjs', 'cloud-reviewer/a.mjs', 'move/a.mjs'],
       'train/b.mjs': ['lib/new.mjs', 'quality/gh.mjs'],
     }),
     [
-      'lib/bundle.mjs imports quality/gh/limit.mjs',
+      'lib/bundle.mjs imports quality/gh.mjs',
+      'lib/issue-guard.mjs imports quality/a.mjs',
       'lib/new.mjs imports ci/a.mjs',
       'lib/new.mjs imports cloud-reviewer/a.mjs',
       'lib/new.mjs imports move/a.mjs',
-      'lib/new.mjs imports quality/gh/limit.mjs',
+      'lib/new.mjs imports quality/gh.mjs',
       'lib/new.mjs imports train/a.mjs',
-      'lib/stops.mjs imports quality/gh.mjs',
     ].map((line) => `lib-stays-below: ${line}`),
   );
 });

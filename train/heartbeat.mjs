@@ -7,7 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { ghText } from '../quality/gh.mjs';
+import { portsAt, productHost, valueOf } from '../lib/code-host/hosts.mjs';
+import { hostRunner, restTracker } from './gh-bounded.mjs';
 import { settled } from './push-verdict.mjs';
 import { chainReading, hostGap, readClock, sleptText, slewOf } from './host-clock.mjs';
 import { runner } from '../lib/command-result.mjs';
@@ -107,18 +108,18 @@ const beatLine = (done, total, inProgress) => `${done} of ${total} done; ${inPro
  * @param {number[]} cars @param {{ gh?: (args: string[]) => string, repo?: string, rounds?: (pr: number) => any[], pushes?: (branch: string) => any[] | null, max?: number | null }} [o]
  * @returns {Record<number, number>}
  */
-export function carLoops(cars, { gh = ghText, repo, rounds = cachedRounds, pushes = (branch) => branchPushes({ repo: repo ?? config().repo, branch, gh }), max = null } = {}) {
+export function carLoops(cars, { gh = hostRunner, repo, rounds = cachedRounds, pushes = (branch) => branchPushes({ repo: repo ?? config().repo, branch, gh }), max = null } = {}) {
   try {
     const wanted = cars.map(Number);
     if (!wanted.length) return {};
-    const open = JSON.parse(gh(['pr', 'list', '--repo', repo ?? config().repo, '--state', 'open', '--json', 'number,headRefName', '--limit', '200']));
+    const open = valueOf(portsAt(productHost(), repo ?? config().repo, { gh }).codeHost.prs({ state: 'open', own: true }, ['number', 'branch']));
     const limit = max ?? Number(loadSettings().get('carFixPushesMax'));
     /** @type {Record<number, number>} */
     const out = {};
-    for (const p of Array.isArray(open) ? open : []) {
-      const car = carIssueOf({ branch: p?.headRefName });
+    for (const p of open) {
+      const car = carIssueOf({ branch: p.branch });
       if (!car || !wanted.includes(car)) continue;
-      const c = fixPushes({ rounds: rounds(Number(p.number)), pushes: pushes(p.headRefName) });
+      const c = fixPushes({ rounds: rounds(p.number), pushes: pushes(p.branch) });
       if (loopPast(c, limit)) out[car] = Number(c.count);
     }
     return out;
@@ -181,6 +182,9 @@ export function loadText(load) {
 }
 
 const BILLING_STREAK = 3;
+/** What the installed watchdog, which holds no port, says of a train on the host: an issue's address, and the command that comments (#2914). @param {string} repo owner/name @param {number | string} train */
+export const hostWords = (repo, train, host = productHost()) => ({ issue: host.templates(repo).issue, comment: host.argv(repo).comment(train) });
+
 export const pushedFile = (train, dir) => path.join(dir, `reviewer-push-${Number(train)}.json`);
 
 function billingMessage(train, f) {
@@ -246,18 +250,18 @@ function gitStoreOf(read) {
 const lastBeat = (previous) => (previous?.at ? { since: previous.at } : {});
 
 /** By default both are taken after the board is read: a host that froze during the read would date them before the sleep. */
-export async function beat(train, { named = {}, post = false, gh = ghText, readStatusImpl = readStatus, primeImpl = primeStatuses, statusImpl = updateTrainStatus, dir = stateDir(), now: givenNow = () => new Date(), clock: givenClock = readClock, load: givenLoad = readLoad, trainLanes = null, order = null, leasesImpl = (/** @type {{ train: number, statuses: Record<string, string> | null, since?: string }} */ { since, ...o }) => heartbeatLeases({ ...o, parked: () => parkedCars(o.train), held: async () => heldPast(o.train, since, { dir }), fresh: boardOn() ? null : async (cars) => writtenStatuses(cars) }), account = accountNow, systemName = () => namesOf(config).name, notify = notifyCmd, closeOut = (t) => closeoutFailing(readTrainReviews(t)), laneWatch = null, gitStore = null, blockPush = null, fresh = journalFresh(), loops = null } = {}) {
+export async function beat(train, { named = {}, post = false, gh = hostRunner, tracker = null, readStatusImpl = readStatus, primeImpl = primeStatuses, statusImpl = updateTrainStatus, dir = stateDir(), now: givenNow = () => new Date(), clock: givenClock = readClock, load: givenLoad = readLoad, trainLanes = null, order = null, leasesImpl = (/** @type {{ train: number, statuses: Record<string, string> | null, since?: string }} */ { since, ...o }) => heartbeatLeases({ ...o, parked: () => parkedCars(o.train), held: async () => heldPast(o.train, since, { dir }), fresh: boardOn() ? null : async (cars) => writtenStatuses(cars) }), account = accountNow, systemName = () => namesOf(config).name, notify = notifyCmd, closeOut = (t) => closeoutFailing(readTrainReviews(t)), laneWatch = null, gitStore = null, blockPush = null, fresh = journalFresh(), loops = null } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const previous = readJson(heartbeatFile(train, dir), null);
   // Read before the board: a missing rational-trains.env is said as itself, never taken for an unreadable board.
   const repo = config().repo;
+  const lists = tracker ?? restTracker(gh);
   /** @type {ReturnType<typeof summary> & { error?: string, account?: string, slept?: ReturnType<typeof hostSince>['slept'], load?: ReturnType<typeof loadSince>, leases?: string[], watch?: string[], store?: string[] }} */
   let s;
   /** Null when the board could not be read. */
   let read = null;
   try {
-    // GitHub allows at most 100 sub-issues under one parent: `per_page=100` is all of them.
-    const subs = JSON.parse(gh(['api', `repos/${repo}/issues/${Number(train)}/sub_issues?per_page=100`, '--jq', '[.[].number]']));
+    const subs = valueOf(lists.carsOf(Number(train), ['number'])).map((c) => c.number);
     if (!boardOn()) primeImpl(subs);
     const statuses = Object.fromEntries(subs.map((n) => [n, readStatusImpl(n, { gh }).status ?? 'Todo']));
     read = statuses;
@@ -292,9 +296,9 @@ export async function beat(train, { named = {}, post = false, gh = ghText, readS
   const inProgress = (s.inProgress ?? []).map((p) => ({ ...p, since: sinceOf.get(Number(p.car)) ?? now.toISOString() }));
   const watched = laneWatchOf(laneWatch, train, { previous, dir, lanes: readJson(lanesFile(train, dir), {}), inProgress, now });
   const acct = called(account);
-  // The installed watchdog reads no settings: its push's display name comes from here (#470).
+  // The installed watchdog reads no settings: its push's display name comes from here (#470), and its link and comment (#2914).
   const name = systemName();
-  const file = { train: Number(train), at: now.toISOString(), repo, ...(name ? { systemName: name } : {}), ...s, inProgress, notifiedAt: null, ...(host.clock ? { clock: host.clock } : {}), ...(host.slept ? { slept: host.slept } : {}), ...(lanesSet ? { trainLanes: lanesSet } : {}), ...(load ? { load } : {}), ...(runOrder ? { order: runOrder } : {}), ...(acct ? { account: acct } : {}), ...watched.part, ...store.part };
+  const file = { train: Number(train), at: now.toISOString(), repo, host: hostWords(repo, train), ...(name ? { systemName: name } : {}), ...s, inProgress, notifiedAt: null, ...(host.clock ? { clock: host.clock } : {}), ...(host.slept ? { slept: host.slept } : {}), ...(lanesSet ? { trainLanes: lanesSet } : {}), ...(load ? { load } : {}), ...(runOrder ? { order: runOrder } : {}), ...(acct ? { account: acct } : {}), ...watched.part, ...store.part };
   writeWhole(heartbeatFile(train, dir), file);
   s.watch = watched.lines;
   s.store = store.lines;

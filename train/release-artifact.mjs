@@ -22,7 +22,9 @@ import { isCopy } from '../ci/static/ratchet.mjs';
 import { repoOf } from '../lib/config.mjs';
 import { REPO_ROOT } from '../lib/settings.mjs';
 import { installationOf, SYSTEM_FOLDER } from '../lib/system-root.mjs';
-import { ghRun } from '../quality/gh.mjs';
+import { portsAt, sourceHost, valueOf } from '../lib/code-host/hosts.mjs';
+import { answered, BY_HAND } from '../lib/code-host/remotes.mjs';
+import { RELEASE_SOURCE } from '../lib/pin-line.mjs';
 
 const USAGE = 'node rational-trains/train/release-artifact.mjs --build --tag v<version> --out DIR | --publish --tag v<version> | --verify --tag v<version> [--repo <owner/repo>] [--from <url|path>]';
 export const SUMS = 'SHA256SUMS';
@@ -31,17 +33,17 @@ export const INSTALLER = 'install.sh';
 /** The Node a release runs on, committed: a rebuild of the tag reads the same bytes (train/node-release.mjs writes it). */
 export const NODE_RECORD = 'lib/node-release.json';
 const INSTALL_SCRIPT = 'bin/install.sh';
-const RELEASE_SOURCE = 'lib/code-host/github/release-source.sh';
 /** The whole line of bin/install.sh that RELEASE_SOURCE takes the place of; it never changes, as a later release rebuilds an earlier tag. */
 export const SOURCE_LINE = '# @release-source@';
 const OPTIONS = /** @type {const} */ ({ build: { type: 'boolean' }, publish: { type: 'boolean' }, verify: { type: 'boolean' }, tag: { type: 'string' }, out: { type: 'string' }, repo: { type: 'string' }, from: { type: 'string' } });
 
-/** @typedef {(args: string[]) => { status: number | null, stdout: string, stderr: string }} Gh */
+/** A runner a caller hands in: one call as its status and output, never a throw. @typedef {(args: string[]) => { status: number | null, stdout: string, stderr: string }} Gh */
+/** @typedef {import('../lib/code-host/port.mjs').CodeHost} CodeHost */
 /** @typedef {{ name: string, size: number, sha256: string }} Asset */
 /** @typedef {{ version: string, archives: Record<string, string> }} NodeRelease archives: an official archive's name → its sha256 */
 /** @typedef {{ name: string, version: string, tag: string, commit: string, assets: Asset[], node?: NodeRelease, files: Record<string, string> }} Manifest */
 /** @typedef {{ manifest: Manifest, digest: string, sums: string }} Built */
-/** @typedef {{ isDraft: boolean, isImmutable: boolean, assets: { name: string }[] }} Release */
+/** @typedef {import('../lib/code-host/port.mjs').ReleaseView} Release */
 
 /** The copy's tarball, then the plugin's. @param {string} version */
 export const assetNames = (version) => [`${SYSTEM_FOLDER}-${version}-copy.tar.gz`, `${SYSTEM_FOLDER}-${version}-plugin.tar.gz`];
@@ -52,21 +54,8 @@ const artifactNames = (built) => [...built.manifest.assets.map((a) => a.name), M
 /** @param {Buffer | string} bytes */
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-/** Through the wrapper, which waits out a rate limit (#1736). @type {Gh} */
-export const ghOnce = (args) => {
-  try {
-    return { status: 0, stdout: ghRun(args, { timeout: 600_000, killSignal: 'SIGKILL' }), stderr: '' };
-  } catch (error) {
-    const e = /** @type {{ status?: number | null, stderr?: string, message?: string }} */ (error);
-    return { status: e.status ?? 1, stdout: '', stderr: String(e.stderr || e.message || error) };
-  }
-};
-
-/** @param {ReturnType<Gh>} r @param {string} what */
-function ghOut(r, what) {
-  if (r.status !== 0) throw new Error(`gh release ${what} failed: ${r.stderr.trim().split('\n')[0]}`);
-  return r.stdout;
-}
+/** The host a repository's releases are on: the system's own source, each call naming it, over the caller's runner where it hands one. @param {string} repo owner/name @param {Gh} [gh] */
+export const releasesOn = (repo, gh) => portsAt(sourceHost, repo, gh ? { gh: answered(gh) } : {}).codeHost;
 
 /** No person's or machine's git or gzip config, so every machine packs a tag alike. */
 const packEnv = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_ATTR_NOSYSTEM: '1', GZIP: undefined });
@@ -155,38 +144,30 @@ export function buildArtifact({ tag, out, from }) {
   });
 }
 
-/** @param {Gh} gh @param {string} repo @param {string} tag @returns {Release | null} */
-function releaseOf(gh, repo, tag) {
-  const r = gh(['release', 'view', tag, '--repo', repo, '--json', 'isDraft,isImmutable,assets']);
-  return r.status !== 0 && /release not found/i.test(r.stderr) ? null : JSON.parse(ghOut(r, 'view'));
-}
-
 /** @param {Release | null} release @param {string} tag @param {(line: string) => void} log */
 function immutableLine(release, tag, log) {
-  if (release && !release.isImmutable) log(`!! the release ${tag} is not immutable, so its assets can still change: turn on the repository's immutable releases (Settings, General, Releases)`);
+  if (release && !release.immutable) log(`!! the release ${tag} is not immutable, so its assets can still change: turn on the repository's immutable releases (Settings, General, Releases)`);
 }
 
 /**
  * The release's manifest digest where it holds this build's files and passes the verify's checks against it, else null.
- * @param {Gh} gh @param {string} repo @param {string} tag @param {Release} there @param {Built} built @param {string} fresh @returns {string | null}
+ * @param {CodeHost} host @param {string} tag @param {Release} there @param {Built} built @param {string} fresh @returns {string | null}
  */
-function sameRelease(gh, repo, tag, there, built, fresh) {
-  if (there.assets.map((a) => a.name).sort().join('\n') !== artifactNames(built).sort().join('\n')) return null;
+function sameRelease(host, tag, there, built, fresh) {
+  if ([...there.assets].sort().join('\n') !== artifactNames(built).sort().join('\n')) return null;
   const got = path.join(fresh, 'there');
   fs.mkdirSync(got);
-  ghOut(gh(['release', 'download', tag, '--repo', repo, '--dir', got]), 'download');
+  valueOf(host.download(tag, got));
   const alike = !againstSums(got, artifactNames(built)).length && !againstBuild(got, built, fresh).length;
   return alike ? sha256(fs.readFileSync(path.join(got, MANIFEST))) : null;
 }
 
-/** The newest release's tag where one is newer than `version`, else null. @param {Gh} gh @param {string} repo @param {string} version @returns {string | null} */
-function newerRelease(gh, repo, version) {
-  /** @type {{ tagName: string }[]} */
-  const releases = JSON.parse(ghOut(gh(['release', 'list', '--repo', repo, '--exclude-drafts', '--json', 'tagName', '--limit', '1000']), 'list'));
+/** The newest release's tag where one is newer than `version`, else null. @param {CodeHost} host @param {string} repo @param {string} version @returns {string | null} */
+function newerRelease(host, repo, version) {
   let [newest, at] = [/** @type {string | null} */ (null), version];
-  for (const r of releases) {
-    const v = TAG.exec(r.tagName)?.[1];
-    if (v && compareVersions(v, at) > 0) [newest, at] = [r.tagName, v];
+  for (const r of valueOf(host.releases(repo)).filter((x) => !x.draft)) {
+    const v = TAG.exec(r.tag)?.[1];
+    if (v && compareVersions(v, at) > 0) [newest, at] = [r.tag, v];
   }
   return newest;
 }
@@ -194,17 +175,17 @@ function newerRelease(gh, repo, version) {
 /**
  * After a create that took Latest, a newer release another publisher made meanwhile takes the mark back (#1013 C2); a
  * failure here is said and never fails the publish, whose release stands.
- * @param {Gh} gh @param {string} repo @param {string} version @param {(line: string) => void} log
+ * @param {CodeHost} host @param {string} repo @param {string} version @param {(line: string) => void} log
  */
-function latestBack(gh, repo, version, log) {
+function latestBack(host, repo, version, log) {
   try {
-    const newer = newerRelease(gh, repo, version);
+    const newer = newerRelease(host, repo, version);
     if (!newer) return;
-    ghOut(gh(['release', 'edit', newer, '--repo', repo, '--latest']), 'edit');
+    valueOf(host.editRelease(newer, { latest: true }));
     log(`== ${newer} of ${repo} was published meanwhile and is newer: the Latest mark is back on it`);
   } catch (error) {
     const why = String(/** @type {Error} */ (error)?.message ?? error).split('\n')[0];
-    log(`!! the Latest mark was not checked again after the create (${why}): where a release newer than ${version} is out, gh release edit <its tag> --repo ${repo} --latest`);
+    log(`!! the Latest mark was not checked again after the create (${why}): where a release newer than ${version} is out, ${BY_HAND.latest('<its tag>', repo)}`);
   }
 }
 
@@ -215,14 +196,15 @@ function latestBack(gh, repo, version, log) {
  * @param {{ tag: string, repo: string, from?: string, gh?: Gh, copy?: boolean, log?: (line: string) => void }} o
  * @returns {{ published: boolean, digest: string }}
  */
-export function publishArtifact({ tag, repo, from = releaseRepo(repo), gh = ghOnce, copy = isCopy(), log = console.log }) {
+export function publishArtifact({ tag, repo, from = releaseRepo(repo), gh, copy = isCopy(), log = console.log }) {
   if (copy) throw new Refused(`a product's copy of the system (${COPY_FILE}) publishes no release: the system's releases are published in its own repository`);
+  const host = releasesOn(repo, gh);
   return inScratch('release-publish-', (dir) => {
     const built = buildArtifact({ tag, out: dir, from });
     const { version, commit } = built.manifest;
-    const there = releaseOf(gh, repo, tag);
-    if (there?.isDraft) throw new Refused(`${tag} has a draft release in ${repo}, which a failed publish may have left: it is never edited; delete it (gh release delete ${tag} --repo ${repo}), then publish again`);
-    const held = there && sameRelease(gh, repo, tag, there, built, dir);
+    const there = valueOf(host.release(tag));
+    if (there?.draft) throw new Refused(`${tag} has a draft release in ${repo}, which a failed publish may have left: it is never edited; delete it (${BY_HAND.dropRelease(tag, repo)}), then publish again`);
+    const held = there && sameRelease(host, tag, there, built, dir);
     if (there && !held) throw new Refused(`${tag} already has a release in ${repo} with other assets or contents than this build's: a published release is never edited; --verify --tag ${tag} --repo ${repo} names how it differs`);
     if (held) {
       log(`== the release ${tag} of ${repo} already holds this artifact: nothing to do (digest sha256:${held})`);
@@ -232,11 +214,11 @@ export function publishArtifact({ tag, repo, from = releaseRepo(repo), gh = ghOn
     const notes = `The copy and the plugin of Rational Trains ${version}, built from ${tag} at ${commit}. SHA256SUMS holds each asset's sha256; manifest.json's digest is sha256:${built.digest}. Check them: node rational-trains/train/release-artifact.mjs --verify --tag ${tag} --repo ${repo}`;
     const files = artifactNames(built).map((name) => path.join(dir, name));
     // Latest only where no release is newer, so an older release published later never takes the mark.
-    const latest = newerRelease(gh, repo, version) === null;
-    ghOut(gh(['release', 'create', tag, '--repo', repo, '--verify-tag', `--latest=${latest}`, '--title', `Rational Trains ${version}`, '--notes', notes, ...files]), 'create');
+    const latest = newerRelease(host, repo, version) === null;
+    valueOf(host.createRelease({ tag, title: `Rational Trains ${version}`, notes, latest, files }));
     log(`== the release ${tag} of ${repo} is published with its artifact, ${commit.slice(0, 12)}: digest sha256:${built.digest}`);
-    if (latest) latestBack(gh, repo, version, log);
-    immutableLine(releaseOf(gh, repo, tag), tag, log);
+    if (latest) latestBack(host, repo, version, log);
+    immutableLine(valueOf(host.release(tag)), tag, log);
     return { published: true, digest: built.digest };
   });
 }
@@ -305,8 +287,9 @@ function againstBuild(got, built, fresh) {
  * @param {{ tag: string, repo: string, from?: string, gh?: Gh, log?: (line: string) => void }} o
  * @returns {{ ok: boolean, problems: string[], digest: string | null }}
  */
-export function verifyArtifact({ tag, repo, from = releaseRepo(repo), gh = ghOnce, log = console.log }) {
-  const there = releaseOf(gh, repo, tag);
+export function verifyArtifact({ tag, repo, from = releaseRepo(repo), gh, log = console.log }) {
+  const host = releasesOn(repo, gh);
+  const there = valueOf(host.release(tag));
   if (!there) {
     log(`!! ${tag} has no release in ${repo}: no artifact to verify`);
     return { ok: false, problems: [`${tag} has no release in ${repo}`], digest: null };
@@ -314,7 +297,7 @@ export function verifyArtifact({ tag, repo, from = releaseRepo(repo), gh = ghOnc
   return inScratch('release-verify-', (dir) => {
     const [got, fresh] = [path.join(dir, 'got'), path.join(dir, 'fresh')];
     fs.mkdirSync(got);
-    if (there.assets.length) ghOut(gh(['release', 'download', tag, '--repo', repo, '--dir', got]), 'download');
+    if (there.assets.length) valueOf(host.download(tag, got));
     const built = buildArtifact({ tag, out: fresh, from });
     const others = fs.readdirSync(got).filter((name) => !artifactNames(built).includes(name));
     const problems = [...others.map((name) => `${name}: an asset no artifact holds`), ...againstSums(got, artifactNames(built)), ...againstBuild(got, built, fresh)];
@@ -351,7 +334,7 @@ function parsed(argv) {
 }
 
 /** @param {string[]} argv @param {{ gh?: Gh, log?: (line: string) => void, error?: (line: string) => void }} [io] @returns {number} */
-export function main(argv, { gh = ghOnce, log = console.log, error = console.error } = {}) {
+export function main(argv, { gh, log = console.log, error = console.error } = {}) {
   const a = parsed(argv);
   if (!a) {
     error(USAGE);

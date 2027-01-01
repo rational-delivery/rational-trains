@@ -8,7 +8,7 @@ import fs from 'node:fs';
 
 import { config } from '../lib/config.mjs';
 import { isMainModule } from '../lib/settings.mjs';
-import { ghText, sleepSync } from '../quality/gh.mjs';
+import { ghText, sleepSync } from '../lib/code-host/github/gh/run.mjs';
 import { ghPages } from './issues-plan.mjs';
 import { issueRef, mapIssues, qualify } from './issues.mjs';
 import { readIssues } from './sides.mjs';

@@ -21,7 +21,7 @@ TAG=$(git rev-parse --short HEAD)
 
 # The image's inputs, which job-sync.mjs reads from this line. The tag names a commit, so they must be that commit's, or, in a
 # pinned product, the pinned release's (#2754): asked before gcloud is called at all.
-image_paths=("$rt/cloud-reviewer" "$rt/lib" "$rt/prompts" "$rt/settings.defaults.conf" "$rt/VERSION" "$rt/skills/train-review/SKILL.md" "$rt/quality/gh.mjs" "$rt/quality/gh" "$rt/quality/rates")
+image_paths=("$rt/cloud-reviewer" "$rt/lib" "$rt/prompts" "$rt/settings.defaults.conf" "$rt/VERSION" "$rt/skills/train-review/SKILL.md" "$rt/quality/rates")
 read_inputs() { node "$here/job-sync.mjs" --clean && node "$here/job-sync.mjs" --inputs; }
 inputs_read=$(read_inputs)
 # The version tag names a release (#943): only inputs identical to its source tag's get it. The job names its version and

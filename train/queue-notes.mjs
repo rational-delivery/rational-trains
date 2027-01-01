@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { heldAs, SIDE_LABELS } from '../lib/boundary.mjs';
 import { issueOfPr } from '../lib/car-issue.mjs';
-import { githubHost } from '../lib/code-host/github/pr.mjs';
+import { BY_HAND } from '../lib/code-host/remotes.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
 import { REPO_ROOT } from '../lib/product.mjs';
 import { SYSTEM_FOLDER, systemPrefix } from '../lib/system-root.mjs';
@@ -12,12 +12,14 @@ import { isCopy } from '../ci/static/ratchet.mjs';
 import { ofRepo } from '../quality/journal.mjs';
 import { querySync } from '../quality/journal-sync.mjs';
 import { qualityOff } from '../quality/record.mjs';
+import { portsOver } from './queue-ci.mjs';
 import { ingestFailure, ingestLine, ingestWith } from './queue-done-ids.mjs';
 import { CHANGE_KINDS } from './version-words.mjs';
 
 /** @typedef {'system' | 'product'} Side */
 /** @typedef {import('./queue-done-ids.mjs').Ingest} Ingest */
 /** @typedef {import('../lib/code-host/port.mjs').CodeHost} CodeHost */
+/** @typedef {import('../lib/code-host/port.mjs').IssueTracker} IssueTracker */
 /** @typedef {import('../lib/code-host/port.mjs').Refusal} Refusal */
 
 export { CHANGE_KINDS };
@@ -31,16 +33,16 @@ const FRAGMENT = /^(?:rational-trains\/)?changelog\.d\/(\d+)\.md$/;
 const KINDS = CHANGE_KINDS.map((k) => `\`${k}\``).join(', ').replace(/, (?=[^,]*$)/, ' or ');
 const HEAD = `its first line \`**Change:** <kind>\`, the kind ${KINDS}`;
 
-export const PR_HEAD_FIELDS = 'headRefName,headRefOid,title';
+export { PR_HEAD_FIELDS } from '../lib/code-host/remotes.mjs';
 
 const held = (/** @type {string} */ why) => Object.assign(new Error(why), { step: 'start' });
 
 /**
- * liveSh tries a `gh pr view` three times; a read that still fails, names no commit, or names another than the checkout's, holds the car (#752).
+ * liveSh tries a pull request's read three times; a read that still fails, names no commit, or names another than the checkout's, holds the car (#752).
  * @param {{ pr: number, sh: (cmd: string, args: string[]) => string, carHead: string, host?: CodeHost }} o
  */
-export function prAtHead({ pr, sh, carHead, host = githubHost({ sh }) }) {
-  const lookup = `gh pr view ${pr} --json ${PR_HEAD_FIELDS}`;
+export function prAtHead({ pr, sh, carHead, host = portsOver(sh).codeHost }) {
+  const lookup = BY_HAND.head(pr);
   const unread = (/** @type {string} */ why) => held(`PR #${pr} could not be read (${why}), so neither its head nor its car is known: nothing was released; run the queue again`);
   const view = host.view(pr);
   if (!view.ok) throw unread(`\`${lookup}\`: ${/** @type {Refusal} */ (view).reason.split('\n')[0].slice(0, 160)}`);
@@ -182,18 +184,15 @@ export function markRefusal({ issue, kind, train = null, ingest = null, bugFix =
 }
 
 /**
- * `sh` is the release queue's liveSh (gh through queueExec), which ingests `train` where its newest row refuses the car (#1861).
- * @param {{ sh: (cmd: string, args: string[]) => string, target: string, issue: number | null, status: string[][], head: string, train?: number | null, ingest?: Ingest | null, copy?: boolean, prefix?: string, bugFix?: (car: number) => string | null, env?: NodeJS.ProcessEnv, log?: (line: string) => void }} o
+ * `sh` is the release queue's liveSh, which ingests `train` where its newest row refuses the car (#1861).
+ * @param {{ sh: (cmd: string, args: string[]) => string, tracker?: IssueTracker, target: string, issue: number | null, status: string[][], head: string, train?: number | null, ingest?: Ingest | null, copy?: boolean, prefix?: string, bugFix?: (car: number) => string | null, env?: NodeJS.ProcessEnv, log?: (line: string) => void }} o
  * @returns {string | null}
  */
-export function carNoteRefusal({ sh, target, issue, status, head, train = null, ingest = ingestWith(sh), copy = isCopy(), prefix = systemPrefix(), bugFix, env, log }) {
+export function carNoteRefusal({ sh, tracker = portsOver(sh).tracker, target, issue, status, head, train = null, ingest = ingestWith(sh), copy = isCopy(), prefix = systemPrefix(), bugFix, env, log }) {
   const brought = status.filter(([s, ...paths]) => /^[AMR]/.test(s) && FRAGMENT.test(paths.at(-1))).map(([, ...paths]) => paths.at(-1));
-  let labels = null;
-  try {
-    if (issue) labels = sh('gh', ['issue', 'view', String(issue), '--json', 'labels', '--jq', '.labels[].name']).split('\n').map((l) => l.trim());
-  } catch {
-    // Unreadable: the folder decides.
-  }
+  // Labels that cannot be read: the folder decides.
+  const read = issue ? tracker.issue(issue, ['labels']) : null;
+  const labels = (read?.ok && read.value?.labels) || null;
   const textOf = (/** @type {string} */ f) => sh('git', ['show', `${head}:${f}`]);
   const refused = noteRefusal({ target, issue, side: sideOfLabels(labels), brought, textOf, copy, prefix });
   if (refused || copy || issue == null) return refused;

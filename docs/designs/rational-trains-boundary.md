@@ -655,6 +655,7 @@ place, `lib/system-root.mjs`:
 | The one source a release must come from for another machine to fetch it, as the check before a pin and the move itself read it (#2826, #2829) | `train/pin-start.mjs` | public source |
 | The system's own issues, where a train's record and its references go | `train/deployment.mjs` `SYSTEM_ISSUES` | factory |
 | The rules' decisions, cited in a product's instructions | `lib/instructions.mjs` (#1294, #1578), `train/setup/templates.mjs` (#1100) | factory |
+| The glossary, linked from the Factory Center's page | `train/ops/node/glossary.mjs` (#2924) | factory |
 | The system's own deployment, whose update releases itself | `train/update.mjs` `receiverDeploy` | factory |
 | The 0.8.0 move of an installed copy and its marketplace | `lib/update-migrations.mjs` `SOURCE_0_8_0` | both |
 | A marketplace either repository holds, refreshed as one owner's | `lib/plugin-refresh.mjs` | both |

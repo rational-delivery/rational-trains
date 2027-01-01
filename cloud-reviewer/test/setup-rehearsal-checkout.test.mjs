@@ -179,8 +179,8 @@ test('#208 --file-canary files a cart of the two tasks from the template', () =>
     calls.push(args);
     const line = args.join(' ');
     if (line.startsWith('issue list')) return '[]';
-    if (line === 'api user --jq .login') return `${OWNER}\n`;
-    if (line.includes('/milestones')) return 'Phase 1\n';
+    if (line === 'api user') return JSON.stringify({ id: 7, login: OWNER });
+    if (line.includes('/milestones')) return '{"title":"Phase 1","dueOn":null}\n';
     if (line.startsWith('issue view')) return JSON.stringify({ title: `task ${args[2]}` });
     if (line.startsWith('issue edit') || line.startsWith('api -X POST')) return '';
     if (line.startsWith('issue create')) return ((body = String(input)), `https://github.com/${REPO}/issues/20\n`);

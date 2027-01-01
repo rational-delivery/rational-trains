@@ -15,6 +15,7 @@ import { FIRST_RUN } from '../../train/conductor-start.mjs';
 import { config, filesOf, tick } from '../../train/dispatch.mjs';
 import { reap } from '../../train/worktree-reaper.mjs';
 import { installRelease, pinned, putAll, releaseIn, unlayable } from '../../ci/test/fixtures/laid-release.mjs';
+import { COMMENTED, issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const NOW = new Date('2026-11-05T09:00:00Z');
 const GREEN = "#708 🟢 green: Cart 0.7.16 may start (the owner's go and all six conditions hold)\n";
@@ -50,8 +51,8 @@ function world({ trust = 'conductors', local = true, env = {} } = {}) {
       if (cmd === 'SIGNAL' && args[0] === '--set-state') return ((w.state = args[2]), ok());
       if (cmd === 'SIGNAL' && args[0] === '--weekly-window') return ok('default\n');
       if (cmd === 'SIGNAL') return ok(w.state === 'ready' ? GREEN : '');
-      if (cmd === 'GH' && args[1] === 'view') return ok(`**Short name:** T\n**State:** ${w.state}\n`);
-      if (cmd === 'GH' && args[1] === 'comment') return (w.comments.push(String(opts.input)), ok());
+      if (cmd === 'GH' && args[1] === 'view') return ok(issueSaid(`**Short name:** T\n**State:** ${w.state}\n`));
+      if (cmd === 'GH' && args[1] === 'comment') return (w.comments.push(String(opts.input)), ok(COMMENTED));
       if (cmd === 'GATE') return ok('GATE: GO\n');
       if (cmd === 'TMUX' && args[2] === 'has-session') return { ...ok(), status: w.sessions.has(args[4].replace(/^=/, '')) ? 0 : 1 };
       if (cmd === 'TMUX' && args[2] === 'list-sessions') return w.sessions.size ? ok([...w.sessions].join('\n')) : { ...ok(), status: 1, stderr: 'no server running' };

@@ -20,16 +20,16 @@ import { costOf, listPrice } from './lib/gemini-rates.mjs';
 import { reviewHappened, sideNotesOf } from './lib/ladder.mjs';
 import { promptFor } from './lib/local-review.mjs';
 import { isMain, runMain } from '../lib/main.mjs';
-import { refuseBeyondLadder, withPrCheckout } from './lib/pr-checkout.mjs';
+import { NET, refuseBeyondLadder, viewOf, withPrCheckout } from './lib/pr-checkout.mjs';
 import { reviewFacts } from './lib/prompt.mjs';
 import { reviewerSetting } from './lib/reviewer-settings.mjs';
 import { carIssueOf } from '../lib/car-issue.mjs';
+import { productPorts, valueOf } from '../lib/code-host/hosts.mjs';
 import { methodologyVersion } from '../lib/methodology.mjs';
 import { ownProvenance } from '../lib/provenance.mjs';
 import { reviewsDir } from '../lib/reviewers.mjs';
 import { rtVersion } from '../lib/version.mjs';
 import { runRow } from '../quality/gemini-runs.mjs';
-import { ghText } from '../quality/gh.mjs';
 import { record } from '../quality/record.mjs';
 import { refreshTrainStatus } from '../quality/refresh.mjs';
 import { reviewEvent } from '../quality/reviews.mjs';
@@ -42,7 +42,7 @@ const SHA = /^[0-9a-f]{40}$/;
 
 /**
  * @typedef {{ pr: number, focus?: string, model: string, effort: string, timeoutSeconds: number, allowOtherHead?: boolean, execution?: string | null, startedAt?: string | null, head?: string | null }} Ask
- * @typedef {{ dir: string, write: typeof record, refresh: (pr: number) => unknown, gh: (args: string[], input?: string) => string, agy?: Record<string, unknown>, run?: typeof runAgy }} Deps
+ * @typedef {{ dir: string, write: typeof record, refresh: (pr: number) => unknown, host: import('../lib/code-host/port.mjs').CodeHost, agy?: Record<string, unknown>, run?: typeof runAgy }} Deps
  * @typedef {{ pr: number, execution: string, head: string, startedAt: string, car: number | null }} Run
  * @typedef {{ owner: string, pid: number, startedAt: string, timeoutSeconds: number }} Hold
  */
@@ -228,14 +228,14 @@ async function reviewOf(at, a, { run = runAgy, agy = {} } = {}) {
 async function land(verdict, run, d) {
   let posted = true;
   try {
-    d.gh(['pr', 'comment', String(run.pr), '--body-file', '-'], renderComment(verdict));
+    valueOf(d.host.comment(run.pr, renderComment(verdict)));
   } catch (error) {
     posted = false;
     process.stderr.write(`gemini-agy: the PR comment was not posted (${firstLine(error)}); the verdict is kept\n`);
   }
   let stale;
   try {
-    stale = JSON.parse(d.gh(['pr', 'view', String(run.pr), '--json', 'headRefOid'])).headRefOid !== verdict.head;
+    stale = viewOf(run.pr, ['headRefOid'], d.host).headRefOid !== verdict.head;
   } catch {
     stale = undefined;
   }
@@ -283,7 +283,7 @@ async function reviewHeld(a, d) {
   let run = a.execution && SHA.test(String(a.head)) ? { pr: a.pr, execution: a.execution, head: String(a.head), startedAt: String(a.startedAt), car: null } : null;
   let verdict;
   try {
-    verdict = await withPrCheckout({ pr: a.pr, name: NAME, out: d.dir, allowOtherHead: Boolean(a.allowOtherHead || a.execution) }, async (checkedOut) => {
+    verdict = await withPrCheckout({ pr: a.pr, name: NAME, out: d.dir, allowOtherHead: Boolean(a.allowOtherHead || a.execution), host: d.host }, async (checkedOut) => {
       const at = { ...checkedOut, pr: a.pr };
       run = await begin(at, a, d);
       try {
@@ -305,7 +305,7 @@ async function reviewHeld(a, d) {
  * @param {Ask} a @param {Deps} d @returns {Promise<{ execution: string, pr: number, head: string }>}
  */
 async function detach(a, d) {
-  const view = JSON.parse(d.gh(['pr', 'view', String(a.pr), '--json', 'number,title,headRefOid,headRefName,baseRefName,state']));
+  const view = viewOf(a.pr, ['number', 'title', 'headRefOid', 'headRefName', 'baseRefName', 'state'], d.host);
   if (view.state !== 'OPEN') throw new Error(`PR #${a.pr} is ${String(view.state).toLowerCase()}: only an open PR is reviewed`);
   const local = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   if (view.headRefOid !== local && !a.allowOtherHead) throw new Error(`PR #${a.pr}'s head on GitHub is ${view.headRefOid.slice(0, 7)}, but this checkout is at ${local.slice(0, 7)}: push first, or the review misses what is not pushed`);
@@ -357,7 +357,7 @@ export async function main(argv = process.argv.slice(2), deps = {}, out = (s) =>
   /** @type {Ask} */
   const a = { pr, focus: v.focus, model: v.model ?? reviewerSetting('RT_AGY_MODEL'), effort: v.effort ?? reviewerSetting('RT_AGY_EFFORT'), timeoutSeconds: Number(v.timeout) > 0 ? Number(v.timeout) : TIMEOUT_SECONDS, allowOtherHead: v['allow-other-head'], execution: v.execution ?? null, startedAt: v['started-at'] ?? null, head: v.head ?? null };
   /** @type {Deps} */
-  const d = { dir: reviewsDir(), write: record, refresh: refreshTrainStatus, gh: (args, input) => ghText(args, input), ...deps };
+  const d = { dir: reviewsDir(), write: record, refresh: refreshTrainStatus, host: productPorts(NET).codeHost, ...deps };
   if (v.detach) {
     out(`${JSON.stringify(await detach(a, d))}\n`);
     return 0;

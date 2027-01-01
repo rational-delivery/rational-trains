@@ -10,6 +10,7 @@ import { startCheck, touchesMeet } from '../../train/release-queue.mjs';
 import { standIn } from '../../train/touches.mjs';
 import { productRoot, systemRoot } from '../../lib/system-root.mjs';
 import { FIELD_IDS } from '../../lib/board-names.mjs';
+import { restCarsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const MIN = 60_000;
 const root = productRoot();
@@ -48,7 +49,7 @@ test('#1004: the gate reads the load again before GO', () => {
 test('#1004: a restart between two beats adds no time above the core count', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beat-1004-'));
   try {
-    const opts = { gh: () => JSON.stringify([871]), readStatusImpl: () => ({ status: 'In Progress' }), statusImpl: async () => {}, dir, named: { 1: 871 } };
+    const opts = { gh: () => restCarsSaid([871]), readStatusImpl: () => ({ status: 'In Progress' }), statusImpl: async () => {}, dir, named: { 1: 871 } };
     const clock = (iso, mono, boot) => ({ wallMs: Date.parse(iso), monoMs: mono, bootId: boot });
     await beat(702, { ...opts, now: new Date('2026-10-14T21:00:00Z'), clock: clock('2026-10-14T21:00:00Z', 50 * 3600_000, 'boot-a'), load: { avg: [9, 9, 9], cores: 8 } });
     const file = heartbeatFile(702, dir);

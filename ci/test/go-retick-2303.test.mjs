@@ -12,6 +12,7 @@ import { coveredOf, digestOf, goVerdict } from '../../train/plan-digest.mjs';
 import { authorityEdit, goEdit } from '../../train/signal.mjs';
 import { goCheckOf, goWaitOf } from '../../train/status/go-wait.mjs';
 import { restTrains } from './fixtures/rest-trains.mjs';
+import { carsAsked, carsSaid } from './fixtures/issue-gh.mjs';
 
 const TRAIN = 9230;
 const CAR = 9231;
@@ -62,7 +63,7 @@ function github(edits, now) {
       const nodes = edits.slice(from, from + first).map((e) => ({ id: e.id, editedAt: e.at, updatedAt: e.updated ?? e.at, editor: { login: e.by ?? 'owner' }, diff: e.body }));
       return repository({ issue: { createdAt: created, author: { login: 'owner' }, body, userContentEdits: { pageInfo: { hasNextPage: from + first < edits.length, endCursor: String(from + first) }, nodes } } });
     }
-    if (/issue\(number: \d+\) \{ subIssues/.test(q)) return repository({ issue: { subIssues: { nodes: [{ number: CAR, state: 'OPEN', body: '**Developer effort:** xhigh' }] } } });
+    if (carsAsked(q)) return carsSaid([{ number: CAR, state: 'OPEN', body: '**Developer effort:** xhigh' }]);
     return restTrains({ board: [{ number: TRAIN, title: `Autopilot train: #${TRAIN}`, body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args) ?? '{}';
   };
   return { gh: onceEach(gh), issue: { body, roster: planRoster(body), cars: [CAR], subIssues: [{ number: CAR, title: null, open: true }] } };

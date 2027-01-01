@@ -45,7 +45,7 @@ const quiet = async (/** @type {() => Promise<any>} */ run) => {
 test('#212: train-board --post --start writes two status_in_progress rows and no board call', async () => {
   const w = github((args) => {
     const q = String(args.find((a) => a.startsWith('query=')) ?? '');
-    if (q.includes('issue(number: 9800) { title body createdAt')) return JSON.stringify({ data: { repository: { issue: { title: 'Autopilot train: Next 0.7.20', body: '**Version:** 0.7.20\n**State:** running', createdAt: '2026-11-03T08:00:00Z', subIssues: { nodes: [{ number: 9801, title: 'one', state: 'OPEN' }], pageInfo: { hasNextPage: false } } } } } });
+    if (q.includes('issue(number: 9800) { title body createdAt')) return JSON.stringify({ data: { repository: { issue: { repository: { nameWithOwner: 'example-owner/example-repo' }, title: 'Autopilot train: Next 0.7.20', body: '**Version:** 0.7.20\n**State:** running', createdAt: '2026-11-03T08:00:00Z', subIssues: { nodes: [{ number: 9801, title: 'one', state: 'OPEN', repository: { nameWithOwner: 'example-owner/example-repo' } }], pageInfo: { hasNextPage: false } } } } } });
     return undefined;
   });
   /** @type {any[]} */

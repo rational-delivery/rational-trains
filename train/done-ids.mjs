@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { parseArgs } from 'node:util';
 
+import { portsOf, productRepo } from '../lib/code-host/hosts.mjs';
 import { isMain } from '../lib/main.mjs';
 import { gcloudToken, query } from '../quality/journal.mjs';
 import { doneIdsRefusal } from './queue-done-ids.mjs';
@@ -126,7 +127,7 @@ export function doneIdsOf(body, car) {
 
 /**
  * ingest.mjs's rows for one car, under its `car:<n>:` prefix: the count or why none, each ID, and the revision read.
- * @param {string} body @param {number} car @param {string | null} [revision] the car's updatedAt, read with the body
+ * @param {string} body @param {number} car @param {string | null} [revision] the body's `bodyRevision`, read with it: compared for equality alone, it moves with an edit of the body and never with a comment elsewhere (#2905)
  * @returns {Record<string, string>}
  */
 export function doneValues(body, car, revision = null) {
@@ -169,11 +170,25 @@ export function tokenOr(token) {
 
 const gitSh = (/** @type {string} */ cmd, /** @type {string[]} */ args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
 
+/** @typedef {import('../lib/code-host/port.mjs').IssueTracker} IssueTracker */
+
+/**
+ * The car's revision as its tracker has it now; a throw says what did not give it, so no refusal reads as a list out of date (#2915).
+ * @param {IssueTracker} tracker @returns {(car: number) => string}
+ */
+const revisionNow = (tracker) => (car) => {
+  const read = tracker.issue(car, ['bodyRevision']);
+  if (read.ok === false) throw new Error(`the tracker refused \`${read.op}\`: ${read.reason}`);
+  if (!read.value) throw new Error(`the tracker has no issue #${car}, or does not show it to this account`);
+  if (!read.value.bodyRevision) throw new Error("the tracker gives no revision of its body");
+  return read.value.bodyRevision;
+};
+
 /**
  * `--car`: the queue's own check of this checkout's HEAD (#1510), printed; 1 when it would hold the car.
- * @param {{ car: number, train: number } & Partial<Pick<Parameters<typeof doneIdsRefusal>[0], 'sh' | 'rows' | 'edited' | 'env'>> & { out?: (line: string) => void }} o
+ * @param {{ car: number, train: number } & Partial<Pick<Parameters<typeof doneIdsRefusal>[0], 'sh' | 'rows' | 'edited' | 'env' | 'tracker'>> & { out?: (line: string) => void }} o
  */
-export async function carVerdict({ car, train, sh = gitSh, rows, edited, env, out = (l) => process.stdout.write(`${l}\n`) }) {
+export async function carVerdict({ car, train, sh = gitSh, rows, tracker, edited = revisionNow(tracker ?? portsOf(productRepo()).tracker), env, out = (l) => process.stdout.write(`${l}\n`) }) {
   const why = await doneIdsRefusal({ car, train, head: 'HEAD', sh, rows, edited, env, log: out });
   if (why) out(`done-ids: ${why}`);
   return why ? 1 : 0;

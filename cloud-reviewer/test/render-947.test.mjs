@@ -8,6 +8,7 @@ import { findStep, manualStep, nextAddedId } from '../../train/manual-step.mjs';
 import { labelOf, manualOf, trainFacts, unrecordedLineNote, versionWarning } from '../../quality/project-fields.mjs';
 import { bodyReaders } from '../../lib/body-readers.mjs';
 import { productRoot, systemPrefix } from '../../lib/system-root.mjs';
+import { issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const ROOT = productRoot();
 const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
@@ -107,12 +108,12 @@ test('readCloseOuts: one search, matched by number, closed ones too', () => {
   const list = [
     { number: 931, title: 'Close-out: train #700 (v0.5.15.0)', body: 'a' },
     { number: 99, title: 'Close-out: train #70 (v0.1.70)', body: 'b' },
-    { number: 1003, title: 'Close-out: train #972 (v0.5.17.1)', body: 'c' },
+    { number: 1003, title: 'Close-Out: Train #972 (v0.5.17.1)', body: 'c' },
     { number: 5, title: 'Not a close-out: train #700', body: 'd' },
   ];
-  const gh = (args) => (calls.push(args), JSON.stringify(list));
+  const gh = (args) => (calls.push(args), JSON.stringify(list.map((c) => ({ state: 'CLOSED', ...c }))));
   const all = readCloseOuts({ gh, repo: 'o/r' });
-  assert.deepEqual([...all].map(([t, c]) => [t, c.number]), [[700, 931], [70, 99], [972, 1003]]);
+  assert.deepEqual(new Map([...all].map(([t, c]) => [t, c.number])), new Map([[700, 931], [70, 99], [972, 1003]]));
   assert.equal(calls.length, 1, 'one request for every train');
   assert.ok(calls[0].includes('all'), '--state all: a closed close-out is read the same');
   assert.deepEqual([...readCloseOuts({ train: 70, gh, repo: 'o/r' })].map(([t, c]) => [t, c.number]), [[70, 99]]);
@@ -288,8 +289,8 @@ test('manual-step: add, done, drop and list, rows first', async () => {
     const written = [];
     const edits = [];
     const gh = (args, input) => {
-      if (args[0] === 'issue' && args[1] === 'list') return JSON.stringify(closeOuts);
-      if (args[0] === 'issue' && args[1] === 'view') return JSON.stringify({ body: meanwhile ?? closeOuts.find((c) => String(c.number) === args[2])?.body });
+      if (args[0] === 'issue' && args[1] === 'list') return JSON.stringify(closeOuts.map((c) => ({ state: 'OPEN', ...c })));
+      if (args[0] === 'issue' && args[1] === 'view') return issueSaid(meanwhile ?? closeOuts.find((c) => String(c.number) === args[2])?.body);
       if (args[0] === 'issue' && args[1] === 'edit') return (edits.push([args[2], input]), '');
       return assert.fail(`unexpected gh ${args.join(' ')}`);
     };
@@ -333,17 +334,13 @@ test('manual-step: add, done, drop and list, rows first', async () => {
 
 // Every file that reads an issue body, with why it may: no tool parses a markdown body for STATE.
 const ALLOWED = {
-  [`${systemPrefix()}ci/flag-context.mjs`]: "the owner's ticked Flags lines in the train's go (#685): an approval he writes, read where it is written, by a cloud run that cannot query the journal.",
   [`${systemPrefix()}cloud-reviewer/known-issue.mjs`]: 'the open P3 issues, to find a finding already filed: its own words from an earlier run, read back to stay idempotent, not a state. And the mark it wrote on a list, read back before a release closes an issue a car carries (#2333).',
-  [`${systemPrefix()}lib/issue-guard.mjs`]: "an outside person's issue printed for an agent, each stranger's part fenced as untrusted (#954): it parses nothing and decides nothing, it only shows the words as data.",
-  [`${systemPrefix()}quality/history.mjs`]: 'the known issues counted for the scorecard and the Quality history issue it renders itself: issue counts and its own copy, not a train state.',
   [`${systemPrefix()}quality/journal-check.mjs`]: "the reconciliation: a State line that drifted from its row is exactly the gap it exists to name, so it reads the rendered copy beside the row.",
   [`${systemPrefix()}quality/project-fields.mjs`]: 'the legacy reader: a train the journal never saw (every train before #940; no backfill) is read from its lines, as before, and the plan table orders the cars; a recorded train is read from its row (trainFacts).',
-  [`${systemPrefix()}quality/sync.mjs`]: "a car's settings and its train's (developer effort, review effort) as the planner wrote them in the issue: configuration typed by a person, read where it is typed.",
   [`${systemPrefix()}train/ambulance.mjs`]: "the Ambulance's collect: retrospectives and decisions gathered into a list for the owner to decide on: prose read for a person, never a state. And the open issues side-audit.mjs reads (#122): the paths their prose names, listed for a person, never a state.",
   [`${systemPrefix()}train/dispatch.mjs`]: "the dispatcher decides whether to start a train from its State line (the row rendered by signal.mjs): the gate and the dispatcher never read the journal to decide (#940's inversion). And the plan check at a start (#1070): the Baseline, Version and touches the planner typed, read as input for a warning that decides nothing, handed to plan-check.mjs as data (#990 hands it a document instead). And the make-up lint (#1422, makeUpOf): the same plan, the head lines and each car's own lines, read once and handed to plan-lint.mjs as data, so the one gate that refuses a train's `ready` reads the planner's input where the dispatcher already reads it, and adds no reader of its own.",
   [`${systemPrefix()}train/head-lines.mjs`]: "the head-line readers themselves, where the signal's and the settings' readers live (#989): one file, so the surface is one place. And the go section's chat line (#2302): the owner's word a session writes in the edit that ticks the go, read back from that edit's revision.",
-  [`${systemPrefix()}train/release-queue.mjs`]: "the plan table's touches (#615): the planner's input, read where it is written. And the owner's **Allowed red:** lines (#2155), each a check he lets through a release into main: an approval he writes, read where it is written, at the merge. And the **Conductor model:** line (#2593), for the co-author of the queue's own commit.",
+  [`${systemPrefix()}train/queue-ci.mjs`]: "the train's body the queue asks its tracker for (trainBody, #2911). The plan table's touches (#615): the planner's input, read where it is written. And the owner's **Allowed red:** lines (#2155), each a check he lets through a release into main: an approval he writes, read where it is written, at the merge. And the **Conductor model:** line (#2593), for the co-author of the queue's own commit.",
   [`${systemPrefix()}train/render.mjs`]: "the edge: the close-out's step 7 is where the owner ticks from a phone, ingested once into rows and rendered back; nothing reads a box twice.",
   [`${systemPrefix()}train/settings.mjs`]: "a car's and a train's settings as the planner wrote them (#989): configuration typed by a person, read where it is typed.",
   [`${systemPrefix()}train/signal.mjs`]: "the signal decides from the State line, kind and version (the row rendered in the same act) and from the go boxes: it never reads the journal to decide (#940). And readInputs (#1858): the go boxes, the Weekly window and the Blocks lines, read by these same readers over the bodies the signal reads and handed to train/ingest.mjs as values, which writes them as train_inputs rows and parses nothing, so the rows say what the signal read and the surface stays one file until #1152's R1 moves the deciders onto the rows.",
@@ -354,7 +351,7 @@ const ALLOWED = {
 
 // The count at the start, by this same measure, and the most it may be now.
 const BEFORE_947 = 18;
-const CEILING = 17; // #954: the issue guard reads a body to fence it, never to decide
+const CEILING = 13; // #2919, #2917, #2915, #2918: the flag context's go lines, a synced car's own lines, the issue guard's parts and the history's known issues come through the tracker port, which this measure does not see
 
 test('the parse surface: every body reader argued for, and the count falls', () => {
   const found = bodyReaders(ROOT);

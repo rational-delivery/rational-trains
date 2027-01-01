@@ -12,6 +12,7 @@ import { baselineOf, config, filesOf, planCheck, planOf, runner, tick } from '..
 import { releaseThrough, unsetRelease } from './release-facts.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
+import { COMMENTED, issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const NOW = new Date('2026-10-16T09:00:00Z');
@@ -272,10 +273,10 @@ function dispatcher(w, { body, signal = [0, "#970 🟢 green: Uncoupled Cars 0.5
     if (cmd === 'SIGNAL') return r(signal[0], signal[1]);
     if (cmd === 'GH' && args[1] === 'view') {
       const n = Number(args[2]);
-      if (n === 970) return r(0, body.replace(/\*\*State:\*\* \w+/, `**State:** ${states[970]}`));
-      return bodies[n] ? r(0, bodies[n]) : r(1, '', 'no issue');
+      if (n === 970) return r(0, issueSaid(body.replace(/\*\*State:\*\* \w+/, `**State:** ${states[970]}`)));
+      return bodies[n] ? r(0, issueSaid(bodies[n])) : r(1, '', 'no issue');
     }
-    if (cmd === 'GH' && args[1] === 'comment') return d.comments.push([Number(args[2]), opts.input]), r(0);
+    if (cmd === 'GH' && args[1] === 'comment') return d.comments.push([Number(args[2]), opts.input]), r(0, COMMENTED);
     if (cmd === 'TMUX' && args[2] === 'has-session') return r(d.sessions.has(args[4].replace(/^=/, '')) ? 0 : 1, '', 'no server running');
     if (cmd === 'TMUX' && args[2] === 'new-session') return d.sessions.add(args[args.indexOf('-s') + 1]), r(0);
     if (cmd === 'TMUX' && args[2] === 'list-sessions') return r(1, '', `no server running on /tmp/tmux-1000/${OLD_MACHINE_NAMES.socket}\n`);

@@ -20,6 +20,7 @@ import { runCommand, trialFolder } from '../../train/update-trial.mjs';
 import { FINISH } from '../../train/update-run.mjs';
 import { BRIDGE, MACHINE_AGAIN, NO_REPO, PRODUCTS_OWN, receiverDeploy, receiverInputs, update } from '../../train/update.mjs';
 import { copySystem } from './fixtures/product.mjs';
+import { branchPr, OWN_PR } from './fixtures/gh-answers.mjs';
 
 const BLANK = fileURLToPath(new URL('fixtures/blank-product', import.meta.url));
 const SOURCE = 'example-owner/example-system';
@@ -135,6 +136,7 @@ const github = (p, system = SYSTEM) => {
       return 'https://github.com/example-owner/example-product/pull/7\n';
     }
     if (args[0] === 'pr' && args[1] === 'merge') return (g.merge(), '');
+    if (args[0] === 'pr' && args.includes(OWN_PR)) return branchPr(g);
     if (args[0] === 'pr' && args[1] === 'view') return g.merged ? 'MERGED\n' : 'OPEN\n';
     throw new Error(`gh: unexpected ${args.join(' ')}`);
   };
@@ -688,7 +690,7 @@ test("#500 under a foreign GH_REPO every gh call of the update names the product
     assert.equal(r.code, 0, r.text);
     const pr = seen.filter((a) => a[0] === 'pr');
     assert.deepEqual(pr.map((a) => a[1]), ['create', 'merge', 'view']);
-    for (const a of pr) assert.deepEqual(a.slice(-2), ['-R', PRODUCT], a.join(' '));
+    for (const a of pr) assert.deepEqual(a.flatMap((x, i) => (['-R', '--repo'].includes(x) ? [a[i + 1]] : [])), [PRODUCT], a.join(' '));
     assert.ok(seen.filter((a) => a[0] === 'api').every((a) => a.some((x) => x.startsWith(`repos/${SOURCE}/`))), seen.join('\n'));
     assert.ok(!seen.flat().some((x) => x.includes(FOREIGN)), seen.join('\n'));
   }));

@@ -13,6 +13,7 @@ import { trainBoard } from '../../quality/train-board.mjs';
 import { ambulanceAfterAmbulance, blocksNextTrain, commentBody, dependsOn, EXIT, FIELDS, goBoxes, headOf, idleNotice, isRetrospective, MARK, nextSaved, POST_BUDGET_MS, pendingMigrations, postUnposted, readLedger, run, runGate, sameComment, setState, signal, stateFile, summaryOf, tick, trainOf, unposted, withState } from '../../train/signal.mjs';
 import { productRoot, systemRoot } from '../../lib/system-root.mjs';
 import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
+import { COMMENTED, accountSaid, carsAsked, carsSaid, commentsSaid, issueGh } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -433,13 +434,12 @@ function fakeGh(state, log) {
     if (rest != null) return rest;
     if (q.includes('fields(first: 100)')) return JSON.stringify({ data: { node: { fields: { nodes: fields } } } });
     if (q.startsWith('mutation')) return log.push(['mutation', q]), '{}';
-    if (q.includes('issue(number:')) {
-      const n = Number(q.match(/issue\(number: (\d+)\)/)[1]);
-      return JSON.stringify({ data: { repository: { issue: state.issues().find((i) => i.number === n) } } });
-    }
-    if (args[0] === 'api' && args[1] === 'user') return 'example-owner';
-    if (args[0] === 'api' && args[1] === '--paginate') return (state.comments ?? []).map((c) => JSON.stringify(c)).join('\n');
-    if (args[0] === 'issue' && args[1] === 'comment') return log.push(['comment', Number(args[2]), input]), '';
+    const said = issueGh(args, (n) => state.issues().find((i) => i.number === n) ?? null);
+    if (said != null) return said;
+    if (q.includes('issue(number:')) return JSON.stringify({ data: { repository: { issue: state.issues().find((i) => i.number === Number(q.match(/issue\(number: (\d+)\)/)[1])) } } });
+    if (args[0] === 'api' && args[1] === 'user') return accountSaid('example-owner');
+    if (args[0] === 'api' && args[1] === '--paginate') return commentsSaid(state.comments ?? []);
+    if (args[0] === 'issue' && args[1] === 'comment') return log.push(['comment', Number(args[2]), input]), COMMENTED;
     if (args[0] === 'issue' && args[1] === 'edit') return log.push(['edit', Number(args[2]), input]), '';
     if (args[0] === 'api' && args.includes('PATCH')) return log.push(['patch', args[3]]), '';
     throw new Error(`unexpected gh ${args.join(' ').slice(0, 120)}`);
@@ -683,11 +683,11 @@ function guardWorld(trains) {
       const n = Number(args.find((a) => String(a).startsWith('n=')).slice(2));
       return JSON.stringify({ data: { repository: { issue: { url: `https://github.test/issues/${n}`, projectItems: { nodes: w.items.has(n) ? [{ id: `item-${n}`, project: { number: 2 }, fieldValues: { nodes: itemValues(w.items.get(n)) } }] : [] } } } } });
     }
-    if (q.includes('nodes { number state body')) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: [] } } } } });
+    if (carsAsked(q)) return carsSaid([]);
     const read = q.match(/issue\(number: (\d+)\) \{ title body createdAt/);
     if (read) {
-      const t = trains.find((x) => x.number === Number(read[1]));
-      return JSON.stringify({ data: { repository: { issue: { title: t.title, body: t.body, createdAt: t.createdAt, subIssues: { nodes: t.cars.map((number) => ({ number, title: `car ${number}`, state: 'OPEN' })) } } } } });
+      const [t, repository] = [trains.find((x) => x.number === Number(read[1])), { nameWithOwner: 'example-owner/example-repo' }];
+      return JSON.stringify({ data: { repository: { issue: { title: t.title, body: t.body, createdAt: t.createdAt, repository, subIssues: { nodes: t.cars.map((number) => ({ number, title: `car ${number}`, state: 'OPEN', repository })) } } } } });
     }
     if (q.startsWith('mutation {\n')) {
       const n = Number(q.match(/itemId: "item-(\d+)"/)[1]);
@@ -704,12 +704,12 @@ function guardWorld(trains) {
       w.log.push(['field', n, option]);
       return '{}';
     }
-    if (args[0] === 'api' && args[1] === 'user') return 'example-owner';
-    if (args[0] === 'api' && args[1] === '--paginate') return (w.comments.get(Number(args[2].match(/issues\/(\d+)\/comments/)[1])) ?? []).map((c) => JSON.stringify(c)).join('\n');
+    if (args[0] === 'api' && args[1] === 'user') return accountSaid('example-owner');
+    if (args[0] === 'api' && args[1] === '--paginate') return commentsSaid(w.comments.get(Number(args[2].match(/issues\/(\d+)\/comments/)[1])) ?? []);
     if (args[0] === 'issue' && args[1] === 'comment') {
       w.comments.set(Number(args[2]), [{ id: 1, login: 'example-owner', body: input }]);
       w.log.push(['comment', Number(args[2])]);
-      return '';
+      return COMMENTED;
     }
     throw new Error(`unexpected gh ${args.join(' ').slice(0, 120)}`);
   };

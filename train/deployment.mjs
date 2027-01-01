@@ -12,7 +12,8 @@ import { parseArgs } from 'node:util';
 import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { managerOf, profileRefused } from '../ci/runner-tag.mjs';
 import { installsAt } from '../lib/seams/product-adapter.mjs';
-import { conductorClaude, defaultLogins, nameVerdict } from '../lib/config.mjs';
+import { conductorClaude, defaultLogins, hostLogin, nameVerdict } from '../lib/config.mjs';
+import { hostFor, portsAt, valueOf } from '../lib/code-host/hosts.mjs';
 import { agentFile, labelOf, readAgent } from '../lib/launchd.mjs';
 import { API_KEY, carReviewerList, claudeAccess, claudeAccountList, closeoutReviewerList, cloudJobOf, ConfigError, checkoutRoot, ENV_FILE, googleCloudOff, isMainModule, loadSettings, MACHINE_NAMES, machinePath, NONE, OLD_MACHINE_NAMES, parseRemote, primaryCheckout, PRODUCT_FILE, REPO_ROOT } from '../lib/settings.mjs';
 import { loadFacts, loadProduct, noNightly, PRODUCT_KEYS, productLabel } from '../lib/product.mjs';
@@ -30,10 +31,8 @@ import { CODEX_MIN_VERSION, CODEX_UPGRADE, codexTooOld, codexVersionOf } from '.
 import { sandboxRow, sandboxVerdict } from '../cloud-reviewer/lib/codex-sandbox.mjs';
 import { autopilotSaid, autopilotState } from './autopilot.mjs';
 import { boardIdFor } from './board-id.mjs';
-import { fieldTypes, projectView } from '../lib/code-host/github/board.mjs';
 import { FIELDS as SIGNAL_FIELDS } from './signal.mjs';
 import { fieldOf } from '../quality/board.mjs';
-import { ghText } from '../quality/gh.mjs';
 import { TABLES } from '../quality/journal-check.mjs';
 import { pullMinutes, query, TRAIN_STATES } from '../quality/journal.mjs';
 import { journalFile } from '../quality/sqlite-schema.mjs';
@@ -49,20 +48,19 @@ import { ticksSettings } from './ticks-settings.mjs';
 import { analysersVerdict, chosenExecutor, elsewhere, engineOf, IMAGE_ADAPTERS, readImagePins } from '../lib/image-tools.mjs';
 import { classesVerdict } from '../ci/static/class-files.mjs';
 import { checksHere, eachSaid, heldSaid, LIFT } from '../lib/seams/check-decisions.mjs';
-import { githubApprovals } from '../lib/code-host/github/owners.mjs';
 import { onPath } from '../ci/static/on-path.mjs';
 import { pluginVerdict, VERSIONS_ITEM } from '../lib/plugin-settings.mjs';
 import { changeWords, wizardChangesOff } from './wizard-changes.mjs';
 import { listPlugins, readVersions, versionsVerdict } from '../lib/plugin-version.mjs';
 import { sourceReleaseItems } from './source-release.mjs';
 import { tablesAhead } from './tables-ahead.mjs';
-import { agentVerdict, commandsVerdict, folderVerdict, JOB_COMMANDS, keyVerdict, loginVerdict, platformRead, platformVerdict, readText, runOf, sleepVerdict } from './machine-verdicts.mjs';
+import { agentVerdict, commandsVerdict, folderVerdict, jobCommands, keyVerdict, loginVerdict, platformRead, platformVerdict, readText, runOf, sleepVerdict } from './machine-verdicts.mjs';
 import { ARM_UNSET, armState } from './one-test-run.mjs';
 import { ratesVerdict } from './rates-verdict.mjs';
 import { bad, notMine, ok, warn } from './verdict.mjs';
 
 export { changeWords, notesFileOf, wizardChangesOff } from './wizard-changes.mjs';
-export { folderVerdict, JOB_COMMANDS, sleepVerdict };
+export { folderVerdict, jobCommands, sleepVerdict };
 
 const RT = systemPrefix();
 
@@ -112,14 +110,15 @@ export const SYSTEM_ISSUES = FACTORY_REPO;
  * @property {string | null} root
  * @property {string} home
  * @property {string} codeRoot
- * @property {(args: string[], input?: string, opts?: object) => string} gh
+ * @property {(args: string[], input?: string, opts?: object) => string} gh  the runner the code host's ports are built on
+ * @property {import('../lib/code-host/hosts.mjs').Adapter} [host]  in place of the one RT_CODE_HOST names (#2920)
  * @property {(file: string, args: string[]) => string | null} run
  * @property {(sql: string, project: string, params?: Record<string, string> | null) => Promise<Record<string, any>[]>} query
  * @property {(name: string, project: string) => string} secret
  * @property {(url: string, token: string) => Promise<number>} httpStatus
  * @property {() => string} token  the system account's, from the target checkout's settings and environment (#523)
  * @property {(project: string, permissions: readonly string[]) => Promise<string[]>} permissions  those the system account holds on the project
- * @property {Partial<Record<'gh' | 'gcloud', () => string | null>>} [logins]
+ * @property {Record<string, () => string | null>} [logins]  by defaultLogins' names, and the code host's own
  * @property {(file: string) => boolean} [exists]
  * @property {(bin: string) => boolean} [has]  a command on the PATH (#747)
  * @property {string} [arch]
@@ -198,7 +197,7 @@ export function defaultIo({ env = process.env, root = checkoutRoot() } = {}) {
     root,
     home: os.homedir(),
     codeRoot: REPO_ROOT,
-    gh: (args, input, opts) => ghText(args, input, opts),
+    gh: (args, input, opts) => hostFor({ settings }).runner(args, input, opts),
     run: (file, args) => {
       try {
         return execFileSync(file, args, { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'ignore'], ...(file === 'gcloud' ? { env: gcloudEnv({ env, settings: settings() }) } : {}) });
@@ -232,10 +231,14 @@ export function defaultIo({ env = process.env, root = checkoutRoot() } = {}) {
  * @returns {{ group: string, label: string, needs?: Need[], notMine?: string | null, check: () => Verdict | Promise<Verdict> }[]}
  */
 function itemsOf(c, io) {
-  const { settings, deployment } = c;
+  const { settings, deployment, host } = c;
+  const { needs, boards, setup } = host;
+  const ports = () => portsAt(host, c.repo, { gh: io.gh, env: io.env });
   const isNamed = deployment != null;
   const exists = io.exists ?? there;
-  const logins = { ...defaultLogins(settings, io.env, io.root), ...io.logins };
+  /** @type {Record<string, () => string | null>} */
+  const logins = { ...defaultLogins(settings, io.env, io.root), ...hostLogin(needs), ...io.logins };
+  const signedIn = new Map(Object.entries(logins)).get(needs.login.key);
   /** A named deployment must never take the first deployment's old path. @param {string} key @param {string} what */
   const fact = (key, what) => () => {
     const facts = loadFacts({ settings });
@@ -258,7 +261,7 @@ function itemsOf(c, io) {
     const list = `not yet on ${missing.length} of ${want.length} ${what}`, later = ahead(missing, all);
     return later ? notMine(`${list}: ${later}`) : isNamed ? bad(`${list}: ${step}, before this deployment's first write`) : notMine(`${list}: the first deployment's writes do not need it; ${step} comes before a second deployment's first write`);
   };
-  const offBoard = c.boardOff ? 'off (RT_BOARD_NUMBER none or unset: no board)' : null;
+  const offBoard = c.boardOff ? 'off (RT_BOARD_NUMBER none or unset: no board)' : boards ? null : `${needs.name} has no project boards`;
   const offCloud = c.cloudOff ? 'off (RT_GCP_PROJECT=none: no Google Cloud)' : null;
   const gemini = offCloud ??(carReviewerList(settings.get('carReviewers'))?.some((key) => GEMINI_KEYS.includes(key)) ? null : 'RT_CAR_REVIEWERS names no Gemini');
   const codexOff = [carReviewerList(settings.get('carReviewers')), closeoutReviewerList(settings.get('closeoutReviewers'))].some((list) => list?.includes('codex')) ? null : 'neither RT_CAR_REVIEWERS nor RT_CLOSEOUT_REVIEWERS names Codex';
@@ -358,7 +361,7 @@ function itemsOf(c, io) {
     { group: "The product's file", label: "the product's side label (RT_PRODUCT_LABEL)", check: () => labelVerdict(settings, c.productLabel) },
     { group: "The product's file", label: 'the name the trains go by (RT_SYSTEM_NAME)', check: () => nameVerdict(settings) },
     { group: "The product's file", label: 'the analysis classes (RT_ANALYSIS_CLASSES)', check: () => classesVerdict({ root: io.root ?? REPO_ROOT, settings, has: hasHere() }) },
-    { group: "The product's file", label: 'the checks off (RT_CHECK_DECISIONS)', check: async () => checksVerdict(await checksHere({ root: io.root ?? REPO_ROOT, settings, has: hasHere(), host: () => githubApprovals({ gh: io.gh, repo: c.repo }) })) },
+    { group: "The product's file", label: 'the checks off (RT_CHECK_DECISIONS)', check: async () => checksVerdict(await checksHere({ root: io.root ?? REPO_ROOT, settings, has: hasHere(), host: () => ports().tracker })) },
     // Its command bare, as every item's: steps/90-check.mjs's plainWords marks it as code.
     { group: "The product's file", label: 'how far a train runs on its own (RT_AUTOPILOT)', check: () => ((s) => (s.valid ? ok : warn)(autopilotSaid(s).replaceAll('`', '')))(autopilotState(settings)) },
     { group: "The product's file", label: "the locked tests' A/B (RT_TEST_ONE)", check: () => armVerdict(armState(settings)) },
@@ -375,32 +378,35 @@ function itemsOf(c, io) {
       },
     },
 
-    { group: 'GitHub', label: 'gh logged in', check: () => (logins.gh?.() ? ok() : bad('gh auth login')) },
+    { group: needs.name, label: needs.login.label, check: () => (signedIn?.() ? ok() : bad(setup.commands.signIn.join(' '))) },
     {
-      group: 'GitHub',
+      group: needs.name,
       label: 'the repository can be read',
       needs: ['repo'],
-      check: () => (io.gh(['api', `repos/${c.repo}`, '--jq', '.full_name']).trim().toLowerCase() === c.repo.toLowerCase() ? ok() : bad('GitHub answered with another repository (renamed or moved?)')),
+      check: () => {
+        const { owner, name } = valueOf(ports().codeHost.repository());
+        return `${owner}/${name}`.toLowerCase() === c.repo.toLowerCase() ? ok() : bad(`${needs.name} answered with another repository (renamed or moved?)`);
+      },
     },
     {
-      group: 'GitHub',
+      group: needs.name,
       label: "the board, Train Guard's",
       needs: ['repo', 'board'],
       notMine: offBoard,
       check: () => {
-        c.boardId = projectView({ owner: String(c.owner), number: String(c.board), key: 'id' }, { gh: io.gh }).trim() || null;
+        c.boardId = boards?.projectView({ owner: String(c.owner), number: String(c.board), key: 'id' }, { gh: io.gh }).trim() || null;
         return c.boardId ? ok() : bad('not found');
       },
     },
     {
-      group: 'GitHub',
+      group: needs.name,
       label: "the board's fields (Status, Train state, Train, Car #, the times and figures)",
       needs: ['repo', 'board'],
       notMine: offBoard,
-      check: () => boardFieldsVerdict(fieldTypes({ owner: String(c.owner), number: String(c.board) }, { gh: io.gh })),
+      check: () => boardFieldsVerdict(boards?.fieldTypes({ owner: String(c.owner), number: String(c.board) }, { gh: io.gh }) ?? []),
     },
     {
-      group: 'GitHub',
+      group: needs.name,
       label: "the dispatcher's board is this one (signal.mjs's boardId)",
       needs: ['repo', 'board'],
       notMine: offBoard,
@@ -415,23 +421,23 @@ function itemsOf(c, io) {
       },
     },
     {
-      group: 'GitHub',
+      group: needs.name,
       label: 'the labels the tools file and look up by',
       needs: ['repo'],
       check: () => {
         const labels = labelsFor(c.productLabel);
-        const missing = missingLabels(io.gh(['label', 'list', '--repo', c.repo, '--json', 'name', '--limit', '1000']), labels);
+        const missing = missingLabels(valueOf(ports().tracker.labels()), labels);
         return missing.length ? bad(`missing: ${missing.join(', ')} (--labels prints the commands)`) : ok(`all ${labels.length}`);
       },
     },
     {
-      group: 'GitHub',
+      group: needs.name,
       label: 'an open milestone (a train and its cars share one)',
       needs: ['repo'],
-      check: () => (openMilestones(io, c.repo) > 0 ? ok() : bad('none open (--labels prints the command)')),
+      check: () => (valueOf(ports().tracker.milestones()).length ? ok() : bad('none open (--labels prints the command)')),
     },
     {
-      group: 'GitHub',
+      group: needs.name,
       label: "the Gemini reviewer's token reaches the repository",
       needs: ['repo', 'cloud'],
       notMine: gemini,
@@ -442,18 +448,18 @@ function itemsOf(c, io) {
         } catch (error) {
           const runs = await reviewedRuns(c, io, (await tablesOf()).keyed);
           const why = `its secret is not readable by this account (${firstLine(error)})`;
-          return runs > 0 ? ok(`${why}; the job reviewed this repository ${runs} time(s) in ${REVIEWED_DAYS} days, so the token clones it`) : bad(`${why}, and the job has reviewed nothing of this repository in ${REVIEWED_DAYS} days: the token's access must include it, a GitHub setting the owner grants`);
+          return runs > 0 ? ok(`${why}; the job reviewed this repository ${runs} time(s) in ${REVIEWED_DAYS} days, so the token clones it`) : bad(`${why}, and the job has reviewed nothing of this repository in ${REVIEWED_DAYS} days: the token's access must include it, a ${needs.name} setting the owner grants`);
         }
         // The token's value never reaches a line: its shape is checked here, and a failed request is a fixed note.
         if (/[\r\n\0]/.test(token)) return bad(TOKEN_UNSENDABLE);
         let status;
         try {
-          status = await io.httpStatus(`https://api.github.com/repos/${c.repo}`, token);
+          status = await io.httpStatus(setup.api(c.repo), token);
         } catch {
           status = 0;
         }
         if (!status) return bad(TOKEN_NO_ANSWER);
-        return status === 200 ? ok('it reads the repository; its comment right is granted with it and is not tried here, which would write') : bad(`GitHub answered ${status}: the token's access must include this repository, a GitHub setting the owner grants`);
+        return status === 200 ? ok('it reads the repository; its comment right is granted with it and is not tried here, which would write') : bad(`${needs.name} answered ${status}: the token's access must include this repository, a ${needs.name} setting the owner grants`);
       },
     },
 
@@ -525,7 +531,7 @@ function itemsOf(c, io) {
     },
 
     { group: 'This machine', label: 'the platform', check: () => platformVerdict(c.platform, io) },
-    { group: 'This machine', label: `the commands the scheduled jobs find (${JOB_COMMANDS.join(', ')})`, check: () => commandsVerdict(ticks, c.platform.platform ?? 'linux', timed().get('claudeCommand') || conductorClaude({ home: ticks.home, env: ticks.env, platform: c.platform.platform }), deployment) },
+    { group: 'This machine', label: `the commands the scheduled jobs find (${jobCommands(needs).join(', ')})`, check: () => commandsVerdict(ticks, c.platform.platform ?? 'linux', { commands: jobCommands(needs), claude: timed().get('claudeCommand') || conductorClaude({ home: ticks.home, env: ticks.env, platform: c.platform.platform }), deployment }) },
     { group: 'This machine', label: 'the Claude login', check: () => (claudeAccess(timed()) === API_KEY ? keyVerdict(timed()) : loginVerdict(ticks, mac, accountsIn(timed(), ticks), timed().get('claudeCommand') || conductorClaude({ home: ticks.home, env: ticks.env, platform: c.platform.platform }))) },
     ...(mac ? macItems : [crontabItem]),
     {
@@ -802,16 +808,11 @@ const DATA_TYPE = Object.freeze({ text: 'TEXT', number: 'NUMBER', date: 'DATE', 
 
 export const FIELD_TYPES = Object.freeze(Object.fromEntries(BOARD_FIELDS.map((f) => [f.name, DATA_TYPE[f.type]])));
 
-export { FIELDS_QUERY, fieldsOf } from '../lib/code-host/github/board.mjs';
-
-/** @param {string} listed @param {{ name: string }[]} [labels] @returns {string[]} */
+/** @param {readonly { name: string }[]} listed @param {{ name: string }[]} [labels] @returns {string[]} */
 export const missingLabels = (listed, labels = labelsFor()) => {
-  const have = new Set(/** @type {{ name: string }[]} */ (JSON.parse(listed || '[]')).map((l) => l.name.toLowerCase()));
+  const have = new Set(listed.map((l) => l.name.toLowerCase()));
   return labels.filter((l) => !have.has(l.name.toLowerCase())).map((l) => l.name);
 };
-
-/** @param {Io} io @param {string} repo */
-const openMilestones = (io, repo) => Number(io.gh(['api', `repos/${repo}/milestones?state=open&per_page=100`, '--jq', 'length']).trim()) || 0;
 
 /** @param {Io} io */
 function contextOf(io) {
@@ -830,6 +831,7 @@ function contextOf(io) {
   return {
     settings,
     deployment,
+    host: hostFor({ ...io, settings: () => settings }),
     productLabel: productLabel(loadFacts({ settings }).get),
     platform: platformRead(io.env),
     owner,
@@ -904,7 +906,7 @@ export async function checkDeployment(io = defaultIo()) {
   return { lines, status: count(false) ? 1 : 0, verdicts };
 }
 
-/** Printed for a person, never run. @param {Io} [io] @returns {{ lines: string[], status: number }} */
+/** Printed for a person, never run: `commands` the lines among them that are one. @param {Io} [io] @returns {{ lines: string[], status: number, commands?: string[] }} */
 export function labelCommands(io = defaultIo()) {
   let c;
   try {
@@ -914,17 +916,19 @@ export function labelCommands(io = defaultIo()) {
     return { lines: [`the settings: ${firstLine(error)}`], status: 1 };
   }
   if (!c.owner || !c.name) return { lines: ['the repository is not named (RT_REPO_OWNER, RT_REPO_NAME)'], status: 1 };
+  const { commands: made } = c.host.setup;
   let missing;
   let milestones;
   try {
-    missing = new Set(missingLabels(io.gh(['label', 'list', '--repo', c.repo, '--json', 'name', '--limit', '1000']), labelsFor(c.productLabel)));
-    milestones = openMilestones(io, c.repo);
+    const { tracker } = portsAt(c.host, c.repo, { gh: io.gh, env: io.env });
+    missing = new Set(missingLabels(valueOf(tracker.labels()), labelsFor(c.productLabel)));
+    milestones = valueOf(tracker.milestones()).length;
   } catch (error) {
-    return { lines: [`the labels and milestones could not be read (${firstLine(error)}): gh auth status, then again`], status: 1 };
+    return { lines: [`the labels and milestones could not be read (${firstLine(error)}): ${made.signInState}, then again`], status: 1 };
   }
-  const lines = labelsFor(c.productLabel).filter((l) => missing.has(l.name)).map((l) => `gh label create ${JSON.stringify(l.name)} --repo ${c.repo} --description ${JSON.stringify(l.description)}`);
-  if (milestones === 0) lines.push(`gh api repos/${c.repo}/milestones -f title=${JSON.stringify('Phase 1')} --silent`);
-  return { lines: lines.length ? ['# Run by a person; nothing here has run.', ...lines] : ['Every label and an open milestone are there: nothing to make.'], status: 0 };
+  const commands = labelsFor(c.productLabel).filter((l) => missing.has(l.name)).map((l) => made.createLabel(c.repo, l));
+  if (milestones === 0) commands.push(made.createMilestone(c.repo, 'Phase 1'));
+  return { lines: commands.length ? ['# Run by a person; nothing here has run.', ...commands] : ['Every label and an open milestone are there: nothing to make.'], status: 0, commands };
 }
 
 /** @param {string[]} argv */

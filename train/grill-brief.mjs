@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { config } from '../lib/config.mjs';
+import { issueHere, portsOf, productRepo, valueOf } from '../lib/code-host/hosts.mjs';
 import { isModelName } from '../lib/settings.mjs';
 import { systemRoot } from '../lib/system-root.mjs';
 import { isMain, runMain } from '../lib/main.mjs';
@@ -16,10 +16,9 @@ import { CODEX_MODEL, git, requireCodexLogin } from '../cloud-reviewer/codex-tra
 import { runRow } from '../cloud-reviewer/codex-run.mjs';
 import { sandboxVerdict } from '../cloud-reviewer/lib/codex-sandbox.mjs';
 import { recordLate } from '../quality/record.mjs';
-import { ghText } from '../quality/gh.mjs';
 import { planOf } from './dispatch.mjs';
 import { touchesMeet } from './release-queue.mjs';
-import { formedWant, readAll, readTrain } from './signal.mjs';
+import { formedWant, readAll } from './signal.mjs';
 import { compare, parse } from './versions.mjs';
 import { readDiscussion, readGrill, readVerification, subjectOf, subjectPrompt, verifyPrompt } from './grill.mjs';
 
@@ -75,11 +74,13 @@ function carNeighbours(car, body, trains, reads) {
   return files;
 }
 
-function ghReads(gh = ghText) {
+/** @param {{ gh?: import('../lib/code-host/hosts.mjs').Runner, tracker?: import('../lib/code-host/port.mjs').IssueTracker }} [o] */
+export function trackerReads({ gh, tracker } = {}) {
+  const asked = tracker ?? portsOf(productRepo(), { gh }).tracker;
   const memo = new Map();
-  const issue = (n) => memo.get(n) ?? memo.set(n, readTrain(n, { gh, on: false })).get(n);
-  const epics = () => JSON.parse(gh(['issue', 'list', '--repo', config().repo, '--label', 'epic', '--state', 'open', '--limit', '100', '--json', 'number'])).map((e) => issue(e.number));
-  return { issue, discussion: (n) => readDiscussion(n, gh), trains: () => readAll({ gh, want: formedWant }).trains, epics, file: (f) => fs.readFileSync(f, 'utf8') };
+  const issue = (n) => memo.get(n) ?? memo.set(n, issueHere(asked, n, ['number', 'title', 'body'])).get(n);
+  const epics = () => valueOf(asked.issues({ state: 'open', labels: ['epic'], limit: 100 }, ['number'])).map((e) => issue(e.number));
+  return { issue, discussion: (n) => readDiscussion(n, asked), trains: () => readAll({ gh, tracker, want: formedWant }).trains, epics, file: (f) => fs.readFileSync(f, 'utf8') };
 }
 
 /** Rewritten whole each run: a file left from another subject would be read as this one's. */
@@ -136,7 +137,7 @@ async function main() {
   if (a.verify) ({ prompt, answer } = writeVerify(out));
   else {
     fs.mkdirSync(out, { recursive: true });
-    process.stdout.write(`brief: ${writeBrief(subject, out, ghReads()).files.join(', ')}\n`);
+    process.stdout.write(`brief: ${writeBrief(subject, out, trackerReads()).files.join(', ')}\n`);
   }
   const codex = codexSignedIn();
   const sandbox = codex ? sandboxVerdict() : null;

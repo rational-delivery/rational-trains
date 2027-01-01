@@ -20,6 +20,7 @@ import { releaseCar } from '../../train/release-queue.mjs';
 import { armOf, CAR_LINES, carLines, carLineValues, effectiveValues, EXIT, settingsColumns, startCheck } from '../../train/settings.mjs';
 import { productRoot, systemPrefix } from '../../lib/system-root.mjs';
 import { restTrains } from './fixtures/rest-trains.mjs';
+import { carsAsked, carsSaid } from './fixtures/issue-gh.mjs';
 
 process.env.RT_GCP_PROJECT = 'none';
 
@@ -58,7 +59,7 @@ test('[1739-08ee5f] journalled as car:<n>:bug_fix and car:<n>:locked_test, and t
   const cars = [{ number: 9738, body: '**Bug fix:** yes' }, { number: 9739, body: `**Bug fix:** yes\n**Locked test:** ${OPT_OUT}` }, { number: 9740, body: '## What' }];
   const gh = (/** @type {string[]} */ args) => {
     const q = args.find((a) => a.startsWith('query=')) ?? '';
-    if (/issue\(number: 1739\) \{ subIssues/.test(q)) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: cars.map((s) => ({ number: s.number, state: 'OPEN', body: s.body })) } } } } });
+    if (carsAsked(q)) return carsSaid(cars.map((s) => ({ number: s.number, state: 'OPEN', body: s.body })));
     // #2216: readAll over REST.
     return restTrains({ board: [{ number: 1739, title: 'Autopilot train: #1739', body: train, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args) ?? '{}';
   };
@@ -83,7 +84,7 @@ function road(body, atGo, trainText) {
     const repository = (/** @type {any} */ r) => JSON.stringify({ data: { repository: r } });
     if (/\bi\d+: issue\(/.test(q)) return repository({ i9593: { createdAt: '2026-11-26T08:00:00Z', lastEditedAt: null, body: atGo, userContentEdits: { nodes: [] } } });
     if (q.includes('userContentEdits')) return repository({ issue: { createdAt: '2026-11-26T08:00:00Z', author: { login: 'owner' }, body: trainText, userContentEdits: { pageInfo: { hasNextPage: false, endCursor: '1' }, nodes: [{ id: 'UCE_1', editedAt: '2026-11-26T09:00:00Z', editor: { login: 'owner' }, diff: trainText }] } } });
-    if (/issue\(number: \d+\) \{ subIssues/.test(q)) return repository({ issue: { subIssues: { nodes: [{ number: 9593, state: 'OPEN', body }] } } });
+    if (carsAsked(q)) return carsSaid([{ number: 9593, state: 'OPEN', body }]);
     // #2216: readAll over REST.
     return restTrains({ board: [{ number: 9592, title: 'Autopilot train: #9592', body: trainText, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args) ?? '{}';
   };

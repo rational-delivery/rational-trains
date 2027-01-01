@@ -20,7 +20,7 @@ import { googleCloudOff, loadSettings, ownVersion, parseRemote, primaryCheckout,
 import { PIN_FILE } from '../lib/pin.mjs';
 import { noProduct, productGiven, productRoot } from '../lib/system-root.mjs';
 import { due, ledgerFile, movedSource, readLedger, sourceMoves } from '../lib/update-migrations.mjs';
-import { ghText } from '../quality/gh.mjs';
+import { sourceRepo, webOf } from '../lib/code-host/hosts.mjs';
 import { changelogAt, copyOf, eligibleTarget, offerStep, publishLine, releasesOf, releaseSource } from './copy-offer.mjs';
 import { isHealthHold } from './dispatch-pause.mjs';
 import { copyText } from './ops/core/components.mjs';
@@ -108,7 +108,7 @@ function backAcross(source, { copy, to, back, given }) {
  * At the system's own root (#949) the releases are its origin's tags, and what is installed is this machine's deployment.
  * `back`: a `to` below what is installed is a rollback (#953), else it reads as nothing to update; one below a source move goes
  * through the source the move left, unless `source` names one (#1969). `from` stands in for what is installed (#2208).
- * @param {{ root: string, gh: Gh, to?: string, from?: string, back?: boolean, source?: string, systemRepo?: () => string | null, home?: string, deployment?: string | null, env?: NodeJS.ProcessEnv }} o
+ * @param {{ root: string, gh?: Gh, to?: string, from?: string, back?: boolean, source?: string, systemRepo?: () => string | null, home?: string, deployment?: string | null, env?: NodeJS.ProcessEnv }} o
  * @returns {Stand}
  */
 export function whereItStands({ root, gh, to, from: given, back = true, source, systemRepo, home, deployment, env = process.env }) {
@@ -477,7 +477,7 @@ export function hopOf(stand, ctx, { notes = HOP_NOTES, cap = NEW_CAP } = {}) {
   const { from, to, source, latest, current } = stand;
   const own = stand.copy.state === 'own';
   const pinned = stand.copy.state === 'copy' && stand.copy.pinned;
-  const head = { source, from, to, latest, current, releases: stand.releases.filter((v) => compareVersions(v, from) > 0 && compareVersions(v, to) <= 0), unpublished: stand.changes.releases.filter((v) => !stand.releases.includes(v)).length, changelog: `https://github.com/${source}/blob/v${to}/CHANGELOG.md` };
+  const head = { source, from, to, latest, current, releases: stand.releases.filter((v) => compareVersions(v, from) > 0 && compareVersions(v, to) <= 0), unpublished: stand.changes.releases.filter((v) => !stand.releases.includes(v)).length, changelog: webOf(sourceRepo(source)).file('CHANGELOG.md', `v${to}`) };
   if (current || stand.down) return { ...head, you: [], system: [], new: [], more: 0 };
   // One it runs already is past, not a plan: rt upgrade reads its steps after the activation, a newer release out or not (#2675).
   if (own && to !== latest && to !== /** @type {Own} */ (stand.copy).version) throw new Refused(`this deployment's dispatcher activates origin/main, v${latest}, never another release: its hop ends there, not at v${to}`);
@@ -568,7 +568,7 @@ if (isMain(import.meta.url)) {
   try {
     const root = a.root ? path.resolve(a.root) : ownProduct();
     const tag = (/** @type {string | undefined} */ v) => (v ? TAG.exec(v)?.[1] : undefined);
-    const stand = whereItStands({ root, gh: (args) => ghText(args), to: tag(a.to), from: tag(a.from), back: !a.hop, source: a.source });
+    const stand = whereItStands({ root, to: tag(a.to), from: tag(a.from), back: !a.hop, source: a.source });
     const ctx = contextOf(root, a.source);
     if (!a.hop) console.log(standLines(stand, { all: a.all, ctx }).join('\n'));
     else {

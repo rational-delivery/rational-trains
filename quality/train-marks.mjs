@@ -5,7 +5,7 @@
 import { parseArgs } from 'node:util';
 
 import { gcloudToken } from './journal.mjs';
-import { ghText } from './gh.mjs';
+import { hostText } from './host.mjs';
 import { boardOn } from './board.mjs';
 import { journalIndex, staleNote } from '../train/signal-journal.mjs';
 import { boardFields, fieldOf, hasMark, labelHasVersion, numberOf, readManual, readTrain, readTrainOptions, renameTrainOptions, sameName, trainFacts, UNRECORDED, unrecordedLineNote, versionOfTrain, versionWarning, withMark } from './project-fields.mjs';
@@ -17,7 +17,7 @@ import { kindNote, outsideKinds } from '../train/step-kind.mjs';
 const RULES = { line: 'Manual line', car: 'manual car', migration: 'migration', function: 'Supabase function', step: 'manual step' };
 
 // Throws when the options cannot be read surely.
-export async function trainMarks({ trains = null, post = false, gh = ghText, tokenImpl = gcloudToken, manualImpl = readManual, readTrainImpl = readTrain, journalImpl = readJournal, closeOutsImpl = readCloseOuts, recordImpl = record, indexImpl = journalIndex, now = new Date().toISOString() } = {}) {
+export async function trainMarks({ trains = null, post = false, gh = hostText, tokenImpl = gcloudToken, manualImpl = readManual, readTrainImpl = readTrain, journalImpl = readJournal, closeOutsImpl = readCloseOuts, recordImpl = record, indexImpl = journalIndex, now = new Date().toISOString() } = {}) {
   const on = boardOn();
   const { described, index } = on ? { described: boardOptions({ gh }), index: null } : standInsOf(trains, indexImpl);
   let token;

@@ -1,8 +1,7 @@
 // @ts-check
-import { ghText } from '../quality/gh.mjs';
+import { boards } from '../lib/code-host/hosts.mjs';
 import { config } from '../lib/config.mjs';
 import { boardOn } from '../quality/board.mjs';
-import { projectView } from '../lib/code-host/github/board.mjs';
 
 const BOARD_ID = /^PVT_[A-Za-z0-9_-]+$/;
 
@@ -34,12 +33,12 @@ const testBoardId = (cfg) => {
  * @param {{ gh?: (args: string[], input?: string, opts?: object) => string, cfg?: { deployment: string | null, repoOwner: string, boardNumber: number }, on?: boolean }} [o]
  * @returns {string | null}
  */
-export function boardId({ gh = ghText, cfg = config(), on = boardOn() } = {}) {
+export function boardId({ gh, cfg = config(), on = boardOn() } = {}) {
   if (!on) return null;
   const key = keyOf(cfg);
   let id = resolvedBoards.get(key) ?? testBoardId(cfg);
   if (id == null) {
-    id = boardIdFor({ owner: cfg.repoOwner, number: cfg.boardNumber, read: (owner, number) => projectView({ owner, number, key: 'id' }, { gh }) });
+    id = boardIdFor({ owner: cfg.repoOwner, number: cfg.boardNumber, read: (owner, number) => boards.projectView({ owner, number, key: 'id' }, { gh }) });
     resolvedBoards.set(key, id);
   }
   return id;

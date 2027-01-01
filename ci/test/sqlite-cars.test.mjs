@@ -1,6 +1,7 @@
 import '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { carsSaid } from './fixtures/issue-gh.mjs';
 
 import { config } from '../../lib/config.mjs';
 import { bqIso } from '../../lib/time.mjs';
@@ -136,7 +137,7 @@ test('the status comment, car summary, prod-verify, train-railgun and queue-skip
   const ride = await carRideEvents(PR, { branch: BRANCH, token: 't', queryImpl, strict: true });
   assert.deepEqual(ride.map((e) => [e.event_id, e.ts]), [[`${PR}:opened`, '2026-10-20T08:00:00.000Z'], ['20261020-0900:tests_start', '2026-10-20T09:00:00.000Z'], ['20261020-0900:tests_end', '2026-10-20T09:05:00.000Z']]);
 
-  const gh = (args) => (args[0] === 'repo' ? { owner: { login: 'example-owner' }, name: 'example-repo', url: 'https://github.com/example-owner/example-repo' } : { data: { repository: { issue: { subIssues: { nodes: [{ number: 9911, title: 'A car', state: 'OPEN' }] } } } } });
+  const gh = () => carsSaid([{ number: 9911, title: 'A car', state: 'OPEN' }]);
   const status = await updateTrainStatus(9900, { gh, ghRaw: () => '', token: 't', queryImpl, now: at('12:30'), beat: null });
   assert.equal(status.ok, true, status.error);
   const rowsOf = (view) => seen.find(([sql]) => sql.includes(`.${view}\``))?.[1];

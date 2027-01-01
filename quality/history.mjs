@@ -6,7 +6,8 @@ import { parseArgs } from 'node:util';
 
 import { gcloudToken, journalName, ofRepo, query, writeStore } from './journal.mjs';
 import { syncGeminiRuns } from './gemini-runs.mjs';
-import { ghText as ghRetry } from './gh.mjs';
+import { filingTracker, portsOn, whyOf } from './host.mjs';
+import { sourceRepo, valueOf, webOf } from '../lib/code-host/hosts.mjs';
 import { HISTORY_MARK, renderHistory, trainColumns } from './summary.mjs';
 import { metricsPage } from './train-reviews.mjs';
 import { config, timeZone } from '../lib/config.mjs';
@@ -25,7 +26,7 @@ const Q = '`{{project}}.{{dataset}}';
 // Two reads stay totals on purpose: the project's bill (billing_export rows, repo NULL) and v_gemini_reconcile.
 const MINE = ofRepo();
 const LABEL = 'quality-history';
-const gh = (args, input) => ghRetry(args, input);
+/** @typedef {import('./host.mjs').Tracker} Tracker */
 
 export const NOT_MEASURED = 'not measured';
 // GitHub caps an issue's body at 65,536 characters.
@@ -51,9 +52,7 @@ export async function readScorecard({ token, queryImpl: given = query, from } = 
 }
 
 // A listing, never a search: the search index lags, and an issue filed a minute ago must be read as it is.
-function readKnownIssues({ ghImpl = gh } = {}) {
-  return JSON.parse(ghImpl(['issue', 'list', '--state', 'all', '--label', 'P3', '--limit', '500', '--json', 'number,title,state,createdAt,body']) || '[]');
-}
+const readKnownIssues = (/** @type {Tracker} */ tracker) => valueOf(tracker.issues({ state: 'all', labels: ['P3'], limit: 500 }, ['number', 'title', 'state', 'createdAt', 'body']));
 
 // A closed issue has none open, whatever its boxes say; the lines carry no date, so the oldest is as old as its issue.
 export function knownIssuesByTrain(issues, { now = new Date().toISOString() } = {}) {
@@ -293,14 +292,14 @@ export function insertBefore(body, section, before) {
 }
 
 // A failed GitHub read leaves the known issues not measured: it never loses the rest of the row.
-/** @param {import('./journal.mjs').Row[] | null} rows @param {{ ghImpl?: typeof gh, now?: string }} [opts] */
-export function scorecardRows(rows, { ghImpl = gh, now } = {}) {
+/** @param {import('./journal.mjs').Row[] | null} rows @param {{ ghImpl?: import('./host.mjs').Gh, tracker?: Tracker, now?: string }} [opts] */
+export function scorecardRows(rows, { ghImpl, tracker, now } = {}) {
   if (!rows?.length) return rows ?? null;
   let byTrain = null;
   try {
-    byTrain = knownIssuesByTrain(readKnownIssues({ ghImpl }), { now });
+    byTrain = knownIssuesByTrain(readKnownIssues(tracker ?? portsOn(ghImpl).tracker), { now });
   } catch (error) {
-    process.stderr.write(`== scorecard: the known issues were not read from GitHub (${String(error?.message ?? error).split('\n')[0].slice(0, 160)}); they read "${NOT_MEASURED}"\n`);
+    process.stderr.write(`== scorecard: the known issues were not read from GitHub (${whyOf(error)}); they read "${NOT_MEASURED}"\n`);
   }
   return withKnownIssues(rows, byTrain);
 }
@@ -443,7 +442,7 @@ export function lockedSection(rows, { now = new Date().toISOString() } = {}) {
     head,
     '',
     ...emptyArm(rows),
-    `_Every bug-fix car since the tool shipped, by its arm: \`locked\` (an even issue number) or \`control\` (odd) ([\`v_locked_tests\`](${metricsPage('the-locked-tests-ab-v_locked_tests-1743')}), [the bars, §6](https://github.com/${PUBLIC_SOURCE}/blob/main/docs/designs/locked-tests.md#6-the-ab-how-the-gain-is-measured)). Escapes are a car's own PR reverted after its release reached production, and, where a release's publication is its production, that release reverted or hotfixed before the next vehicle; a car's cost is its reviews, tests, developer and test author. "${NOT_MEASURED}" is no data, never 0._`,
+    `_Every bug-fix car since the tool shipped, by its arm: \`locked\` (an even issue number) or \`control\` (odd) ([\`v_locked_tests\`](${metricsPage('the-locked-tests-ab-v_locked_tests-1743')}), [the bars, §6](${webOf(sourceRepo(PUBLIC_SOURCE)).file('docs/designs/locked-tests.md', 'main')}#6-the-ab-how-the-gain-is-measured)). Escapes are a car's own PR reverted after its release reached production, and, where a release's publication is its production, that release reverted or hotfixed before the next vehicle; a car's cost is its reviews, tests, developer and test author. "${NOT_MEASURED}" is no data, never 0._`,
     '',
     `Out of the comparison, read first: ${outside((a) => a.startsWith('none:'))} \`none:\`, ${outside((a) => a === 'late')} \`late\`, ${outside((a) => a === '')} with no arm read, ${count(rows, 'author_none')} \`locked\` with no test (the author's \`none\`), ${off} with the locked arm off: RT_TEST_ONE unset or none. ${readWhen(arms, now)}`,
     '',
@@ -528,14 +527,14 @@ export async function readHistory({ token, queryImpl: given = query, store = wri
   };
 }
 
-function titles(trains, ghImpl = gh) {
+// A train with no title read has none here: its number still links.
+/** @param {{ train_issue: number }[]} trains @param {Tracker} tracker */
+function titles(trains, tracker) {
+  /** @type {Record<string, string>} */
   const out = {};
   for (const t of trains) {
-    try {
-      out[t.train_issue] = ghImpl(['issue', 'view', String(t.train_issue), '--json', 'title', '--jq', '.title']).replace(/^Autopilot session /, '');
-    } catch {
-      // No title: the number still links.
-    }
+    const r = tracker.issue(Number(t.train_issue), ['title']);
+    if (r.ok && r.value) out[t.train_issue] = r.value.title.replace(/^Autopilot session /, '');
   }
   return out;
 }
@@ -551,30 +550,22 @@ export function pickHistoryIssue(labelled) {
   return { refuse: `${named} ${issues.length === 1 ? 'carries' : 'carry'} the label ${LABEL}, but no body starts with the history's marker: nothing written; take the label off (#790)` };
 }
 
-function historyIssue(body, ghImpl = gh) {
-  const labelled = JSON.parse(ghImpl(['issue', 'list', '--label', LABEL, '--state', 'all', '--limit', '50', '--json', 'number,body']) || '[]');
-  const pick = pickHistoryIssue(labelled);
+/** @param {string} body @param {Tracker} tracker */
+function historyIssue(body, tracker) {
+  const pick = pickHistoryIssue(valueOf(tracker.issues({ state: 'all', labels: [LABEL], limit: 50 }, ['number', 'body'])));
   if (pick.refuse) throw new Error(pick.refuse);
   if (pick.number) return { number: pick.number, created: false };
-  try {
-    ghImpl(['label', 'create', LABEL, '--color', '5319E7', '--description', 'The Quality history issue (rational-trains/quality/history.mjs)']);
-  } catch {
-    // The label exists already.
-  }
-  const url = ghImpl(['issue', 'create', '--title', 'Quality history: every train side by side', '--label', LABEL, '--label', 'ops', '--label', productLabel(), '--body-file', '-'], body);
-  const number = Number(url.match(/\/issues\/(\d+)/)?.[1]);
-  try {
-    ghImpl(['issue', 'pin', String(number)]);
-  } catch {
-    // Pinning is a convenience; the issue stands without it.
-  }
+  // Refused where the label exists already; the pin below is a convenience, and the issue stands without it.
+  tracker.createLabel({ name: LABEL, color: '5319E7', description: 'The Quality history issue (rational-trains/quality/history.mjs)' });
+  const { number } = valueOf(tracker.createIssue({ title: 'Quality history: every train side by side', labels: [LABEL, 'ops', productLabel()], body }));
+  tracker.pinIssue(number);
   return { number, created: true };
 }
 
 export const historyOn = ({ settings = loadSettings() } = {}) => settings.get('qualityHistory') !== 'off';
 /** The line a caller prints for a history that went out or was left alone. */
 export const historyLine = (r) => (r.off ? '== Quality history: not rendered (RT_QUALITY_HISTORY=off)' : `== Quality history: #${r.issue}`);
-const discover = (railgun, { now, ghImpl }) => (railgun?.cars?.length ? postDiscovery(discoveryComment(railgun.cars, { now }), { ghImpl }) : null);
+const discover = (railgun, { now, tracker }) => (railgun?.cars?.length ? postDiscovery(discoveryComment(railgun.cars, { now }), { tracker }) : null);
 
 // #1460: every car's end and the release run this; on the local journal its reads passed 6 GB in that process.
 // A stood-in query (a test) is read as it is; the real one inside its budget (quality/bounded-read.mjs).
@@ -657,12 +648,12 @@ async function historyRead(reads, token, writes = writeStore, post = false) {
   }
 }
 
-/** @param {any} data @param {{ post: boolean, ghImpl: typeof gh, now?: string, synced: { ok?: boolean } | null }} o */
-function historyBody(data, { post, ghImpl, now, synced }) {
+/** @param {any} data @param {{ post: boolean, tracker: Tracker, now?: string, synced: { ok?: boolean } | null }} o */
+function historyBody(data, { post, tracker, now, synced }) {
   const unread = data.unread ?? {};
   const trains = data.trains ?? [];
-  const history = renderHistory({ ...data, unread, titles: post ? titles(trains, ghImpl) : {}, updated: now, geminiSynced: synced ? synced.ok !== false : true });
-  const carded = insertBefore(history, scorecardSection(scorecardRows(data.scorecard, { ghImpl, now }), { trains, why: unread.scorecard }), ['## Reviewers, by train']);
+  const history = renderHistory({ ...data, unread, titles: post ? titles(trains, tracker) : {}, updated: now, geminiSynced: synced ? synced.ok !== false : true });
+  const carded = insertBefore(history, scorecardSection(scorecardRows(data.scorecard, { tracker, now }), { trains, why: unread.scorecard }), ['## Reviewers, by train']);
   const scored = insertBefore(carded, nightlyLine(data.nightly), ['## Reviewers, by train']);
   const spoken = insertBefore(scored, historySection(data.railgun, { why: unread.railgun }), ['## Scorecard, by train', '## Reviewers, by train']);
   const laned = insertBefore(spoken, lanesSection(data.lanes), ['## Scorecard, by train', '## Reviewers, by train']);
@@ -672,10 +663,11 @@ function historyBody(data, { post, ghImpl, now, synced }) {
 // Never throws.
 /**
  * A history past its budget on the local copy is read once more from BigQuery, where the journal is written (#1599).
- * @param {{ post?: boolean, token?: string, queryImpl?: typeof query, now?: string, syncImpl?: typeof syncGeminiRuns, ghImpl?: typeof gh, on?: () => boolean, readImpl?: typeof boundedRead, writes?: typeof writeStore, noteImpl?: typeof import('./read-refusals.mjs').recordNotRead }} [opts]
+ * @param {{ post?: boolean, token?: string, queryImpl?: typeof query, now?: string, syncImpl?: typeof syncGeminiRuns, ghImpl?: import('./host.mjs').Gh, tracker?: Tracker, on?: () => boolean, readImpl?: typeof boundedRead, writes?: typeof writeStore, noteImpl?: typeof import('./read-refusals.mjs').recordNotRead }} [opts]
  */
-export async function updateHistory({ post = false, token, queryImpl, now, syncImpl = syncGeminiRuns, ghImpl = gh, on = historyOn, readImpl = boundedRead, writes, noteImpl } = {}) {
+export async function updateHistory({ post = false, token, queryImpl, now, syncImpl = syncGeminiRuns, ghImpl, tracker: given, on = historyOn, readImpl = boundedRead, writes, noteImpl } = {}) {
   try {
+    const tracker = given ?? filingTracker(ghImpl);
     // Before the day's estimate is read; only when posting: a dry run never writes.
     const synced = post ? await syncImpl({ days: 3 }) : null;
     if (!on()) {
@@ -685,17 +677,17 @@ export async function updateHistory({ post = false, token, queryImpl, now, syncI
             return null;
           })
         : null;
-      return { ok: true, off: true, discovery: post ? discover(railgun, { now, ghImpl }) : null };
+      return { ok: true, off: true, discovery: post ? discover(railgun, { now, tracker }) : null };
     }
     const { data, from } = await historyRead(readsOf(queryImpl, readImpl, noteImpl), token ?? gcloudToken(), writes, post);
-    const body = withFooter(historyBody(data, { post, ghImpl, now, synced }), from);
+    const body = withFooter(historyBody(data, { post, tracker, now, synced }), from);
     if (!post) return { ok: true, body };
-    const issue = historyIssue(body, ghImpl);
-    if (!issue.created) ghImpl(['issue', 'edit', String(issue.number), '--body-file', '-'], body);
-    const discovery = discover(data.railgun, { now, ghImpl });
+    const issue = historyIssue(body, tracker);
+    if (!issue.created) valueOf(tracker.editIssue(issue.number, { body }));
+    const discovery = discover(data.railgun, { now, tracker });
     return { ok: true, body, issue: issue.number, discovery };
   } catch (error) {
-    const reason = String(error?.message ?? error).split('\n')[0].slice(0, 200);
+    const reason = whyOf(error);
     process.stderr.write(`== quality history: not ${post ? 'posted' : 'built'} (${reason}); nothing else is affected\n`);
     return { ok: false, error: reason };
   }

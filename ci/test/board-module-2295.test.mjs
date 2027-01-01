@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { config } from '../../lib/config.mjs';
-import { ghRun } from '../../quality/gh.mjs';
+import { ghRun } from '../../lib/code-host/github/gh/run.mjs';
 import { itemState } from '../../quality/board.mjs';
 import { postUnposted } from '../../train/signal-post.mjs';
 import { addItemById, boardItems, boardPage, itemsOf, optionOf, statusItemOf, writeValues } from '../../lib/code-host/github/board.mjs';

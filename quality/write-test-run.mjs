@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 
 import { withCarIssue, writesCarIssue } from '../lib/car-issue.mjs';
+import { productPorts, valueOf } from '../lib/code-host/hosts.mjs';
 import { config } from '../lib/config.mjs';
 import { putResult } from '../lib/inbox.mjs';
 import { envelope } from '../lib/result-file.mjs';
@@ -24,7 +25,6 @@ import { ROOT } from '../ci/static/ratchet.mjs';
 import { profileOf, readJunit } from '../ci/junit.mjs';
 import { isMain } from '../lib/main.mjs';
 import { isRelease } from '../lib/release.mjs';
-import { ghText } from './gh.mjs';
 
 const say = (line) => console.log(`== quality data: ${line}`);
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -33,8 +33,8 @@ export function prOf(branch) {
   if (!branch) return null;
   try {
     // Best effort inside a test run: no wait on a rate limit.
-    const out = ghText(['pr', 'list', '--head', branch, '--state', 'all', '--json', 'number', '--limit', '1', '-q', '.[0].number'], undefined, { timeout: 15_000, waits: [] });
-    return out ? Number(out) : null;
+    const [found] = valueOf(productPorts({ timeout: 15_000, waits: [] }).codeHost.prs({ state: 'all', branch, limit: 1 }, ['number']));
+    return found?.number ?? null;
   } catch {
     return null;
   }

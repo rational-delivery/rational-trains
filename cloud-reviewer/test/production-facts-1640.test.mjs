@@ -227,7 +227,7 @@ test('#760 the release closes each issue a released car carries, naming the car;
     if (args[0] === 'issue' && args[1] === 'view') {
       reads.push(Number(args[2]));
       if (args[2] === '564') throw new Error('HTTP 502\nmore');
-      return { state: states[args[2]] };
+      return { title: 'carried', body: '', state: states[args[2]] };
     }
     throw new Error(`unexpected gh ${args.join(' ')}`);
   };

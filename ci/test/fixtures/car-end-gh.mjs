@@ -11,6 +11,7 @@ fs.appendFileSync(String(process.env.SMOKE_GH_LOG), `${JSON.stringify({ args, in
 
 const REPO = `${process.env.RT_REPO_OWNER}/${process.env.RT_REPO_NAME}`;
 const URL = `https://github.com/${REPO}`;
+const repository = { nameWithOwner: REPO };
 /** @param {unknown} value @returns {never} */
 const answer = (value) => {
   process.stdout.write(typeof value === 'string' ? value : `${JSON.stringify(value)}\n`);
@@ -35,13 +36,14 @@ const issue = (/** @type {number} */ n) => github.issues[String(n)] ?? null;
 const issueNode = (/** @type {any} */ i) =>
   i && {
     number: i.number,
+    repository,
     title: i.title,
     state: i.state ?? 'OPEN',
     url: `${URL}/issues/${i.number}`,
     createdAt: '2026-11-04T08:00:00Z',
     body: i.body ?? '',
-    parent: i.parent ? { number: i.parent, body: issue(i.parent)?.body ?? '' } : null,
-    subIssues: { totalCount: (i.cars ?? []).length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: (i.cars ?? []).map((/** @type {number} */ c) => ({ number: c, title: issue(c)?.title, state: issue(c)?.state ?? 'OPEN' })) },
+    parent: i.parent ? { number: i.parent, repository, body: issue(i.parent)?.body ?? '' } : null,
+    subIssues: { totalCount: (i.cars ?? []).length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: (i.cars ?? []).map((/** @type {number} */ c) => ({ number: c, repository, title: issue(c)?.title, state: issue(c)?.state ?? 'OPEN' })) },
   };
 const prNode = (/** @type {any} */ p) =>
   p && {
@@ -59,7 +61,7 @@ const comment = (/** @type {number} */ n, /** @type {string} */ body) => {
 const [noun, verb] = args;
 const rest = noun === 'api' ? String(args.find((a, i) => i > 0 && !a.startsWith('-') && !/^\w+=/.test(a) && !['-X', '-f', '-F', '--jq'].includes(args[i - 1]))) : '';
 if (noun === 'repo' && verb === 'view') answer({ owner: { login: process.env.RT_REPO_OWNER }, name: process.env.RT_REPO_NAME, url: URL });
-if (noun === 'api' && rest === 'user') answer('smoke\n');
+if (noun === 'api' && rest === 'user') answer(option('--jq') ? 'smoke\n' : { id: 1, login: 'smoke' });
 if (noun === 'api' && rest === 'graphql') {
   const q = vars.query ?? '';
   if (/pullRequest\(number: \$pr\)/.test(q)) answer({ data: { repository: { pullRequest: prNode(github.prs[vars.pr]) } } });
@@ -67,10 +69,10 @@ if (noun === 'api' && rest === 'graphql') {
   if (inline || /issue\(number: \$(issue|n)\)/.test(q)) answer({ data: { repository: { issue: issueNode(issue(Number(inline ?? vars.issue ?? vars.n))) } } });
 }
 const of = /^repos\/[^/]+\/[^/]+\/(?:issues\/(\d+)\/comments|issues\/comments\/(\d+)|(?:commits\/\w+\/)?(check-runs|statuses)|pulls\/\d+\/(files|commits)|commits\/(\w{40})\?)/.exec(rest);
-if (of?.[1]) answer(github.comments.filter((c) => c.issue === Number(of[1])).map((c) => `${JSON.stringify({ id: c.id, body: c.body, login: 'smoke' })}\n`).join(''));
+if (of?.[1]) answer(github.comments.filter((c) => c.issue === Number(of[1])).map((c) => `${JSON.stringify({ id: c.id, body: c.body, login: 'smoke', url: `${URL}/issues/${c.issue}#issuecomment-${c.id}`, created: null, updated: null, association: 'OWNER' })}\n`).join(''));
 if (of?.[2] && option('-X') === 'PATCH') {
   const c = github.comments.find((x) => x.id === Number(of[2]));
-  if (c) c.body = String(vars.body);
+  if (c) c.body = input == null ? String(vars.body) : JSON.parse(input).body;
   saved('{}\n');
 }
 if (of?.[3] === 'check-runs') answer({ check_runs: [] });

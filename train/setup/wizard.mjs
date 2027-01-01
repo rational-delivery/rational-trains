@@ -13,7 +13,7 @@ import { parseArgs } from 'node:util';
 import { readJson } from '../../lib/files.mjs';
 import { checkoutRoot, ConfigError, ENV_FILE, homePath, isMainModule, loadSettings, nearest, parseRemote, REGISTRY, REPO_ROOT, stateFolder } from '../../lib/settings.mjs';
 import { SYSTEM_FOLDER, systemPrefix } from '../../lib/system-root.mjs';
-import { ghText } from '../../quality/gh.mjs';
+import { hostFor, portsAt, valueOf } from '../../lib/code-host/hosts.mjs';
 import { FACTS_BRANCH } from '../wizard-changes.mjs';
 
 export const STEPS_DIR = fileURLToPath(new URL('steps', import.meta.url));
@@ -30,7 +30,7 @@ const USAGE = `usage: node ${systemPrefix()}train/setup/wizard.mjs [--plan] [--a
 /**
  * @typedef {{ status: number | null, stdout: string, stderr: string }} RunResult
  * @typedef {{ root: string | null, home: string, env: Record<string, string | undefined>, dryRun: boolean, tty: boolean,
- *   run: (file: string, args: string[], o?: { timeoutMs?: number, env?: Record<string, string | undefined> }) => RunResult, gh: (args: string[]) => string,
+ *   run: (file: string, args: string[], o?: { timeoutMs?: number, env?: Record<string, string | undefined> }) => RunResult, gh: import('../../lib/code-host/hosts.mjs').Runner, host?: import('../../lib/code-host/hosts.mjs').Adapter,
  *   say: (line: string) => void, ask: (question: string) => Promise<boolean>, prompt: (question: string) => Promise<string | null>,
  *   settings: (env?: Record<string, string | undefined>) => import('../../lib/settings.mjs').Settings }} Io  prompt: null once the input ends (Ctrl+D, Ctrl+C)
  * @typedef {{ id: string, text: string, default?: unknown, why?: string, valid?: RegExp | ((value: string) => boolean), consent?: boolean, lateDefault?: boolean, current?: string, essential?: boolean, fresh?: boolean, invalid?: string, was?: Readonly<Record<string, string>> }} Question  current: the value already set, which an unanswered question keeps (#687); essential: a quick start asks it too (#669); fresh: only an answer given to this run counts, never one kept from an earlier run (#2599); invalid: why `valid` refuses an answer; was: the words an answer had before, each with today's, read from a file (#2869)
@@ -73,10 +73,13 @@ async function prompt(question) {
   }
 }
 
-/** @param {{ root: string | null }} o @returns {Io} */
-export function wizardIo({ root }) {
+/** @param {{ root: string | null, host?: Io['host'] }} o host: in place of the one RT_CODE_HOST names @returns {Io} */
+export function wizardIo({ root, host }) {
   const env = process.env;
+  /** @type {Io['settings']} */
+  const settings = (over = env) => loadSettings({ env: over, root, repoRoot: root ?? REPO_ROOT });
   return {
+    ...(host ? { host } : {}),
     root,
     home: os.homedir(),
     env,
@@ -86,11 +89,11 @@ export function wizardIo({ root }) {
       const r = spawnSync(file, args, { encoding: 'utf8', timeout: timeoutMs, ...(own ? { env: { ...env, ...own } } : {}), stdio: ['ignore', 'pipe', 'pipe'] });
       return { status: r.error ? null : r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
     },
-    gh: (args) => ghText(args),
+    gh: (args, input, opts) => hostFor({ host, settings }).runner(args, input, opts),
     say: (line) => console.log(line),
     ask: async (question) => /^y(es)?$/i.test((await prompt(question))?.trim() ?? ''),
     prompt,
-    settings: (over = env) => loadSettings({ env: over, root, repoRoot: root ?? REPO_ROOT }),
+    settings,
   };
 }
 
@@ -267,6 +270,9 @@ const nextLines = (next) =>
  */
 const leftOn = (branch, git) => Boolean(branch?.startsWith(`${SYSTEM_FOLDER}/install-v`) || (branch?.startsWith(FACTS_BRANCH) && git(['rev-list', '--count', 'main..HEAD']) !== '0'));
 
+/** The branch's pull requests that merged into main. @template {keyof import('../../lib/code-host/port.mjs').Pr} F @param {Io} io @param {{ owner: string, name: string }} origin @param {{ branch: string | null, limit: number }} of @param {F[]} fields */
+const mergedOf = (io, { owner, name }, { branch, limit }, fields) => valueOf(portsAt(hostFor(io), `${owner}/${name}`, { gh: io.gh, env: io.env }).codeHost.prs({ state: 'merged', branch: String(branch), base: 'main', limit }, fields));
+
 /**
  * A checkout left on its install branch (#656) or the wizard's facts branch (#1870) once that pull request merged, whatever the copy's blobs say, goes back to main before any step reads.
  * The runner's own git reads, never io.run: a step's stand-in io counts every command it is handed.
@@ -292,14 +298,14 @@ function preflight(io) {
     const origin = parseRemote(git(['config', '--get', 'remote.origin.url']));
     let prs;
     try {
-      prs = origin && JSON.parse(io.gh(['pr', 'list', '--repo', `${origin.owner}/${origin.name}`, '--head', branch, '--base', 'main', '--state', 'merged', '--limit', '20', '--json', 'number,headRefOid']));
+      prs = origin && mergedOf(io, origin, { branch, limit: 20 }, ['number', 'head']);
     } catch {
       prs = null;
     }
-    if (!Array.isArray(prs)) return stop(`the checkout is on ${branch}, and whether its pull request merged could not be read (gh auth status; git -C ${root} fetch origin): then run the wizard again`);
+    if (!Array.isArray(prs)) return stop(`the checkout is on ${branch}, and whether its pull request merged could not be read (${hostFor(io).setup.commands.signInState}; git -C ${root} fetch origin): then run the wizard again`);
     // GitHub matches --head by the branch's name alone, which a reinstall of the version reuses: #733
     const head = git(['rev-parse', 'HEAD']);
-    if (!prs.some((pr) => pr?.headRefOid != null && pr.headRefOid === head)) return null;
+    if (!prs.some((pr) => pr.head != null && pr.head === head)) return null;
   }
   const changed = git(['status', '--porcelain', '--untracked-files=no']);
   if (changed !== '') return stop(`the checkout is on ${branch}, whose pull request merged, ${changed === null ? `and its changes could not be read (git -C ${root} status)` : `with uncommitted changes: git -C ${root} stash, then ${back}, then git -C ${root} stash pop`}; then run the wizard again`);
@@ -329,11 +335,11 @@ function unpulled(io, git) {
       if (git(['merge-base', '--is-ancestor', branch, 'origin/main']) !== null) return true;
       let prs;
       try {
-        prs = origin && JSON.parse(io.gh(['pr', 'list', '--repo', `${origin.owner}/${origin.name}`, '--head', branch, '--base', 'main', '--state', 'merged', '--limit', '1', '--json', 'number,mergeCommit']));
+        prs = origin && mergedOf(io, origin, { branch, limit: 1 }, ['number', 'mergeCommit']);
       } catch {
         return false;
       }
-      const oid = Array.isArray(prs) ? prs[0]?.mergeCommit?.oid : null;
+      const oid = Array.isArray(prs) ? prs[0]?.mergeCommit : null;
       return Array.isArray(prs) && prs.length > 0 && !(typeof oid === 'string' && /^[0-9a-f]{7,64}$/.test(oid) && inHead(oid));
     }) ?? null
   );

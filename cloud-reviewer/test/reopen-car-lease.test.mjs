@@ -49,7 +49,7 @@ const board = (status) => {
 };
 
 const PLAN = '## Cars\n\n| # | Issue | What |\n|---|---|---|\n| 1 | #3107 the fix | |\n';
-const trainIssue = () => ({ data: { repository: { issue: { title: 'Autopilot train: reopen', body: PLAN, createdAt: '2026-12-03T08:00:00Z', subIssues: { nodes: [{ number: 3107 }] } } } } });
+const trainIssue = () => ({ data: { repository: { issue: { repository: { nameWithOwner: 'example-owner/example-repo' }, title: 'Autopilot train: reopen', body: PLAN, createdAt: '2026-12-03T08:00:00Z', subIssues: { nodes: [{ number: 3107, title: 'the fix', state: 'OPEN', repository: { nameWithOwner: 'example-owner/example-repo' } }] } } } } });
 
 const withoutBoard = async (fn) => {
   const was = process.env.RT_BOARD_NUMBER;

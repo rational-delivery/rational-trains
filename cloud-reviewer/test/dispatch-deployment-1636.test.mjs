@@ -25,6 +25,7 @@ import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs
 import { stubsInto } from '../../ci/test/fixtures/stubs.mjs';
 import { copySystem } from '../../ci/test/fixtures/product.mjs';
 import { activations, standInActivation } from '../../ci/test/fixtures/activation.mjs';
+import { COMMENTED, issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const RT = systemRoot();
@@ -161,10 +162,10 @@ function dispatcher(m, { deployment = null, signal = GREEN, states = { 708: 'rea
     }
     if (cmd === 'SIGNAL') return typeof d.signal === 'function' ? d.signal(opts) : r(d.signal[0], d.signal[1]);
     if (cmd === process.execPath && args[0].endsWith('/usage.mjs') && args[1] === '--best') return r(0, d.usage);
-    if (cmd === 'GH' && args[1] === 'view') return r(0, `**Short name:** T\n**State:** ${d.states[args[2]]}\n${d.body}`);
+    if (cmd === 'GH' && args[1] === 'view') return r(0, issueSaid(`**Short name:** T\n**State:** ${d.states[args[2]]}\n${d.body}`));
     if (cmd === 'GH' && args[1] === 'comment') {
       d.comments.push([Number(args[2]), opts.input]);
-      return r(0);
+      return r(0, COMMENTED);
     }
     if (cmd === 'GATE') return r(d.gate === 'GATE: GO' ? 0 : 2, `${d.gate}\n`);
     if (cmd === 'PS') return r(0, CONDUCTOR_PS);
@@ -321,7 +322,7 @@ module.exports = (name) => {
   if (name === 'signal' && args[0] === '--set-state') { world.states[args[1]] = args[2]; save(); return exit(0, '== moved\\n'); }
   if (name === 'signal' && args[0] === '--weekly-window') return exit(0, 'default\\n');
   if (name === 'signal') return exit(world.signal[0], world.signal[1]);
-  if (name === 'gh' && args[1] === 'view') return exit(0, '**State:** ' + world.states[args[2]] + '\\n');
+  if (name === 'gh' && args[1] === 'view') return exit(0, JSON.stringify({ body: '**State:** ' + world.states[args[2]] + '\\n', url: 'https://github.com/x/issues/1' }));
   if (name === 'gh' && args[1] === 'comment') return exit(0, 'https://github.com/x/issues/1#issuecomment-1\\n');
   if (name === 'tmux' && args[2] === 'has-session') return exit(server().includes(args[4].replace(/^=/, '')) ? 0 : 1, '', 'no server running\\n');
   if (name === 'tmux' && args[2] === 'new-session') { server().push(args[args.indexOf('-s') + 1]); save(); return exit(0); }

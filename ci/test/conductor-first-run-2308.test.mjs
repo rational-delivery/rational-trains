@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { config, conductorCommand, filesOf, HAND } from '../../train/dispatch.mjs';
+import { COMMENTED, issueSaid } from './fixtures/issue-gh.mjs';
 
 const NOW = new Date('2026-12-16T10:00:00Z');
 const NO_REPO = { head: () => 'c0ffee00'.padEnd(40, '0'), files: () => [], resolve: () => null, version: () => null };
@@ -33,8 +34,8 @@ function machine(mode = 'default') {
   const c = config(env);
   const w = { home, c, profile, account, up: false, state: 'ready', launches: [], comments: [] };
   w.run = (cmd, args, opts = {}) => {
-    if (cmd === 'GH' && args[1] === 'view') return result(0, `**Short name:** T\n**State:** ${w.state}\n`);
-    if (cmd === 'GH' && args[1] === 'comment') return w.comments.push(opts.input), result();
+    if (cmd === 'GH' && args[1] === 'view') return result(0, issueSaid(`**Short name:** T\n**State:** ${w.state}\n`));
+    if (cmd === 'GH' && args[1] === 'comment') return w.comments.push(opts.input), result(0, COMMENTED);
     if (cmd === 'SIGNAL' && args[0] === '--set-state') return w.state = args[2], result();
     if (cmd === 'GATE') return result(0, 'GATE: GO\n');
     if (cmd === 'TMUX' && args[2] === 'has-session') return result(w.up ? 0 : 1);

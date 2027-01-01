@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { carsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 import { fileURLToPath } from 'node:url';
 
 import { SCORECARD_CASE, SCORECARD_COLUMNS, SCORECARD_FIGURES, SCORECARD_TYPES, scorecardDiff, scorecardInvariantsSql, scorecardReleasedWant, scorecardRow, scorecardSql, scorecardWant } from '../../quality/check-views.mjs';
@@ -307,7 +308,7 @@ const VIEW_ROWS = [{ ...BARE }, { ...ROW, train_issue: '700', released: 'true', 
 
 test('the status carries its scorecard under the cars, and never fails for it', async () => {
   const issues = [{ number: 486, title: 'Car', state: 'OPEN' }];
-  const sub = (args) => (args[0] === 'repo' ? { owner: { login: 'example-owner' }, name: 'r', url: REPO } : { data: { repository: { issue: { subIssues: { nodes: issues } } } } });
+  const sub = () => carsSaid(issues);
   const calls = [];
   const raw = (args) => {
     calls.push(args.slice(0, 2).join(' '));
@@ -329,7 +330,7 @@ test('the status carries its scorecard under the cars, and never fails for it', 
   assert.match(r.body, /ESLint findings \/ of them sonarjs 258 \/ 140/);
   assert.equal(calls.filter((c) => c === 'issue list').length, 2, 'the history link and the known issues: one read each');
   // The known issues are listed by their label, never searched: the search index lags behind an issue just filed.
-  assert.deepEqual(asksOf(raw.asked), [['issue', 'list', '--state', 'all', '--label', 'P3', '--limit', '500', '--json', 'number,title,state,createdAt,body']]);
+  assert.deepEqual(asksOf(raw.asked), [['issue', 'list', '--repo', 'example-owner/example-repo', '--state', 'all', '--label', 'P3', '--limit', '500', '--json', 'number,title,state,createdAt,body']]);
   const asked = [];
   assert.equal(await trainScorecard(999, { token: 't', queryImpl, gh: (args) => (asked.push(args), '[]'), now: NOW }), '');
   assert.deepEqual(asked, []);

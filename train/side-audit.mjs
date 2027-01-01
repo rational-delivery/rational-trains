@@ -38,7 +38,7 @@ export function auditText(r) {
 
 if (isMainModule(import.meta.url)) {
   try {
-    const r = contradictions({ issues: readOpen().map((/** @type {any} */ i) => ({ ...i, labels: (i.labels ?? []).map((/** @type {any} */ l) => l.name) })), files: treeFiles(REPO_ROOT), trainPrefixes: titlePrefixes(trainTemplates()) });
+    const r = contradictions({ issues: readOpen(), files: treeFiles(REPO_ROOT), trainPrefixes: titlePrefixes(trainTemplates()) });
     process.stdout.write(`${process.argv.includes('--json') ? JSON.stringify(r) : auditText(r)}\n`);
   } catch (error) {
     process.stderr.write(`side-audit: ${String(error instanceof Error ? error.message : error).split('\n')[0]}\n`);

@@ -12,7 +12,8 @@ import { COPY_FILE } from '../lib/system-root.mjs';
 import { claimed, ownersPaths, repairRefused } from './update-repair.mjs';
 import { movedTitle } from './move-words.mjs';
 import { wordOf } from './update-move.mjs';
-import { firstOf, gitSteps, keepHead, logDiscard, pinWritten } from './update-run.mjs';
+import { firstOf } from './update-pr.mjs';
+import { gitSteps, keepHead, logDiscard, pinWritten } from './update-run.mjs';
 import { dropRemote, keptRun, onOrigin, prove, STEPS, trialOf, trialPlace } from './update-trial.mjs';
 
 /**

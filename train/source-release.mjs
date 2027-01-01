@@ -4,14 +4,13 @@
 // the marketplace's item only warns: an account's registration is no product file a trial or an activation could put right.
 import { COPY_FILE } from '../ci/copy-integrity.mjs';
 import { compareVersions, FIRST_ARTIFACT } from '../ci/copy-refresh.mjs';
-import { releaseArtifact, releaseTags } from '../lib/code-host/github/releases.mjs';
 import { sourceIn } from '../lib/marketplace-source.mjs';
 import { RELEASE_TAG } from '../lib/release.mjs';
-import { copyOf } from './copy-offer.mjs';
+import { artifactOf, copyOf, releasesOf } from './copy-offer.mjs';
 import { catalog } from '../lib/plugin-settings.mjs';
 
 /** @typedef {{ ok: boolean | null, note?: string, warn?: boolean }} Verdict */
-/** @typedef {(args: string[]) => string} Gh */
+/** @typedef {import('./copy-offer.mjs').Gh} Gh */
 
 /** @param {unknown} error */
 const firstOf = (error) => String(/** @type {any} */ (error)?.stderr || /** @type {any} */ (error)?.message || error).trim().split('\n')[0].slice(0, 160);
@@ -23,12 +22,12 @@ const firstOf = (error) => String(/** @type {any} */ (error)?.stderr || /** @typ
 function heldBy(gh, repo, version, artifact) {
   let tags;
   try {
-    tags = releaseTags(gh, repo);
+    tags = releasesOf(gh, repo);
   } catch (error) {
     return { held: null, why: `${repo}'s tags were not read (${firstOf(error)})` };
   }
   if (!tags.includes(version)) return { held: false, why: `${repo} holds no v${version}` };
-  const got = artifact && compareVersions(version, FIRST_ARTIFACT) >= 0 ? releaseArtifact(gh, repo, version) : { state: 'complete' };
+  const got = artifact && compareVersions(version, FIRST_ARTIFACT) >= 0 ? artifactOf(gh, repo, version) : { state: 'complete' };
   if (got.state === 'complete') return { held: true, why: `${repo} holds v${version}${artifact ? ' with its artifact' : ''}` };
   const why = /** @type {{ why: string }} */ (got).why;
   return { held: got.state === 'unread' ? null : false, why };

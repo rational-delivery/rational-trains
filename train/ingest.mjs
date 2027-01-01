@@ -9,12 +9,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isMain } from '../lib/main.mjs';
+import { portsAt, productHost, valueOf } from '../lib/code-host/hosts.mjs';
 import { config } from '../lib/config.mjs';
+import { isMain } from '../lib/main.mjs';
 import { readJson, stateDir } from '../lib/files.mjs';
 import { FINDING_ACTION, PUSH_REQUEST } from '../lib/result-file.mjs';
 import { loadSettings, readIfThere } from '../lib/settings.mjs';
-import { ghText } from '../quality/gh.mjs';
 import { ingestLine as inboxLine } from '../quality/ingest-inbox.mjs';
 import { append, gcloudToken, query, trainInputRow, trainInputsSql } from '../quality/journal.mjs';
 import { closeOutStates, planRoster, readManual, readTrain } from '../quality/project-fields.mjs';
@@ -22,7 +22,7 @@ import { qualityOff } from '../quality/record.mjs';
 import { outboxDir, STAMP, main as telemetryMain, tokenFile } from '../quality/telemetry.mjs';
 import { FINISHED, isFinished } from './train-states.mjs';
 import { isRetrospective } from './arrival.mjs';
-import { TICK_WAITS } from './gh-bounded.mjs';
+import { hostRunner, TICK_WAITS } from './gh-bounded.mjs';
 import { boxesValue } from './holds.mjs';
 import { releaseFacts } from './ride-rungs.mjs';
 import { readTailJournal } from './render.mjs';
@@ -39,10 +39,11 @@ import { stopOf, stopValues } from './status/go-wait.mjs';
 import { MARK as REVIEWS_READ, REVIEW, reviewValues } from './status/closeout-reviews.mjs';
 import { diffFromInputs, diffValues } from './status/diff-inputs.mjs';
 import { STATE_LINE } from './status/state-line.mjs';
-import { diffOf, prFields } from './watch/train-railgun.mjs';
-import { readBatch } from '../lib/code-host/github/batch.mjs';
+import { diffOf } from './watch/train-railgun.mjs';
 
 /** @import { Input } from '../types/journal.generated.d.ts' */
+/** @typedef {import('../lib/code-host/hosts.mjs').Runner} Runner */
+/** @typedef {Pick<import('../lib/code-host/hosts.mjs').Ports, 'tracker' | 'codeHost'>} Ports */
 /** @typedef {{ train: number, input: string, value: string }} Value */
 /** @typedef {{ car: number, title: string | null, depends: number[] }} Planned */
 /** @typedef {{ manual: boolean | null, open: { rule: string, what: string }[], done: { rule: string, what: string }[], unread: string[] }} Tail */
@@ -86,7 +87,8 @@ export const DIFF_PRS_PER_READ = 25;
 
 /** @param {unknown} error */
 const messageOf = (error) => String(/** @type {any} */ (error)?.message ?? error).replace(/\s+/g, ' ').slice(0, 300);
-const tickGh = /** @type {typeof ghText} */ ((args, input, opts = {}) => ghText(args, input, { waits: [...TICK_WAITS], ...opts }));
+/** @type {Runner} */
+const tickGh = (args, input, opts) => hostRunner(args, input, { waits: [...TICK_WAITS], ...opts });
 const notThere = (/** @type {string} */ why) => new RegExp(`Not found: Table \\S*${TABLE}\\b`).test(why);
 const keyOf = (/** @type {{ train: number, input: string }} */ v) => `${v.train}|${v.input}`;
 const markerOf = (/** @type {string} */ input) => MARKERS.find(([prefix]) => input.startsWith(prefix))?.[1] ?? null;
@@ -102,15 +104,15 @@ const attempt = (read) => {
     return null;
   }
 };
-/** The settings lines, then the Done-when list's rows (#1509), from the one read of the sub-issues. @param {{ number: number, body: string, updatedAt?: string | null }} s */
-const carLinesOf = (s) => ({ ...carLineValues(s.body, s.number), ...Object.fromEntries(Object.entries(doneValues(s.body, s.number, s.updatedAt)).map(([k, v]) => [k, cut(v)])) });
+/** The settings lines, then the Done-when list's rows (#1509), from the one read of the sub-issues; a revision the tracker did not give is `unread`, which no edit's token equals. @param {{ number: number, body: string, bodyRevision: string | null }} s */
+const carLinesOf = (s) => ({ ...carLineValues(s.body, s.number), ...Object.fromEntries(Object.entries(doneValues(s.body, s.number, s.bodyRevision ?? 'unread')).map(([k, v]) => [k, cut(v)])) });
 /** #1596: what the go's digest covers is said from its first read, `none` included. */
 const whole = (/** @type {string} */ input) => input.startsWith(EFFECTIVE) || /^plan:(?:\d+:touches|[a-z]+_model|cars)$/.test(input);
 /** Its `none` is said only once a line was there. */
 const quiet = (/** @type {Value} */ v) => ofSubIssue(v.input) && v.value === 'none' && !whole(v.input);
 const snake = (/** @type {string} */ key) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 
-/** Each query asked once, so readInputs and the cars' read share a train's sub-issues. @param {typeof ghText} gh @returns {typeof ghText} */
+/** Each query asked once, so readInputs and the cars' read share a train's sub-issues. @param {Runner} gh @returns {Runner} */
 export function onceEach(gh) {
   const answers = new Map();
   return (args, input, opts) => {
@@ -131,37 +133,46 @@ function rosterOf(issue) {
 
 /**
  * The road's trains, then every arrived train off it, and a closed one whose tail was owed at the last tick (`kept`).
- * @param {{ gh?: typeof ghText, board?: string, kept?: Record<string, string> | null, trainImpl?: typeof readTrain,
+ * @param {{ gh?: Runner, ports?: Ports, board?: string | null, kept?: Record<string, string> | null, trainImpl?: typeof readTrain,
  *   manualImpl?: (train: number, o: Record<string, any>) => Promise<Tail>, closeOutsImpl?: typeof closeOutStates, token?: () => string,
  *   commentsImpl?: (train: number) => { body?: string }[], mainImpl?: (file: string) => string, prsImpl?: () => Map<number, number[]>,
  *   diffsImpl?: (prs: number[]) => Map<number, Diff>, reviewsImpl?: (closeOut: number) => { body?: string }[], tailJournalImpl?: typeof readTailJournal | null,
  *   inheritedImpl?: () => Record<string, unknown> | null, go?: GoRead }} [o]
  * @returns {Promise<Inputs>}
  */
-export async function readRoad({ gh = onceEach(tickGh), board, kept = null, trainImpl = readTrain, manualImpl = readManual, closeOutsImpl = closeOutStates, token = gcloudToken, commentsImpl = (n) => commentsOf(n, gh), mainImpl = (file) => mainFile(file, gh), tailJournalImpl, inheritedImpl = () => inheritedOf(), go: goRead, ...more } = {}) {
-  const { prsImpl, diffsImpl, reviewsImpl } = trackerReaders(gh, more);
+export async function readRoad({ gh = onceEach(tickGh), ports = undefined, board, kept = null, trainImpl = readTrain, manualImpl = readManual, closeOutsImpl = closeOutStates, token = gcloudToken, tailJournalImpl, inheritedImpl = () => inheritedOf(), go: goRead, ...more } = {}) {
+  // Each call names the repository: cron starts the tick outside any checkout.
+  const port = ports ?? portsAt(productHost(), config().repo, { gh });
+  const { tracker } = port;
+  const { commentsImpl, mainImpl, prsImpl, diffsImpl, reviewsImpl } = trackerReaders(port, gh, more);
   const inherited = attempt(inheritedImpl);
-  /** @type {{ number: number, state: string | null, stateFrom?: string | null, version?: string | null }[]} */
+  /** @type {{ number: number, state: string | null, stateFrom?: string | null, version?: string | null, carsRefused?: string }[]} */
   let all = [];
-  const road = readInputs({ gh, board, pick: (trains) => ((all = trains), roadOf(trains)), want: ingestWant(kept) });
-  const go = goContext(goRead, { gh, kept: await recordedOf(goRead, road, kept), inherited });
+  const road = readInputs({ gh, tracker: ports?.tracker, board, pick: (trains) => ((all = trains), roadOf(trains)), want: ingestWant(kept) });
+  const go = goContext(goRead, { tracker, kept: await recordedOf(goRead, road, kept), inherited });
   const stateOf = new Map(all.map((t) => [t.number, t.state]));
   const versionOf = new Map(all.map((t) => [t.number, String(t.version ?? '')]));
+  const refusedOf = new Map(all.map((t) => [t.number, t.carsRefused ? { refused: t.carsRefused } : {}]));
   const lineOf = new Map(all.map((t) => [t.number, t.stateFrom === 'line' ? t.state : null]));
   const tails = all.filter((t) => t.state === 'arrived' || (t.state === 'closed' && OWED.includes(String(kept?.[`${t.number}|manual`])))).map((t) => t.number);
   const closeOuts = attempt(() => closeOutsImpl({ gh }));
   const auth = attempt(token) ?? undefined;
   const main = mainFilesOf(mainImpl);
-  const list = [...road, ...tails.filter((n) => !road.some((r) => r.train === n)).map((n) => ({ train: n, line: lineOf.get(n) ?? null }))];
+  const list = [...road, ...tails.filter((n) => !road.some((r) => r.train === n)).map((n) => ({ train: n, line: lineOf.get(n) ?? null, ...refusedOf.get(n) }))];
   const isRiding = (/** @type {number} */ n) => ['running', ...FINISHED].includes(String(stateOf.get(n)));
   const readFor = await tailReads(tails, { tailJournalImpl, manualImpl, token: auth });
   const diffsOf = carDiffs(list.map((t) => t.train).filter(isRiding), { kept, prsImpl, diffsImpl });
   /** @type {Inputs} */
   const out = [];
   for (const t of list) {
+    // Nothing read of its sub-issues says whose they are, so its line alone is written and its other rows stay.
+    if ('refused' in t) {
+      out.push(t);
+      continue;
+    }
     const issue = attempt(() => trainImpl(t.train, { gh }));
     const facts = issueFacts(t.train, issue, inherited);
-    const cars = 'go' in t ? readTails(t.train, { gh }).map((s) => ({ issue: s.number, lines: carLinesOf(s), effective: scoped(effectiveValues('car', { issue: s.number, body: s.body, inherited }), facts.planTouches?.[s.number], s.body) })) : undefined;
+    const cars = 'go' in t ? readTails(t.train, { tracker }).map((s) => ({ issue: s.number, lines: carLinesOf(s), effective: scoped(effectiveValues('car', { issue: s.number, body: s.body, inherited }), facts.planTouches?.[s.number], s.body) })) : undefined;
     const manual = tails.includes(t.train) ? await manualImpl(t.train, { issue: issue ?? undefined, gh, token: auth, ...readFor(t.train) }) : undefined;
     const riding = isRiding(t.train);
     const closeout = closeOuts && riding ? (closeOuts.get(t.train) ?? null) : undefined;
@@ -191,19 +202,19 @@ async function recordedOf(o, road, kept) {
   return rows ? Object.fromEntries(rows.map((r) => [`${Number(r.train_issue)}|${r.input}`, String(r.value)])) : null;
 }
 
-/** The queue's refresh fails where its train's plan was not read, never leaving the last rows to pass for it. @param {Inputs} inputs @param {number | undefined} train */
+/** The queue's refresh fails where its train's plan was not read, never leaving the last rows to pass for it; #2910: a tracker with no history was read, and its row holds. @param {Inputs} inputs @param {number | undefined} train */
 function mustHavePlan(inputs, train) {
   if (!train) return;
   const t = inputs.find((x) => x.train === train);
-  const why = !t ? 'it is not on the road' : t.planned == null ? 'its issue could not be read' : t.grant?.unread ? `its go could not be read (${t.grant.unread})` : null;
+  const why = !t ? 'it is not on the road' : t.refused ? `its cars could not be read (${t.refused})` : t.planned == null ? 'its issue could not be read' : t.grant?.unread && !t.grant.row ? `its go could not be read (${t.grant.unread})` : null;
   if (why) throw new Error(`train #${train}'s plan was not read again: ${why}`);
 }
 
-/** @param {GoRead | undefined} o @param {{ gh: typeof ghText, kept: Record<string, string> | null, inherited: Record<string, unknown> | null }} c */
-function goContext({ since = null, configFile = null, saveRun = true, nowMs = Date.now(), editsImpl, bodiesImpl, owners = ownersNow(), authorityImpl } = {}, { gh, kept, inherited }) {
-  const edits = editsImpl ?? ((/** @type {number} */ n, /** @type {any} */ o) => goEdit(n, { gh, ...o }));
-  const authority = authorityImpl ?? ((/** @type {number} */ n, /** @type {any} */ o) => authorityEdit(n, { gh, ...o }));
-  return { kept, since, inherited, owners, steady: steadySince(configFile, inherited, nowMs, saveRun), editsImpl: edits, authorityImpl: authority, bodiesImpl: bodiesImpl ?? ((/** @type {number[]} */ cars, /** @type {string} */ at) => bodiesAt(cars, at, { gh })) };
+/** @param {GoRead | undefined} o @param {{ tracker: Ports['tracker'], kept: Record<string, string> | null, inherited: Record<string, unknown> | null }} c */
+function goContext({ since = null, configFile = null, saveRun = true, nowMs = Date.now(), editsImpl, bodiesImpl, owners = ownersNow(), authorityImpl } = {}, { tracker, kept, inherited }) {
+  const edits = editsImpl ?? ((/** @type {number} */ n, /** @type {any} */ o) => goEdit(n, { tracker, ...o }));
+  const authority = authorityImpl ?? ((/** @type {number} */ n, /** @type {any} */ o) => authorityEdit(n, { tracker, ...o }));
+  return { kept, since, inherited, owners, steady: steadySince(configFile, inherited, nowMs, saveRun), editsImpl: edits, authorityImpl: authority, bodiesImpl: bodiesImpl ?? ((/** @type {number[]} */ cars, /** @type {string} */ at) => bodiesAt(cars, at, { tracker })) };
 }
 
 /** @param {Inputs[number]} t @param {ReturnType<typeof readTrain> | null} issue @param {string | null | undefined} state @param {ReturnType<typeof goContext>} go */
@@ -240,7 +251,7 @@ function steadySince(file, inherited, nowMs, save) {
   return from;
 }
 
-/** @typedef {{ edit?: import('./go-record.mjs').ChatEdit | null, known?: boolean, folded?: string, unread?: string, seen?: string, why?: string, explicit?: string, plan?: Map<string, string> }} Grant */
+/** `row`: what the go's row says in place of `unread` (#2910). @typedef {{ edit?: import('./go-record.mjs').ChatEdit | null, known?: boolean, folded?: string, unread?: string, row?: string, seen?: string, why?: string, explicit?: string, plan?: Map<string, string> }} Grant */
 
 /** #1718 S1: the edit an unread tick read, kept in the state file alone (never a row) so the next tick still knows its grant. */
 const GO_SEEN = 'go_seen';
@@ -333,10 +344,10 @@ async function tailReads(tails, { tailJournalImpl, manualImpl, token }) {
 }
 
 /**
- * @param {typeof ghText} gh
- * @param {{ prsImpl?: () => Map<number, number[]>, diffsImpl?: (prs: number[]) => Map<number, Diff>, reviewsImpl?: (closeOut: number) => { body?: string }[] }} o
+ * @param {Ports} ports @param {Runner} gh
+ * @param {{ commentsImpl?: (train: number) => { body?: string }[], mainImpl?: (file: string) => string, prsImpl?: () => Map<number, number[]>, diffsImpl?: (prs: number[]) => Map<number, Diff>, reviewsImpl?: (closeOut: number) => { body?: string }[] }} o
  */
-const trackerReaders = (gh, { prsImpl = () => snapshotPrs(), diffsImpl = (prs) => readDiffs(prs, gh), reviewsImpl = (n) => commentsOf(n, gh) }) => ({ prsImpl, diffsImpl, reviewsImpl });
+const trackerReaders = ({ tracker, codeHost }, gh, { commentsImpl = (n) => valueOf(tracker.comments(n)), mainImpl = (file) => mainFile(file, codeHost), prsImpl = () => snapshotPrs(), diffsImpl = (prs) => readDiffs(prs, gh), reviewsImpl = (n) => valueOf(tracker.comments(n)) }) => ({ commentsImpl, mainImpl, prsImpl, diffsImpl, reviewsImpl });
 
 /**
  * #1266: what tw read for itself, each only when it was read.
@@ -384,30 +395,19 @@ function carDiffs(trains, { kept, prsImpl, diffsImpl }) {
   return (/** @type {number} */ n) => (prsOf.get(n) ?? []).map((pr) => read.get(pr) ?? had.get(pr) ?? null).filter((d) => d != null);
 }
 
-/** @param {number[]} prs @param {typeof ghText} gh @returns {Map<number, Diff>} */
+/** One that cannot be read leaves the others of its request theirs. @param {number[]} prs @param {Runner} gh @returns {Map<number, Diff>} */
 function readDiffs(prs, gh) {
+  const host = /** @type {import('../lib/code-host/hosts.mjs').Adapter & { diffsOf: (prs: readonly number[], o: { gh: Runner }) => Map<number, any> }} */ (productHost());
   /** @type {Map<number, Diff>} */
   const out = new Map();
   for (let i = 0; i < prs.length; i += DIFF_PRS_PER_READ) {
     const chunk = prs.slice(i, i + DIFF_PRS_PER_READ);
-    const data = attempt(() => answerOf(() => readBatch(prFields(chunk), { gh })));
-    for (const n of chunk) {
-      const d = diffOf(data?.repository?.[`pr${n}`]);
+    for (const [n, node] of attempt(() => host.diffsOf(chunk, { gh })) ?? []) {
+      const d = diffOf(node);
       if (d) out.set(n, d);
     }
   }
   return out;
-}
-
-/** A field GitHub refuses (a PR not there) fails the exit code, not the other fields. @param {() => any} read */
-function answerOf(read) {
-  try {
-    return read().data;
-  } catch (error) {
-    const data = attempt(() => JSON.parse(String(/** @type {any} */ (error)?.stdout ?? '')).data);
-    if (!data) throw error;
-    return data;
-  }
 }
 
 /**
@@ -421,11 +421,12 @@ function reviewsRead(train, closeout, { kept, reviewsImpl }) {
   return Array.isArray(comments) ? { number: closeout.number, closed: closeout.open === false, comments: comments.map((c) => String(c?.body ?? '')) } : undefined;
 }
 
-/** @param {number} train @param {typeof ghText} gh @returns {{ body?: string }[]} */
-const commentsOf = (train, gh) => JSON.parse(gh(['issue', 'view', String(train), '--repo', config().repo, '--json', 'comments'])).comments ?? [];
-
-/** A file as the default branch holds it; throws when it cannot be read. @param {string} file @param {typeof ghText} gh */
-const mainFile = (file, gh) => gh(['api', '-H', 'Accept: application/vnd.github.raw', `repos/${config().repo}/contents/${file.split('/').map(encodeURIComponent).join('/')}?ref=main`]);
+/** A file as the default branch holds it; throws when it cannot be read. @param {string} file @param {Ports['codeHost']} codeHost */
+function mainFile(file, codeHost) {
+  const text = valueOf(codeHost.fileAt(file, 'main'));
+  if (text == null) throw new Error(`${file} is not on main`);
+  return text;
+}
 
 /** The version file and changelog, each read once a tick and only when a train asks; null when the product names none or it could not be read. @param {(file: string) => string} read */
 function mainFilesOf(read) {
@@ -557,7 +558,7 @@ const carsValue = (planned) => (planned === undefined ? [] : [[CARS, planned ? p
  */
 function grantValues(g, projected) {
   if (g === undefined) return [];
-  if (g.unread || !g.edit) return [[GO_EDIT, g.unread ? 'unread' : 'none']];
+  if (g.unread || !g.edit) return [[GO_EDIT, g.unread ? (g.row ?? 'unread') : 'none']];
   /** @type {[string, string]} */
   const head = [GO_EDIT, g.edit.id];
   if (g.known) return [head, [GO_FOLDED, g.folded ?? 'none']];

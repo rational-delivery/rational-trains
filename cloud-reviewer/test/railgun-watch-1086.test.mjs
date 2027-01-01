@@ -11,7 +11,8 @@ import { speedLine } from '../../quality/summary.mjs';
 import { readCar } from '../../quality/car-summary.mjs';
 import { briefLines, codexOf, trainReviewPart, trainReviewsLine } from '../../train/watch/train-status-brief.mjs';
 import { stepStates } from '../../train/watch/train-closeout.mjs';
-import { carFigure, carMoments, diffOf, FILES_PER_READ, formatCount, iso, momentsFresh, momentsSql, MOMENTS_TTL_MS, prFields, trainLine } from '../../train/watch/train-railgun.mjs';
+import { FILES_PER_READ, prFields } from '../../lib/code-host/github/batch.mjs';
+import { carFigure, carMoments, diffOf, formatCount, iso, momentsFresh, momentsSql, MOMENTS_TTL_MS, trainLine } from '../../train/watch/train-railgun.mjs';
 import { productRoot, systemRoot } from '../../lib/system-root.mjs';
 
 const root = productRoot();

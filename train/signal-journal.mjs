@@ -5,7 +5,7 @@ import path from 'node:path';
 import { ofRepo, TRAIN_STATES as STATES, trainStateRow } from '../quality/journal.mjs';
 import { querySync } from '../quality/journal-sync.mjs';
 import { record } from '../quality/record.mjs';
-import { config } from '../lib/config.mjs';
+import { boards, productHost, productRepo, valueOf, webOf } from '../lib/code-host/hosts.mjs';
 import { bqIso } from '../lib/time.mjs';
 import { primaryCheckout } from '../lib/settings.mjs';
 import { productRoot, systemPrefix } from '../lib/system-root.mjs';
@@ -13,11 +13,10 @@ import { LEAVE, watchSaid } from './arrival.mjs';
 import { ofThisRepo } from './board-id.mjs';
 import { firstLine } from '../lib/command-result.mjs';
 import { placesOf } from './dispatch-cron.mjs';
+import { restTracker } from './gh-bounded.mjs';
 import { byVersion, previousTrain } from './holds.mjs';
-import { label } from './signal-post.mjs';
+import { label, reason } from './signal-post.mjs';
 import { compare, parse } from './versions.mjs';
-import { answerOf, restPages } from '../quality/gh/pages.mjs';
-import { boardPage } from '../lib/code-host/github/board.mjs';
 
 /** One read of `trains_latest`, its twin on SQLite: no view of views (#2311). */
 export const DISCOVERY_SQL = () => `SELECT train_issue, state, state_at, kind, short_name, version FROM \`{{project}}.{{dataset}}.trains_latest\` WHERE ${ofRepo()}`;
@@ -47,6 +46,8 @@ export function discoverTrains({ read = querySync, clock = Date.now } = {}) {
   return { rows, ms: clock() - t0, journal: index.journal ?? null };
 }
 
+/** @typedef {import('../lib/code-host/port.mjs').IssueTracker} IssueTracker */
+
 /** #2311: a failed GitHub read names its call and how long it ran. @param {(args: string[], ...rest: any[]) => string} gh */
 export function timedGh(gh, clock = Date.now) {
   return (/** @type {string[]} */ args, /** @type {any[]} */ ...rest) => {
@@ -63,67 +64,25 @@ export function timedGh(gh, clock = Date.now) {
 function callOf(args) {
   const q = args.find((a) => String(a).startsWith('query='));
   const root = q ? /^query\s*(?:\([^)]*\))?\s*\{\s*(\w+)/.exec(q.slice(6))?.[1] : null;
-  return `gh ${args.filter((a) => !String(a).startsWith('query=')).join(' ').slice(0, 160)}${root ? ` (${root})` : ''}`;
-}
-
-/** #2216: a REST issue in the shape `trainOf` reads, with its board item when one was read; its sub-issues are read apart. */
-function restIssue(r, item = null) {
-  const repo = r.repository?.full_name ?? String(r.repository_url ?? '').match(/\/repos\/([^/]+\/[^/]+)$/)?.[1];
-  return { number: Number(r.number), title: r.title ?? '', state: String(r.state ?? '').toUpperCase(), body: r.body ?? '', id: r.node_id, ...(repo ? { repository: { nameWithOwner: repo } } : {}), projectItems: { nodes: item ? [item] : [] }, subIssues: { nodes: [] } };
-}
-
-/** GitHub's search answers 1,000 results at most. */
-const SEARCH_PAGES = 10;
-
-/** #2311: one page of a title search, numbers and titles only: no body crosses the wire. `whole`: its REST twin reads every page. */
-function searchPage(gh, q, { first, after = null, whole = false }) {
-  const query = `query { search(query: ${JSON.stringify(q)}, type: ISSUE, first: ${first}${after ? `, after: ${JSON.stringify(after)}` : ''}) { issueCount pageInfo { hasNextPage endCursor } nodes { ... on Issue { number title state repository { nameWithOwner } } } } }`;
-  const twin = after ? null : searchTwin(q, first, whole);
-  const s = answerOf(gh(['api', 'graphql', '-f', `query=${query}`], undefined, { twinOf: () => twin }), `the search ${q}`)?.data?.search;
-  if (!Array.isArray(s?.nodes)) throw new Error(`the search ${q} was not answered: a train may be past it`);
-  return { count: Number(s.issueCount), next: s.pageInfo?.hasNextPage ? s.pageInfo.endCursor : null, nodes: s.nodes.filter((n) => n?.number).map((n) => ({ number: Number(n.number), title: n.title ?? '', state: String(n.state ?? '').toUpperCase(), ...(n.repository?.nameWithOwner ? { repository: { nameWithOwner: n.repository.nameWithOwner } } : {}) })) };
-}
-
-/**
- * #2293: the search over REST (`search/issues`) in GraphQL's answer, every page where `whole`, else its first `first`;
- * a page GitHub marks incomplete is unreadable, never a shorter list.
- * @param {string} q @param {number} first @param {boolean} whole @returns {import('../quality/gh/twin-parts.mjs').Compound}
- */
-function searchTwin(q, first, whole) {
-  const sorted = / sort:updated-desc\b/.test(q);
-  const url = `search/issues?q=${encodeURIComponent(q.replace(/ sort:updated-desc\b/, ''))}${sorted ? '&sort=updated&order=desc' : ''}&per_page=${whole ? 100 : first}`;
-  return {
-    compound: (call) => {
-      const pages = whole ? restPages(call, url) : [answerOf(call(['api', url]), `the search ${q}`)];
-      if (!pages.length || pages.some((p) => p?.incomplete_results !== false || !Array.isArray(p.items))) throw new Error(`the search ${q} was answered incomplete: a train may be past it`);
-      const items = pages.flatMap((p) => p.items).filter((i) => !i.pull_request).slice(0, whole ? undefined : first);
-      const nodes = items.map((i) => ({ number: i.number, title: i.title, state: String(i.state).toUpperCase(), repository: { nameWithOwner: String(i.repository_url ?? '').replace(/^.*\/repos\//, '') } }));
-      return JSON.stringify({ data: { search: { issueCount: pages[0].total_count, pageInfo: { hasNextPage: false, endCursor: null }, nodes } } });
-    },
-  };
-}
-
-/** A count the pages did not reach (the 1,000-result cap among them) is unreadable. */
-function searchAll(gh, q) {
-  const nodes = [];
-  let page = { count: NaN, next: null, nodes: [] };
-  for (let i = 0, after = null; i < SEARCH_PAGES; i++, after = page.next) {
-    page = searchPage(gh, q, { first: 100, after, whole: true });
-    nodes.push(...page.nodes);
-    if (!page.next) break;
-  }
-  const count = Number.isFinite(page.count) ? page.count : NaN;
-  if (!Number.isFinite(count) || new Set(nodes.map((n) => n.number)).size < count) throw new Error(`the search ${q} was read only in part (${nodes.length} of ${Number.isFinite(count) ? count : 'no count'}): a train may be past it`);
-  return nodes;
+  const said = args.filter((a) => !String(a).startsWith('query=')).join(' ').slice(0, 160);
+  return [productHost().needs.tools[0], said, ...(root ? [`(${root})`] : [])].join(' ');
 }
 
 /**
  * #2311: the open title search whole and the closed one's newest `size`, metadata alone; a body is read by number,
  * only for a train discovery did not key. `full`: the closed page was full, so a train may be past it.
  */
-function titleSearches(gh, title, size) {
-  const open = searchAll(gh, `repo:${config().repo} is:issue is:open in:title "${title}"`);
-  const closed = searchPage(gh, `repo:${config().repo} is:issue is:closed in:title "${title}" sort:updated-desc`, { first: size }).nodes;
+function titleSearches(tracker, title, size) {
+  /** @param {{ state: 'open' | 'closed', limit?: number }} which */
+  const titled = (which) => {
+    try {
+      return valueOf(tracker.issues({ title, ...which }, ['number', 'title', 'state']));
+    } catch (error) {
+      throw new Error(`${error.message}: a train may be past it`);
+    }
+  };
+  const open = titled({ state: 'open' });
+  const closed = titled({ state: 'closed', limit: size });
   return { open, closed, full: closed.length >= size };
 }
 
@@ -148,12 +107,21 @@ export const signalWant = (saved = null) => (rows) => {
 /** #2311: the grill's brief and the make-up's vehicles: every draft, ready and running train, and an open one only a title found. */
 export const formedWant = (rows) => rows.filter((r) => ['draft', 'ready', 'running'].includes(r.state ?? '') || (r.state == null && r.open !== false)).map((r) => r.number);
 
-/** #2216: the open issues labelled `blocks-trains`; a pull request with the label is no blocker. */
-export const restBlockers = (gh) =>
-  restPages(gh, `repos/${config().repo}/issues?state=open&labels=blocks-trains&per_page=100`)
-    .flat()
-    .filter((i) => i?.number && !i.pull_request)
-    .map((i) => ({ number: i.number }));
+/** #2216: the open issues labelled `blocks-trains`; a pull request with the label is no blocker. @param {IssueTracker} tracker */
+export const openBlockers = (tracker) => valueOf(tracker.issues({ state: 'open', labels: ['blocks-trains'] }, ['number']));
+
+/** @param {{ carsRefused?: string }} t */
+export const refusedCars = (t) => `its cars could not be read (${t.carsRefused}): a sub-issue of another repository is no car, so take it off the train`;
+
+/** `read`'s answer, or why one train's cars are refused, which holds that train alone; any other failure is thrown. @template T @param {() => T} read @returns {{ value: T, refused?: undefined } | { value?: undefined, refused: string }} */
+export function unlessElsewhere(read) {
+  try {
+    return { value: read() };
+  } catch (error) {
+    if (!error?.elsewhere) throw error;
+    return { refused: reason(error) };
+  }
+}
 
 /** GitHub caps a page at 100 items; past these pages the board is read only in part. */
 const BOARD_PAGES = 50;
@@ -171,7 +139,7 @@ function boardRows(gh, board, valuesOf) {
   const rows = [];
   let after = null;
   for (let page = 0; page < BOARD_PAGES; page++) {
-    const items = boardPage(gh, board, after);
+    const items = boards.boardPage(gh, board, after);
     rows.push(...items.nodes.map((i) => boardRow(i, board, valuesOf)).filter((r) => r != null));
     if (!items.pageInfo?.hasNextPage) return rows;
     after = items.pageInfo.endCursor;
@@ -183,18 +151,18 @@ function boardRows(gh, board, valuesOf) {
  * #2311: the trains without a body, the journal's (the board's with the journal off), each open one marked by the
  * title search, and those only a title found. `full`: the closed title page was full.
  */
-export function discovery(gh, { board, read, journal, valuesOf, title, size }) {
+export function discovery(gh, { board, read, journal, valuesOf, title, size, tracker = restTracker(gh) }) {
   const found = journal ? discoverTrains({ read }) : { rows: boardRows(gh, board, valuesOf), journal: null };
   const rows = new Map(found.rows.map((r) => /** @type {[number, any]} */ ([r.number, r])));
-  const { open, closed, full } = titleSearches(gh, title, size);
+  const { open, closed, full } = titleSearches(tracker, title, size);
   for (const n of open) if (rows.has(n.number)) rows.get(n.number).open = true;
-  const titled = new Map([...open, ...closed].filter((n) => !rows.has(n.number) && ofThisRepo(n)).map((n) => /** @type {[number, any]} */ ([n.number, { number: n.number, state: null, kind: null, version: null, open: n.state === 'OPEN' }])));
+  const titled = new Map([...open, ...closed].filter((n) => !rows.has(n.number)).map((n) => /** @type {[number, any]} */ ([n.number, { number: n.number, state: null, kind: null, version: null, open: n.state === 'OPEN' }])));
   return { found, rows, titled, full };
 }
 
 /** #2311: the bodies `want` picks, by number; one only a title found is placed by its body (`d.place`), and whatever its place needs is read too. */
-function bodiesOf(gh, want, { rows, titled, place }, issues = new Map()) {
-  const read = (/** @type {number[]} */ numbers) => numbers.forEach((n) => issues.has(n) || issues.set(n, issueByNumber(gh, n, { lost: !rows.has(n) && !titled.has(n) })));
+function bodiesOf(tracker, want, { rows, titled, place }, issues = new Map()) {
+  const read = (/** @type {number[]} */ numbers) => numbers.forEach((n) => issues.has(n) || issues.set(n, issueByNumber(tracker, n, { lost: !rows.has(n) && !titled.has(n) })));
   read(want([...rows.values(), ...titled.values()]));
   read(want([...rows.values(), ...[...titled.values()].map((r) => (issues.get(r.number) ? { ...r, ...place(issues.get(r.number).body) } : r))]));
   return issues;
@@ -227,11 +195,11 @@ function rediscover(d, read) {
 /**
  * #2616: the bodies `want` picks. `--set-state` edits the line before it writes the row, so with a `pause` two that
  * differ are read once more after it, the index first; what still differs is a disagreement.
- * @param {(args: string[], ...rest: any[]) => string} gh @param {(rows: any[]) => number[]} want @param {any} d
+ * @param {IssueTracker} tracker @param {(rows: any[]) => number[]} want @param {any} d
  * @param {{ read?: typeof querySync, pause?: ((ms: number) => unknown) | null }} o
  */
-export function settledBodies(gh, want, d, { read, pause }) {
-  const issues = bodiesOf(gh, want, d);
+export function settledBodies(tracker, want, d, { read, pause }) {
+  const issues = bodiesOf(tracker, want, d);
   if (!pause) return issues;
   const moving = apart(issues, d);
   if (!moving.length) return issues;
@@ -239,18 +207,19 @@ export function settledBodies(gh, want, d, { read, pause }) {
   // A row that changed during the pause stands beside a body read before it.
   const again = [...moving, ...rediscover(d, read).filter((n) => issues.has(n))];
   for (const n of again) issues.delete(n);
-  return bodiesOf(gh, (rows) => [...again, ...want(rows)], d, issues);
+  return bodiesOf(tracker, (rows) => [...again, ...want(rows)], d, issues);
 }
 
-/** #2311: one train's issue by number over REST, its body with it; a pull request of that number is none. `lost`: one discovery no longer finds (a saved on-the-way train), read if it can be. */
-function issueByNumber(gh, n, { lost = false } = {}) {
-  try {
-    const r = answerOf(gh(['api', `repos/${config().repo}/issues/${Number(n)}`]), `#${n}`);
-    return r?.number && !r.pull_request ? restIssue(r) : null;
-  } catch (error) {
-    if (lost) return null;
-    throw error;
-  }
+/** An issue moved to another repository keeps its number's address here, never its own. @param {{ number: number, url: string }} issue */
+const isHere = ({ number, url }) => url.toLowerCase() === webOf(productRepo()).issue(number).toLowerCase();
+
+/** #2311: one train's issue by number, its body with it; null: another repository's now. One the tracker does not have holds the line, unless `lost`: one discovery no longer finds (a saved on-the-way train), read if it can be. @param {IssueTracker} tracker @param {number} n */
+function issueByNumber(tracker, n, { lost = false } = {}) {
+  const r = tracker.issue(Number(n), ['number', 'title', 'state', 'body', 'url']);
+  if (lost && !r.ok) return null;
+  const issue = valueOf(r);
+  if (!issue && !lost) throw new Error(`#${n} is a train by the journal, the board or its title, and the tracker has no such issue`);
+  return issue && isHere(issue) ? issue : null;
 }
 
 /** #2311: the journal's row, and the body's head, that do not agree; a draft's version is provisional, so a draft on both sides is never asked. @returns {string[]} */

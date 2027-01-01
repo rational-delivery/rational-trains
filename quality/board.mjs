@@ -1,8 +1,12 @@
-import { ghText } from './gh.mjs';
+import { hostText } from './host.mjs';
 import { config } from '../lib/config.mjs';
 import { FIELD_IDS } from '../lib/board-names.mjs';
-import { addItem, fieldList, itemValuesOf, projectView, writeValues } from '../lib/code-host/github/board.mjs';
+import { boards } from '../lib/code-host/hosts.mjs';
 import { loadSettings, NONE } from '../lib/settings.mjs';
+
+/** @typedef {Parameters<typeof boards.writeValues>[0]['writes'][number]} Write */
+
+const { addItem, fieldList, itemValuesOf, projectView, writeValues } = boards;
 
 export const BOARD = Object.freeze({
   get owner() {
@@ -12,8 +16,6 @@ export const BOARD = Object.freeze({
     return config().boardNumber;
   },
 });
-
-export { ghText };
 
 /** RT_BOARD_NUMBER unset or none is no board, never the first deployment's (#209). */
 export function boardOn({ settings = loadSettings() } = {}) {
@@ -32,7 +34,7 @@ const KEY_OF_ID = Object.fromEntries(Object.entries(FIELD_IDS).map(([key, id]) =
 
 export const fieldOf = (fields, key) => (fields ?? []).find((f) => f.id === FIELD_IDS[key]) ?? (fields ?? []).find((f) => f.name === key);
 
-export function boardFields({ gh = ghText, on = boardOn() } = {}) {
+export function boardFields({ gh = hostText, on = boardOn() } = {}) {
   if (!on) throw new BoardOff();
   const projectId = projectView({ key: 'id' }, { gh });
   const fields = fieldList({}, { gh });
@@ -61,7 +63,7 @@ export function same(type, current, next) {
 }
 
 // Read so a write sends only what changed: field writes count against ~500/hour. Adds the issue to the board when it is not on it yet.
-export function itemState(issue, { gh = ghText, on = boardOn() } = {}) {
+export function itemState(issue, { gh = hostText, on = boardOn() } = {}) {
   if (!on) throw new BoardOff();
   const node = itemValuesOf(issue, { gh });
   const found = node.projectItems?.nodes?.find((n) => n?.project?.number === BOARD.number);
@@ -70,7 +72,7 @@ export function itemState(issue, { gh = ghText, on = boardOn() } = {}) {
 }
 
 /** Puts an issue on the board with a Status the board already has as an option. */
-export function setStatusOf(issue, status, { gh = ghText } = {}) {
+export function setStatusOf(issue, status, { gh = hostText } = {}) {
   const { projectId, fields } = boardFields({ gh });
   const field = fieldOf(fields, 'Status');
   const option = field?.options?.find((o) => o.name === status)?.id;

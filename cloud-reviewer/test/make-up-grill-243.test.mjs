@@ -9,6 +9,9 @@ import path from 'node:path';
 import { grillPrompt, lintMakeUp, makeUpComment } from '../../train/plan-lint.mjs';
 import { planOf } from '../../train/dispatch.mjs';
 import { GRILL_HEADING, grillOf } from '../../train/grill.mjs';
+import { fakeTracker } from '../../lib/code-host/fake.mjs';
+import { portsAt, sourceHost } from '../../lib/code-host/hosts.mjs';
+import { commentsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 
 const root = productRoot();
@@ -58,12 +61,11 @@ test('#243 the whole-train smoke item', () => {
 // protects: makeUpOf's grill read takes the latest grill comment, says none, and turns a failed read into a reason, never a throw
 test('#243 grillOf', () => {
   const asked = [];
-  const answer = (out) => (args) => (asked.push(args), out);
-  assert.deepEqual(grillOf(answer(`${JSON.stringify(`${GRILL_HEADING}, old`)}\n${JSON.stringify(GRILLED.body)}\n`), 'o/r', 1900), GRILLED);
+  const answer = (out) => portsAt(sourceHost, 'o/r', { gh: (args) => (asked.push(args), out) }).tracker;
+  assert.deepEqual(grillOf(answer(commentsSaid([`${GRILL_HEADING}, old`, GRILLED.body, `quoted: ${GRILL_HEADING}`].map((body, id) => ({ id, body })))), 1900), GRILLED);
   assert.equal(asked[0][2], 'repos/o/r/issues/1900/comments?per_page=100');
-  assert.ok(asked[0].at(-1).includes(`startswith(${JSON.stringify(GRILL_HEADING)})`));
-  assert.equal(grillOf(answer(''), 'o/r', 1900), null);
-  assert.deepEqual(grillOf(() => { throw new Error('HTTP 403\nmore'); }, 'o/r', 1900), { unread: 'HTTP 403' });
+  assert.equal(grillOf(answer(''), 1900), null);
+  assert.deepEqual(grillOf(fakeTracker({ fail: { comments: 'HTTP 403\nmore' } }), 1900), { unread: 'HTTP 403' });
 });
 
 // protects: --grill-prompt prints the tool's own prompt with the brief folder's absolute path last, and refuses a missing folder or company

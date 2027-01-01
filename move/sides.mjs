@@ -7,7 +7,7 @@ import fs from 'node:fs';
 
 import { config } from '../lib/config.mjs';
 import { isMainModule } from '../lib/settings.mjs';
-import { ghText, sleepSync } from '../quality/gh.mjs';
+import { ghText, sleepSync } from '../lib/code-host/github/gh/run.mjs';
 import { KNOWN_TITLES, LIST_NAME, OLD_LIST_NAME_496 } from '../train/ambulance.mjs';
 import { ghPages, issueOf, pathHintsAt, trainTemplates } from './issues-plan.mjs';
 import { mapIssues, SIDES, sideOf, titlePrefixes } from './issues.mjs';

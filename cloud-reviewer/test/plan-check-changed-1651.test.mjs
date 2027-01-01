@@ -12,6 +12,7 @@ import { config, makeUpOnStart as makeUpAtStart, planOf, runner, tick } from '..
 import { systemPrefix } from '../../lib/system-root.mjs';
 import { releaseFiles } from '../../train/release-files.mjs';
 import { OLD_PRODUCT_LABEL } from '../../lib/product.mjs';
+import { COMMENTED, issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const NOW = new Date('2026-10-25T09:00:00Z');
 // The product's version manifest is release bookkeeping, where the fixture's facts name it.
@@ -215,7 +216,7 @@ test('#1651 the make-up read again at the start', () => {
     let verdict = { status: 1, stdout: `${JSON.stringify(RED)}\n` };
     const run = (cmd, args) => {
       calls.push({ cmd: isLint(cmd, args) ? 'LINT' : cmd, args: isLint(cmd, args) ? args.slice(1) : args, facts: isLint(cmd, args) ? JSON.parse(fs.readFileSync(args[2], 'utf8')) : null });
-      if (cmd === 'GH' && args[0] === 'issue' && args[1] === 'view') return { status: 0, stdout: `${JSON.stringify([OLD_PRODUCT_LABEL, 'P2'])}\n`, stderr: '' };
+      if (cmd === 'GH' && args[0] === 'issue' && args[1] === 'view') return { status: 0, stdout: `${JSON.stringify({ labels: [OLD_PRODUCT_LABEL, 'P2'].map((name) => ({ name })), url: 'https://github.com/o/r/issues/1700' })}\n`, stderr: '' };
       if (isLint(cmd, args)) return { stderr: '', ...verdict };
       return { status: 1, stdout: '', stderr: `unexpected ${cmd}` };
     };
@@ -261,8 +262,9 @@ test('#1651 a tick starts the train and its comment says what changed under each
     const run = (cmd, args, opts = {}) => {
       const ok = (stdout = '') => ({ status: 0, stdout, stderr: '', error: null });
       if (cmd === 'SIGNAL') return args[0] === '--set-state' ? ((state = args[2]), ok()) : ok('#1700 🟢 green: Changed Cars 0.5.34 may start (all conditions hold)\n');
-      if (cmd === 'GH' && args[1] === 'view' && args.includes('body')) return ok(body.replace('**State:** ready', `**State:** ${state}`));
-      if (cmd === 'GH' && args[1] === 'comment') return comments.push(opts.input), ok();
+      if (cmd === 'GH' && args[1] === 'view' && args.includes('body,url')) return ok(issueSaid(body.replace('**State:** ready', `**State:** ${state}`)));
+      if (cmd === 'GH' && args[1] === 'view') return ok(JSON.stringify({ title: '', body, milestone: null, url: 'u' }));
+      if (cmd === 'GH' && args[1] === 'comment') return comments.push(opts.input), ok(COMMENTED);
       if (cmd === 'TMUX' && args.includes('has-session')) return { status: sessions.has(args.at(-1).replace(/^=/, '')) ? 0 : 1, stdout: '', stderr: 'no server running', error: null };
       if (cmd === 'TMUX' && args.includes('new-session')) return sessions.add(args[args.indexOf('-s') + 1]), ok();
       if (cmd === 'TMUX') return { status: 1, stdout: '', stderr: 'no server running', error: null };

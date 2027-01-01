@@ -184,7 +184,7 @@ test("#1178 an open install pull request is merged only on the person's yes, the
   for (const lands of [true, false]) {
     const m = machine({ copy: 'open' });
     const { gh } = m.io;
-    m.io.gh = (args) => (lands && m.ran.some((r) => r[2] === 'merge') ? JSON.stringify([{ state: 'MERGED', mergeCommit: { oid: 'd00dfeed0123456789' } }]) : gh(args));
+    m.io.gh = (args) => (lands && m.ran.some((r) => r[2] === 'merge') ? JSON.stringify([{ number: 7, state: 'MERGED', mergeCommit: { oid: 'd00dfeed0123456789' } }]) : gh(args));
     assert.equal(await main(['--yes', 'machine-install.install-merge'], { io: m.io, steps: [machineInstallStep()] }), 1);
     assert.ok(m.ran.some((r) => r.join(' ') === `gh pr merge 7 --repo example-owner/example-repo --merge`), m.ran.join('\n'));
     const back = lands ? `✅ the install pull request of ${BRANCH} merged as d00dfee: run this step again, which offers the way back to main first` : `❌ the install pull request of ${BRANCH} is not merged yet: merge it on GitHub`;

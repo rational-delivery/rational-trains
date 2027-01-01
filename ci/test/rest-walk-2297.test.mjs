@@ -7,10 +7,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { githubCi } from '../../lib/code-host/github/ci.mjs';
 import { githubHost } from '../../lib/code-host/github/pr.mjs';
 import { writeValues } from '../../lib/code-host/github/board.mjs';
 import { itemState } from '../../quality/board.mjs';
-import { ghText } from '../../quality/gh.mjs';
+import { ghText } from '../../lib/code-host/github/gh/run.mjs';
 import { append, trainStateRow } from '../../quality/journal.mjs';
 import { closeCarried, stampTrainCars } from '../../quality/prod-verify.mjs';
 import { trainBoard } from '../../quality/train-board.mjs';
@@ -45,8 +46,9 @@ function walk({ history = false, lose = '' } = {}) {
   const run = (cmd, argv, opts) => execFileSync(cmd, argv, { ...opts, env });
   const gh = (args, input, opts = {}) => ghText(args, input, { waits: [...TICK_WAITS], ...opts, run, sleep: (ms) => waited.push(ms), onLimit: () => null, limitDir: null });
   const calls = () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-  const host = () => githubHost({ sh: liveSh({ exec: run, sleep: (ms) => waited.push(ms), log: () => {} }) });
-  return { gh, host, waited, calls, state: () => JSON.parse(fs.readFileSync(state, 'utf8')) };
+  const sh = liveSh({ exec: run, sleep: (ms) => waited.push(ms), log: () => {} });
+  const host = () => githubHost({ sh });
+  return { gh, host, ci: () => githubCi({ sh }), waited, calls, state: () => JSON.parse(fs.readFileSync(state, 'utf8')) };
 }
 
 /** @param {ReturnType<typeof walk>} w */
@@ -99,7 +101,7 @@ function paths(w) {
   writeValues({ projectId: PROJECT, itemId: id, writes: [{ key: 'c', fieldId: 'PVTF_car', type: 'number', value: 3 }] }, { gh: w.gh });
   const host = w.host();
   const view = host.view(PR);
-  const registration = host.registration(PR, HEAD);
+  const registration = w.ci().registration(PR, HEAD);
   mergeOrRead({ host, pr: PR, head: HEAD, version: null });
   return { cars: settings.cars, item: id, values: w.state().board.items[0].fields, view, registration, merged: w.state().pulls[0].merged_at != null };
 }

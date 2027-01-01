@@ -9,7 +9,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { loadConfig, renderTemplate } from '../../lib/config.mjs';
+import { loadConfig } from '../../lib/config.mjs';
+import { renderBuild } from '../cloud-checkout.mjs';
 import { TEST_REAL_HOME } from '../../lib/env-names.mjs';
 import { loadSettings } from '../../lib/settings.mjs';
 import { systemPrefix, systemRoot } from '../../lib/system-root.mjs';
@@ -142,7 +143,7 @@ test("[2801-8f5661] the commands named for the train's job alone write that job,
 
 /** @typedef {{ steps: { id: string, entrypoint: string, args: string[], secretEnv?: string[] }[], availableSecrets: { secretManager: { env: string }[] } }} Build */
 /** @param {string} file @returns {Build} */
-const body = (file) => JSON.parse(renderTemplate(read(path.join(systemRoot(), 'ci', file)), loadConfig({ root: null, env: NAMES_ENV })));
+const body = (file) => JSON.parse(renderBuild(read(path.join(systemRoot(), 'ci', file)), loadConfig({ root: null, env: NAMES_ENV })));
 
 /** A build's lay step as Cloud Build runs it, over a clone that holds `files`: the installer that curl gives it lays nothing. @param {Build} build @param {Record<string, string>} files @param {{ online?: boolean }} [o] */
 function layStep(build, files, { online = true } = {}) {

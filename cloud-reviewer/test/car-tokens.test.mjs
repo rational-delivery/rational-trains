@@ -77,7 +77,7 @@ test('#802 what a row carries: tokens count apart from dollars; a saved row read
 
 const gh = (args) =>
   args[1] === 'view' && args[0] === 'pr'
-    ? JSON.stringify({ files: [] })
+    ? JSON.stringify({ files: [], headRefName: 'feat/1-x', mergeCommit: null })
     : args[0] === 'project' && args[1] === 'view'
       ? 'P'
       : args[0] === 'project'

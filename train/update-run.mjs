@@ -11,12 +11,14 @@ import { systemFolderOf } from '../ci/system-smoke.mjs';
 import { clearPendingNames, readJson, stateDir, whatRuns, writePendingNames } from '../lib/files.mjs';
 import { ENV_FILE, isNewer, loadSettings, ownVersion, primaryCheckout } from '../lib/settings.mjs';
 import { followsMain } from '../lib/session-hook.mjs';
-import { inRange, outsideLine, reinstallLine, supportedRange } from '../lib/version.mjs';
+import { reinstallLine } from '../lib/reinstall.mjs';
+import { inRange, outsideLine, supportedRange } from '../lib/version.mjs';
 import { keepMigrated, pinPlugin, rangeArgs, readLedger } from '../lib/update-migrations.mjs';
 import { compareVersions } from '../ci/copy-refresh.mjs';
 import { checkHealth, HEALTH_FILE, readActivation } from './activate.mjs';
 import { autopilotSaid, autopilotState } from './autopilot.mjs';
 import { ARM_UNSET, armRead, LOCKED_ARM } from './one-test-run.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
 import { quote, runner } from '../lib/command-result.mjs';
 import { COPY_VERSION, copyOf } from './copy-offer.mjs';
 import { dispatcherStep, namesLine } from './dispatch-cron.mjs';
@@ -32,9 +34,9 @@ import { copyText } from './ops/core/components.mjs';
 import { allowOutFirst } from './update-allow.mjs';
 import { installMachine, PULL_SINCE, pullBack, REFRESH_UNKILLED } from './update-migrate.mjs';
 import { claimed } from './update-repair.mjs';
+import { firstOf, ownHost, ownWords, prOf, stateOf } from './update-pr.mjs';
 import { discard, dropCommands, dropRemote, keepRun, keptRun, LOCAL_SETTINGS, MIGRATE, onOrigin, releaseRuntime, STEPS, trial, trialOf, trialPlace } from './update-trial.mjs';
 
-export const NO_REPO = "the checkout's origin names no GitHub repository, so the update's PR would have no repository of its own";
 export const RELEASE_STEP = 'train/update-release.mjs';
 export const QUEUE = 'train/release-queue.mjs';
 export const JOB_SYNC = 'cloud-reviewer/job-sync.mjs';
@@ -44,7 +46,6 @@ export const BRIDGE = '0.7.17';
 const PLUGIN_WINDOW = '0.7.26';
 /** #953: the first release whose controller keeps a tag's rollback hold through its own ticks. */
 const HOLD = '0.7.26';
-const REASON_CAP = 300;
 /** The commits the release queue makes on a branch: its target brought in, and the release's files. */
 const QUEUES_OWN = /^(?:Merge (?:remote-tracking )?branch |chore: release\b.* through the queue \(#614\)$)/;
 /** The queue's exits that failed nothing: its hold for the owner's merge (#1981), and its lock not free in time. */
@@ -63,7 +64,7 @@ const lineOf = (v) => v.split('.').slice(0, 2).join('.');
  * @typedef {{ state: 'updated' | 'waiting' | 'failed', stage: Stage, pr: number | null, why: string | null, command: string | null }} Outcome
  * @typedef {{ ok: boolean, line: string, lines?: string[] } | null} Said a sync's or a receiver's answer; null: none to run
  * @typedef {{
- *   o: Record<string, any>, root: string, gh: (args: string[]) => string, run: Run, env: NodeJS.ProcessEnv, log: (line: string) => void,
+ *   o: Record<string, any>, root: string, gh: import('./copy-offer.mjs').Gh, host: import('../lib/code-host/source.mjs').Host | null, run: Run, env: NodeJS.ProcessEnv, log: (line: string) => void,
  *   ask: (q: string) => Promise<boolean>, tests: (o: object) => any, queue: (o: object) => any, activate: (o: any) => any,
  *   sync: (o: { worktree: string, env: NodeJS.ProcessEnv }) => Said, receiver: (o: { worktree: string, env: NodeJS.ProcessEnv, repo: string | null, version: string }) => Said,
  *   home: string, ticks: NodeJS.ProcessEnv, claudeHome: Record<string, string>, deployment: string | null, base: string, repo: string | null,
@@ -73,17 +74,8 @@ const lineOf = (v) => v.split('.').slice(0, 2).join('.');
  *   recorded: boolean, pinned: string, hasStep: boolean, settingsBack: boolean, out: Outcome, begun: string,
  *   kept: import('./update-trial.mjs').Kept | null, withheld: string, unhealthy: string, held: boolean,
  *   move: import('./upgrade-record.mjs').Move | null, mainKind: import('./upgrade-record.mjs').Move | null
- * }} Here one update's run: what updateHere read and decided, and what its steps set as they go; move: the kind it takes the product to at one release (#2828), back: the command that undoes a merged one, null for none, and mainKind origin/main's as the run began; held: this run's health check paused the dispatcher
+ * }} Here one update's run: what updateHere read and decided, and what its steps set as they go; host: the product's, null with no repo, and never the source's the releases are read from; move: the kind it takes the product to at one release (#2828), back: the command that undoes a merged one, null for none, and mainKind origin/main's as the run began; held: this run's health check paused the dispatcher
  */
-
-/** @param {unknown} error */
-export const firstOf = (error) => String(/** @type {Error} */ (error)?.message ?? error).trim().split('\n')[0];
-
-/** gh's own stderr: the message's first line is the command, a PR body's first line in it. @param {unknown} error */
-export const reasonOf = (error) => {
-  const said = scrub(String(/** @type {{ stderr?: unknown }} */ (error)?.stderr ?? '')).split('\n').map((l) => l.trim()).filter(Boolean).join(' ');
-  return said ? said.slice(0, REASON_CAP) : scrub(firstOf(error));
-};
 
 /** Failed until a step says otherwise, so an end no step named is never updated (#2673). @returns {Outcome} */
 export const newOutcome = () => ({ state: 'failed', stage: 'trial', pr: null, why: null, command: null });
@@ -174,35 +166,6 @@ export const unmoved = (u) => (bridged(u) ? [] : [`until the dispatcher's worktr
 
 /** @param {Here} u */
 export const unfinished = (u) => (u.open ? [`the machine step of an earlier update, ${u.open.from} → ${u.open.to}, is left: ${u.again}`] : []);
-
-/** gh on the product's own repository. @param {Here} u @param {string[]} args */
-export function ownGh(u, args) {
-  if (!u.repo) throw new Error(NO_REPO);
-  return u.gh([...args, '-R', u.repo]);
-}
-
-/** @param {Here} u @param {string} pr */
-export function stateOf(u, pr) {
-  try {
-    return ownGh(u, ['pr', 'view', pr, '--json', 'state', '--jq', '.state']).trim();
-  } catch (error) {
-    return `not read (${reasonOf(error)})`;
-  }
-}
-
-/**
- * An update's pull request; null where its branch has none. @param {Here} u @param {string} ref its number or its branch
- * @returns {{ number: number | null, state: string, url: string, headRefOid: string } | null}
- */
-export function prOf(u, ref) {
-  try {
-    const { number, state, url, headRefOid } = JSON.parse(ownGh(u, ['pr', 'view', ref, '--json', 'number,state,url,headRefOid']));
-    return { number: Number(number) || null, state: String(state), url: String(url ?? ''), headRefOid: String(headRefOid ?? '') };
-  } catch (error) {
-    const why = reasonOf(error);
-    return /no pull requests? found/i.test(why) ? null : { number: Number(ref) || null, state: `not read (${why})`, url: '', headRefOid: '' };
-  }
-}
 
 /**
  * An earlier run's trial of `version`, its record and its pull request (#2673); null where one of the two is not there. A trial
@@ -385,7 +348,7 @@ export function runtimeRefused(u, again) {
 export async function startRefused(u, again) {
   const refused = runtimeRefused(u, again);
   if (refused != null || !u.stand.down || !u.repo) return refused;
-  const r = await allowOutFirst({ ...rulesResumed(u), root: u.root, base: u.base, deployment: u.deployment, from: u.stand.from, to: u.stand.to, check: Boolean(u.o.check), yes: false, repo: u.repo, pinned: u.pinned, git: u.git, own: (args) => ownGh(u, args), state: (pr) => stateOf(u, pr), ask: (question) => mayMerge(u, question), queue: (at) => throughQueue(u, at), run: u.run, log: u.log });
+  const r = await allowOutFirst({ ...rulesResumed(u), root: u.root, base: u.base, deployment: u.deployment, from: u.stand.from, to: u.stand.to, check: Boolean(u.o.check), yes: false, repo: u.repo, pinned: u.pinned, git: u.git, own: () => ownHost(u), words: ownWords(u), state: (pr) => stateOf(u, pr), ask: (question) => mayMerge(u, question), queue: (at) => throughQueue(u, at), run: u.run, log: u.log });
   u.s.did.push(...r.did);
   u.s.left.push(...r.left);
   Object.assign(u, { t: null, kept: null });
@@ -612,18 +575,18 @@ export function trialSaid(u, t) {
 /** @param {Here} u @param {string} n */
 function mergedAt(u, n) {
   try {
-    const sha = ownGh(u, ['pr', 'view', n, '--json', 'mergeCommit', '--jq', '.mergeCommit.oid']).trim();
+    const sha = valueOf(ownHost(u).field(Number(n), 'mergeCommit'));
     if (/^[0-9a-f]{40}$/.test(sha)) return sha;
   } catch {
     // Unreadable: the command reads it when it runs.
   }
-  return `"$(gh pr view ${n} -R ${u.repo} --json mergeCommit --jq .mergeCommit.oid)"`;
+  return ownWords(u).mergeCommit(n, String(u.repo));
 }
 
 /** The version the queue gave the PR in its title. @param {Here} u @param {string} n */
 function titleVersion(u, n) {
   try {
-    return /^v(\d+(?:\.\d+){2,3}) /.exec(ownGh(u, ['pr', 'view', n, '--json', 'title', '--jq', '.title']).trim())?.[1];
+    return /^v(\d+(?:\.\d+){2,3}) /.exec(valueOf(ownHost(u).field(Number(n), 'title')))?.[1];
   } catch {
     return undefined;
   }
@@ -701,7 +664,7 @@ async function queued(u, { n, url }, r) {
   if (state === 'OPEN') return held(u, n, q.withheld ? leftOpen(u) : queueStop(u, q.status));
   u.s.did.push(`PR #${n}: the queue exited ${q.status}, and the PR reads ${state}; the trial is kept`);
   u.s.left.push(`look at PR #${n} before anything else (${url}): do not run the queue again until it reads open and unmerged`, `once it is merged: ${u.again}`);
-  outcome(u, state === 'CLOSED' ? 'waiting' : 'failed', `PR #${n} reads ${state} after the queue exited ${q.status}`, `gh pr view ${n} -R ${u.repo}`);
+  outcome(u, state === 'CLOSED' ? 'waiting' : 'failed', `PR #${n} reads ${state} after the queue exited ${q.status}`, ownWords(u).viewPr(n, String(u.repo)));
   return end(u, 1);
 }
 

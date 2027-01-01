@@ -73,8 +73,8 @@ GitHub (issues, comments, the train's body) is in **English**.
   comments.
 - **It never edits a standing section.** "Models", "Authority", "The gate
   before every car", "The mobile sweep before close-out", "What's new" and the
-  "Rules" go in **as written** (`gh issue create` bypasses templates, which is
-  how they got lost). A change to one is made in the template first, on
+  "Rules" go in **as written** (`node rational-trains/train/host.mjs issue create` bypasses
+  templates, which is how they got lost). A change to one is made in the template first, on
   the owner's word. At the go only the Authority's date is filled and, where a
   session ticked the boxes, the owner's words recorded under its heading.
 - **It never forms a train where a car has no side label or both** (step 4's
@@ -165,7 +165,7 @@ changes the train's `**Manual:**` line
 ([A second deployment §7](/docs/designs/second-deployment.md)). Only their
 word adds it; `none (…)` or `not read (…)` is one line in step 7's summary.
 
-Read every car (`gh issue view <n> --json title,body,labels,milestone,state`)
+Read every car (`node rational-trains/train/host.mjs issue view <n> --json title,body,labels,milestone,state`)
 and make it ready. Each fix is made on the car's own issue, never only in the
 plan:
 
@@ -186,7 +186,7 @@ plan:
   `rational-trains` and its note, with its kind, goes in `changelog.d/`.
 - **A priority label** and **the milestone** of the phase the work will happen
   in.
-- **On the Roadmap board with a Status set explicitly** (`gh project item-add`,
+- **On the Roadmap board with a Status set explicitly** (`node rational-trains/train/host.mjs project item-add`,
   then the Status: a new item has none; `roadmap.md`, Roadmap), only where the
   deployment has a board (`RT_BOARD_NUMBER` is a number; `none` or unset is no
   board): with none the
@@ -426,7 +426,7 @@ formed. Read those too, and take the first number **no formed train holds**:
 ```bash
 bq query --use_legacy_sql=false --format=pretty \
   'SELECT train_issue, state, kind, short_name, version FROM `<project>.<dataset>.trains_latest` WHERE state IN ("draft", "ready", "running") ORDER BY train_issue'
-gh issue list --state open --search 'in:title "Autopilot"' --limit 50 --json number,title
+node rational-trains/train/host.mjs issue list --state open --search 'in:title "Autopilot"' --limit 50 --json number,title
 ```
 
 (`<project>` and `<dataset>`: `node rational-trains/lib/config.mjs --show`.)
@@ -435,7 +435,7 @@ same trains through the status MCP's `status` tool (each train with its
 state, kind, short name and version, from `trains_latest` in whichever store
 the journal is), or with `sqlite3` on the journal file in the state folder,
 the same `SELECT` from `trains_latest` without the `<project>.<dataset>.`
-prefix; the `gh issue list` stays as it is.
+prefix; the `host.mjs issue list` stays as it is.
 The journal knows every train formed since #945; a train formed before it is
 found by its title, its version on its `**Version:**` line. On 2026-10-16,
 `next --train` said `0.5.20.0` while #884 already held `0.5.20`: a new
@@ -537,7 +537,7 @@ included, and fill each `<…>`:
 - **The polish slot**: the template's paragraph stays as written, and **the
   polish waiting for this train is in the table**: every open sub-issue the
   `train-polish` skill filed for "the next train"
-  (`gh api repos/{owner}/{repo}/issues/<this train>/sub_issues` once filed, or
+  (`node rational-trains/train/host.mjs api repos/{owner}/{repo}/issues/<this train>/sub_issues` once filed, or
   the polish issues whose `Vehicle:` line names it), each a row like any car.
 - **`### Not in this train`**: what was considered and left out, each with
   why.
@@ -584,7 +584,7 @@ Version number then a full stop, `State: draft`, a Short name.
 ## 5. File it, link the cars, form it, post it
 
 ```bash
-gh issue create --title "<title>" --body-file <draft.md> --label <P1|P2|P3> --label <the product's side label> --milestone "<phase>"
+node rational-trains/train/host.mjs issue create --title "<title>" --body-file <draft.md> --label <P1|P2|P3> --label <the product's side label> --milestone "<phase>"
 ```
 
 The train issue is the product's record (#1641, the system's owner's
@@ -599,8 +599,8 @@ point 2); `rational-trains` was the rule until then. Then, in this order:
    finds them:
 
    ```bash
-   id=$(gh api repos/{owner}/{repo}/issues/<car> --jq .id)
-   gh api -X POST repos/{owner}/{repo}/issues/<train>/sub_issues -F sub_issue_id="$id"
+   id=$(node rational-trains/train/host.mjs api repos/{owner}/{repo}/issues/<car> --jq .id)
+   node rational-trains/train/host.mjs api -X POST repos/{owner}/{repo}/issues/<train>/sub_issues -F sub_issue_id="$id"
    ```
 
    The numeric database id, never the issue number or the node id.
@@ -638,7 +638,7 @@ Read-only, from the `origin/main` worktree:
 node rational-trains/quality/train-board.mjs --train <train>          # Train Guard's reading: the order, the label, the gaps
 node rational-trains/train/settings.mjs --train <train> --table       # "agrees with its cars' issues"
 node rational-trains/train/settings.mjs --car <car>                   # each car: exit 0; 3 is a STOP on a refused line
-gh issue view <train> --json body --jq .body > <filed.md>
+node rational-trains/train/host.mjs issue view <train> --json body --jq .body > <filed.md>
 node rational-trains/train/touches.mjs --sides --plan <filed.md> --labels --train <train>
 node rational-trains/train/signal.mjs --weekly-window <train>         # "default", unless the owner said otherwise
 ```
@@ -700,7 +700,7 @@ Then ask for the go: **the owner ticks the go boxes on the issue**, or tells
 this session, in its own conversation, to tick them ("When the owner says
 go", step 8). **The question links the go section itself**, never the bare
 issue (#2302: the owner once ticked a car's boxes for the train's):
-`https://github.com/<owner>/<repo>/issues/<train>#before-the-start-the-owners-go`
+`<the repository's web address>/issues/<train>#before-the-start-the-owners-go`
 (`goLink()` in `rational-trains/train/go-record.mjs`), and says in words
 that this issue, #<train>, is the train's and not a car's. Under the question,
 **the command to watch the train once it starts**, this deployment's own

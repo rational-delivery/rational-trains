@@ -7,6 +7,8 @@ import path from 'node:path';
 import { beat, heartbeatFile, lanesFile, writeWhole } from '../../train/heartbeat.mjs';
 import { figure, linesOf, readUsage } from '../../train/usage.mjs';
 import { movingCars } from '../../train/release-queue.mjs';
+import { restCarsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
+import { trackerAnswer } from '../../ci/test/fixtures/tracker-gh.mjs';
 
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 
@@ -16,10 +18,10 @@ test('#876 the heartbeat reads 100 sub-issues a page and writes its files whole'
     const asked = [];
     const gh = (args) => {
       asked.push(args.join(' '));
-      return JSON.stringify([613]);
+      return restCarsSaid([613]);
     };
     await beat(616, { gh, readStatusImpl: () => ({ status: 'In Progress' }), statusImpl: async () => {}, dir, named: { 1: 613 }, now: new Date('2026-10-16T10:00:00Z'), leasesImpl: async () => [] });
-    assert.ok(asked.some((a) => /\/issues\/616\/sub_issues\?per_page=100 /.test(a)), asked.join('\n'));
+    assert.ok(asked.some((a) => /\/issues\/616\/sub_issues\?per_page=100$/.test(a)), asked.join('\n'));
     assert.deepEqual(fs.readdirSync(dir).filter((f) => f.startsWith('.')), [], 'no temp file left beside them');
     assert.equal(JSON.parse(fs.readFileSync(heartbeatFile(616, dir), 'utf8')).at, '2026-10-16T10:00:00.000Z');
     const file = path.join(dir, 'x.json');
@@ -37,7 +39,7 @@ test('#876 a line rebuilt during an outage keeps "ready" and the lane order', as
   try {
     const statuses = { 606: 'Ready for Deployment', 613: 'In Progress' };
     const ok = { readStatusImpl: (n) => ({ status: statuses[n] }), statusImpl: async () => {}, dir, leasesImpl: async () => [] };
-    await beat(616, { ...ok, gh: () => JSON.stringify([606, 613]), named: { 2: 606, 3: 613 }, now: new Date('2026-10-16T10:00:00Z') });
+    await beat(616, { ...ok, gh: () => restCarsSaid([606, 613]), named: { 2: 606, 3: 613 }, now: new Date('2026-10-16T10:00:00Z') });
     const blocked = () => {
       throw new Error('API rate limit exceeded');
     };
@@ -77,7 +79,7 @@ test('#876 every branch of a moving car counts, and a rename by both paths', () 
   const sh = (cmd, args) => {
     const a = args.join(' ');
     calls.push(`${cmd} ${a}`);
-    if (cmd === 'gh' && /\/sub_issues/.test(a)) return JSON.stringify([10, 20, 30]);
+    if (cmd === 'gh' && args[1] === 'graphql') return trackerAnswer(args, { cars: [10, 20, 30] });
     if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'list') return JSON.stringify([{ number: 99, title: 'x (#20)', headRefName: 'feat/20-x' }]);
     if (cmd === 'gh' && /\/pulls\/99\/files/.test(a)) {
       assert.match(a, /previous_filename/);

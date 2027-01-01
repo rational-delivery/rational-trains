@@ -6,20 +6,21 @@
 // Steps are manual_steps rows, never a box read for its state; the close-out is rendered only after a write.
 import { parseArgs } from 'node:util';
 
-import { identity, notOwner } from '../lib/code-host/github/owners.mjs';
-import { config } from '../lib/config.mjs';
-import { ghText } from '../quality/gh.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
+import { wordsHere } from '../lib/code-host/words.mjs';
 import { gcloudToken, manualStepRow } from '../quality/journal.mjs';
 import { record } from '../quality/record.mjs';
 import { AUTOPILOT_SAID } from './autopilot.mjs';
-import { changedMeanwhile, ingestSteps, openSteps, placeOf, readCloseOuts, readJournal, writeCloseOut } from './render.mjs';
+import { changedMeanwhile, ingestSteps, openSteps, placeOf, readCloseOuts, readJournal, trackerOf, writeCloseOut } from './render.mjs';
 import { closeIfDone } from './close-out-close.mjs';
+import { hostRunner } from './gh-bounded.mjs';
 import { autopilotNow, ownersNow } from './plan-digest.mjs';
 import { kindNote, kindOf, outsideKinds } from './step-kind.mjs';
 import { moveStatus } from '../quality/statuses.mjs';
 import { isMain } from '../lib/main.mjs';
 
 /** @typedef {import('./render.mjs').Step} Step */
+/** @typedef {import('../lib/code-host/port.mjs').IssueTracker} IssueTracker */
 
 /** Null when none, or more than one, matches. @param {Step[]} steps @param {string} ref */
 export function findStep(steps, ref) {
@@ -84,6 +85,7 @@ function chatWhy(s, chat, owners) {
   if (!chat.key) throw new Error(`--key: the trip key ${key} that ${s.stepId}'s title names, so the word clears that content alone`);
   if (key !== chat.key) throw new Error(`${s.stepId} holds trip key ${key}, not ${chat.key}: what tripped changed, and the owner's word is asked for it afresh`);
   if (s.status !== 'open') throw new Error(`${s.stepId} is ${s.status}: nothing to clear`);
+  const { identity, notOwner } = wordsHere();
   const who = identity(chat.owner);
   if (!who) throw new Error(`--by: "${chat.owner}" is no login`);
   const refused = notOwner(who, owners);
@@ -115,9 +117,9 @@ function stepTable(steps) {
 
 /**
  * Never throws; `lines` is what it prints, `wrote` that the step's row is in the journal, whatever failed after it.
- * @param {{ train: number, action: 'list' | 'sync' | 'add' | 'done' | 'drop', step?: string | null, title?: string | null, why?: string | null, blocks?: string | null, owner?: string | null, chat?: ChatClear | null, owners?: string[] | null, once?: boolean, known?: Known[], gh?: typeof ghText, token?: string | null, tokenImpl?: () => string, queryImpl?: any, recordImpl?: (tables: Record<string, Record<string, any>[]>, opts?: any) => Promise<{ ok: boolean, error?: string }>, moveImpl?: import('./close-out-close.mjs').Move, setStateImpl?: import('./close-out-close.mjs').SetState, now?: string, autopilot?: 'soft' | 'full' }} o
+ * @param {{ train: number, action: 'list' | 'sync' | 'add' | 'done' | 'drop', step?: string | null, title?: string | null, why?: string | null, blocks?: string | null, owner?: string | null, chat?: ChatClear | null, owners?: string[] | null, once?: boolean, known?: Known[], gh?: import('../lib/code-host/hosts.mjs').Runner, tracker?: IssueTracker, token?: string | null, tokenImpl?: () => string, queryImpl?: any, recordImpl?: (tables: Record<string, Record<string, any>[]>, opts?: any) => Promise<{ ok: boolean, error?: string }>, moveImpl?: import('./close-out-close.mjs').Move, setStateImpl?: import('./close-out-close.mjs').SetState, now?: string, autopilot?: 'soft' | 'full' }} o
  */
-export async function manualStep({ train, action, step = null, title = null, why = null, blocks = null, owner = null, chat, owners, once = false, known = [], gh = ghText, token = null, tokenImpl = gcloudToken, queryImpl, recordImpl = record, moveImpl = moveStatus, setStateImpl, now = new Date().toISOString(), autopilot }) {
+export async function manualStep({ train, action, step = null, title = null, why = null, blocks = null, owner = null, chat, owners, once = false, known = [], gh = hostRunner, tracker = trackerOf({ gh }), token = null, tokenImpl = gcloudToken, queryImpl, recordImpl = record, moveImpl = moveStatus, setStateImpl, now = new Date().toISOString(), autopilot }) {
   /** @type {string[]} */
   const lines = [];
   let written = false;
@@ -148,9 +150,9 @@ export async function manualStep({ train, action, step = null, title = null, why
       const wrote = await recordImpl({ manual_steps: rows }, { token: auth });
       if (!wrote.ok) throw new Error(`the step was not written (${wrote.error})`);
       written = true;
-      lines.push(...said(gh, { train, chat, why, step: rows[0].step_id }));
+      lines.push(...said(tracker, { train, chat, why, step: rows[0].step_id }));
     }
-    const closeOut = readCloseOuts({ train, gh }).get(Number(train)) ?? null;
+    const closeOut = readCloseOuts({ train, tracker }).get(Number(train)) ?? null;
     if (closeOut) {
       const ing = ingestSteps({ train, closeOut: closeOut.number, body: closeOut.body, steps, now, source: 'manual-step' });
       if (action === 'list') {
@@ -165,10 +167,10 @@ export async function manualStep({ train, action, step = null, title = null, why
         steps = ing.steps;
         let current = ing.body === closeOut.body;
         if (!current) {
-          current = writeCloseOut({ number: closeOut.number, read: closeOut.body, body: ing.body, gh }).edited;
+          current = writeCloseOut({ number: closeOut.number, read: closeOut.body, body: ing.body, tracker }).edited;
           lines.push(current ? `== close-out #${closeOut.number}: step 7 rendered from the journal` : `!! ${changedMeanwhile(closeOut.number)}`);
         } else if (!ing.seven.found) lines.push(`== close-out #${closeOut.number} has no step 7 box: nothing rendered`);
-        if (current && closeOut.open && action !== 'sync') lines.push(...(await closeIfDone({ number: closeOut.number, row: journal.trains.get(Number(train)) ?? null, body: ing.body, steps, gh, moveImpl, setStateImpl, write: (t) => recordImpl(t, { token: auth }) })).lines);
+        if (current && closeOut.open && action !== 'sync') lines.push(...(await closeIfDone({ number: closeOut.number, row: journal.trains.get(Number(train)) ?? null, body: ing.body, steps, gh, tracker, moveImpl, setStateImpl, write: (t) => recordImpl(t, { token: auth }) })).lines);
       }
     } else lines.push(`== #${train} has no close-out yet: the steps live in the journal until it is filed`);
     if (action === 'list' || action === 'sync') {
@@ -186,13 +188,13 @@ export async function manualStep({ train, action, step = null, title = null, why
 
 /**
  * The chat clearing said on the train; the step's row is the record, so a comment not posted is a warning.
- * @param {typeof ghText} gh @param {{ train: number, chat: ChatClear | null | undefined, why: string | null, step: string }} o
+ * @param {IssueTracker} tracker @param {{ train: number, chat: ChatClear | null | undefined, why: string | null, step: string }} o
  */
-function said(gh, { train, chat, why, step }) {
+function said(tracker, { train, chat, why, step }) {
   if (!chat) return [];
   const text = `Tripwire ${chat.key}: ${why} (step ${step}; recorded by a session on the owner's direct instruction in its own conversation, #2302).`;
   try {
-    gh(['issue', 'comment', String(train), '--repo', config().repo, '--body-file', '-'], text);
+    valueOf(tracker.comment(train, text));
     return [`== #${train}: ${text}`];
   } catch (error) {
     return [`!! the clearing is recorded, but not said on #${train} (${String(/** @type {any} */ (error)?.message ?? error).split('\n')[0].slice(0, 160)})`];

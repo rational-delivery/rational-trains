@@ -15,6 +15,7 @@ import { ROLES_ASKED, rolesOf } from '../../train/snapshot.mjs';
 import { EXIT, signal, summaryOf, trainOf } from '../../train/signal.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { stubsInto } from '../../ci/test/fixtures/stubs.mjs';
+import { COMMENTED, issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const NOW = new Date('2026-10-29T09:00:00Z');
@@ -50,10 +51,10 @@ function world({ sig = RED_901, states = { 901: 'ready' }, body = '', env = {}, 
     if (cmd === 'SIGNAL') return r(w.sig[0], w.sig[1]);
     if (cmd === process.execPath && args[0] === MAKE_UP) return w.lint ? r(...w.lint) : r(0, `${JSON.stringify({ ready: true, line: 'ready for the go' })}\n`);
     if (cmd === process.execPath && args[0].endsWith('/usage.mjs') && args[1] === '--best') return r(0, w.usage);
-    if (cmd === 'GH' && args[1] === 'view') return r(0, `**Short name:** T\n**State:** ${w.states[args[2]]}\n${w.body}`);
+    if (cmd === 'GH' && args[1] === 'view') return r(0, issueSaid(`**Short name:** T\n**State:** ${w.states[args[2]]}\n${w.body}`));
     if (cmd === 'GH' && args[1] === 'comment') {
       w.comments.push([Number(args[2]), opts.input]);
-      return r(0);
+      return r(0, COMMENTED);
     }
     if (cmd === 'GATE') return r(w.gate === 'GATE: GO' ? 0 : 2, `${w.gate}\n`);
     if (cmd === 'TMUX' && args[2] === 'has-session') return r(w.sessions.has(args[4].replace(/^=/, '')) ? 0 : 1, '', 'no server running\n');

@@ -14,6 +14,7 @@ import { catalog } from '../../lib/plugin-settings.mjs';
 import { assetNames, MANIFEST, SUMS } from '../../train/release-artifact.mjs';
 import { runCommand } from '../../train/update-trial.mjs';
 import { update } from '../../train/update.mjs';
+import { COMMIT } from './fixtures/gh-answers.mjs';
 
 // 2026-12-10: the factory had released up to 0.8.3, the public source held v0.8.1 alone. Every GitHub URL here is a local
 // bare repository, git may use no other protocol, and gh is a stand-in: nothing can reach a real repository.
@@ -34,7 +35,7 @@ const fail = (m) => { process.stderr.write(m + '\\n'); process.exit(1); };
 const flag = (...names) => { for (const n of names) { const i = argv.indexOf(n); if (i >= 0) return argv[i + 1]; } return undefined; };
 const out = (value) => {
   const jq = flag('--jq', '-q');
-  if (!jq) process.stdout.write(typeof value === 'string' ? value : JSON.stringify(value));
+  if (!jq || jq.startsWith('{')) process.stdout.write(typeof value === 'string' ? value : JSON.stringify(value));
   else {
     let at = [value];
     for (const key of jq.replace(/^\\./, '').split('.').filter(Boolean)) at = at.flatMap((x) => (key === '[]' ? x : key.endsWith('[]') ? x[key.slice(0, -2)] : [x?.[key]]));
@@ -54,7 +55,7 @@ if (argv[0] === 'api') {
   if (!rest) out({ full_name: repo });
   if (rest.startsWith('git/matching-refs/tags/')) out(tags(repo).map((t) => ({ ref: 'refs/tags/' + t })));
   const commit = /^(?:commits\\/(?:refs\\/tags\\/)?|git\\/refs?\\/tags\\/)([^?]+)$/.exec(rest);
-  if (commit) { if (!tags(repo).includes(commit[1])) fail('gh: Not Found (HTTP 404)'); const sha = git(repo, 'rev-parse', commit[1] + '^{commit}'); out({ sha, ref: 'refs/tags/' + commit[1], object: { sha, type: 'commit' } }); }
+  if (commit) { if (!tags(repo).includes(commit[1])) fail('gh: Not Found (HTTP 404)'); const sha = git(repo, 'rev-parse', commit[1] + '^{commit}'); out({ sha, ref: 'refs/tags/' + commit[1], object: { sha, type: 'commit' }, ...${JSON.stringify(COMMIT)} }); }
   const log = /^contents\\/CHANGELOG\\.md\\?ref=(.+)$/.exec(rest);
   if (log) out(git(repo, 'show', log[1] + ':CHANGELOG.md') + '\\n');
   const one = /^releases\\/tags\\/(.+)$/.exec(rest);

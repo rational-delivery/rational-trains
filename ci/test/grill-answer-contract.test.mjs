@@ -9,6 +9,7 @@ import { applyRun, GRILL_HEADING, grillResult, readGrill, subjectOf, subjectStor
 import { writeVerify } from '../../train/grill-brief.mjs';
 import { lintMakeUp } from '../../train/plan-lint.mjs';
 import { planOf } from '../../train/dispatch.mjs';
+import { COMMENTED, accountSaid } from './fixtures/issue-gh.mjs';
 
 const made = [];
 after(() => {
@@ -37,7 +38,7 @@ function apply(folder, unread = []) {
   const gh = (args, input) => {
     if (args[0] === 'issue' && args[1] === 'edit') wrote.push([Number(args[2]), input]);
     else if (args[1] === 'comment' || args.includes('PATCH')) wrote.push(['comment']);
-    return args[1] === 'user' ? 'me' : '';
+    return args[1] === 'user' ? accountSaid('me') : args[1] === 'comment' ? COMMENTED : '';
   };
   const subject = subjectOf('500');
   const store = subjectStore(subject, gh);

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { config, conductorCommand, filesOf, HAND } from '../../train/dispatch.mjs';
 import { recoveryOf, resumeHint, resumeTrain } from '../../train/conductor-start.mjs';
 import { heartbeatFile } from '../../train/beat-file.mjs';
+import { COMMENTED, issueSaid } from './fixtures/issue-gh.mjs';
 
 const T = 708;
 const SESSION = 'f7b50f12-b83c-4bd0-8d55-09d986d253cb';
@@ -26,8 +27,8 @@ function world() {
   const w = { home, c, lock, up: false, launches: [], comments: [] };
   const r = (status, stdout = '') => ({ status, stdout, stderr: '', error: null });
   w.run = (cmd, args, opts = {}) => {
-    if (cmd === 'GH' && args[1] === 'view') return r(0, `**Short name:** T\n**State:** running\n`);
-    if (cmd === 'GH' && args[1] === 'comment') return (w.comments.push(opts.input), r(0));
+    if (cmd === 'GH' && args[1] === 'view') return r(0, issueSaid(`**Short name:** T\n**State:** running\n`));
+    if (cmd === 'GH' && args[1] === 'comment') return (w.comments.push(opts.input), r(0, COMMENTED));
     if (cmd === 'TMUX' && args[2] === 'has-session') return r(w.up ? 0 : 1);
     if (cmd === 'TMUX' && args[2] === 'new-session') return (w.launches.push(args), (w.up = true), r(0));
     if (cmd === 'TMUX') return r(1);

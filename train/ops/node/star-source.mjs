@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 // @ts-check
-// node train/ops/node/star-source.mjs [--json] [--now]   the reader's star on the system's repository through gh, read-only, one cache for the Factory Center and the train pane (#1540, #1654)
+// node train/ops/node/star-source.mjs [--json] [--now]   the reader's star on the system's repository through its host, read-only, one cache for the Factory Center and the train pane (#1540, #1654)
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { sourceHost } from '../../../lib/code-host/hosts.mjs';
+import { sourceRepo, webOf } from '../../../lib/code-host/remotes.mjs';
+import { sourceCode, sourceWords } from '../../../lib/code-host/source.mjs';
 import { isMain } from '../../../lib/main.mjs';
 import { PUBLIC_SOURCE } from '../../../lib/system-root.mjs';
 import { machineRoot } from '../../watch/ui-settings.mjs';
@@ -13,33 +16,56 @@ import { machineRoot } from '../../watch/ui-settings.mjs';
 export const STAR_EVERY_MS = 24 * 60 * 60_000;
 export const STAR_RETRY_MS = 60 * 60_000;
 export const STAR_FILE = 'star.json';
-/** gh's exit code when it is not signed in. */
-const GH_SIGNED_OUT = 4;
 
-/** @typedef {{ state: 'private' | 'none' | 'starred' | 'unknown', error: string | null, repo: string, ms: number, read_at: string, gh: boolean }} Star read_at: when the read started; gh: false where gh is missing or signed out */
+/** @typedef {{ state: 'private' | 'none' | 'starred' | 'unknown', error: string | null, repo: string, ms: number, read_at: string, gh: boolean, url?: string }} Star read_at: when the read started; gh: false where the host's tool is missing or signed out; url: the repository's page, for a reader with no host of its own */
 
-const ghRun = (/** @type {string} */ gh, /** @type {string[]} */ args) => new Promise((resolve) => {
-  execFile(gh, args, { encoding: 'utf8', timeout: 30_000 }, (err, stdout, stderr) => resolve({ err, out: String(stdout ?? '').trim(), said: String(stderr || err?.message || '').trim() }));
+/** @typedef {{ err: any, out: string }} Ran */
+/** @typedef {import('../../../lib/code-host/port.mjs').CodeHost} CodeHost */
+
+/** @param {string} tool @param {string[]} args @returns {Promise<Ran>} */
+const run = (tool, args) => new Promise((resolve) => {
+  execFile(tool, args, { encoding: 'utf8', timeout: 30_000 }, (err, stdout, stderr) => resolve({ err: err && Object.assign(err, { stderr: String(stderr || err.message).trim() }), out: String(stdout ?? '') }));
 });
 
-/** @param {any} err */
-const ghThere = (err) => !(err && (err.code === 'ENOENT' || err.code === GH_SIGNED_OUT));
+/**
+ * One operation of the source's host, never holding the server that asks: the port is synchronous, so each command it wants
+ * runs beside it, and the operation is asked again with every answer so far. @template T
+ * @param {string} tool @param {string} repo @param {(host: CodeHost) => import('../../../lib/code-host/port.mjs').Result<T>} ask
+ */
+async function asked(tool, repo, ask) {
+  /** @type {Map<string, Ran>} */
+  const ran = new Map();
+  for (;;) {
+    /** @type {string[][]} */
+    const wanted = [];
+    const answer = ask(sourceCode(repo, (args) => {
+      const got = ran.get(JSON.stringify(args));
+      if (!got) {
+        wanted.push(args);
+        throw new Error('not run yet');
+      }
+      if (got.err) throw got.err;
+      return got.out;
+    }));
+    if (!wanted.length) return answer;
+    for (const args of wanted) ran.set(JSON.stringify(args), await run(tool, args));
+  }
+}
 
 /**
  * @param {{ gh?: string, repo?: string, now?: () => number }} [o]
  * @returns {Promise<Star>}
  */
-export async function readStar({ gh = 'gh', repo = PUBLIC_SOURCE, now = Date.now } = {}) {
+export async function readStar({ gh = sourceHost.needs.tools[0], repo = PUBLIC_SOURCE, now = Date.now } = {}) {
   const t0 = Date.now();
   const started = new Date(now()).toISOString();
   const done = (/** @type {Star['state']} */ state, error = null, there = true) => ({ state, error, repo, ms: Date.now() - t0, read_at: started, gh: there });
-  const r = await ghRun(gh, ['api', `repos/${repo}`, '--jq', '.private']);
-  if (r.err) return done('unknown', r.said.slice(0, 300), ghThere(r.err));
-  if (r.out === 'true') return done('private');
-  if (r.out !== 'false') return done('unknown', `the repository's answer names no private flag: ${r.out.slice(0, 100)}`);
-  const s = await ghRun(gh, ['api', `/user/starred/${repo}`]);
-  if (!s.err) return done('starred');
-  return /HTTP 404/.test(s.said) ? done('none') : done('unknown', s.said.slice(0, 300), ghThere(s.err));
+  const unknown = (/** @type {any} */ { cause }) => done('unknown', String(cause?.stderr ?? cause?.message).slice(0, 300), !sourceWords.signedOut(cause));
+  const at = await asked(gh, repo, (host) => host.repository());
+  if (!at.ok) return unknown(at);
+  if (at.value.visibility !== 'public') return done('private');
+  const star = await asked(gh, repo, (host) => host.starred());
+  return star.ok ? done(star.value ? 'starred' : 'none') : unknown(star);
 }
 
 /** @param {string} [home] */
@@ -76,6 +102,9 @@ function keepStar(file, star, at) {
   return star;
 }
 
+/** The page is no part of the cache, which an older release may have written. @param {Star} star @returns {Star} */
+const linked = (star) => ({ ...star, url: webOf(sourceRepo(star.repo)).repository });
+
 /** One cache for every reader, at most one read a day, one at a time; `force` (Refresh all, a press) reads now. @param {{ gh?: string, repo?: string, every?: number, now?: () => number, file?: string }} [o] */
 export function starSource({ gh, repo = PUBLIC_SOURCE, every = STAR_EVERY_MS, now = Date.now, file = starFile() } = {}) {
   /** @type {Promise<Star> | null} */
@@ -85,10 +114,10 @@ export function starSource({ gh, repo = PUBLIC_SOURCE, every = STAR_EVERY_MS, no
     read(force = false) {
       if (reading) return reading;
       const kept = force ? null : keptStar(file, repo, now(), every);
-      if (kept) return Promise.resolve(kept);
+      if (kept) return Promise.resolve(linked(kept));
       reading = readStar({ gh, repo, now }).then((r) => {
         reading = null;
-        return keepStar(file, r, now());
+        return linked(keepStar(file, r, now()));
       });
       return reading;
     },

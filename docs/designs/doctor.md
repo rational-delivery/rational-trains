@@ -8,8 +8,8 @@ run the trains, and if not, what fixes it. It gathers what three places
 checked apart (`lib/config.mjs --check`, the wizard's `10-machine` step and
 `train/deployment.mjs --check`), reusing their code, and adds what none of
 them checked: Claude Code's permission mode and the traps of each platform.
-The adapters add their own checks to the same list (#1506): the code host's
-(GitHub's, in `lib/code-host/github/doctor.mjs`) and the product's, which it
+The adapters add their own checks to the same list (#1506): the code host's, the one
+`RT_CODE_HOST` names (GitHub's are in `lib/code-host/github/doctor.mjs`), and the product's, which it
 declares through the doctor seam. The wizard's last step runs it before the
 deployment check.
 
@@ -230,14 +230,13 @@ A path is printed from `~`, and a Windows user's folder under `/mnt/<drive>/User
 
 ## The code host's checks (#1506)
 
-`lib/code-host/github/doctor.mjs` is the first file of the GitHub adapter
-that the code host port (#78) grows in; the port's other operations stay
-where they are until then (`lib/config.mjs`'s `GitHub` group,
-`train/deployment.mjs`'s GitHub items). It exports its checks in the
-doctor's shape, `INSTALL` (the machine step's `gh` row) and `ghLogin` (the
-reader of `gh auth status`, which `train/setup/board.mjs` re-exports). The
-doctor picks the code host from one table, `github` today and the only row:
-a Gitea adapter is one more row once it exists.
+A host brings its own list, and the doctor prints the one of the host that
+`RT_CODE_HOST` names, knowing none by name (#2920): `setup.checks` of the
+adapter the [chooser](code-host-port.md#what-a-host-brings-to-the-setup-2920)
+gives. Settings that do not read give the default host's, so the doctor still
+says the rest. GitHub's are in `lib/code-host/github/doctor.mjs`, with the
+machine step's lines for `gh` and git's credentials and `ghLogin`, the reader of
+`gh auth status`. A person's sign-in with `gh auth login` is GitHub's own.
 
 | check | ok | otherwise |
 |---|---|---|

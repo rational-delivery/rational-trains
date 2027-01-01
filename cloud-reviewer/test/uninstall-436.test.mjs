@@ -159,7 +159,7 @@ test('a 0.7.8 install is uninstalled and bootstrapped again with no step guessed
   assert.deepEqual(['.claude', '.claude-family', '.agents'].map((f) => fs.readdirSync(path.join(m.home, f, 'skills'))), [['userskill'], ['userskill'], ['userskill']]);
 
   const said = [];
-  const io = { say: (l) => said.push(l), gh: (args) => (args[0] === 'label' ? '[]' : '0'), tty: false, ask: async () => false, run: () => ({ status: 0 }) };
+  const io = { say: (l) => said.push(l), gh: (args) => (args[0] === 'label' ? '[]' : ''), tty: false, ask: async () => false, run: () => ({ status: 0 }) };
   assert.equal(await bootstrap(['--root', m.root, '--source', 'example-owner/example-system', '--from', SYSTEM, '--to', 'v0.1.0'], { io }), 0, said.join('\n'));
   assert.equal(read(path.join(m.root, 'rational-trains/VERSION')), '0.1.0\n');
   assert.equal(read(path.join(m.root, 'rational-trains.product.conf')), `${CONF}RT_SYSTEM_REPO=none\n`, '#2061: the reinstall keeps the items in the product');
@@ -468,7 +468,7 @@ test('the idle conductors of finished trains are closed first, the others named 
   const silent = new Map([[3, 2 * 3600], [4, 60], [5, 9 * 3600], [6, 10]]);
   const states = { 3: 'arrived', 4: 'arrived', 5: 'running', 6: 'arrived' };
   const now = Math.floor(Date.now() / 1000);
-  m.gh = (args) => ok(`**State:** ${states[args[2]]}\n`);
+  m.gh = (args) => ok(JSON.stringify({ body: `**State:** ${states[args[2]]}\n`, url: 'u' }));
   m.tmux = (args) => {
     const n = Number(/=train-(\d+)/.exec(args.join(' '))?.[1]);
     if (args[1] !== 'rt-trains-shop' || !silent.size) return { status: 1, stdout: '', stderr: 'no server running on the stand-in\n', error: null };

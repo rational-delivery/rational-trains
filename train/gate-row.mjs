@@ -10,7 +10,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { isMain } from '../lib/main.mjs';
-import { journalWrite, levelOf, NO_TOPIC, notify, repoEnv } from './notify.mjs';
+import { journalWrite, levelOf, NO_TOPIC, notify, pushEnv, repoEnv } from './notify.mjs';
 import { loadSettings } from '../lib/settings.mjs';
 import { deploymentOf, stateDir } from '../lib/files.mjs';
 import { gcloudToken, ofRepo, query as journalQuery } from '../quality/journal.mjs';
@@ -368,7 +368,7 @@ export function sendPush(message, { env = process.env, spawn = spawnSync, repo =
   const cmd = env.WATCHDOG_NOTIFY_CMD;
   if (!cmd) return { sent: false, why: 'no WATCHDOG_NOTIFY_CMD' };
   try {
-    const r = spawn('sh', ['-c', cmd], { input: message, env: { ...repo, ...env }, stdio: ['pipe', 'ignore', 'ignore'], timeout: BUDGET_MS.push });
+    const r = spawn('sh', ['-c', cmd], { input: message, env: pushEnv({ ...repo, ...env }), stdio: ['pipe', 'ignore', 'ignore'], timeout: BUDGET_MS.push });
     if (r.status === NO_TOPIC) return { sent: null };
     return r.status === 0 ? { sent: true } : { sent: false, why: r.error ? String(r.error.message).slice(0, 120) : `exit ${r.status ?? r.signal}` };
   } catch (error) {

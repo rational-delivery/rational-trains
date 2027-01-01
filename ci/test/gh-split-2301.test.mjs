@@ -2,20 +2,12 @@ import '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import * as facade from '../../quality/gh.mjs';
-import * as pages from '../../quality/gh/pages.mjs';
-import * as run from '../../quality/gh/run.mjs';
-import { flagsOf } from '../../quality/gh/twin-parts.mjs';
-import { restFallback } from '../../quality/gh/twins.mjs';
-import { comment } from '../../quality/gh/twins/comment.mjs';
-import { issueView } from '../../quality/gh/twins/issue-view.mjs';
-import { pr } from '../../quality/gh/twins/pr.mjs';
-
-// protects: [2301-7939b5] an importer of quality/gh.mjs left without an export, or with another function under its name
-test('[2301-7939b5] the facade exports what quality/gh.mjs did, each the one function of its module', () => {
-  const { ghRun, ghText, ghJson, sleepSync, limited } = run;
-  assert.deepEqual({ ...facade }, { ghRun, ghText, ghJson, sleepSync, limited, restFallback, subIssuePage: pages.subIssuePage, allPages: pages.allPages });
-});
+import { ghRun } from '../../lib/code-host/github/gh/run.mjs';
+import { flagsOf } from '../../lib/code-host/github/gh/twin-parts.mjs';
+import { restFallback } from '../../lib/code-host/github/gh/twins.mjs';
+import { comment } from '../../lib/code-host/github/gh/twins/comment.mjs';
+import { issueView } from '../../lib/code-host/github/gh/twins/issue-view.mjs';
+import { pr } from '../../lib/code-host/github/gh/twins/pr.mjs';
 
 // protects: [2301-30622c] a command taken by another twin, or by none, after the split
 test('[2301-30622c] each command reaches its twin through the registry, and a declined one is declined', () => {
@@ -28,13 +20,13 @@ test('[2301-30622c] each command reaches its twin through the registry, and a de
     [comment, ['pr', 'comment', '12', '--body-file', '-'], 'from stdin', 'repos/{owner}/{repo}/issues/12/comments'],
   ])) {
     const said = args.join(' ');
-    const rest = facade.restFallback(args, input);
+    const rest = restFallback(args, input);
     const own = twin(args.map(String), input);
     assert.ok(rest?.args.includes(endpoint), said);
     assert.deepEqual([rest.args, rest.input, rest.answer(REST)], [own.args, own.input, own.answer(REST)], said);
     for (const other of [issueView, pr, comment]) if (other !== twin) assert.equal(other(args.map(String), input), null, said);
   }
-  for (const args of [['api', 'graphql'], ['project', 'item-list', '4'], ['issue'], [], ['issue', 'comment', '0', '--body', 'b']]) assert.equal(facade.restFallback(args, 'in'), null, args.join(' '));
+  for (const args of [['api', 'graphql'], ['project', 'item-list', '4'], ['issue'], [], ['issue', 'comment', '0', '--body', 'b']]) assert.equal(restFallback(args, 'in'), null, args.join(' '));
 });
 
 const ASKED = ['issue', 'create', '--title', 'a'];
@@ -51,7 +43,7 @@ function compound(twin, rest, opts = {}) {
     if (answer instanceof Error) throw answer;
     return `${answer}\n`;
   };
-  const ask = () => facade.ghRun(ASKED, { run: exec, sleep: (ms) => sleeps.push(ms), waits: [10], onLimit: () => null, twinOf: () => ({ compound: twin }), ...opts });
+  const ask = () => ghRun(ASKED, { run: exec, sleep: (ms) => sleeps.push(ms), waits: [10], onLimit: () => null, twinOf: () => ({ compound: twin }), ...opts });
   return { ask, calls, sleeps };
 }
 

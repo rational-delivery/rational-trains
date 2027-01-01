@@ -9,7 +9,7 @@ export function starView(raw) {
   const s = raw?.star ?? { state: 'unknown', error: 'not read yet' };
   const h = raw?.calls?.health;
   const red = !!(h?.ok && (h.data?.findings ?? []).some((/** @type {any} */ f) => f.severity === 'red'));
-  return { state: s.state ?? 'unknown', error: s.error ?? null, read_at: s.read_at ?? null, repo: s.repo ?? null, url: s.repo ? `https://github.com/${s.repo}` : null, red };
+  return { state: s.state ?? 'unknown', error: s.error ?? null, read_at: s.read_at ?? null, repo: s.repo ?? null, url: s.url ?? null, red };
 }
 
 /** What the pill shows: null for hidden, else 'star' (no Hide) or 'starred' (with Hide). @param {ReturnType<typeof starView> | null | undefined} v @param {boolean} hidden */

@@ -5,9 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { githubCi } from '../../lib/code-host/github/ci.mjs';
 import { githubHost } from '../../lib/code-host/github/pr.mjs';
-import { ghText, restFallback } from '../../quality/gh.mjs';
-import { workflowsRead } from '../../quality/gh/twins/pr.mjs';
+import { ghText } from '../../lib/code-host/github/gh/run.mjs';
+import { restFallback } from '../../lib/code-host/github/gh/twins.mjs';
+import { workflowsRead } from '../../lib/code-host/github/gh/twins/pr.mjs';
 import { liveSh, mergeOrRead } from '../../train/release-queue.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -18,10 +20,12 @@ const limit = () => Object.assign(new Error('Command failed'), { stderr: 'GraphQ
 const http = (status) => Object.assign(new Error('Command failed'), { stderr: `gh: HTTP ${status} (https://api.github.com/)` });
 const url = (n) => `https://github.com/o/r/pull/${n}`;
 
+const OWN = { full_name: 'o/r' };
+
 /** A pull request as REST gives it. @param {number} number @param {Record<string, unknown>} [over] */
 const pull = (number, over = {}) => ({
   ...{ number, title: `Car ${number}`, body: null, state: 'open', draft: false, merged_at: null, merge_commit_sha: TEST_MERGE, mergeable_state: 'clean', labels: [] },
-  ...{ html_url: url(number), created_at: AT, updated_at: AT, closed_at: null, head: { ref: `feat/${number}-x`, sha: HEAD }, base: { ref: 'main', sha: BASE } },
+  ...{ html_url: url(number), created_at: AT, updated_at: AT, closed_at: null, head: { ref: `feat/${number}-x`, sha: HEAD, repo: OWN }, base: { ref: 'main', sha: BASE, repo: OWN } },
   ...over,
 });
 // Newest first, as GitHub lists them by creation.
@@ -29,7 +33,7 @@ const PRS = [
   pull(14, { labels: [{ node_id: 'LA_1', name: 'P2', description: null, color: 'FBCA04' }] }),
   pull(13, { state: 'closed', merged_at: LATER, closed_at: LATER, updated_at: LATER, merge_commit_sha: MERGE, head: { ref: 'feat/12-x', sha: HEAD }, body: 'merged' }),
   pull(12, { state: 'closed', closed_at: LATER, updated_at: LATER }),
-  pull(11, { draft: true, base: { ref: 'train/0.8.8', sha: BASE } }),
+  pull(11, { draft: true, base: { ref: 'train/0.8.8', sha: BASE, repo: OWN } }),
 ];
 const FILES = [
   { filename: 'lib/a.mjs', additions: 3, deletions: 1, status: 'modified' },
@@ -104,7 +108,8 @@ function github({ graphql = null, prs = PRS, files = YAML, workflows = true, run
   };
   const ask = (args, input) => ghText(args, input, { run: exec, waits: [1], sleep: () => {}, onLimit: () => null });
   const host = () => githubHost({ sh: liveSh({ exec, sleep: () => assert.fail('the queue waits on nothing GitHub refused'), log: () => {} }) });
-  return Object.assign(s, { exec, ask, host, rest: () => s.calls.filter((a) => a[0] === 'api' && a[1] !== 'graphql') });
+  const ci = () => githubCi({ sh: liveSh({ exec, sleep: () => assert.fail('the queue waits on nothing GitHub refused'), log: () => {} }) });
+  return Object.assign(s, { exec, ask, host, ci, rest: () => s.calls.filter((a) => a[0] === 'api' && a[1] !== 'graphql') });
 }
 
 const R = ['--repo', 'o/r'];
@@ -125,7 +130,7 @@ const CASES = [
   { args: ['pr', 'list', ...R, '--head', 'feat/12-x', '--base', 'main', '--state', 'merged', '--limit', '1', '--json', 'number,mergeCommit'], out: [{ mergeCommit: { oid: MERGE }, number: 13 }] },
   { args: ['pr', 'list', ...R, '--head', 'feat/12-x', '--base', 'main', '--state', 'all', '--limit', '1', '--json', 'number,state,mergeCommit'], out: [{ mergeCommit: { oid: MERGE }, number: 13, state: 'MERGED' }] },
   { args: ['pr', 'list', '--head', 'feat/14-x', '--base', 'main', '--state', 'open', '--json', 'url', '--jq', '.[0].url // ""'], out: url(14) },
-  { args: ['pr', 'list', '--state', 'open', '--limit', '200', '--json', 'number,title,headRefName'], out: [{ headRefName: 'feat/14-x', number: 14, title: 'Car 14' }, { headRefName: 'feat/11-x', number: 11, title: 'Car 11' }] },
+  { args: ['pr', 'list', '--state', 'open', '--limit', '200', '--json', 'number,title,headRefName,isCrossRepository'], out: [{ headRefName: 'feat/14-x', isCrossRepository: false, number: 14, title: 'Car 14' }, { headRefName: 'feat/11-x', isCrossRepository: false, number: 11, title: 'Car 11' }] },
   { args: ['pr', 'list', ...R, '--state', 'merged', '--limit', '5', '--json', 'number,headRefName,title'], out: [{ headRefName: 'feat/12-x', number: 13, title: 'Car 13' }] },
   { args: ['pr', 'list', ...R, '--state', 'closed', '--json', 'number', '-L', '1'], out: [{ number: 13 }] },
   { args: ['pr', 'list', ...R, '--head', 'feat/11-x', '--state', 'open', '--json', 'number'], out: [{ number: 11 }] },
@@ -133,6 +138,7 @@ const CASES = [
   { args: ['pr', 'view', '13', '--json', 'baseRefOid'], out: { baseRefOid: BASE } },
   { args: ['pr', 'view', '13', '--json', 'updatedAt', '--jq', '.updatedAt'], out: LATER },
   { args: ['pr', 'view', '13', '--json', 'mergeCommit', '--jq', '.mergeCommit.oid'], out: MERGE },
+  { args: ['pr', 'view', '13', '--json', 'mergedAt'], out: { mergedAt: LATER } },
   { args: ['pr', 'view', '12', '--json', 'state', '--jq', '.state'], out: 'CLOSED' },
   { args: ['pr', 'view', '14', '--json', 'title', '--jq', '.title'], out: 'Car 14' },
   { args: ['pr', 'view', '14', '--json', 'headRefOid', '--repo', 'o/r'], out: { headRefOid: HEAD } },
@@ -141,6 +147,8 @@ const CASES = [
   { args: ['pr', 'view', '14', '--json', 'labels', '--jq', '.labels'], out: [{ color: 'FBCA04', description: '', id: 'LA_1', name: 'P2' }] },
   { args: ['pr', 'create', ...R, '--base', 'train/0.8.8', '--head', 'feat/15-x', '--title', 'A car (#15)', '--body', 'Refs #1'], out: url(15), writes: [['POST', 'repos/o/r/pulls', { title: 'A car (#15)', body: 'Refs #1', head: 'feat/15-x', base: 'train/0.8.8' }]] },
   { args: ['pr', 'create', '--base', 'main', '--head', 'feat/15-x', '--title', 'v1.0.0', '--body-file', '-'], input: 'from a file', out: url(15), writes: [['POST', 'repos/{owner}/{repo}/pulls', { title: 'v1.0.0', body: 'from a file', head: 'feat/15-x', base: 'main' }]] },
+  { args: ['pr', 'create', '--base', 'main', '--head', 'feat/15-x', '--title', 'a', '--body', 'b', '--draft'], out: url(15), writes: [['POST', 'repos/{owner}/{repo}/pulls', { title: 'a', body: 'b', head: 'feat/15-x', base: 'main', draft: true }]] },
+  { args: ['pr', 'edit', '14', ...R, '--base', 'train/0.8.8'], out: url(14), writes: [['PATCH', 'repos/o/r/pulls/14', { base: 'train/0.8.8' }]] },
   { args: ['pr', 'edit', '14', '--title', 'v0.8.8 Car 14 (#14)'], out: url(14), writes: [['PATCH', 'repos/{owner}/{repo}/pulls/14', { title: 'v0.8.8 Car 14 (#14)' }]] },
   { args: ['pr', 'merge', '14', '--merge', '--match-head-commit', HEAD], out: '', writes: [['PUT', 'repos/{owner}/{repo}/pulls/14/merge', { merge_method: 'merge', sha: HEAD }]] },
   { args: ['pr', 'merge', '14', ...R, '--merge'], out: '', writes: [['PUT', 'repos/o/r/pulls/14/merge', { merge_method: 'merge' }]] },
@@ -163,6 +171,8 @@ test('[2292-5b5f22] with GraphQL refused, each pr form the system passes prints 
   assert.equal(listed.rest()[0].at(-1), 'repos/o/r/pulls?state=all&sort=created&direction=desc&per_page=100', 'newest first, as gh orders them');
   const forked = github({ prs: [...PRS, pull(9, { state: 'closed', closed_at: AT, head: { ref: 'feat/12-x', sha: HEAD, repo: null } })] });
   assert.equal(forked.ask(['pr', 'list', '--head', 'feat/12-x', '--state', 'all', '--json', 'number']), '[{"number":13},{"number":12},{"number":9}]', "a deleted fork's pull request on the branch's name, as gh finds it");
+  const forks = [pull(16, { head: { ref: 'feat/14-x', sha: HEAD, repo: { full_name: 'x/r' } } }), pull(15, { head: { ref: 'feat/14-x', sha: HEAD, repo: null } })];
+  assert.equal(github({ prs: [...forks, ...PRS] }).ask(['pr', 'list', '--head', 'feat/14-x', '--state', 'open', '--json', 'number,isCrossRepository']), JSON.stringify([16, 15, 14].map((number) => ({ isCrossRepository: number !== 14, number }))), "a fork's, one whose fork is gone, and our own");
 });
 
 /** Each pr command the code sends, as `pr <verb> <flag or field>`. @param {string} text */
@@ -177,7 +187,7 @@ const sources = (dir) => fs.readdirSync(path.join(ROOT, dir), { recursive: true,
 // protects: [2292-5b5f22] a pr flag or field added to the code that its twin cannot answer, found only under a limit
 test('[2292-5b5f22] the fixtures pass every flag and field the code passes to a pr command but the two REST lacks', () => {
   const code = ['train', 'quality', 'lib', 'ci', 'cloud-reviewer'].flatMap(sources).flatMap((f) => asked(fs.readFileSync(f, 'utf8')));
-  assert.ok(code.includes('pr merge --match-head-commit') && code.includes('pr view baseRefOid') && code.includes('pr list --head'), 'the scan reads the code');
+  assert.ok(code.includes('pr merge --match-head-commit') && code.includes('pr view headRefOid') && code.includes('pr list isCrossRepository'), 'the scan reads the code');
   const covered = new Set(CASES.flatMap((c) => asked(`[${c.args.map((x) => `'${x}'`).join(', ')}]`)));
   assert.deepEqual([...new Set(code.filter((x) => !covered.has(x) && !DECLINED.has(x)))], []);
   for (const field of ['commits', 'closingIssuesReferences']) assert.equal(restFallback(['pr', 'view', '12', '--json', `headRefName,${field}`]), null, field);
@@ -197,10 +207,10 @@ test('[2292-5b5f22] a form or a pull request gh would treat otherwise is decline
     ['pr', 'list', '--json', 'number', '--limit', '0'],
     ['pr', 'create', '--title', 'a', '--body', 'b'],
     ['pr', 'create', '--base', 'main', '--head', 'fork:b', '--title', 'a', '--body', 'b'],
-    ['pr', 'create', '--base', 'main', '--head', 'b', '--title', 'a', '--body', 'b', '--draft'],
     ['pr', 'create', '--base', 'main', '--head', 'b', '--title', 'a', '--body-file', 'body.md'],
     ['pr', 'edit', '12', '--body', 'b'],
     ['pr', 'edit', '12', '--title', ''],
+    ['pr', 'edit', '12', '--title', 'a', '--base', ''],
     ['pr', 'merge', '12'],
     ['pr', 'merge', '12', '--squash'],
     ['pr', 'merge', '12', '--merge', '--auto'],
@@ -272,7 +282,7 @@ test('[2292-aa119c] with GraphQL refused, the registration reads the same workfl
   const both = (/** @type {Parameters<typeof github>[0]} */ o = {}) => {
     const over = github(o);
     const graphql = github({ ...o, graphql: (argv) => (argv[1] === 'graphql' ? JSON.stringify(graphqlOf(o.files, o)) : JSON.stringify({ headRefOid: HEAD, headRefName: 'feat/14-x', baseRefName: 'main' })) });
-    const [rest, gql] = [over.host().registration(14, HEAD), graphql.host().registration(14, HEAD)];
+    const [rest, gql] = [over.ci().registration(14, HEAD), graphql.ci().registration(14, HEAD)];
     assert.deepEqual(rest, gql);
     return { r: rest, over };
   };
@@ -288,7 +298,7 @@ test('[2292-aa119c] with GraphQL refused, the registration reads the same workfl
 
   for (const at of ['/git/trees/workflows', '/git/blobs/blob0']) {
     const unread = github({ fail: (_, where) => (where.endsWith(at) ? { error: http(500) } : null) });
-    const r = githubHost({ sh: liveSh({ exec: unread.exec, sleep: () => {}, log: () => {} }) }).registration(14, HEAD);
+    const r = githubCi({ sh: liveSh({ exec: unread.exec, sleep: () => {}, log: () => {} }) }).registration(14, HEAD);
     assert.equal(r.ok, false, `${at}: not read, as when GraphQL fails today, so the queue holds`);
   }
 });

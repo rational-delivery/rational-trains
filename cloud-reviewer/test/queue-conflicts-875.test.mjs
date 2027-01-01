@@ -10,6 +10,7 @@ import path from 'node:path';
 import { changelogSection, conflictBlocks, lostChanges, putBack, releaseCar, resolveToTarget, PR_HEAD_FIELDS } from '../../train/release-queue.mjs';
 import { systemPrefix } from '../../lib/system-root.mjs';
 import { oneSide } from '../../ci/test/fixtures/product.mjs';
+import { trackerAnswer } from '../../ci/test/fixtures/tracker-gh.mjs';
 
 const CHANGELOG = (entries) => `# Changelog\n\n<!-- new entries go directly below this line -->\n${entries.map((e) => `\n${e}`).join('')}`;
 const WHATSNEW = (entries) => `<!--\n  rules\n-->\n${entries.map((e) => `\n${e}`).join('')}`;
@@ -75,7 +76,8 @@ function shIn(work) {
       if (args[1] === 'view' && args.includes('state')) return 'MERGED\n';
       if (args[1] === 'view' && args.includes('headRefName')) return 'feat/9-dep\n';
       if (args[1] === 'view' && args.includes('headRefOid')) return `${pushed}\n`;
-      if (args[0] === 'api' && /\/sub_issues/.test(args[1])) return '[]\n';
+      const tracked = trackerAnswer(args);
+      if (tracked !== null) return tracked;
       return '';
     }
     if (cmd === 'node' && /verify\.mjs$/.test(args[0])) return '';

@@ -10,6 +10,7 @@ import path from 'node:path';
 import { addToBoard, commentBody, FIELDS, hiddenNote, readAll, sawLine, SEARCH_SIZE, setState, signal, STATES, summaryOf, tick, TITLE_WORD, trainOf, withState } from '../../train/signal.mjs';
 import { productRoot } from '../../lib/system-root.mjs';
 import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
+import { carsAsked, carsSaid, issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const root = productRoot();
 /** @param {string} file */
@@ -71,7 +72,7 @@ function world(issues, { issueCount } = {}) {
     if (q) searches.push(JSON.parse(q));
     const answer = rest(args);
     if (answer != null) return answer;
-    if (String(args.find((a) => a.startsWith('query=')) ?? '').includes('nodes { number state body')) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: [] } } } } });
+    if (carsAsked(String(args.find((a) => a.startsWith('query=')) ?? ''))) return carsSaid([]);
     throw new Error(`unexpected gh ${args.join(' ').slice(0, 120)}`);
   };
   const asked = () => searches;
@@ -181,6 +182,7 @@ function standIn(it, { failAdd = false } = {}) {
   const gh = (args, input) => {
     const q = String(args.find((a) => a.startsWith('query=')) ?? '').slice(6);
     if (q.includes('issue(number:')) return JSON.stringify({ data: { repository: { issue: { ...it, body: text } } } });
+    if (args[0] === 'issue' && args[1] === 'view') return issueSaid(text, it);
     if (args[0] === 'issue' && args[1] === 'edit') return calls.push('edit'), (text = String(input)), '';
     if (q.includes('addProjectV2ItemById')) {
       calls.push(`add ${q.match(/contentId: "([^"]+)"/)?.[1]}`);

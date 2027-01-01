@@ -6,6 +6,8 @@ import path from 'node:path';
 
 import { check, integrityLines } from '../../ci/copy-integrity.mjs';
 import { callersOf } from '../../ci/pin-callers.mjs';
+import { valueOf } from '../../lib/code-host/hosts.mjs';
+import { sourceCode } from '../../lib/code-host/source.mjs';
 import { fileAt } from '../../lib/laid.mjs';
 import { installed, lay } from '../../lib/lay.mjs';
 import { IGNORE_LINE, PIN_FILE, PINNED_START_SINCE, pinText, readPin } from '../../lib/pin.mjs';
@@ -39,7 +41,7 @@ const OTHERS = `The repository holds ${PIN_FILE} and the ${IGNORE_FILE} line ${I
 function isOfSource({ source, version, home, gh }) {
   try {
     const { commit } = JSON.parse(String(fileAt(path.join(releasesDir(home), version, 'manifest.json'))));
-    return Boolean(commit) && gh(['api', `repos/${source}/commits/refs/tags/v${version}`, '--jq', '.sha']).trim() === commit;
+    return Boolean(commit) && valueOf(sourceCode(source, gh).commit(`refs/tags/v${version}`))?.sha === commit;
   } catch {
     return false;
   }

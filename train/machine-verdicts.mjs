@@ -25,7 +25,8 @@ export const readText = (file) => {
   }
 };
 
-export const JOB_COMMANDS = Object.freeze(['tmux', 'git', 'gh', 'node', 'claude', 'curl']);
+/** The commands every scheduled job runs, with the code host's own (#2920). @param {Pick<import('../lib/code-host/remotes.mjs').Needs, 'tools'>} needs */
+export const jobCommands = ({ tools }) => ['tmux', 'git', ...tools, 'node', 'claude', 'curl'];
 const HIDDEN_FOLDERS = Object.freeze(['Documents', 'Desktop', 'Downloads', path.join('Library', 'Mobile Documents')]);
 
 /** @param {Record<string, string | undefined>} env @returns {{ platform: 'linux' | 'darwin' | null, why?: string }} */
@@ -56,14 +57,14 @@ const HOMEBREW_BINS = Object.freeze(['/opt/homebrew/bin', '/usr/local/bin']);
 /**
  * On the PATH a scheduled job gets, never the shell's: Homebrew on zsh's PATH alone passes there and fails at night.
  * The dispatcher starts DISPATCH_CLAUDE, else ~/.local/bin/claude by its full path, so a claude found elsewhere stays ❌ (#335).
- * @param {Io} io @param {'linux' | 'darwin'} platform @param {string | null | undefined} claude @param {string | null} [deployment]
+ * @param {Io} io @param {'linux' | 'darwin'} platform @param {{ commands: readonly string[], claude: string | null | undefined, deployment: string | null }} o
  * @returns {Verdict}
  */
-export function commandsVerdict(io, platform, claude, deployment = null) {
+export function commandsVerdict(io, platform, { commands, claude, deployment }) {
   const PATH = jobEnv({ home: io.home, platform }).PATH;
   const where = (/** @type {string} */ name, /** @type {string} */ dirs) => (io.run('sh', ['-c', 'PATH=$1; command -v "$2"', 'sh', dirs, name]) ?? '').trim();
   const of = (/** @type {string} */ name) => (name === 'claude' ? claude || path.join(io.home, '.local', 'bin', 'claude') : name);
-  const missing = JOB_COMMANDS.filter((name) => !where(of(name), PATH));
+  const missing = commands.filter((name) => !where(of(name), PATH));
   if (!missing.length) return ok(undefined);
   const anywhere = [...new Set([PATH, io.env.PATH ?? '', ...HOMEBREW_BINS].join(':').split(':').filter(Boolean))].join(':');
   const found = !claude && missing.includes('claude') ? where('claude', anywhere) : '';

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { isMain } from '../lib/main.mjs';
+import { portsOf, productRepo, valueOf } from '../lib/code-host/hosts.mjs';
 import { repoOf } from '../lib/config.mjs';
 import { cacheDir, readJson } from '../lib/files.mjs';
 import { newestResult, openInbox } from '../lib/inbox.mjs';
@@ -18,11 +19,11 @@ import { platformOf, processCwds } from '../lib/platform.mjs';
 import { pgrepPatterns, selfMatchingWait, waitLoop } from '../lib/self-matching.mjs';
 import { bqMs, utcMinute } from '../lib/time.mjs';
 import { loadSettings, primaryCheckout, REPO_ROOT } from '../lib/settings.mjs';
-import { ghText } from '../quality/gh.mjs';
 import { gcloudToken, ofRepo, query } from '../quality/journal.mjs';
 import { qualityOff } from '../quality/record.mjs';
 import { issueOf, worktreePrefix } from '../quality/sessions.mjs';
 import { settled } from './push-verdict.mjs';
+import { hostRunner } from './gh-bounded.mjs';
 import { flagText, laneWhere, lanesFile, readBeat, stateDir } from './beat-file.mjs';
 import { etimeSeconds, psRows } from './conductor-pane.mjs';
 import { laneWorkers } from './lane-budget.mjs';
@@ -196,7 +197,7 @@ const under = (nodes, n) => nodes.filter((m) => m !== n && ancestorsOf(m).includ
 const ancestorsOf = (n) => (n.parent ? [n.parent, ...ancestorsOf(n.parent)] : []);
 
 const PIDS = [/\bkill\s+-0\s+(\d+)/g, /\/proc\/(\d+)\b/g, /\bwait\s+(\d+)/g, /\bps\s+(?:-\w+\s+)*-p\s*(\d+)/g];
-const PRS = [/--pr[ =](\d+)\b/g, /\bgh\s+pr\s+[a-z]+\s+(\d+)\b/g, /\/pulls\/(\d+)\b/g];
+const PRS = [/--pr[ =](\d+)\b/g, /\b(?:gh|host\.mjs)\s+pr\s+[a-z]+\s+(\d+)\b/g, /\/pulls\/(\d+)\b/g];
 const FILE = /(?:^|[\s'"=<>])((?:~|\/)[\w.@%+/-]+)/g;
 const NOT_A_WAIT = /^\/(?:dev|proc|bin|usr|sbin|etc|lib)\/|\/\.claude\/shell-snapshots\/|^\/tmp\/claude-[\w-]+-cwd$|\.(?:m?js|sh|py)$|\/node_modules\//;
 const all = (text, res) => res.flatMap((re) => [...text.matchAll(re)].map((m) => m[1]));
@@ -382,8 +383,17 @@ const changedFiles = (z) => {
   return out;
 };
 
-/** @param {string} wt @param {{ gh: typeof ghText, run: typeof spawnSync, tests: () => string }} o @returns {Activity} */
-export function activityOf(wt, { gh, run, tests }) {
+/** @typedef {import('../lib/code-host/port.mjs').CodeHost} CodeHost */
+/** @typedef {{ gh?: import('../lib/code-host/hosts.mjs').Runner, codeHost?: CodeHost }} Forge the code host, or the runner it is asked through */
+
+/** @param {Forge} o @returns {CodeHost} */
+const codeHostOf = ({ gh = hostRunner, codeHost }) => codeHost ?? portsOf(productRepo(), { gh }).codeHost;
+
+/** A branch's own newest pull request, never a fork's of its name. @template {'number' | 'updatedAt'} F @param {Forge} o @param {string} branch @param {F} field */
+const newestPr = (o, branch, field) => valueOf(codeHostOf(o).prs({ state: 'all', branch, own: true, limit: 1 }, [field]))[0]?.[field] ?? null;
+
+/** @param {string} wt @param {Forge & { run: typeof spawnSync, tests: () => string }} o @returns {Activity} */
+export function activityOf(wt, { gh, codeHost, run, tests }) {
   if (!fs.existsSync(wt)) return { at: null, unread: ['its worktree'] };
   const git = (args) => run('git', ['-C', wt, ...args], { encoding: 'utf8', timeout: 30_000 });
   const [branch, commit, status] = [git(['rev-parse', '--abbrev-ref', 'HEAD']), git(['log', '-1', '--format=%ct']), git(['status', '--porcelain=v1', '-z'])];
@@ -392,7 +402,7 @@ export function activityOf(wt, { gh, run, tests }) {
   const times = [Number(String(commit.stdout).trim()) * 1000, ...changedFiles(String(status.stdout)).map((f) => mtimeOf(path.join(wt, f))), newest(path.join(wt, 'node_modules/.lane'))];
   const unread = [];
   try {
-    times.push(Date.parse(gh(['pr', 'list', '--head', name, '--state', 'all', '--json', 'updatedAt', '--jq', '.[0].updatedAt // empty']).trim()));
+    times.push(Date.parse(newestPr({ gh, codeHost }, name, 'updatedAt') ?? ''));
   } catch {
     unread.push('its PR');
   }
@@ -438,26 +448,26 @@ export async function handBackAtHead({ car, pr, head, repo, box, journal = journ
 /**
  * The newest hand-back at the worktree's head and its branch's PR, by this script's `hand-back` in a child, the watch being
  * synchronous; null with no PR, throws when the head, the PR, the inbox or the journal cannot be read (#2199).
- * @param {number} car @param {string} wt @param {{ gh: typeof ghText, run: typeof spawnSync, env: NodeJS.ProcessEnv }} o
+ * @param {number} car @param {string} wt @param {Forge & { run: typeof spawnSync, env: NodeJS.ProcessEnv }} o
  * @returns {HandBack | null}
  */
-export function handBackOfCar(car, wt, { gh, run, env }) {
+export function handBackOfCar(car, wt, { gh, codeHost, run, env }) {
   const git = (args) => run('git', ['-C', wt, ...args], { encoding: 'utf8', timeout: 30_000 });
   const [branch, head] = [git(['rev-parse', '--abbrev-ref', 'HEAD']), git(['rev-parse', 'HEAD'])];
   if (branch.status !== 0 || head.status !== 0) throw new Error(`the head of #${car} was not read`);
-  const pr = Number(gh(['pr', 'list', '--head', String(branch.stdout).trim(), '--state', 'all', '--json', 'number', '--jq', '.[0].number // empty']).trim());
-  if (!(pr > 0)) return null;
+  const pr = newestPr({ gh, codeHost }, String(branch.stdout).trim(), 'number');
+  if (!pr) return null;
   const r = run(process.execPath, [fileURLToPath(import.meta.url), 'hand-back', '--car', String(car), '--pr', String(pr), '--head', String(head.stdout).trim()], { env, encoding: 'utf8', timeout: 60_000 });
   if (r.status !== 0) throw new Error(`the hand-backs of #${car} were not read (${String(r.stderr || r.signal || r.status).split('\n')[0].slice(0, 200)})`);
   return JSON.parse(String(r.stdout));
 }
 
-/** This machine's readers. @param {{ prefix: string, primary: string, gh?: typeof ghText, run?: typeof spawnSync, env?: NodeJS.ProcessEnv }} o @returns {Io} */
-export function machineIo({ prefix, primary, gh = ghText, run = spawnSync, env = process.env }) {
+/** This machine's readers. @param {Forge & { prefix: string, primary: string, run?: typeof spawnSync, env?: NodeJS.ProcessEnv }} o @returns {Io} */
+export function machineIo({ prefix, primary, gh, codeHost, run = spawnSync, env = process.env }) {
   const worktreeOf = (car) => path.join(path.dirname(primary), `${prefix}${car}`);
   const prUpdated = (pr) => {
     try {
-      return Date.parse(gh(['pr', 'view', String(pr), '--json', 'updatedAt', '--jq', '.updatedAt']).trim()) || null;
+      return Date.parse(valueOf(codeHostOf({ gh, codeHost }).pr(pr, ['updatedAt']))?.updatedAt ?? '') || null;
     } catch {
       return null;
     }
@@ -466,8 +476,8 @@ export function machineIo({ prefix, primary, gh = ghText, run = spawnSync, env =
     mtime: mtimeOf,
     prUpdated,
     logsAt: (car) => newest(path.join(worktreeOf(car), 'node_modules/.lane')),
-    activity: (car) => activityOf(worktreeOf(car), { gh, run, tests: () => cacheDir('cloud-test') }),
-    handBack: (car) => handBackOfCar(car, worktreeOf(car), { gh, run, env }),
+    activity: (car) => activityOf(worktreeOf(car), { gh, codeHost, run, tests: () => cacheDir('cloud-test') }),
+    handBack: (car) => handBackOfCar(car, worktreeOf(car), { gh, codeHost, run, env }),
   };
 }
 

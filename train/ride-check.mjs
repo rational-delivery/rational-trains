@@ -8,12 +8,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { chosenHost, portsAt, valueOf } from '../lib/code-host/hosts.mjs';
 import { closeoutReviewerList, isMainModule, loadSettings, REPO_ROOT } from '../lib/settings.mjs';
 import { systemRoot } from '../lib/system-root.mjs';
-import { ghText, sleepSync } from '../quality/gh.mjs';
 import { querySync } from '../quality/journal-sync.mjs';
 import { acksOf, machineFile, outboxDir, RECEIPTS } from '../quality/telemetry.mjs';
 import { isRetrospective } from './arrival.mjs';
+import { hostRunner, sleepSync } from './gh-bounded.mjs';
 import { closeOutTrain } from './render.mjs';
 import { evaluate, exitOf, MARK, releaseFacts, rideSql, ridePrSql, versionOf, WAIT } from './ride-rungs.mjs';
 import { systemIn } from './setup/steps/60-machine-install.mjs';
@@ -25,7 +26,7 @@ const USAGE = 'usage: node rational-trains/train/ride-check.mjs --train <N> [--r
 /**
  * @typedef {Record<string, any>} Row
  * @typedef {import('./ride-rungs.mjs').Line} Line
- * @typedef {{ read: (sql: string) => Row[], gh: (args: string[]) => string, git: (args: string[]) => { status: number | null, stdout: string },
+ * @typedef {{ read: (sql: string) => Row[], gh: import('../lib/code-host/hosts.mjs').Runner, git: (args: string[]) => { status: number | null, stdout: string },
  *   settings: { get: (key: string) => any }, home: string }} Io
  */
 
@@ -38,11 +39,14 @@ const readOrNull = (file) => {
   }
 };
 
-/** @param {string} repo @param {number} train @param {Io} io */
-function closeOutOf(repo, train, io) {
-  const list = JSON.parse(io.gh(['issue', 'list', '--repo', repo, '--state', 'all', '--search', `"Close-out: train #${train}" in:title`, '--limit', '50', '--json', 'number,title,state']) || '[]');
-  const newest = list.filter((/** @type {Row} */ i) => closeOutTrain(i.title) === train).sort((/** @type {Row} */ a, /** @type {Row} */ b) => b.number - a.number)[0];
-  return newest ? { number: Number(newest.number), closed: newest.state === 'CLOSED' } : null;
+/** Its lists over REST whatever the deployment's transport, off GraphQL's hourly points. @param {string} repo @param {Io} io */
+const trackerOf = (repo, io) => portsAt(chosenHost(io.settings), repo, { gh: io.gh, env: { ...process.env, RT_CODE_HOST_TRANSPORT: 'rest' } }).tracker;
+
+/** @param {import('../lib/code-host/port.mjs').IssueTracker} tracker @param {number} train */
+function closeOutOf(tracker, train) {
+  const list = valueOf(tracker.issues({ state: 'all', title: `Close-out: train #${train}`, limit: 50 }, ['number', 'title', 'state']));
+  const newest = list.filter((i) => closeOutTrain(i.title) === train).sort((a, b) => b.number - a.number)[0];
+  return newest ? { number: newest.number, closed: newest.state === 'CLOSED' } : null;
 }
 
 /** @param {Row[]} cars @param {Io} io @param {string | null} deployment */
@@ -56,8 +60,9 @@ function acksHere(cars, io, deployment) {
 function check(train, io) {
   const s = io.settings;
   const repo = `${s.get('repoOwner')}/${s.get('repoName')}`;
-  const plan = [...new Set(io.gh(['api', `repos/${repo}/issues/${train}/sub_issues`, '--paginate', '--jq', '.[].number']).split('\n').map(Number).filter((n) => Number.isInteger(n) && n > 0))];
-  const comments = JSON.parse(io.gh(['issue', 'view', String(train), '--repo', repo, '--json', 'comments'])).comments ?? [];
+  const tracker = trackerOf(repo, io);
+  const plan = valueOf(tracker.carsOf(train, ['number'])).map((c) => c.number);
+  const comments = valueOf(tracker.comments(train));
   const sql = rideSql(train);
   const trains = io.read(sql.trains);
   const cars = io.read(sql.cars);
@@ -81,8 +86,8 @@ function check(train, io) {
     closeoutReviewers: closeoutReviewerList(s.get('closeoutReviewers') ?? 'claude') ?? ['claude'],
     release: releaseFacts(versionOf(trains), shown(files.version), shown(files.changelog)),
     files,
-    closeOut: closeOutOf(repo, train, io),
-    retrospective: comments.some((/** @type {Row} */ c) => isRetrospective(String(c.body ?? ''))),
+    closeOut: closeOutOf(tracker, train),
+    retrospective: comments.some((c) => isRetrospective(c.body)),
     telemetry: { consent: s.get('telemetry'), acks: acksHere(cars, io, s.get('deployment') ?? null) },
   });
 }
@@ -93,7 +98,7 @@ function rootIo(root) {
   const sync = path.join(systemIn(root) ?? systemRoot(), 'quality', 'journal-sync.mjs');
   return {
     read: (sql) => querySync(sql, { spawn: /** @type {any} */ ((/** @type {string} */ node, /** @type {string[]} */ args, /** @type {any} */ o) => spawnSync(node, [sync, ...args.slice(1)], { ...o, cwd: root })) }),
-    gh: (args) => ghText(args),
+    gh: hostRunner,
     git: (args) => {
       const r = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', timeout: 60_000 });
       return { status: r.status, stdout: r.stdout ?? '' };

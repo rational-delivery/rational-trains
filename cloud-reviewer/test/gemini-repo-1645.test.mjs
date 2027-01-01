@@ -36,7 +36,7 @@ test('the execution overrides: none added without a repository, REPO with one', 
 function start(extraEnv) {
   const bin = tmp('rt-1645-start-');
   const asked = path.join(bin, 'gcloud.args');
-  script(bin, 'gh', `#!/usr/bin/env bash\necho '{"number":7,"title":"A car","headRefOid":"${HEAD}","baseRefName":"train/0.5.34"}'\n`);
+  script(bin, 'gh', `#!/usr/bin/env bash\necho '{"number":7,"title":"A car","headRefOid":"${HEAD}","headRefName":"a-branch","baseRefName":"train/0.5.34"}'\n`);
   script(bin, 'git', `#!/usr/bin/env bash\ncase "$1" in rev-parse) echo ${HEAD} ;; merge-base) echo ${BASE} ;; esac\nexit 0\n`);
   script(bin, 'gcloud', `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > ${JSON.stringify(asked)}\necho gemini-reviewer-x1645\n`);
   try {

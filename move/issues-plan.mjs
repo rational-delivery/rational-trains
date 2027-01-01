@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import { config } from '../lib/config.mjs';
 import { isMainModule } from '../lib/settings.mjs';
-import { ghText } from '../quality/gh.mjs';
+import { ghText } from '../lib/code-host/github/gh/run.mjs';
 import { issueRef, mapIssues, reportOf, SCOPES, titlePrefixes } from './issues.mjs';
 import { TOP } from '../lib/boundary.mjs';
 import { REPO_ROOT } from '../lib/product.mjs';

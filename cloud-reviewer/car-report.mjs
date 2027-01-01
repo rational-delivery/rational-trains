@@ -9,7 +9,9 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { inlineCode } from './lib/comment.mjs';
 import { scrubPosted } from './codex-train.mjs';
-import { ghText } from '../quality/gh.mjs';
+import { productPorts, valueOf } from '../lib/code-host/hosts.mjs';
+import { viewOf } from './lib/pr-checkout.mjs';
+import { MARK, myReport, postReport } from './lib/report-comment.mjs';
 import { byProducer, record, recordEach } from '../quality/record.mjs';
 import { eventRow, findingRows, reviewRunRows, versionOf } from '../quality/reviews.mjs';
 import { display } from '../train/versions.mjs';
@@ -53,7 +55,6 @@ export { freshThroughMerges };
 export { applyVerdicts, authorOverwrite, changedReadOf, findingsOf, knownOf, modelStats, paidOf, parseVerdict, REVIEWERS, totalsOf } from './lib/report-findings.mjs';
 export { earlierHeads, fillRounds, inCommitOrder, pendingEarlier, refreshRounds, relinkRound, roundPlaces } from './lib/report-rounds.mjs';
 
-const MARK = '<!-- car-report -->';
 const DATA_OPEN = '<!-- car-report-data {';
 // The data comment is always the last: read from the last opener, so a model's line quoting one cannot stand in for it.
 const lastData = (body) => {
@@ -386,9 +387,6 @@ export function renderTrainReport(cars, store, { journal = null, speed = undefin
   return `${renderTrain(cars, onMachine)}\n\n${section}${triple}${tests}${journal ? `\n\n${journalSection(journal)}` : ''}`;
 }
 
-// Rate limits retried: the data is written first, and a limit must not stop the comment after it.
-const gh = (...args) => ghText(args);
-
 // A car carries no version: its train's, from `train/0.5.41`; main's VERSION is the release before its train.
 /** @param {string | null | undefined} base @returns {string | null} */
 export function trainVersionOf(base) {
@@ -410,12 +408,6 @@ export function carEstimate(view, { sizeOf = carSizeOf } = {}) {
   } catch (error) {
     return { issue, error: String(error instanceof Error ? error.message : error).split('\n')[0] };
   }
-}
-
-export function myReport(pr) {
-  const me = gh('api', 'user', '--jq', '.login');
-  const lines = gh('api', '--paginate', `repos/{owner}/{repo}/issues/${pr}/comments?per_page=100`, '--jq', '.[] | {id, body, login: .user.login}');
-  return lines.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((cm) => cm.login === me && cm.body?.startsWith(MARK)) ?? null;
 }
 
 // #1574: the executions that wrote the car, kept on its rounds for the queue; null where the PR names no car.
@@ -771,14 +763,15 @@ async function main() {
       'at-head': { type: 'string' },
     },
   });
+  const { codeHost, tracker } = productPorts();
   if (a.train) {
     const prs = (a.prs ?? '').split(',').map((n) => Number(n.trim())).filter(Boolean);
     if (!prs.length) throw new Error('--train needs --prs');
-    const found = prs.map((pr) => ({ pr, data: lastData(myReport(pr)?.body) }));
+    const found = prs.map((pr) => ({ pr, data: lastData(myReport(pr, codeHost)?.body) }));
     const missing = found.filter((f) => !f.data).map((f) => `#${f.pr}`);
     if (missing.length) throw new Error(`no car report on ${missing.join(', ')}: post those first (a train report must count every car)`);
     const cars = found.map((f) => JSON.parse(f.data));
-    const views = new Map(cars.map((car) => [car.pr, JSON.parse(gh('pr', 'view', String(car.pr), '--json', 'headRefOid,baseRefName,headRefName,title'))]));
+    const views = new Map(cars.map((car) => [car.pr, viewOf(car.pr, ['headRefOid', 'baseRefName', 'headRefName', 'title'], codeHost)]));
     const stale = cars
       .filter((car) => {
         const view = views.get(car.pr);
@@ -815,7 +808,7 @@ async function main() {
       }
     }
     const body = renderTrainReport(withRequested(cars, (car) => issueOfBranch(views.get(car.pr).headRefName) ?? issueOfTitle(views.get(car.pr).title)), store, { journal, speed, testTime: a.issue ? await testTimeOf(a.issue) : null, onMachine: writeStore() === 'sqlite' });
-    if (a.issue) ghText(['issue', 'comment', a.issue, '--body-file', '-'], body);
+    if (a.issue) valueOf(tracker.comment(Number(a.issue), body));
     process.stdout.write(body + '\n');
     return;
   }
@@ -824,7 +817,7 @@ async function main() {
   a.gemini_toolless = a['gemini-toolless'];
   a.kimi_agentic = a['kimi-agentic'];
   const pr = Number(a.pr);
-  const view = JSON.parse(gh('pr', 'view', String(pr), '--json', 'headRefName,headRefOid,baseRefName,title,commits'));
+  const view = viewOf(pr, ['headRefName', 'headRefOid', 'baseRefName', 'title', 'commits'], codeHost);
   const carIssue = carIssueOf({ branch: view.headRefName });
   headRefusal(a['at-head'], view.headRefOid);
   // The PR's own version, from its title: a report re-posted from a later worktree would carry that tree's.
@@ -868,9 +861,7 @@ async function main() {
     const { recorded, body: read } = await recordedBody(pr, car, view.headRefOid, { carIssue });
     roundsWritten(pr, recorded.rounds, { from: loaded.from, rounds: car.rounds });
     body = withRide(read, await guardedRide(pr, view, car.rounds));
-    const mine = myReport(pr);
-    if (mine) gh('api', '-X', 'PATCH', `repos/{owner}/{repo}/issues/comments/${mine.id}`, '-f', `body=${body}`);
-    else ghText(['pr', 'comment', String(pr), '--body-file', '-'], body);
+    postReport(pr, body, codeHost);
     if (size) postSizeStatus(view.headRefOid, size, estimate);
     const issue = /** @type {{ car?: { car_issue?: number | null } } | null} */ (recorded.synced)?.car?.car_issue ?? null;
     if (issue) {

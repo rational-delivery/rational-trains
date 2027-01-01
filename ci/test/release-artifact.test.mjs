@@ -50,6 +50,7 @@ function fakeGh(store) {
   const calls = [];
   const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' });
   const gh = (args) => {
+    if (args.includes('.full_name')) return ok(REPO);
     calls.push(args);
     const [, verb, tag] = args;
     const at = path.join(store, tag);

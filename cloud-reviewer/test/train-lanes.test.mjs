@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { beat, heartbeatFile, lanesFile, nextLanes, parseLane, summary } from '../../train/heartbeat.mjs';
 import { silence, watch } from '../../train/watchdog.mjs';
+import { restCarsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const GATE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../train/gate.sh');
 const QUIET = '0.10 0.10 0.10';
@@ -36,7 +37,7 @@ test('the heartbeat counts the cars and keeps the lanes', () => {
 test('a beat writes the heartbeat and the lanes', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beat-'));
   try {
-    const gh = () => JSON.stringify([600, 613]);
+    const gh = () => restCarsSaid([600, 613]);
     const statusOf = { 600: 'Done', 613: 'In Progress' };
     let posted = 0;
     const s = await beat(616, { named: { 1: 613 }, post: true, gh, readStatusImpl: (n) => ({ status: statusOf[n] }), statusImpl: async () => posted++, dir, now: new Date('2026-10-08T22:00:00Z') });
@@ -75,7 +76,7 @@ test('the watchdog reports a silence once, only with work in progress', () => {
 test('a beat with the board unreadable still says the conductor is alive', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beat-'));
   try {
-    const ok = { gh: () => JSON.stringify([613]), readStatusImpl: () => ({ status: 'In Progress' }), statusImpl: async () => {}, dir };
+    const ok = { gh: () => restCarsSaid([613]), readStatusImpl: () => ({ status: 'In Progress' }), statusImpl: async () => {}, dir };
     await beat(616, { ...ok, named: { 1: 613 }, now: new Date('2026-10-08T22:00:00Z') });
     const blocked = () => {
       throw new Error('API rate limit exceeded\nmore');

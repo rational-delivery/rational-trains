@@ -182,7 +182,7 @@ test('#1039 a formed train as Train Guard reads it', async () => {
   assert.deepEqual(gapLines(700, undefined), []);
 
   const body = ['**Kind:** cart', '', '**Short name:** Groomed', '', '**Version:** 0.5.21.1. The next free number.', '', '**State:** draft.', '', PLAN].join('\n');
-  const json = () => ({ data: { repository: { issue: { title: 'Autopilot train: 🛒 Groomed 0.5.21.1', body, createdAt: '2026-10-16T08:00:00Z', subIssues: { nodes: [{ number: 901 }, { number: 903 }, { number: 904 }, { number: 950 }] } } } } });
+  const json = () => ({ data: { repository: { issue: { repository: { nameWithOwner: 'example-owner/example-repo' }, title: 'Autopilot train: 🛒 Groomed 0.5.21.1', body, createdAt: '2026-10-16T08:00:00Z', subIssues: { nodes: [901, 903, 904, 950].map((number) => ({ number, title: `car ${number}`, state: 'OPEN', repository: { nameWithOwner: 'example-owner/example-repo' } })) } } } } });
   const calls = [];
   const r = await trainBoard(1100, { gh: (args) => calls.push(args), json, now: new Date('2026-10-16T12:00:00Z') });
   assert.equal(r.ok, true, r.error);

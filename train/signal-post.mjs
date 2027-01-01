@@ -1,8 +1,7 @@
-import { execFileSync } from 'node:child_process';
-import { ghText } from '../quality/gh.mjs';
+import { portsOf, productRepo, valueOf } from '../lib/code-host/hosts.mjs';
 import { trainBoard } from '../quality/train-board.mjs';
+import { hostRunner } from './gh-bounded.mjs';
 import { compare } from './versions.mjs';
-import { config } from '../lib/config.mjs';
 import { utcMinute } from '../lib/time.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { PUSH_OFF, STALL_MARK, stallsOf } from './arrival.mjs';
@@ -28,7 +27,7 @@ export function unposted(trains) {
 export const POST_BUDGET_MS = 3 * 60_000;
 
 // No wait on a rate limit: a board GitHub is limiting is left for the next tick.
-const ghBoard = (args, input, opts = {}) => ghText(args, input, { ...opts, waits: [], run: (cmd, argv, o) => execFileSync(cmd, argv, { ...o, timeout: 30_000 }) });
+const ghBoard = (args, input, opts) => hostRunner(args, input, { ...opts, waits: [], timeout: 30_000 });
 
 function outcome(t, r) {
   const lead = `${label(t)}: it had no Train on the board, so Train Guard did not show it`;
@@ -106,25 +105,21 @@ export function nextSaved(saved, result, { notice = null, delivered = false, now
   return saved ?? { idle: null };
 }
 
-export function upsertComment(issue, mark, body, { gh = ghText } = {}) {
-  const me = gh(['api', 'user', '--jq', '.login']);
-  const lines = gh(['api', '--paginate', `repos/${config().repo}/issues/${Number(issue)}/comments?per_page=100`, '--jq', '.[] | {id, body, login: .user.login}']);
-  const mine = lines
-    .split('\n')
-    .filter(Boolean)
-    .map((l) => JSON.parse(l))
-    .find((c) => c.login === me && String(c.body ?? '').startsWith(mark));
+/** @param {number} issue @param {string} mark @param {string} body @param {{ gh?: import('../lib/code-host/hosts.mjs').Runner, tracker?: Pick<import('../lib/code-host/port.mjs').IssueTracker, 'account' | 'comments' | 'comment' | 'editComment'> }} [o] */
+export function upsertComment(issue, mark, body, { gh, tracker = portsOf(productRepo(), { gh }).tracker } = {}) {
+  const me = valueOf(tracker.account()).login;
+  const mine = valueOf(tracker.comments(Number(issue))).find((c) => c.author === me && c.body.startsWith(mark));
   if (mine && sameComment(mine.body, body)) return 'unchanged';
   if (mine) {
-    gh(['api', '-X', 'PATCH', `repos/${config().repo}/issues/comments/${mine.id}`, '-f', `body=${body}`]);
+    valueOf(tracker.editComment(mine.id, body));
     return 'edited';
   }
-  gh(['issue', 'comment', String(issue), '--repo', config().repo, '--body-file', '-'], body);
+  valueOf(tracker.comment(Number(issue), body));
   return 'posted';
 }
 
 /** Remembered only when a channel took it; never throws. */
-export function stallStep(result, { saved, post, gh, notify, conductor, now, warnings }) {
+export function stallStep(result, { saved, post, tracker, notify, conductor, now, warnings }) {
   let s;
   try {
     s = stallsOf(result.unarrived ?? [], { saved, conductor, now });
@@ -141,7 +136,7 @@ export function stallStep(result, { saved, post, gh, notify, conductor, now, war
     }
     const took = [];
     try {
-      upsertComment(x.number, STALL_MARK, x.comment, { gh });
+      upsertComment(x.number, STALL_MARK, x.comment, { tracker });
       took.push('a comment');
     } catch (error) {
       warnings.push(`#${x.number}: the stall notice was not posted on the issue (${reason(error)})`);

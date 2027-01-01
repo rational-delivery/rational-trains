@@ -98,8 +98,8 @@ let lane;
 before(async () => {
   fs.mkdirSync(STUBS, { recursive: true });
   for (const name of ['codex', 'claude']) fs.writeFileSync(path.join(STUBS, name), `#!/bin/sh\necho "${name} $*" >> "${FORBIDDEN}"\nexit 1\n`, { mode: 0o755 });
-  // The Done-when check reads the car issue's last edit (#1838): its one gh answer, every other gh call forbidden.
-  fs.writeFileSync(path.join(STUBS, 'gh'), `#!/bin/sh\nif [ "$*" = "issue view ${CAR} --json updatedAt --jq .updatedAt" ]; then echo ${EDITED}; exit 0; fi\necho "gh $*" >> "${FORBIDDEN}"\nexit 1\n`, { mode: 0o755 });
+  // The Done-when check reads the car's body revision (#1838, #2911): its one gh answer, every other gh call forbidden.
+  fs.writeFileSync(path.join(STUBS, 'gh'), `#!/bin/sh\nif [ "$*" = "issue view ${CAR} --repo ${REPO} --json updatedAt,url" ]; then echo '${JSON.stringify({ updatedAt: EDITED, url: `https://github.com/${REPO}/issues/${CAR}` })}'; exit 0; fi\necho "gh $*" >> "${FORBIDDEN}"\nexit 1\n`, { mode: 0o755 });
   fs.mkdirSync(path.join(home, '.config'), { recursive: true });
   fs.writeFileSync(path.join(home, '.config', 'codex-rates.json'), JSON.stringify(RATES));
   fs.mkdirSync(path.join(primary, 'ci'), { recursive: true });

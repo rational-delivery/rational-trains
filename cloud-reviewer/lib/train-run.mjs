@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { listFiles } from './diff.mjs';
-import { refuseLinksOut, withoutAgentInstructions } from './pr-checkout.mjs';
+import { NET, refuseLinksOut, viewOf, withoutAgentInstructions } from './pr-checkout.mjs';
 import { inlineCode, codeBlock } from './comment.mjs';
 import { scrubPosted } from './scrub.mjs';
-import { ghRun, ghText } from '../../quality/gh.mjs';
+import { productPorts, valueOf } from '../../lib/code-host/hosts.mjs';
 import { prompt } from '../../lib/prompts.mjs';
 import { closeoutReviewerList } from '../../lib/settings.mjs';
 import { billingNote, byBilling, LETTERS } from '../../lib/reviewers.mjs';
@@ -13,9 +13,8 @@ import { utcMinute } from '../../lib/time.mjs';
 import { reviewerSetting } from './reviewer-settings.mjs';
 import { failureOf } from './ladder.mjs';
 
-export const NET = { timeout: 120_000 };
+export { NET };
 export const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 300_000 }).trim();
-const gh = (...args) => ghRun(args, NET);
 const parents = (repo, sha) => git(repo, 'rev-list', '--parents', '-n', '1', sha).split(' ').length - 1;
 
 /**
@@ -66,19 +65,20 @@ export async function trainIssueOf(named, train) {
 
 // --to is required with --from: main moves on, and the next train's cars must not slip in. Merge-commit PRs only:
 // a squash or rebase merge has no merge^1..merge that is the PR, so a range holding one is refused.
-export function resolveTrain({ from, to: toArg, prs }, repo) {
+export function resolveTrain({ from, to: toArg, prs }, repo, hostOfPrs = null) {
   let train;
   let to;
   if (prs) {
+    const host = hostOfPrs ?? productPorts(NET).codeHost;
     train = prs
       .split(',')
       .map((n) => Number(n.trim()))
       .filter(Boolean)
       .map((pr) => {
-        const view = JSON.parse(gh('pr', 'view', String(pr), '--json', 'number,title,mergeCommit,state'));
-        if (view.state !== 'MERGED' || !view.mergeCommit?.oid) throw new Error(`PR #${pr} is not merged`);
-        if (parents(repo, view.mergeCommit.oid) !== 2) throw new Error(`PR #${pr} was not merged with a merge commit (squash or rebase): its diff is not merge^1..merge, so review it by hand`);
-        return { pr, merge: view.mergeCommit.oid, title: view.title };
+        const view = viewOf(pr, ['number', 'title', 'mergeCommit', 'state'], host);
+        if (view.state !== 'MERGED' || !view.mergeCommit) throw new Error(`PR #${pr} is not merged`);
+        if (parents(repo, view.mergeCommit) !== 2) throw new Error(`PR #${pr} was not merged with a merge commit (squash or rebase): its diff is not merge^1..merge, so review it by hand`);
+        return { pr, merge: view.mergeCommit, title: view.title };
       });
     to = toArg ? git(repo, 'rev-parse', '--verify', `${toArg}^{commit}`) : null;
     if (!to) {
@@ -179,15 +179,12 @@ export const RELEASE_SOURCE = 'codex-release';
 // #2117: a failed release review is posted under a mark its retry at that head never matches, so the retry is recorded.
 const markOf = ({ reviewer, to, source }, failed = false) => postMark(reviewer, to, source !== RELEASE_SOURCE ? null : failed ? 'release failed' : 'release');
 
-/** The url of the summary an earlier start of this run posted on the issue, or null. */
-export function postedBefore(issue, mark, { ghPost = ghText } = {}) {
-  const lines = ghPost(['api', '--paginate', `repos/{owner}/{repo}/issues/${Number(issue)}/comments?per_page=100`, '--jq', '.[] | {url: .html_url, body}'], undefined, NET);
-  const found = String(lines ?? '')
-    .split('\n')
-    .filter(Boolean)
-    .map((l) => JSON.parse(l))
-    .find((c) => String(c.body ?? '').includes(mark));
-  return found ? found.url : null;
+/** `ghPost` a caller's own runner. @param {{ tracker?: import('../../lib/code-host/port.mjs').IssueTracker, ghPost?: import('../../lib/code-host/hosts.mjs').Runners['gh'] }} o */
+const trackerOf = ({ tracker, ghPost }) => tracker ?? productPorts(NET, ghPost).tracker;
+
+/** The url of the summary an earlier start of this run posted on the issue, or null. @param {number | string} issue @param {string} mark @param {Parameters<typeof trackerOf>[0]} [o] */
+export function postedBefore(issue, mark, o = {}) {
+  return valueOf(trackerOf(o).comments(Number(issue))).find((c) => c.body.includes(mark))?.url ?? null;
 }
 
 /** Whether this machine's record holds a passing release review at `to`; an unreadable record holds none. */
@@ -201,27 +198,26 @@ async function releaseRecorded({ trainIssue, to, readStore = null }) {
 }
 
 export async function finishTrain(o) {
-  const ghPost = o.ghPost ?? ghText;
   let earlier = null;
   try {
-    earlier = o.post ? postedBefore(o.post, markOf(o), { ghPost }) : null;
+    earlier = o.post ? postedBefore(o.post, markOf(o), o) : null;
   } catch (error) {
     // #1144: the review ran, so a failed check never loses its record or report.md.
     const unchecked = String(error?.message ?? error).slice(0, 300);
-    const done = await finishFresh({ ...o, ghPost });
+    const done = await finishFresh(o);
     process.stderr.write(`== ${o.reviewer} at ${o.to.slice(0, 7)}: the check for an earlier post failed (${unchecked}); recorded, report.md written and posted all the same, the post not checked for a duplicate (#1144)\n`);
     return { ...done, postUnchecked: unchecked };
   }
-  if (!earlier) return finishFresh({ ...o, ghPost });
+  if (!earlier) return finishFresh(o);
   if (o.source === RELEASE_SOURCE && !(await releaseRecorded(o))) {
     process.stderr.write(`== codex release review at ${o.to.slice(0, 7)}: posted already (${earlier}), but this machine has no passing record of it, which the queue reads: recorded now, not posted again (#2117)\n`);
-    return { ...(await finishFresh({ ...o, ghPost, post: null })), skipped: earlier };
+    return { ...(await finishFresh({ ...o, post: null })), skipped: earlier };
   }
   process.stderr.write(`== ${o.reviewer} at ${o.to.slice(0, 7)}: posted already by an earlier start of this run (${earlier}); nothing recorded or posted again (#1108)\n`);
   return { train: o.trainIssue, to: o.to, prs: o.results.map((r) => r.pr), skipped: earlier, out: o.out };
 }
 
-async function finishFresh({ results, to, trainIssue, reviewer, source, model, effort, title, letter, harnessLine, out, post = null, started, record = null, ghPost }) {
+async function finishFresh({ results, to, trainIssue, reviewer, source, model, effort, title, letter, harnessLine, out, post = null, started, record = null, tracker, ghPost }) {
   const mark = markOf({ reviewer, to, source }, results.some((r) => failureOf(r.gate, r)));
   const total = totalTokens(results);
   const cost = totalCost(results);
@@ -255,7 +251,8 @@ async function finishFresh({ results, to, trainIssue, reviewer, source, model, e
   const summary = recorded.run ? `${head}\n\n_Recorded against train #${trainIssue} (#986). Each finding's id (${letter}1, ${letter}2...) is what its verdict names: \`node rational-trains/quality/train-reviews.mjs --train ${trainIssue} --verdict ${letter}1=real:what was done\`._` : head;
   fs.writeFileSync(path.join(out, 'report.md'), [summary, ...results.map(renderPr)].join('\n\n---\n\n'));
   if (post) {
-    const comment = (body) => ghPost(['issue', 'comment', String(post), '--body-file', '-'], body, NET);
+    const issues = trackerOf({ tracker, ghPost });
+    const comment = (body) => valueOf(issues.comment(Number(post), body));
     comment(`${summary}\n\n${mark}`);
     for (const r of results) if (r.kept.length || r.gate.startsWith('FAIL')) comment(renderPrPosted(r));
   }

@@ -13,6 +13,7 @@ import { gateSql, repoColumnSql } from './journal-check.mjs';
 import { addedOf, asFiles, compareView, haveOf, pendingColumnsSql, pendingIn } from './check-views/unchanged.mjs';
 import { askFirst, dryRunAll, pendingTable, repoPending, selectFor } from './check-views/queries.mjs';
 import { checkLatestCap, checkLatestRepair, crossReviewCases, doubled, latestRepoSql, latestRepoWant, ofRepo, SECOND_REPO, secondOf } from './check-views/repo.mjs';
+import { readViews } from './host-url-projections.mjs';
 import { checkRailgun } from './railgun-check.mjs';
 import { checkPrSize } from './pr-size-check.mjs';
 import { GATE_COLUMNS } from './testRuns.mjs';
@@ -526,9 +527,6 @@ export const gatesPending = (message, haveGates) => !haveGates.has('test_runs') 
 // `from`: the deployed view, or its file's SELECT in brackets.
 export const failedGatesSql = (from = `\`${Q}.test_runs_latest\``) =>
   `SELECT COUNT(*) AS n_failed, COUNTIF(ARRAY_LENGTH(failed_gates) = 0) AS no_gates, ARRAY_TO_STRING(ARRAY_AGG(IF(ARRAY_LENGTH(failed_gates) = 0, run_id, NULL) IGNORE NULLS ORDER BY run_id DESC LIMIT 5), ', ') AS runs FROM ${from} WHERE verdict = 'FAILED' AND from_summary AND (typing_failed IS NOT NULL OR format_status IS NOT NULL OR typecheck_errors IS NOT NULL OR services_status IS NOT NULL)`;
-
-/** @param {string} dir */
-const readViews = (dir) => Object.fromEntries(fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort().map((f) => [f.replace(/\.sql$/, ''), fs.readFileSync(path.join(dir, f), 'utf8')]));
 
 if (isMain(import.meta.url)) {
   const { values: a, positionals } = parseArgs({ options: { 'dry-run-only': { type: 'boolean', default: false }, for: { type: 'string', multiple: true }, unchanged: { type: 'boolean', default: false }, against: { type: 'string' }, 'stale-days': { type: 'string' } }, allowPositionals: true });

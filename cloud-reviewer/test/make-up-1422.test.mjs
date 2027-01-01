@@ -19,6 +19,7 @@ import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs
 import { productLabel } from '../../lib/product.mjs';
 import { NO_LINE, SYSTEM_LINE } from '../../train/versions.mjs';
 import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
+import { COMMENTED, accountSaid, commentsSaid, issueGh, issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = productRoot();
@@ -268,10 +269,10 @@ test('#1422 the comment on a stand-in issue: posted, unchanged, edited', () => {
   const calls = [];
   const gh = (args, input) => {
     calls.push(args.join(' ').slice(0, 60));
-    if (args[0] === 'api' && args[1] === 'user') return 'claude-agent';
-    if (args[0] === 'api' && args[1] === '--paginate') return comments.map((c) => JSON.stringify(c)).join('\n');
-    if (args[0] === 'issue' && args[1] === 'comment') return comments.push({ id: comments.length + 1, body: input, login: 'claude-agent' }), '';
-    if (args[0] === 'api' && args[1] === '-X') return (comments[0].body = args.at(-1).replace(/^body=/, '')), '';
+    if (args[0] === 'api' && args[1] === 'user') return accountSaid('claude-agent');
+    if (args[0] === 'api' && args[1] === '--paginate') return commentsSaid(comments);
+    if (args[0] === 'issue' && args[1] === 'comment') return comments.push({ id: comments.length + 1, body: input, login: 'claude-agent' }), COMMENTED;
+    if (args[0] === 'api' && args[1] === '-X') return (comments[0].body = JSON.parse(input).body), '';
     throw new Error(`unexpected gh ${args.join(' ')}`);
   };
   assert.equal(postMakeUp(red, { gh, now: new Date('2026-10-22T17:00:00Z') }), 'posted');
@@ -289,6 +290,7 @@ function standIn(state) {
   const gh = (args, input) => {
     const q = (args.find((a) => a.startsWith('query=')) ?? '').slice(6);
     if (q.includes('issue(number:')) return JSON.stringify({ data: { repository: { issue: { id: 'I_1500', number: 1500, title: 'Gate', state: 'OPEN', body, projectItems: { nodes: [] }, subIssues: { nodes: [] } } } } });
+    if (args[0] === 'issue' && args[1] === 'view') return issueSaid(body, { number: 1500, title: 'Gate' });
     if (args[0] === 'issue' && args[1] === 'edit') return edits.push(input), '';
     if (q.includes('addProjectV2ItemById')) return JSON.stringify({ data: { addProjectV2ItemById: { item: { id: 'item-1500' } } } });
     if (q.includes('fields(first: 100)')) return JSON.stringify({ data: { node: { fields: { nodes: [{ id: FIELDS['Train state'], name: 'Train state', options: STATES.map((n) => ({ id: `ts-${n}`, name: n })) }] } } } });
@@ -328,6 +330,7 @@ function liveStandIn(body) {
   s.gh = (args, input) => {
     const q = (args.find((a) => a.startsWith('query=')) ?? '').slice(6);
     if (q.includes('issue(number:')) return JSON.stringify({ data: { repository: { issue: { id: 'I_1500', number: 1500, title: 'Gate', state: 'OPEN', body: s.body, projectItems: { nodes: [] }, subIssues: { nodes: [] } } } } });
+    if (args[0] === 'issue' && args[1] === 'view') return issueSaid(s.body, { number: 1500, title: 'Gate' });
     if (args[0] === 'issue' && args[1] === 'edit') return s.edits.push(input), (s.body = input), '';
     return inner.gh(args, input);
   };
@@ -449,13 +452,12 @@ test('#1422 makeUpOf: the facts, read once', () => {
   const body = CHAINED;
   const carNode = (n, effort) => ({ number: n, title: `car ${n}`, state: 'OPEN', body: effort ? `**Developer effort:** ${effort}\n**Size:** about 80 code lines\n\nThe reason: a test.` : '**Size:** large\n\nThe reason: one move.', milestone: { title: 'Phase 5' }, labels: { nodes: [{ name: 'P2' }, { name: 'rational-trains' }] }, projectItems: { nodes: [{ id: `item-${n}`, project: { number: 2 }, fieldValues: { nodes: [{ name: 'Todo', field: { id: 'x', name: 'Status' } }] } }] } });
   const order = planOf(body).order;
+  const cars = order.map((n) => carNode(n, n === 1029 ? null : 'medium'));
+  const train = { number: 1420, title: 'Autopilot train: Honest Numbers 0.5.27', body, milestone: { title: 'Phase 5' }, subIssues: { nodes: cars } };
   const gh = (args) => {
-    const q = (args.find((a) => a.startsWith('query=')) ?? '').slice(6);
     if (args[0] === 'pr') return JSON.stringify([{ number: 1160, title: 'x', headRefName: 'feat/1159-x', isDraft: true }]);
-    if (q.includes('t: issue(number: 1420)')) return JSON.stringify({ data: { repository: { t: { milestone: { title: 'Phase 5' } }, ...Object.fromEntries(order.map((n) => [`c${n}`, carNode(n, n === 1029 ? null : 'medium')])) } } });
-    if (q.includes('issue(number: 1420)')) return JSON.stringify({ data: { repository: { issue: { id: 'I', number: 1420, title: 'Autopilot train: Honest Numbers 0.5.27', state: 'OPEN', body, projectItems: { nodes: [] }, subIssues: { nodes: order.map((n) => ({ number: n, state: 'OPEN' })) } } } } });
     // #2216: readAll over REST.
-    const rest = restTrains({ board: [{ number: 1420, title: 'Autopilot train: x', state: 'OPEN', body, projectItems: { nodes: [] }, subIssues: { nodes: [] } }, { number: 1351, title: 'Autopilot train: y', state: 'OPEN', body: '**Version:** 0.5.26.\n**State:** arrived', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args);
+    const rest = restTrains({ board: [{ number: 1420, title: 'Autopilot train: x', state: 'OPEN', body, projectItems: { nodes: [] }, subIssues: { nodes: [] } }, { number: 1351, title: 'Autopilot train: y', state: 'OPEN', body: '**Version:** 0.5.26.\n**State:** arrived', projectItems: { nodes: [] }, subIssues: { nodes: [] } }], items: cars })(args) ?? issueGh(args, (n) => (n === 1420 ? train : cars.find((c) => c.number === n) ?? null));
     if (rest != null) return rest;
     throw new Error(`unexpected gh ${args.join(' ').slice(0, 120)}`);
   };
@@ -469,6 +471,11 @@ test('#1422 makeUpOf: the facts, read once', () => {
   assert.deepEqual([f.check.version.main, f.files.length, f.prs[0].number], ['0.5.26.0', 2, 1160]);
   const r = lintMakeUp(f);
   assert.deepEqual(errorsOf(r), ['#1029 (car 1029): no **Developer effort:** line: it would run at the default (`(default)` in the table)']);
+  // A plan row that names a pull request is left out, and the board, which has none, is never asked for it.
+  cars.splice(cars.findIndex((c) => c.number === 1029), 1);
+  const refusing = (args) => (args.some((a) => /\bissue\(number: 1029\) \{ projectItems/.test(a)) ? assert.fail('Could not resolve to an Issue with the number of 1029') : gh(args));
+  const pr = makeUpOf(1420, { gh: refusing, repo });
+  assert.deepEqual([pr.plan.order, 1029 in pr.cars, pr.cars[1418]], [order, false, f.cars[1418]]);
   assert.equal(whatsNewOf(body), null);
   assert.equal(whatsNewOf(`${body}`.replace(/<Written for the client[^>]*>/, 'Numbers you can trust.')), 'Numbers you can trust.');
 });

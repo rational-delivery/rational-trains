@@ -5,8 +5,8 @@
 // One line per PR on stdout, then a count; exit 1 when any PR was not synced, 2 with none named.
 import { parseArgs } from 'node:util';
 
-import { ghJson } from './gh.mjs';
-import { need } from './gh/twin-parts.mjs';
+import { portsOn } from './host.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
 import { LATE_COLUMNS, qualityOff, record, recordLate } from './record.mjs';
 import { carIssueOf, syncRows } from './reviews.mjs';
 import { recordRailgun } from './railgun.mjs';
@@ -16,21 +16,6 @@ import { goMarks } from '../train/gate-row.mjs';
 import { armOf, configuredRoles, defaultsOf } from '../train/settings.mjs';
 import { isMain } from '../lib/main.mjs';
 
-const QUERY = `query($owner: String!, $name: String!, $pr: Int!) {
-  repository(owner: $owner, name: $name) {
-    pullRequest(number: $pr) {
-      number title state url createdAt mergedAt headRefName headRefOid baseRefName
-      mergeCommit { oid }
-      closingIssuesReferences(first: 20) { nodes { number url createdAt body parent { number body } } }
-      commits(first: 100) { nodes { commit { oid committedDate } } }
-    }
-  }
-}`;
-
-const ISSUE_QUERY = `query($owner: String!, $name: String!, $issue: Int!) {
-  repository(owner: $owner, name: $name) { issue(number: $issue) { number url createdAt body parent { number body } } }
-}`;
-
 // A car shipped as several releases may close its issue by no keyword: its branch `feat/<issue>-`, else the title's trailing `(#issue)`.
 export function namedIssue(node) {
   const branch = Number(String(node?.headRefName ?? '').match(/(?:^|\/)(\d+)-/)?.[1]);
@@ -39,71 +24,37 @@ export function namedIssue(node) {
   return title || null;
 }
 
-const KEYWORD = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#([1-9]\d{0,9})\b/gi;
+/** @param {import('../lib/code-host/port.mjs').CarIssue} i */
+const issueNode = ({ train, ...issue }) => ({ ...issue, parent: train });
 
-/** #2296: the issues a body names by a closing keyword, which only GraphQL confirms: candidates, never a car. @param {unknown} body */
-const closingCandidates = (body) => [...new Set([...String(body ?? '').matchAll(KEYWORD)].map((m) => Number(m[1])))];
-
-/** A REST pull request in QUERY's names; closingIssuesReferences stays unread, REST has none (#2296). @param {any} r */
-export const restPrNode = (r) => ({
-  number: need(r.number, 'number'),
-  title: need(r.title, 'title'),
-  state: need(r.merged_at, 'merged_at') ? 'MERGED' : String(need(r.state, 'state')).toUpperCase(),
-  url: r.html_url ?? null,
-  createdAt: need(r.created_at, 'created_at'),
-  mergedAt: r.merged_at,
-  headRefName: need(r.head?.ref, 'head.ref'),
-  headRefOid: r.head?.sha ?? null,
-  baseRefName: r.base?.ref ?? null,
-  mergeCommit: r.merged_at ? { oid: need(r.merge_commit_sha, 'merge_commit_sha') } : null,
-  closingCandidates: closingCandidates(r.body),
+/** The port's pull request as syncRows reads one; `closingCandidates` alone where its closing links were not read (#2296). @param {import('../lib/code-host/port.mjs').CarPr} p @returns {any} */
+const prNode = (p) => ({
+  ...{ number: p.number, title: p.title, state: p.state, url: p.url, createdAt: p.createdAt, mergedAt: p.mergedAt },
+  ...{ headRefName: p.branch, headRefOid: p.head, baseRefName: p.base, mergeCommit: p.mergeCommit ? { oid: p.mergeCommit } : null },
+  ...(p.closes.issues ? { closingIssuesReferences: { nodes: p.closes.issues.map(issueNode) } } : { closingCandidates: p.closes.named }),
+  commits: { nodes: p.commits.map((c) => ({ commit: { oid: c.sha, committedDate: c.committedAt } })) },
 });
 
-const graphqlAnswer = (repository) => JSON.stringify({ data: { repository } });
+/** What the apps said of a commit, a deployment's runs among them, as firstLive reads a check run. @param {string} sha @param {{ gh?: import('./host.mjs').Gh, ports?: import('../lib/code-host/hosts.mjs').Ports }} [o] */
+export const appRunsAt = (sha, { gh, ports = portsOn(gh) } = {}) =>
+  valueOf(ports.ci.appRuns(sha)).map((r) => ({ id: r.id, app: { slug: r.app }, name: r.name, status: r.done ? 'completed' : 'in_progress', conclusion: r.conclusion, started_at: r.startedAt, completed_at: r.completedAt, details_url: r.url }));
 
-/** QUERY over REST: the pull request and its first 100 commits. @param {string} base @param {number} pr */
-const prTwin = (base, pr) => () => ({
-  compound: (call) => {
-    const node = restPrNode(JSON.parse(call(['api', `${base}/pulls/${pr}`])));
-    const commits = JSON.parse(call(['api', `${base}/pulls/${pr}/commits?per_page=100`]));
-    if (!Array.isArray(commits)) return null;
-    return graphqlAnswer({ pullRequest: { ...node, commits: { nodes: commits.map((c) => ({ commit: { oid: c.sha, committedDate: need(c.commit?.committer?.date, 'commit.committer.date') } })) } } });
-  },
-});
-
-/** ISSUE_QUERY over REST, its parent's body read too; null for a pull request's number or an answer without the parent field. @param {string} base @param {number} n */
-const issueTwin = (base, n) => () => ({
-  compound: (call) => {
-    const issue = JSON.parse(call(['api', `${base}/issues/${n}`]));
-    if (issue.pull_request || issue.parent_issue_url === undefined) return null;
-    const up = Number(/\/issues\/(\d+)$/.exec(String(issue.parent_issue_url ?? ''))?.[1]);
-    const parent = up ? JSON.parse(call(['api', `${base}/issues/${up}`])) : null;
-    return graphqlAnswer({ issue: { number: issue.number, url: issue.html_url, createdAt: issue.created_at, body: issue.body ?? '', parent: parent && { number: parent.number, body: parent.body ?? '' } } });
-  },
-});
-
-// filter=all: GitHub's default lists only the latest run per name, and a later preview build would replace the release's live time.
-export function fetchCar(pr, { gh = ghJson } = {}) {
-  const repo = gh(['repo', 'view', '--json', 'owner,name']);
-  const base = `repos/${repo.owner.login}/${repo.name}`;
-  const answer = gh(['api', 'graphql', '-f', `query=${QUERY}`, '-F', `owner=${repo.owner.login}`, '-F', `name=${repo.name}`, '-F', `pr=${Number(pr)}`], undefined, { twinOf: prTwin(base, Number(pr)) });
-  const node = answer?.data?.repository?.pullRequest;
-  if (!node) throw new Error(`no PR #${pr} on GitHub`);
-  if (!(node.closingIssuesReferences?.nodes ?? []).length) {
-    const named = namedIssue(node);
-    if (named) {
-// A number that is no issue leaves the car without one; it must not lose the PR's own row and events.
-      try {
-        const found = gh(['api', 'graphql', '-f', `query=${ISSUE_QUERY}`, '-F', `owner=${repo.owner.login}`, '-F', `name=${repo.name}`, '-F', `issue=${named}`], undefined, { twinOf: issueTwin(base, named) });
-        node.namedIssue = found?.data?.repository?.issue ?? null;
-      } catch {
-        node.namedIssue = null;
-      }
+/** @param {number | string} pr @param {{ gh?: import('./host.mjs').Gh, ports?: import('../lib/code-host/hosts.mjs').Ports }} [o] */
+export function fetchCar(pr, { gh, ports = portsOn(gh) } = {}) {
+  const found = valueOf(ports.codeHost.carPr(Number(pr)));
+  if (!found) throw new Error(`no PR #${pr} on GitHub`);
+  const node = prNode(found);
+  const named = found.closes.issues?.length ? null : namedIssue(node);
+  if (named) {
+    // A number that is no issue leaves the car without one; it must not lose the PR's own row and events.
+    try {
+      const issue = valueOf(ports.tracker.carIssue(named));
+      node.namedIssue = issue && issueNode(issue);
+    } catch {
+      node.namedIssue = null;
     }
   }
-  const merge = node.mergeCommit?.oid;
-  const checkRuns = merge ? (gh(['api', `repos/${repo.owner.login}/${repo.name}/commits/${merge}/check-runs?per_page=100&filter=all`])?.check_runs ?? []) : [];
-  return { node, checkRuns };
+  return { node, checkRuns: found.mergeCommit ? appRunsAt(found.mergeCommit, { ports }) : [] };
 }
 
 // null when unreadable: the columns then say only what a line set, never a guess.
@@ -188,10 +139,10 @@ async function rowsOf(node, checkRuns, { source, env, defaultsImpl, ranImpl, ses
 }
 
 // Never throws. Outside the developer's session the developer columns are null and cars_latest keeps an earlier row's.
-/** @param {number | string} pr @param {{ gh?: typeof ghJson, recordImpl?: typeof record, source?: string, env?: NodeJS.ProcessEnv, defaultsImpl?: typeof settingsDefaults, ranImpl?: typeof developerRan, sessionsImpl?: typeof sessionUsage, repair?: boolean, warn?: (line: string) => void, railgunImpl?: typeof recordRailgun, capImpl?: typeof carMaxCodeLines }} [opts] */
-export async function syncPr(pr, { gh, recordImpl = record, source = 'sync', env = process.env, defaultsImpl = settingsDefaults, ranImpl = developerRan, sessionsImpl = sessionUsage, repair = false, warn = (line) => process.stderr.write(`== quality data: PR #${pr}: ${line}\n`), railgunImpl = recordRailgun, capImpl = carMaxCodeLines } = {}) {
+/** @param {number | string} pr @param {{ gh?: import('./host.mjs').Gh, ports?: import('../lib/code-host/hosts.mjs').Ports, recordImpl?: typeof record, source?: string, env?: NodeJS.ProcessEnv, defaultsImpl?: typeof settingsDefaults, ranImpl?: typeof developerRan, sessionsImpl?: typeof sessionUsage, repair?: boolean, warn?: (line: string) => void, railgunImpl?: typeof recordRailgun, capImpl?: typeof carMaxCodeLines }} [opts] */
+export async function syncPr(pr, { gh, ports, recordImpl = record, source = 'sync', env = process.env, defaultsImpl = settingsDefaults, ranImpl = developerRan, sessionsImpl = sessionUsage, repair = false, warn = (line) => process.stderr.write(`== quality data: PR #${pr}: ${line}\n`), railgunImpl = recordRailgun, capImpl = carMaxCodeLines } = {}) {
   try {
-    const { node, checkRuns } = fetchCar(pr, { gh });
+    const { node, checkRuns } = fetchCar(pr, { gh, ports });
     restRead(pr, node);
     const { car, events } = await rowsOf(node, checkRuns, { source, env, defaultsImpl, ranImpl, sessionsImpl, repair, warn, capImpl });
     const result = await recordCar(car, events, { recordImpl });

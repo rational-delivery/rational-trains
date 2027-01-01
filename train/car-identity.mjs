@@ -9,12 +9,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { HOSTS, remoteOf, slugOf } from '../lib/code-host/remotes.mjs';
 import { config as deployment } from '../lib/config.mjs';
 import { loadFacts } from '../lib/product.mjs';
-import { ConfigError, isMainModule, parseRemote, REGISTRY } from '../lib/settings.mjs';
+import { ConfigError, isMainModule, REGISTRY } from '../lib/settings.mjs';
 import { gitFacts, refusals } from './push-guard.mjs';
 
 export const SELF = fileURLToPath(import.meta.url);
+
+/** The one host the identity serves. */
+const { host: HOST, origin: ORIGIN, ssh: SSH } = HOSTS.github;
 
 /** Nothing that authenticates: an allowlist, never a denylist. */
 const KEPT = Object.freeze(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LANGUAGE', 'TERM', 'TZ', 'TMPDIR', 'COLUMNS', 'NO_COLOR', 'FORCE_COLOR']);
@@ -56,9 +60,9 @@ export const secretNames = (names) => [...names].filter((n) => !OWN.includes(n) 
 /** @param {string} text */
 export function repoOf(text) {
   const t = String(text ?? '').trim();
-  const remote = parseRemote(t);
-  if (remote) return `${remote.owner}/${remote.name}`.toLowerCase();
-  const m = /^(?:github\.com\/)?([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?$/.exec(t);
+  const remote = remoteOf(t);
+  if (remote) return remote.host === HOST ? slugOf(remote).toLowerCase() : null;
+  const m = /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?$/.exec(t.startsWith(`${HOST}/`) ? t.slice(HOST.length + 1) : t);
   return m ? `${m[1]}/${m[2]}`.toLowerCase() : null;
 }
 
@@ -79,6 +83,15 @@ const redacted = (text) =>
     const at = authority.lastIndexOf('@');
     return at > 0 ? `${scheme}<redacted>${authority.slice(at)}` : all;
   });
+
+/** An address a refusal names: without its user's part, its query and its fragment, each of which may be a secret. @param {string} text */
+export function addressShown(text) {
+  const t = text.trim();
+  if (!/^(?:https?:|[a-z][a-z0-9+.-]*:\/\/)/i.test(t)) return t.replace(/[?#].*$/s, '').replace(/^[^/]*@/, '').slice(0, 80);
+  if (!URL.canParse(t)) return 'an address that does not read';
+  const { protocol, host, pathname } = new URL(t);
+  return `${protocol}//${host}${pathname}`.slice(0, 80);
+}
 
 /** One line each, never the secret. @param {string} listing @returns {string[]} */
 export function passwordUrls(listing) {
@@ -154,8 +167,7 @@ export function laneEnv({ base, identity, token, home, user = {} }) {
     ['credential.useHttpPath', 'true'],
     // git itself stops at a URL with a password in it, for one this file never read: a URL on a command line.
     ['transfer.credentialsInUrl', 'die'],
-    ['url.https://github.com/.insteadOf', 'git@github.com:'],
-    ['url.https://github.com/.insteadOf', 'ssh://git@github.com/'],
+    ...SSH.map((form) => /** @type {[string, string]} */ ([`url.${ORIGIN}.insteadOf`, form])),
     ['core.hooksPath', path.join(home, 'hooks')],
   ];
   if (user.name) git.push(['user.name', user.name]);
@@ -171,11 +183,24 @@ export function laneEnv({ base, identity, token, home, user = {} }) {
     GIT_SSH_COMMAND: `${node} ${self} refuse-ssh`,
     GH_TOKEN: token,
     GH_REPO: identity.repo,
-    GH_HOST: 'github.com',
+    GH_HOST: HOST,
     GH_CONFIG_DIR: path.join(home, 'gh'),
     GH_PROMPT_DISABLED: '1',
   });
   return env;
+}
+
+/** The short options of gh that take a value, beside those of every command: what follows one in its token is that value. */
+const GH_VALUED = new Map(Object.entries({
+  ...{ 'issue list': 'aAlLmSs', 'issue create': 'almpT', 'issue edit': 'm', 'issue close': 'cr', 'issue reopen': 'c' },
+  ...{ 'pr list': 'aABHlLSs', 'pr diff': 'e', 'pr checks': 'i', 'pr create': 'aBHlmprT', 'pr edit': 'Bm', 'pr close': 'c', 'pr reopen': 'c', 'pr merge': 'A' },
+}));
+
+/** What follows the R of a bunch of short options (`-cR`), less the one `=` gh drops, null where it names no repository. An option not known to take a value is taken for a switch, so a doubt is refused. @param {string} token @param {string[]} args */
+function bunchedRepo(token, [group, verb]) {
+  const [, before, after] = /^-([a-zA-Z]*?)R(.*)$/s.exec(token) ?? [];
+  const valued = group === 'api' ? GH_API_VALUED.short : `bFqt${GH_VALUED.get(`${group} ${verb}`) ?? ''}`;
+  return before === undefined || [...before].some((o) => valued.includes(o)) ? null : after.replace(/^=(?=.)/s, '');
 }
 
 /** @param {string[]} args */
@@ -184,9 +209,10 @@ export function ghRepos(args) {
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i];
     if (a === '--') break;
-    if (a === '-R' || a === '--repo') out.push(args[i + 1] ?? '');
+    const bunched = bunchedRepo(a, args);
+    if (a === '--repo') out.push(args[i + 1] ?? '');
     else if (a.startsWith('--repo=')) out.push(a.slice('--repo='.length));
-    else if (/^-R./.test(a)) out.push(a.slice(2));
+    else if (bunched !== null) out.push(bunched || (args[i + 1] ?? ''));
   }
   return out;
 }
@@ -210,7 +236,7 @@ const GH_API_BODY = Object.freeze(['f', 'F', 'field', 'raw-field', 'input']);
 /**
  * As gh reads it: every option takes its value first, and the endpoint is the first argument left over.
  * @param {string[]} args
- * @returns {{ method: string | null, body: boolean, endpoint: string | null, fields: { typed: boolean, key: string, value: string }[], input: boolean }}
+ * @returns {{ method: string | null, body: boolean, endpoint: string | null, hostname: string | null, fields: { typed: boolean, key: string, value: string }[], input: boolean }}
  */
 function ghApiCall(args) {
   /** @type {string | null} */
@@ -219,12 +245,15 @@ function ghApiCall(args) {
   let input = false;
   /** @type {string | null} */
   let endpoint = null;
+  /** @type {string | null} */
+  let hostname = null;
   /** @type {{ typed: boolean, key: string, value: string }[]} */
   const fields = [];
   /** @param {string} name @param {string} value */
   const take = (name, value) => {
     if (name === 'X' || name === 'method') method = value;
     if (GH_API_BODY.includes(name)) body = true;
+    if (name === 'hostname') hostname = value;
     if (name === 'input') input = true;
     else if (GH_API_BODY.includes(name)) {
       const eq = value.indexOf('=');
@@ -256,7 +285,7 @@ function ghApiCall(args) {
       }
     } else endpoint ??= a;
   }
-  return { method, body, endpoint, fields, input };
+  return { method, body, endpoint, hostname, fields, input };
 }
 
 /**
@@ -291,8 +320,80 @@ export function ghRefusal(args) {
   // gh api writes when a method says so, or when it is given fields or an input (it then POSTs).
   const writes = m != null ? m !== 'GET' : call.body;
   const route = call.endpoint ?? '';
-  if (writes && /(?:^|\/)git\/refs(?:[/?#]|$)|\/merges?(?:[/?#]|$)/i.test(route)) return `gh api ${route.slice(0, 80)}: a ref or a merge is not a car's to write`;
+  if (writes && /(?:^|\/)git\/refs(?:[/?#]|$)|\/merges?(?:[/?#]|$)/i.test(route)) return `gh api ${addressShown(route)}: a ref or a merge is not a car's to write`;
   return null;
+}
+
+/** `repo` is owner/name, null for the deployment's own, '' for none. @typedef {{ text: string, host: string, repo: string | null }} Target */
+
+/** @param {string} text @returns {Target} */
+function routeTarget(text) {
+  const url = /^https?:/i.test(text) && URL.canParse(text) ? new URL(text) : null;
+  const host = !url || url.host === `api.${HOST}` ? HOST : url.host;
+  const route = (url?.pathname ?? text).replace(/^\//, '');
+  const [, owner, name] = /^repos\/([^/]+)\/([^/?#]+)/.exec(route) ?? [];
+  // A client may fold `..` away, and then the route is another repository's.
+  if (!owner || /(?:^|\/)(?:\.|%2e){2}(?:\/|$)/i.test(route)) return { text, host, repo: route === 'rate_limit' ? null : '' };
+  return { text, host, repo: /^(?:\{owner\}|:owner)$/.test(owner) && /^(?:\{repo\}|:repo)$/.test(name) ? null : repoOf(`${owner}/${name}`) ?? '' };
+}
+
+/** The options whose value is a person's text or a filter, where an address names nothing the call goes to. */
+const TEXT_OPTIONS = Object.freeze(['--body', '-b', '--title', '-t', '--comment', '--search', '-S', '--jq', '-q', '--template', '--subject']);
+
+/** A web address given in place of a number. @param {string[]} args @returns {Target[]} */
+function addressTargets(args) {
+  return args.flatMap((a, i) => {
+    const text = a.replace(/^--[a-z-]+=/, '');
+    const option = text === a ? args[i - 1] : a.slice(0, a.length - text.length - 1);
+    const closing = option === '-c' && ['close', 'reopen'].includes(args[1]);
+    if (!/^https?:\/\/\S+$/i.test(text) || !URL.canParse(text) || TEXT_OPTIONS.includes(option) || closing) return [];
+    const { host, pathname } = new URL(text);
+    return [{ text, host, repo: repoOf(pathname.split('/').slice(1, 3).join('/')) ?? '' }];
+  });
+}
+
+/** Every repository and host the arguments of train/host.mjs name. @param {string[]} args @returns {Target[]} */
+export function targetsOf(args) {
+  const rest = args.slice(1);
+  const named = ghRepos(args).map((text) => ({ text, host: remoteOf(text)?.host ?? (text.split('/').length === 3 ? text.split('/')[0].toLowerCase() : HOST), repo: repoOf(text) ?? '' }));
+  if (args[0] !== 'api') return [...named, ...addressTargets(args)];
+  const { endpoint, hostname } = ghApiCall(rest);
+  return [...named, ...(hostname == null ? [] : [{ text: hostname, host: hostname.toLowerCase(), repo: null }]), routeTarget(endpoint ?? '')];
+}
+
+/** The same for train/host.mjs (#2921), and every other repository and host. @param {string[]} args @param {string} repo @returns {string | null} */
+export function hostRefusal(args, repo) {
+  // gh finds its verb past an option before it, so one there could hide a merge from the check.
+  if (args.slice(0, args[0] === 'api' ? 1 : 2).some((a) => a.startsWith('-'))) return 'an option before the command: the command comes first';
+  const refused = ghRefusal(args);
+  if (refused) return refused.replace(/^gh /, 'host.mjs ');
+  if (args[0] === 'api' && /^(?:https?:\/\/[^/]+)?\/?(?:api\/)?graphql\/?$/i.test(ghApiCall(args.slice(1)).endpoint ?? '')) return 'host.mjs api graphql: a query can name any repository, which this guard cannot read: read over REST, or with issue view and pr view';
+  const other = targetsOf(args).filter((t) => t.host !== HOST || (t.repo !== null && t.repo !== repo));
+  return other.length ? `host.mjs names ${other.map((t) => JSON.stringify(addressShown(t.text))).join(', ')}, not ${repo}, the one repository this car's identity serves` : null;
+}
+
+/** The arguments of train/host.mjs in a command that runs it, from whatever folder; null for any other. @param {string[]} command @param {string} worktree @returns {string[] | null} */
+export function hostArgs(command, worktree) {
+  const at = command.findIndex((a) => /(?:^|\/)host\.mjs$/.test(a) && path.resolve(worktree, a).endsWith('/train/host.mjs'));
+  if (at < 0) return null;
+  const node = command.slice(0, at).findLastIndex((a) => /^node(?:js)?$/.test(path.basename(a)));
+  if (at !== 0 && node < 0) return null;
+  if (at !== 0 && node !== at - 1) {
+    if (!command[node + 1].startsWith('-')) return null; // another script's argument
+    throw new ConfigError('refused: node options before host.mjs: run it as node <path>/train/host.mjs <arguments>');
+  }
+  return command.slice(at + 1);
+}
+
+/** Why the car's identity does not run a command, or null. @param {string[]} command @param {string} worktree @param {string} repo @returns {string | null} */
+function commandRefusal(command, worktree, repo) {
+  const host = hostArgs(command, worktree);
+  if (host) return hostRefusal(host, repo);
+  if (path.basename(command[0]) !== 'gh') return null;
+  const notOurs = ghRefusal(command.slice(1));
+  if (notOurs) return notOurs;
+  const other = ghRepos(command.slice(1)).filter((r) => repoOf(r) !== repo);
+  return other.length ? `gh names ${other.map((r) => JSON.stringify(addressShown(r))).join(', ')}, not ${repo}, the one repository this car's identity serves` : null;
 }
 
 /**
@@ -342,10 +443,10 @@ const attributes = (text) => Object.fromEntries(text.split('\n').filter((l) => l
  */
 export function credentialAnswer({ input, repo, token }) {
   const a = attributes(input);
-  const asked = a.protocol === 'https' && a.host === 'github.com' ? repoOf(a.path ?? '') : null;
+  const asked = a.protocol === 'https' && a.host === HOST ? repoOf(a.path ?? '') : null;
   if (asked !== repo) {
     const what = a.host ? `${a.protocol ?? '?'}://${a.host}/${a.path ?? '(no path)'}` : 'a request with no host';
-    return { stdout: 'quit=1\n', stderr: `car identity: refused: ${what} is not https://github.com/${repo}, the one repository this car's identity serves\n` };
+    return { stdout: 'quit=1\n', stderr: `car identity: refused: ${what} is not ${ORIGIN}${repo}, the one repository this car's identity serves\n` };
   }
   return { stdout: `username=x-access-token\npassword=${token()}\n`, stderr: '' };
 }
@@ -496,12 +597,8 @@ function main(argv, { stdin = () => fs.readFileSync(0, 'utf8') } = {}) {
         // Any command, not only git's: gh and a script push through git too.
         const leaks = credentialLeaks({ worktree, env: lane.env, command });
         if (leaks.length) throw new ConfigError(`refused: ${leaks.join('; ')}. A car pushes with its own token alone: take the password out of the URL`);
-        if (path.basename(command[0]) === 'gh') {
-          const notOurs = ghRefusal(command.slice(1));
-          if (notOurs) throw new ConfigError(`refused: ${notOurs}`);
-          const other = ghRepos(command.slice(1)).filter((r) => repoOf(r) !== identity.repo);
-          if (other.length) throw new ConfigError(`refused: gh names ${other.map((r) => JSON.stringify(r.slice(0, 80))).join(', ')}, not ${identity.repo}, the one repository this car's identity serves`);
-        }
+        const notOurs = commandRefusal(command, worktree, identity.repo);
+        if (notOurs) throw new ConfigError(`refused: ${notOurs}`);
         const r = spawnSync(command[0], command.slice(1), { cwd: worktree, env: lane.env, stdio: 'inherit' });
         if (r.error) throw new ConfigError(`${command[0]} did not start: ${r.error.message}`);
         return r.status ?? 1;

@@ -6,10 +6,8 @@ import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 
 import { gcloudToken, ofRepo, query } from './journal.mjs';
-import { parentOf, subIssuesOf } from '../lib/code-host/github/issues.mjs';
-import { ghText as ghRouted } from './gh.mjs';
-import { readBatch } from '../lib/code-host/github/batch.mjs';
-import { fieldList, valuesMutation, writeValues } from '../lib/code-host/github/board.mjs';
+import { hostText, portsOn } from './host.mjs';
+import { boards, valueOf } from '../lib/code-host/hosts.mjs';
 import { readCar, rememberCostRows } from './car-summary.mjs';
 import { diffFiles, humanHours, isReleaseHead } from './human.mjs';
 import { checkLedgers, functionsDir, migrationsDir, PROJECTS, readToken } from './migration-ledger.mjs';
@@ -25,25 +23,26 @@ import { closeOutSteps, readCloseOuts, readJournal } from '../train/render.mjs';
 import { boxesFrom } from '../train/holds.mjs';
 import { saidLine } from '../train/head-lines.mjs';
 import { stepStates } from '../train/watch/train-closeout.mjs';
-import { config, timeZone } from '../lib/config.mjs';
+import { timeZone } from '../lib/config.mjs';
 import { ownIssueRefs, planRow, thisRepo } from '../lib/issue-refs.mjs';
 import { product, REPO_ROOT } from '../lib/product.mjs';
 import { isMain } from '../lib/main.mjs';
 import { bqIso, bqMs } from '../lib/time.mjs';
-import { boardFields, boardOn, fieldOf, ghText, itemState, same } from './board.mjs';
+import { boardFields, boardOn, fieldOf, itemState, same } from './board.mjs';
 import { cutName, ensureTrainOptionNamed, isTrain, KIND_MARKS, recordedFacts, renameTrainOptions, trainLabel, versionRange, withMark } from './train-options.mjs';
 export { BOARD, boardFields, boardOn, fieldOf, itemOf, itemState, same, valuesOf } from './board.mjs';
 export { carFields, combineCars, flakyRuns, manualCarValues, share, testsPassedPct } from './board-values.mjs';
 // A train, car issue or PR number is its repository's: without it another deployment's PR would be read as this one's.
 const MINE = ofRepo();
 export { ensureTrainOption, ensureTrainOptionNamed, hasMark, KIND_MARKS, MANUAL_MARK, numberOf, optionName, orphanOption, placeOption, readTrainOptions, renameTrainOptions, sameName, TRAIN_MARK, trainDescription, trainLabel, withFlagsOf, withMark, withVersionOf } from './train-options.mjs';
+const { fieldList, valuesMutation, writeValues } = boards;
 const { Train, ...METRICS } = fieldTypes((f) => f.writer === 'metrics');
 // Train last: mutationFor names each write by its place.
 export const FIELDS = { ...METRICS, Train };
 
 const num = (v) => (v == null || v === '' ? null : Number(v));
 
-/** The values that differ from `current`, each a write the board module sends; an unknown clears its field. @returns {import('../lib/code-host/github/board.mjs').Write[]} */
+/** The values that differ from `current`, each a write the board module sends; an unknown clears its field. @returns {import('./board.mjs').Write[]} */
 export function writesFor({ fieldIds, values, current = null }) {
   return Object.entries(FIELDS).flatMap(([name, type], i) => {
     const fieldId = fieldIds[name];
@@ -186,6 +185,13 @@ export function diffLinesOf({ pr, view, merge = null, diffImpl = diffFiles, warn
   const lines = commit ? diffImpl(commit) : null;
   if (commit && !lines) warn(`== human equivalent: PR #${pr}: merge commit ${String(commit).slice(0, 8)} not readable with git; no moved lines found\n`);
   return lines;
+}
+
+/** A pull request's branch, merge commit and first hundred files. @param {number | string} pr @param {{ gh?: import('./host.mjs').Gh }} [o] */
+export function prView(pr, { gh } = {}) {
+  const p = valueOf(portsOn(gh).codeHost.pr(Number(pr), ['files', 'branch', 'mergeCommit']));
+  if (!p) throw new Error(`no PR #${pr}`);
+  return { files: p.files, headRefName: p.branch, mergeCommit: p.mergeCommit ? { oid: p.mergeCommit } : null };
 }
 
 export const GITHUB_FILE_CAP = 100;
@@ -369,23 +375,22 @@ export function planRoster(body, repo = thisRepo()) {
 }
 
 // The one place a train issue's body is read for Train Guard.
-/** #2293: `gh` passes its options on, so the reader's REST form is the transport's to take. */
-export function readTrain(train, { gh = ghRouted } = {}) {
-  // Every page: the first 100 alone hid a manual car past them.
-  const { issue, nodes } = subIssuesOf(train, ['number', 'title', 'state'], { own: ['title', 'body', 'createdAt'], gh });
+/** @param {number} train @param {{ gh?: import('./host.mjs').Gh, tracker?: import('../lib/code-host/port.mjs').IssueTracker }} [o] */
+export function readTrain(train, { gh, tracker = portsOn(gh).tracker } = {}) {
+  const { issue, cars } = valueOf(tracker.withCars(Number(train), ['title', 'body', 'createdAt'], ['number', 'title', 'state']));
   return {
     title: issue.title,
     body: issue.body,
     createdAt: issue.createdAt,
     planned: planOrder(issue.body),
     roster: planRoster(issue.body),
-    cars: nodes.map((n) => n.number),
-    subIssues: nodes.map((n) => ({ number: n.number, title: n.title ?? null, open: n.state == null ? null : n.state === 'OPEN' })),
+    cars: cars.map((n) => n.number),
+    subIssues: cars.map((n) => ({ number: n.number, title: n.title ?? null, open: n.state == null ? null : n.state === 'OPEN' })),
   };
 }
 
 // Every filed close-out by its train, each step as the close-out strip reads it and every numbered box as the closer does (#1113); throws when they cannot be read.
-export const closeOutStates = ({ gh = ghText } = {}) => new Map([...readCloseOuts({ gh })].map(([train, c]) => [train, { number: c.number, steps: stepStates(c.body), boxes: boxesFrom(closeOutSteps(c.body)), open: c.open }]));
+export const closeOutStates = ({ gh = hostText } = {}) => new Map([...readCloseOuts({ gh })].map(([train, c]) => [train, { number: c.number, steps: stepStates(c.body), boxes: boxesFrom(closeOutSteps(c.body)), open: c.open }]));
 
 // relabel only when every input was read, so a failed read never renames it back.
 export function labelOf({ train, issue, started, versions, registry = readRegistry(), manual = null, facts = null }) {
@@ -457,84 +462,47 @@ export function manualOf({ body = null, cars = null, migrations = null, function
   return { manual: open.length ? true : unread.length ? null : false, open, done, unread };
 }
 
-const repoPath = () => `repos/${config().repo}`;
-const REST_CHANGE = { added: 'ADDED', removed: 'DELETED', renamed: 'RENAMED', modified: 'MODIFIED', copied: 'COPIED', changed: 'CHANGED' };
+/** The host's answer, or an error that names what was not read. @template T @param {import('../lib/code-host/port.mjs').Result<T>} said @param {string} what @returns {T} */
+function readAs(said, what) {
+  if (said.ok) return said.value;
+  throw new Error(`${what} could not be read (${/** @type {import('../lib/code-host/port.mjs').Refusal} */ (said).reason})`);
+}
 
-// Throws rather than return a list it is not sure of.
-export function prFiles(prs, { gh = ghRouted } = {}) {
-  const out = [];
+const CHANGE_SAID = Object.freeze({ added: 'ADDED', removed: 'DELETED', renamed: 'RENAMED', modified: 'MODIFIED' });
+
+/** Throws rather than return a list it is not sure of. @param {(number | string)[]} prs @param {{ gh?: import('./host.mjs').Gh }} [o] */
+export function prFiles(prs, { gh } = {}) {
   const numbers = [...new Set(prs.map(Number))].filter(Number.isFinite);
-  for (let i = 0; i < numbers.length; i += 25) {
-    const chunk = numbers.slice(i, i + 25);
-    const parts = chunk.map((n) => `p${n}: pullRequest(number: ${n}) { merged mergedAt baseRefName files(first: 100) { totalCount nodes { path changeType } } }`);
-    const r = readBatch(parts.join(' '), { gh });
-    const repo = r?.data?.repository;
-    if (r?.errors?.length || !repo) throw new Error(`the train's PRs could not be read (${r?.errors?.[0]?.message ?? 'no answer'})`);
-    for (const n of chunk) {
-      const pr = repo[`p${n}`];
-      if (!pr?.files) throw new Error(`PR #${n} could not be read`);
-      if (!pr.merged) continue;
-      let files = pr.files.nodes.map((f) => ({ path: f.path, change: f.changeType }));
-      if (pr.files.totalCount > files.length) {
-        files = gh(['api', '--paginate', `${repoPath()}/pulls/${n}/files?per_page=100`, '--jq', '.[] | [.status, .filename] | @tsv'])
-          .split('\n')
-          .filter(Boolean)
-          .map((l) => l.split('\t'))
-          .map(([status, path]) => ({ path, change: REST_CHANGE[status] ?? 'MODIFIED' }));
-        if (files.length < pr.files.totalCount) throw new Error(`PR #${n}: ${files.length} of its ${pr.files.totalCount} files read`);
-      }
-      out.push(...files.map((f) => ({ pr: n, mergedAt: pr.mergedAt, base: pr.baseRefName ?? null, ...f })));
-    }
-  }
-  return out;
+  if (!numbers.length) return [];
+  return valueOf(portsOn(gh).codeHost.pathsOf(numbers)).flatMap((p) => p.files.map((f) => ({ pr: p.number, mergedAt: p.mergedAt, base: p.base, path: f.path, change: CHANGE_SAID[f.change] })));
 }
 
-// Throws rather than return a list it is not sure of.
-export function branchPrs(branches, { gh = ghText } = {}) {
-  const out = [];
-  for (const branch of [...new Set(branches)].filter(Boolean)) {
-    const text = gh(['api', '--paginate', `${repoPath()}/pulls?state=closed&base=${encodeURIComponent(branch)}&per_page=100`, '--jq', '.[] | select(.merged_at != null) | .number']);
-    const lines = String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
-    if (!lines.every((l) => /^\d+$/.test(l))) throw new Error(`the PRs merged into ${branch} could not be read`);
-    out.push(...lines.map(Number));
-  }
-  return [...new Set(out)];
+/** Throws rather than return a list it is not sure of. @param {(string | null)[]} branches @param {{ gh?: import('./host.mjs').Gh }} [o] */
+export function branchPrs(branches, { gh } = {}) {
+  const wanted = [...new Set(branches)].filter(Boolean);
+  if (!wanted.length) return [];
+  const { codeHost } = portsOn(gh);
+  return [...new Set(wanted.flatMap((base) => readAs(codeHost.prs({ state: 'merged', base }, ['number']), `the PRs merged into ${base}`).map((p) => p.number)))];
 }
 
-const notFound = (error) => /HTTP 404|Not Found/i.test(`${error?.stderr ?? ''} ${error?.message ?? ''}`);
-
-// Throws when unsure. A squash-merged branch left undeleted stays "ahead": its tip being a merged PR's head makes it main's.
-export function truthRef(bases, { gh = ghText } = {}) {
+/** Throws when unsure. A squash-merged branch left undeleted stays "ahead": its tip being a merged PR's head makes it main's. @param {(string | null)[]} bases @param {{ gh?: import('./host.mjs').Gh }} [o] */
+export function truthRef(bases, { gh } = {}) {
   for (const branch of [...new Set(bases)].filter((b) => b && b !== 'main')) {
-    let ahead;
-    try {
-      ahead = gh(['api', `${repoPath()}/compare/main...${branch}`, '--jq', '.ahead_by']);
-    } catch (error) {
-      if (notFound(error)) continue;
-      throw error;
-    }
-    if (!/^\d+$/.test(String(ahead).trim())) throw new Error(`main...${branch} could not be compared`);
-    if (Number(ahead) > 0 && !mergedTip(branch, { gh })) return branch;
+    if ((valueOf(portsOn(gh).codeHost.ahead('main', branch)) ?? 0) > 0 && !mergedTip(branch, { gh })) return branch;
   }
   return 'main';
 }
 
-export function mergedTip(branch, { gh = ghText } = {}) {
-  const tip = String(gh(['api', `${repoPath()}/branches/${branch}`, '--jq', '.commit.sha'])).trim();
-  if (!/^[0-9a-f]{40}$/.test(tip)) throw new Error(`${branch}'s tip could not be read`);
-  const heads = JSON.parse(gh(['api', `${repoPath()}/pulls?state=closed&base=main&head=${config().repoOwner}:${branch}&per_page=100`, '--jq', '[.[] | select(.merged_at != null) | .head.sha]']) || 'null');
-  if (!Array.isArray(heads)) throw new Error(`the PRs of ${branch} into main could not be read`);
-  return heads.includes(tip);
+/** @param {string} branch @param {{ gh?: import('./host.mjs').Gh }} [o] */
+export function mergedTip(branch, { gh } = {}) {
+  const { codeHost } = portsOn(gh);
+  const tip = readAs(codeHost.commit(`refs/heads/${branch}`), `${branch}'s tip`)?.sha;
+  if (!tip) throw new Error(`${branch}'s tip could not be read`);
+  return readAs(codeHost.prs({ state: 'merged', base: 'main', branch, own: true }, ['head']), `the PRs of ${branch} into main`).some((p) => p.head === tip);
 }
 
-export function namesAt(ref, dir, { gh = ghText } = {}) {
-  try {
-    return new Set(gh(['api', `${repoPath()}/contents/${dir}?ref=${ref}`, '--jq', '.[].name']).split('\n').map((l) => l.trim()).filter(Boolean));
-  } catch (error) {
-    if (notFound(error)) return new Set();
-    throw error;
-  }
-}
+/** @param {string} ref @param {string} dir @param {{ gh?: import('./host.mjs').Gh }} [o] */
+export const namesAt = (ref, dir, { gh } = {}) => new Set(valueOf(portsOn(gh).codeHost.namesAt(dir, ref)) ?? []);
 
 const MIGRATION_NAME = /^((\d{14})_[a-z0-9_]+\.sql)$/;
 const FUNCTION_NAME = /^([^_/][^/]*)\/./;
@@ -590,8 +558,8 @@ async function storedPrs(train, given, { queryImpl, token, from }) {
 }
 
 // `journal` and `stored` (the car PRs cars_latest holds) come read for many trains at once (#1332); null is a failed read.
-/** @param {number} train @param {{ issue?: ReturnType<typeof readTrain> | null, gh?: typeof ghText, queryImpl?: typeof query, token?: string, ledgerImpl?: typeof checkLedgers, functionsImpl?: typeof deployedFunctions, journal?: import('../train/render.mjs').Journal | null, journalImpl?: typeof readJournal, stored?: number[] | null } & import('./journal.mjs').From} [opts] */
-export async function readManual(train, { issue = null, gh = ghRouted, queryImpl = query, token, ledgerImpl = checkLedgers, functionsImpl = deployedFunctions, journal, journalImpl = readJournal, stored, from } = {}) {
+/** @param {number} train @param {{ issue?: ReturnType<typeof readTrain> | null, gh?: typeof hostText, queryImpl?: typeof query, token?: string, ledgerImpl?: typeof checkLedgers, functionsImpl?: typeof deployedFunctions, journal?: import('../train/render.mjs').Journal | null, journalImpl?: typeof readJournal, stored?: number[] | null } & import('./journal.mjs').From} [opts] */
+export async function readManual(train, { issue = null, gh = hostText, queryImpl = query, token, ledgerImpl = checkLedgers, functionsImpl = deployedFunctions, journal, journalImpl = readJournal, stored, from } = {}) {
   let read = issue;
   try {
     read ??= readTrain(train, { gh });
@@ -662,23 +630,27 @@ export async function trainStart(train, { token, queryImpl = query, from = 'read
   return row?.started ?? null;
 }
 
-/** Its mark is written from what it reads, so it reads the write store (#1445). @param {number} train @param {{ gh?: typeof ghText, token?: string, manualImpl?: typeof readManual }} [opts] */
-export async function markTrain(train, { gh = ghText, token, manualImpl = readManual } = {}) {
+/** Its mark is written from what it reads, so it reads the write store (#1445). @param {number} train @param {{ gh?: typeof hostText, token?: string, manualImpl?: typeof readManual }} [opts] */
+export async function markTrain(train, { gh = hostText, token, manualImpl = readManual } = {}) {
   const { manual } = await manualImpl(Number(train), { gh, token, from: 'write' });
   if (manual == null || !boardOn()) return { manual, renamed: false };
   const renamed = renameTrainOptions((o) => (isTrain(o, train) ? withMark(o.name, manual === true) : null), { gh });
   return { manual, renamed: renamed.size > 0 };
 }
 
-export { parentOf };
+/** The train an issue is a car of, null for none. @param {number} issue @param {{ gh?: import('./host.mjs').Gh }} [o] */
+export const parentOf = (issue, { gh } = {}) => valueOf(portsOn(gh).tracker.trainOf(Number(issue)));
 
 // Never throws. With post, its train's mark follows at once: closing the car was seen only by the next relabel.
-/** @param {number} issue @param {{ post?: boolean, gh?: typeof ghText, queryImpl?: typeof query, sessionsImpl?: typeof sessionUsage, recordImpl?: typeof record, token?: string, train?: number, markImpl?: typeof markTrain }} [opts] */
-export async function manualCarFields(issue, { post = false, gh = ghRouted, queryImpl = query, sessionsImpl = sessionUsage, recordImpl = record, token, train, markImpl = markTrain } = {}) {
+/** @param {number} issue @param {{ post?: boolean, gh?: typeof hostText, queryImpl?: typeof query, sessionsImpl?: typeof sessionUsage, recordImpl?: typeof record, token?: string, train?: number, markImpl?: typeof markTrain }} [opts] */
+export async function manualCarFields(issue, { post = false, gh = hostText, queryImpl = query, sessionsImpl = sessionUsage, recordImpl = record, token, train, markImpl = markTrain } = {}) {
   try {
     const n = Number(issue);
     const auth = token ?? (queryImpl === query ? gcloudToken() : undefined);
-    const { closedAt } = JSON.parse(gh(['issue', 'view', String(n), '--json', 'closedAt']));
+    const { tracker } = portsOn(gh);
+    const read = valueOf(tracker.issue(n, ['closedAt']));
+    if (!read) throw new Error(`no issue #${n}`);
+    const { closedAt } = read;
     const events = await queryImpl(`SELECT event_id, stage, ts, detail FROM \`{{project}}.{{dataset}}.car_events_latest\` WHERE detail = '#${n}' AND stage IN ('status_in_progress', 'status_ready', 'status_done') AND ${MINE}`, { token: auth, from: 'write' });
     const observed = post ? await observeStatus(n, { gh, recordImpl, source: 'project-fields' }) : null;
     const session = (await sessionsImpl()).get(n) ?? null;
@@ -690,7 +662,7 @@ export async function manualCarFields(issue, { post = false, gh = ghRouted, quer
     writeValues({ projectId, itemId, writes: writesFor({ fieldIds, values: { ...values, Train: current.Train ?? null }, current }) }, { gh });
     let mark = null;
     try {
-      const of = train ?? parentOf(n, { gh });
+      const of = train ?? valueOf(tracker.trainOf(n));
       if (of) mark = { train: Number(of), ...(await markImpl(Number(of), { gh, token: auth })) };
     } catch (error) {
       process.stderr.write(`== board fields: manual car #${n}: its train's mark not checked (${String(error?.message ?? error).split('\n')[0].slice(0, 160)}); train-marks.mjs --train <N> --post sets it\n`);
@@ -704,17 +676,12 @@ export async function manualCarFields(issue, { post = false, gh = ghRouted, quer
 }
 
 // Never throws. A backstop for a session that forgot `--car N`.
-/** @param {number} train @param {{ gh?: typeof ghText, queryImpl?: typeof query, token?: string, fill?: typeof manualCarFields }} [opts] */
-export async function fillManualCars(train, { gh = ghText, queryImpl = query, token, fill = manualCarFields } = {}) {
+/** @param {number} train @param {{ gh?: typeof hostText, queryImpl?: typeof query, token?: string, fill?: typeof manualCarFields }} [opts] */
+export async function fillManualCars(train, { gh = hostText, queryImpl = query, token, fill = manualCarFields } = {}) {
   if (!boardOn()) return [];
   try {
     const auth = token ?? (queryImpl === query ? gcloudToken() : undefined);
-    // Every page: with no per_page GitHub gives 30.
-    const subs = gh(['api', '--paginate', `repos/${config().repo}/issues/${Number(train)}/sub_issues?per_page=100`, '--jq', '.[] | {number, state}'])
-      .split('\n')
-      .filter((l) => l.trim())
-      .flatMap((l) => [JSON.parse(l)].flat());
-    const closed = subs.filter((s) => s.state === 'closed').map((s) => Number(s.number));
+    const closed = valueOf(portsOn(gh).tracker.carsOf(Number(train), ['number', 'state'])).filter((c) => c.state === 'CLOSED').map((c) => c.number);
     if (!closed.length) return [];
     const withPr = new Set((await queryImpl(`SELECT DISTINCT car_issue FROM \`{{project}}.{{dataset}}.cars_latest\` WHERE car_issue IN (${closed.join(', ')}) AND ${MINE}`, { token: auth, from: 'write' })).map((r) => Number(r.car_issue)));
     const filled = [];
@@ -731,8 +698,8 @@ export async function fillManualCars(train, { gh = ghText, queryImpl = query, to
 }
 
 // Never throws. With no board the journal holds every move already.
-/** @param {number} issue @param {{ gh?: typeof ghText, recordImpl?: typeof record, source?: string }} [opts] */
-export async function observeStatus(issue, { gh = ghText, recordImpl = record, source } = {}) {
+/** @param {number} issue @param {{ gh?: typeof hostText, recordImpl?: typeof record, source?: string }} [opts] */
+export async function observeStatus(issue, { gh = hostText, recordImpl = record, source } = {}) {
   if (!boardOn()) return null;
   try {
     const seen = readStatus(issue, { gh });
@@ -766,8 +733,8 @@ async function carTrain(train, { openedAt, projectId, fields, gh, startImpl, ver
 }
 
 // Never throws.
-/** @param {number} pr @param {{ post?: boolean, gh?: typeof ghText, readCarImpl?: typeof readCar, startImpl?: typeof trainStart, versionsImpl?: typeof trainVersions, queryImpl?: typeof query, sessionsImpl?: typeof sessionUsage, turnsImpl?: typeof readTurns, authorImpl?: typeof readAuthorRuns, recordImpl?: typeof record, manualImpl?: typeof readManual, diffImpl?: typeof diffFiles, priceImpl?: PriceRuns, token?: string }} [opts] */
-export async function projectFields(pr, { post = false, gh = ghRouted, readCarImpl = readCar, startImpl = trainStart, versionsImpl = trainVersions, queryImpl = query, sessionsImpl = sessionUsage, turnsImpl, authorImpl, recordImpl = record, manualImpl = readManual, diffImpl = diffFiles, priceImpl, token } = {}) {
+/** @param {number} pr @param {{ post?: boolean, gh?: typeof hostText, readCarImpl?: typeof readCar, startImpl?: typeof trainStart, versionsImpl?: typeof trainVersions, queryImpl?: typeof query, sessionsImpl?: typeof sessionUsage, turnsImpl?: typeof readTurns, authorImpl?: typeof readAuthorRuns, recordImpl?: typeof record, manualImpl?: typeof readManual, diffImpl?: typeof diffFiles, priceImpl?: PriceRuns, token?: string }} [opts] */
+export async function projectFields(pr, { post = false, gh = hostText, readCarImpl = readCar, startImpl = trainStart, versionsImpl = trainVersions, queryImpl = query, sessionsImpl = sessionUsage, turnsImpl, authorImpl, recordImpl = record, manualImpl = readManual, diffImpl = diffFiles, priceImpl, token } = {}) {
   try {
     const auth = token ?? (readCarImpl === readCar ? gcloudToken() : undefined);
     const from = 'write';
@@ -788,7 +755,7 @@ export async function projectFields(pr, { post = false, gh = ghRouted, readCarIm
       data.events = [...(data.events ?? []), observed];
       Object.assign(values, timings(data.events));
     }
-    const view = JSON.parse(gh(['pr', 'view', String(pr), '--json', 'files,headRefName,mergeCommit']));
+    const view = prView(pr, { gh });
     const head = view.headRefName ?? data.car.branch;
     const lines = isReleaseHead(head) ? null : diffLinesOf({ pr, view, merge: data.car.merge_commit, diffImpl });
     const { files } = completeFiles(view.files ?? [], lines);

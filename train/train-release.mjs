@@ -24,6 +24,8 @@ import { MANIFEST, TEXTS, withTemplates } from './setup/templates.mjs';
 import { TEMPLATE_DIR, TEMPLATES } from '../lib/issue-templates.mjs';
 import { noVersionFile, ORCA_MANIFEST, orcaVersion, releaseFiles, shortName, withManifestVersion } from './release-files.mjs';
 import { bumpSystem, compare, display, full, hasNoLine, isTrainLine, manifest, next, nextSystem, parse, SYSTEM_BUMPS, trainLine, versionToken } from './versions.mjs';
+import { queueExec, sleepSync } from './gh-bounded.mjs';
+import { portsOver } from './queue-ci.mjs';
 import { changeKind, recordHere } from './queue-notes.mjs';
 import { cumulativeChanges, HOP_NOTES, notesOn, shortOf } from './update-changes.mjs';
 import { releaseBaselines } from './queue-crap.mjs';
@@ -31,7 +33,7 @@ import { tagName } from './release-tag.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { whatsNewRead } from './head-lines.mjs';
 import { coAuthorOf } from './settings.mjs';
-import { ghText } from '../quality/gh.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
 import { loadSettings, PRODUCT_FILE } from '../lib/settings.mjs';
 import { stateDir } from '../lib/files.mjs';
 import { grantedEnv } from '../lib/seams/validate.mjs';
@@ -520,14 +522,14 @@ function releaseRecord({ command = recordCommand(), head, allowance, fragments, 
 }
 
 /**
- * The open release PR, else a new one: a first run whose `gh pr create` failed after its push left none.
+ * The open release PR, else a new one: a first run whose pull request was not opened after its push left none.
  * @param {Record<string, any>} o @param {any} system @param {any} baselines @param {string[]} [recorded] @returns {string}
  */
-function releasePr({ sh, log, release, oneSide, train, version, branch, title, noun, name, issue, kind, prefix, head }, system, baselines, recorded = []) {
-  const open = sh('gh', ['pr', 'list', '--head', branch, '--base', 'main', '--state', 'open', '--json', 'url', '--jq', '.[0].url // ""']).trim();
+function releasePr({ host, log, release, oneSide, train, version, branch, title, noun, name, issue, kind, prefix, head }, system, baselines, recorded = []) {
+  const open = valueOf(host.prs({ state: 'open', branch, base: 'main', limit: 1, own: true }, ['url']))[0]?.url;
   if (open) return (log(`== ${open} is v${version}'s release PR already: the commit is on it`), open);
   const body = releaseBody({ train, name, version, branch, cars: issue.cars, noun, kind, baselines, clientNotes: Boolean(release.client) && !oneSide, system, tag: oneSide ? tagName(version, prefix) : null, record: { head, files: recorded } });
-  return sh('gh', ['pr', 'create', '--base', 'main', '--head', branch, '--title', title, '--body', body]).trim();
+  return valueOf(host.openPr({ title, body, branch, base: 'main' })).url;
 }
 
 /** @param {Record<string, any>} o @param {ReturnType<typeof lateEntries>} e @param {any} baselines @param {string[]} recorded @returns {string} the PR */
@@ -602,7 +604,7 @@ function firstWrites({ oneSide, system, baselines, release, readFile, entry, sho
   ];
 }
 
-export function trainRelease({ train, phase = null, manual = false, dryRun = false, systemBump = 'patch', sh, lowerImpl = releaseBaselines, readFile = (f) => fs.readFileSync(f, 'utf8'), writeFile = (f, t) => fs.writeFileSync(f, t), listDir = (d) => fs.readdirSync(d), readTrainImpl = (t) => readTrain(t), today = () => local(new Date().toISOString()).slice(0, 10), log = (l) => process.stdout.write(`${l}\n`), release = releaseFiles(), textCheck = DOCTRINE_TEXT_CHECK, prefix = RT, copy = isCopy(), heldBy = recordHere(), line = /** @type {import('./versions.mjs').Line | null} */ (null), ...recording }) {
+export function trainRelease({ train, phase = null, manual = false, dryRun = false, systemBump = 'patch', sh, host = portsOver(sh).codeHost, lowerImpl = releaseBaselines, readFile = (f) => fs.readFileSync(f, 'utf8'), writeFile = (f, t) => fs.writeFileSync(f, t), listDir = (d) => fs.readdirSync(d), readTrainImpl = (t) => readTrain(t), today = () => local(new Date().toISOString()).slice(0, 10), log = (l) => process.stdout.write(`${l}\n`), release = releaseFiles(), textCheck = DOCTRINE_TEXT_CHECK, prefix = RT, copy = isCopy(), heldBy = recordHere(), line = /** @type {import('./versions.mjs').Line | null} */ (null), ...recording }) {
   // At the root the system's notes, VERSION and CHANGELOG.md are the product's: one side, read and written once.
   const oneSide = prefix === '';
   const side = systemPaths(prefix);
@@ -667,7 +669,7 @@ export function trainRelease({ train, phase = null, manual = false, dryRun = fal
     throw new Error(`origin/main is not merged into ${branch}: the release lowers the static baselines from the cloud run of this commit, and the queue tests it merged with main (#1381). Merge it first (git merge origin/main, push), run ${RT}ci/cloud-test.sh at the new head, then release`);
   }
   if (prior.length) {
-    return lateRelease({ sh, log, readFile, writeFile, release, side, oneSide, copy, prefix, files, systemFiles, notes, prior, plan, issue, train, version, kind, branch, title, noun, name, coAuthor, shown, head, dryRun, lowerImpl, systemBump, hopNotes: recording.hopNotes, record: recording.record, recordRun: recording.recordRun, date: today() });
+    return lateRelease({ sh, host, log, readFile, writeFile, release, side, oneSide, copy, prefix, files, systemFiles, notes, prior, plan, issue, train, version, kind, branch, title, noun, name, coAuthor, shown, head, dryRun, lowerImpl, systemBump, hopNotes: recording.hopNotes, record: recording.record, recordRun: recording.recordRun, date: today() });
   }
   // Made and read back before anything is written: a manifest whose "version" cannot be set stops the release here.
   const manifestText = !dryRun && release.manifest && !oneSide ? withManifestVersion(readFile(release.manifest), manifest(version), release.manifest) : null;
@@ -696,7 +698,7 @@ export function trainRelease({ train, phase = null, manual = false, dryRun = fal
   sh('git', ['commit', '-m', `v${version} release: ${noun} #${train}, ${name}${system && !oneSide ? `; Rational Trains ${system.version}` : ''}\n\n${coAuthor}`]);
   sh('git', ['push', 'origin', `HEAD:${branch}`]);
   const body = releaseBody({ train, name, version, branch, cars: issue.cars, noun, kind, baselines, clientNotes: Boolean(client), system: oneSide ? null : system, tag: oneSide ? tagName(version, prefix) : null, record: { head, files: recorded } });
-  const url = sh('gh', ['pr', 'create', '--base', 'main', '--head', branch, '--title', title, '--body', body]).trim();
+  const { url } = valueOf(host.openPr({ title, body, branch, base: 'main' }));
   return { version, kind, files, entry, whatsNew, branch, title, url, baselines, system };
 }
 
@@ -720,7 +722,7 @@ export function writeSystemRelease({ dryRun = false, bump = 'patch', readFile = 
 /** Codex reads the release PR before the queue takes it (#2117). @param {number} pr @param {number} train */
 export const nextLines = (pr, train) => [`== next, from this worktree: ${releaseReviewCommand(pr, train)}`, `== then, from this worktree: node ${RT}train/release-queue.mjs --pr ${pr} --train ${train}`];
 
-const realSh = (cmd, args) => (cmd === 'gh' ? ghText(args) : execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 }));
+const realSh = (cmd, args, opts) => queueExec(execFileSync, sleepSync)(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024, ...opts });
 
 if (isMain(import.meta.url)) {
   const { values: a } = parseArgs({ options: { train: { type: 'string' }, phase: { type: 'string' }, manual: { type: 'boolean', default: false }, 'dry-run': { type: 'boolean', default: false }, system: { type: 'boolean', default: false }, 'system-bump': { type: 'string', default: 'patch' } } });

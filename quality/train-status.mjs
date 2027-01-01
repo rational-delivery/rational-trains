@@ -7,8 +7,8 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { gcloudToken, ofRepo, query, writeStore } from './journal.mjs';
-import { ghJson, ghText } from './gh.mjs';
-import { subIssuesOf } from '../lib/code-host/github/issues.mjs';
+import { ownComment, portsOn, putOwnComment, whyOf } from './host.mjs';
+import { productRepo, valueOf, webOf } from '../lib/code-host/hosts.mjs';
 import { historyOn, insertBefore, readScorecard, scorecardBlock, scorecardRows } from './history.mjs';
 import { stampFile } from './refresh.mjs';
 import { failingReviewers, renderStatus, staleStatus, STATUS_MARK } from './ride.mjs';
@@ -36,12 +36,15 @@ const ints = (xs) => [...new Set(xs.map(Number).filter((n) => Number.isInteger(n
 /** Branch names as SQL strings: only the characters a branch here has. */
 const branchList = (xs) => [...new Set(xs.filter((b) => /^[A-Za-z0-9/_.-]+$/.test(b ?? '')))].map((b) => `'${b}'`);
 
-export function subIssues(train, { gh = ghJson } = {}) {
-  const repo = gh(['repo', 'view', '--json', 'owner,name,url']);
-  const { issue, nodes } = subIssuesOf(train, ['number', 'title', 'state'], { own: ['body'], gh, repo: { owner: repo.owner.login, name: repo.name } });
+/** @typedef {import('./host.mjs').Tracker} Tracker */
+/** @typedef {import('./host.mjs').Gh} Gh */
+
+/** @param {number | string} train @param {{ gh?: Gh, tracker?: Tracker }} [o] */
+export function subIssues(train, { gh, tracker = portsOn(gh).tracker } = {}) {
+  const { issue, cars } = valueOf(tracker.withCars(Number(train), ['body'], ['number', 'title', 'state']));
   // The plan table's cars; a sub-issue with no row is a manual tail (#1829). null: the body was not read.
   const planned = typeof issue.body === 'string' ? issue.body.split('\n').flatMap((line) => [planRow(line)?.car ?? [], carriedIssues(line)].flat()) : null;
-  return { repoUrl: repo.url, issues: nodes, planned };
+  return { repoUrl: webOf(productRepo()).repository, issues: cars, planned };
 }
 
 /** @param {{ number: number }[]} issues @param {{ token?: string, queryImpl?: typeof query, from?: 'read' | 'write' }} [opts] */
@@ -177,7 +180,8 @@ export async function carRideEvents(pr, { branch = null, token, queryImpl = quer
 export const FACTORY_CENTER = Object.freeze({ name: "the Factory Center's Telemetry tab", url: 'http://127.0.0.1:8787/#telemetry' });
 
 /** Off, the Factory Center stands where #97 stood (#1281). */
-export function earlierTrains({ gh = ghText, on = historyOn } = {}) {
+/** @param {{ gh?: Gh, tracker?: Tracker, on?: typeof historyOn }} [o] */
+export function earlierTrains({ gh, tracker, on = historyOn } = {}) {
   let shown = true;
   try {
     shown = on();
@@ -186,20 +190,20 @@ export function earlierTrains({ gh = ghText, on = historyOn } = {}) {
     process.stderr.write(`== Earlier trains: ${String(error?.message ?? error).split('\n')[0].slice(0, 200)}; #97's link kept\n`);
   }
   if (!shown) return FACTORY_CENTER;
-  const url = historyUrl({ gh });
+  const url = historyUrl({ gh, tracker });
   return url ? { name: 'Quality history', url } : null;
 }
 
-function historyUrl({ gh = ghText } = {}) {
+/** @param {{ gh?: Gh, tracker?: Tracker }} o */
+function historyUrl({ gh, tracker }) {
   try {
-    // `// empty`: with no such issue jq prints "null", which is no link.
-    return gh(['issue', 'list', '--label', 'quality-history', '--state', 'all', '--limit', '1', '--json', 'url', '--jq', '.[0].url // empty']) || null;
+    return valueOf((tracker ?? portsOn(gh).tracker).issues({ state: 'all', labels: ['quality-history'], limit: 1 }, ['url']))[0]?.url ?? null;
   } catch {
     return null;
   }
 }
 
-/** @param {number | string} pr @param {{ gh?: typeof ghJson }} [opts] */
+/** @param {number | string} pr @param {{ gh?: Gh }} [opts] */
 function trainOf(pr, { gh } = {}) {
   const { node, checkRuns } = fetchCar(pr, gh ? { gh } : {});
   return syncRows(node, checkRuns).car.train_issue;
@@ -215,16 +219,8 @@ export function isLatest(pr, token, dir) {
   }
 }
 
-export function myStatus(train, { gh = ghText } = {}) {
-  const me = gh(['api', 'user', '--jq', '.login']);
-  const lines = gh(['api', '--paginate', `repos/{owner}/{repo}/issues/${train}/comments?per_page=100`, '--jq', '.[] | {id, body, login: .user.login}']);
-  return lines.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((c) => c.login === me && c.body?.startsWith(STATUS_MARK)) ?? null;
-}
-
-function put(train, body, existing, { gh = ghText } = {}) {
-  if (existing) gh(['api', '-X', 'PATCH', `repos/{owner}/{repo}/issues/comments/${existing.id}`, '-f', `body=${body}`]);
-  else gh(['issue', 'comment', String(train), '--body-file', '-'], body);
-}
+/** @param {number | string} train @param {{ gh?: Gh, tracker?: Tracker }} [o] */
+export const myStatus = (train, { gh, tracker = portsOn(gh).tracker } = {}) => ownComment(tracker, train, STATUS_MARK);
 
 // #1454: on the local journal one read of v_train_scorecard passed 4 GB, and every car event started one.
 // A train's block is read at most once in this window (a failed read too), and each read runs inside a budget.
@@ -274,8 +270,8 @@ const scorecardRead = (readImpl, token, writes, from = 'read') =>
     return readImpl({ token, from: 'write' });
   });
 
-/** @param {number | string} train @param {{ token?: string, queryImpl?: typeof query, gh?: typeof ghText, now?: string, dir?: string | null, clock?: () => number, readImpl?: typeof boundedScorecard, fresh?: boolean, writes?: typeof writeStore, from?: 'read' | 'write' }} [opts] */
-export async function trainScorecard(train, { token, queryImpl, gh, now, dir = null, clock = Date.now, readImpl = boundedScorecard, fresh = false, writes = writeStore, from = 'read' } = {}) {
+/** @param {number | string} train @param {{ token?: string, queryImpl?: typeof query, gh?: Gh, tracker?: Tracker, now?: string, dir?: string | null, clock?: () => number, readImpl?: typeof boundedScorecard, fresh?: boolean, writes?: typeof writeStore, from?: 'read' | 'write' }} [opts] */
+export async function trainScorecard(train, { token, queryImpl, gh, tracker, now, dir = null, clock = Date.now, readImpl = boundedScorecard, fresh = false, writes = writeStore, from = 'read' } = {}) {
   const old = dir && !fresh ? cached(train, dir, clock) : null;
   if (old) {
     if (old.why) process.stderr.write(`== train status: the scorecard was not read at ${new Date(old.at).toISOString()} (${old.why}); the status goes out without it until ${new Date(old.at + SCORECARD_MAX_AGE_MS).toISOString()}\n`);
@@ -285,7 +281,7 @@ export async function trainScorecard(train, { token, queryImpl, gh, now, dir = n
   try {
     // A stood-in query (a test) is read as it is; the real one inside its budget.
     const rows = queryImpl ? await readScorecard({ token, queryImpl, from }) : await scorecardRead(readImpl, token, writes, from);
-    const block = rows.some((r) => Number(r.train_issue) === Number(train)) ? scorecardBlock(scorecardRows(rows, gh ? { ghImpl: gh, now } : { now }).find((r) => Number(r.train_issue) === Number(train))) : '';
+    const block = rows.some((r) => Number(r.train_issue) === Number(train)) ? scorecardBlock(scorecardRows(rows, { ghImpl: gh, tracker, now }).find((r) => Number(r.train_issue) === Number(train))) : '';
     if (dir) keep(train, dir, { at: clock(), block }, mark);
     return block;
   } catch (error) {
@@ -360,7 +356,7 @@ export async function updateTrainStatus(train, opts = {}) {
       fd = hold(lockOf(train, dir));
     } catch (error) {
       // No lock to be had (flock missing, the folder unwritable): built unlocked, as before #1454, never thrown.
-      process.stderr.write(`== train status: #${train}: no lock (${firstLine(error)}); built without one\n`);
+      process.stderr.write(`== train status: #${train}: no lock (${whyOf(error)}); built without one\n`);
       return buildStatus(train, { ...opts, dir });
     }
     if (fd == null) {
@@ -381,17 +377,19 @@ export async function updateTrainStatus(train, opts = {}) {
 
 // `latest()` is asked again right before the write: a refresh that waited out rate limits
 // would otherwise post an older body over a newer refresh's.
-/** @param {number | string} train @param {{ post?: boolean, gh?: typeof ghJson, ghRaw?: typeof ghText, token?: string, queryImpl?: typeof query, now?: string, beat?: ReturnType<typeof readBeat>, beatDir?: string, latest?: () => boolean, configured?: string[], dir?: string | null, freshScorecard?: boolean, from?: 'read' | 'write' }} [opts] @returns {Promise<StatusResult>} */
-async function buildStatus(train, { post = false, gh, ghRaw, token, queryImpl, now, beat, beatDir, latest = () => true, configured = CAR_DEFAULT_ERROR ? [] : [...CAR_DEFAULT], dir = null, freshScorecard = false, from = 'read' } = {}) {
+/** @param {number | string} train @param {{ post?: boolean, gh?: Gh, ghRaw?: Gh, tracker?: Tracker, token?: string, queryImpl?: typeof query, now?: string, beat?: ReturnType<typeof readBeat>, beatDir?: string, latest?: () => boolean, configured?: string[], dir?: string | null, freshScorecard?: boolean, from?: 'read' | 'write' }} [opts] @returns {Promise<StatusResult>} */
+async function buildStatus(train, { post = false, gh, ghRaw, tracker: given, token, queryImpl, now, beat, beatDir, latest = () => true, configured = CAR_DEFAULT_ERROR ? [] : [...CAR_DEFAULT], dir = null, freshScorecard = false, from = 'read' } = {}) {
   const stillLatest = () => {
     if (latest()) return true;
     process.stderr.write(`== train status: #${train}: a later refresh was asked for while this one was built; it writes nothing\n`);
     return false;
   };
   let existing = null;
+  let tracker = given;
   try {
-    if (post) existing = myStatus(train, { gh: ghRaw });
-    const { repoUrl, issues, planned } = subIssues(train, { gh });
+    tracker ??= portsOn(ghRaw).tracker;
+    if (post) existing = myStatus(train, { tracker });
+    const { repoUrl, issues, planned } = subIssues(train, { gh, tracker: given });
     const auth = token ?? gcloudToken();
     const data = await readTrain(issues, { token: auth, queryImpl, from });
     const heard = heardOf(train, { beat, beatDir, queryImpl });
@@ -399,15 +397,15 @@ async function buildStatus(train, { post = false, gh, ghRaw, token, queryImpl, n
     const cars = withBeat(assembleCars(issues, data, { order: runOrder(heard), planned }), heard, { now: at });
     // The Now: line carries, hidden, when its state began: train-watch counts from it.
     const state = nowState(cars, { now: at, beat: heard });
-    const status = renderStatus({ train: Number(train), repoUrl, cars, configured, updated: now, now, nowText: nowTextOf(state, heard), earlier: earlierTrains({ gh: ghRaw }), onMachine: writeStore() === 'sqlite' });
-    const [journal, scorecard] = await Promise.all([trainJournal(train, { token: auth, queryImpl, from }), trainScorecard(train, { token: auth, queryImpl, gh: ghRaw, now, dir, fresh: freshScorecard, from })]);
+    const status = renderStatus({ train: Number(train), repoUrl, cars, configured, updated: now, now, nowText: nowTextOf(state, heard), earlier: earlierTrains({ tracker }), onMachine: writeStore() === 'sqlite' });
+    const [journal, scorecard] = await Promise.all([trainJournal(train, { token: auth, queryImpl, from }), trainScorecard(train, { token: auth, queryImpl, tracker, now, dir, fresh: freshScorecard, from })]);
     const body = insertBefore(status, [laneWatchBlock(heard), journal.trimEnd(), scorecard].filter(Boolean).join('\n\n'), ['**The ride**', '_No ride yet']);
     const failing = failingReviewers(cars);
     if (post && !stillLatest()) return { ok: true, body, failing, superseded: true };
-    if (post) put(train, body, existing, { gh: ghRaw });
+    if (post) putOwnComment(tracker, train, body, existing);
     return { ok: true, body, failing };
   } catch (error) {
-    return notRefreshed(train, error, { keep: post && existing, existing, stillLatest, ghRaw, now });
+    return notRefreshed(train, error, { keep: post && existing, existing, stillLatest, tracker, now });
   }
 }
 
@@ -427,16 +425,14 @@ export function laneWatchBlock(beat) {
 
 const nowTextOf = (state, heard) => `${state.text}${heard?.account ? ` Claude account: \`${heard.account}\` (#1778).` : ''}${sinceMarker(state.since)}`;
 
-const firstLine = (error) => String(error?.message ?? error).split('\n')[0].slice(0, 200);
-
-function notRefreshed(train, error, { keep, existing, stillLatest, ghRaw, now }) {
-  const reason = firstLine(error);
+function notRefreshed(train, error, { keep, existing, stillLatest, tracker, now }) {
+  const reason = whyOf(error);
   process.stderr.write(`== train status: not refreshed (${reason}); nothing else is affected\n`);
   try {
     // The last good body stays, saying it is stale; with none, nothing is posted.
-    if (keep && stillLatest()) put(train, staleStatus(existing.body, 'the data could not be read', now), existing, { gh: ghRaw });
-  } catch {
-    // Not even that: the previous comment stands as it was.
+    if (keep && stillLatest()) putOwnComment(tracker, train, staleStatus(existing.body, 'the data could not be read', now), existing);
+  } catch (again) {
+    process.stderr.write(`== train status: #${train}: the last status stands with no word that it is stale (${whyOf(again)})\n`);
   }
   return { ok: false, error: reason };
 }

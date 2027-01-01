@@ -75,7 +75,7 @@ export function world() {
       gh: (/** @type {string[]} */ args) => {
         const said = w.prs[args[args.indexOf('--head') + 1]];
         if (said === 'fails') throw new Error('HTTP 502: Bad Gateway');
-        return JSON.stringify(said ?? []);
+        return JSON.stringify((said ?? []).map((/** @type {object} */ p) => ({ closedAt: null, headRefOid: '', ...p })));
       },
       cwds: () => [{ pid: process.pid, cwd: os.tmpdir() }],
       alive: () => true,

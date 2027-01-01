@@ -6,7 +6,9 @@ import { settingsColumns } from '../train/settings.mjs';
 import { BILLING, HARNESS, KEY_OF_LETTER, KEY_OF_NAME, LETTERS, REVIEWER_KEYS, UNCACHED_INPUT } from '../lib/reviewers.mjs';
 import { liveDetail, production, productFact } from '../lib/product.mjs';
 import { carColumn, carIssueOf as carOfBranch } from '../lib/car-issue.mjs';
-import { ghText } from './gh.mjs';
+import { portsOn } from './host.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
+import { HOSTS } from '../lib/code-host/remotes.mjs';
 
 // deepseek_agentic and gemini_toolless are reviewers of their own: (pr, head, reviewer) is a review's key in every view.
 export { BILLING, HARNESS, REVIEWER_KEYS, UNCACHED_INPUT };
@@ -28,7 +30,7 @@ export const STAGES = ['issue_opened', 'pr_opened', 'tests_start', 'tests_end', 
   'tests_waiting', 'tests_resumed', 'tests_wait_expired',
   // #2607: the release is on the public source (quality/published.mjs).
   'published'];
-const LINK_HOSTS = ['https://storage.cloud.google.com/', 'https://console.cloud.google.com/', 'https://github.com/', 'https://dash.cloudflare.com/'];
+const LINK_HOSTS = ['https://storage.cloud.google.com/', 'https://console.cloud.google.com/', ...Object.values(HOSTS).map((h) => h.origin), 'https://dash.cloudflare.com/'];
 
 const int = (value) => (Number.isFinite(Number(value)) && value !== null && value !== '' && typeof value !== 'boolean' ? Math.round(Number(value)) : null);
 
@@ -263,13 +265,11 @@ export const pushRecords = (items) => items.filter((a) => PUSHED.includes(a?.kin
 /**
  * #2157: a branch's push records (pushes, force pushes, its creation), from the repository's activity; null when the
  * forge cannot say, which the counter takes as unknown.
- * @param {{ repo: string, branch: string, gh?: (args: string[]) => string }} o
+ * @param {{ repo: string, branch: string, gh?: import('./host.mjs').Gh }} o
  */
-export function branchPushes({ repo, branch, gh = ghText }) {
+export function branchPushes({ repo, branch, gh }) {
   try {
-    const ref = encodeURIComponent(`refs/heads/${branch}`);
-    const lines = gh(['api', '--paginate', `repos/${repo}/activity?ref=${ref}&per_page=100`, '--jq', '.[] | {id, after, at: .timestamp, kind: .activity_type}']);
-    return pushRecords(String(lines).split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l)));
+    return pushRecords(valueOf(portsOn(gh, repo).codeHost.pushes(branch)));
   } catch {
     return null;
   }

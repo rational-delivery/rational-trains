@@ -14,7 +14,7 @@ deployment has a board (`RT_BOARD_NUMBER` is a number; `none` or unset is no
 board), add it to the
 Roadmap board with a Status, as for any issue
 (rational-trains/instructions/roadmap.md); with no board the journal holds the
-state and nothing is added. `gh issue create` reads no
+state and nothing is added. `node rational-trains/train/host.mjs issue create` reads no
 template: give both labels there (`--label <P1|P2|P3> --label <side-label>`). Since #605 it runs ON THE TRAIN BRANCH, BEFORE
 PRODUCTION: steps 0 to 2 are a gate, and step 2b releases the train. Step 8,
 the retrospective on the train issue, is the train's last word (#662): without
@@ -211,8 +211,8 @@ steps by it, and a test holds it to this template.
   - a real one that no single car's PR owns, and so becomes **its own issue**
     (a fix car), is a car of the train: link it as
     a sub-issue of the **train** issue
-    (`gh api -X POST repos/{owner}/{repo}/issues/<train issue>/sub_issues -F sub_issue_id=<id>`,
-    the numeric `id` from `gh api repos/{owner}/{repo}/issues/<its number> --jq .id`,
+    (`node rational-trains/train/host.mjs api -X POST repos/{owner}/{repo}/issues/<train issue>/sub_issues -F sub_issue_id=<id>`,
+    the numeric `id` from `node rational-trains/train/host.mjs api repos/{owner}/{repo}/issues/<its number> --jq .id`,
     not its number), then run
     `node rational-trains/quality/train-board.mjs --train <train issue> --post`, so it
     gets its `Train` and `Car #` where the deployment has a board

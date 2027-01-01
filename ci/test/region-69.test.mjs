@@ -8,6 +8,7 @@ import path from 'node:path';
 
 import { billedCost, perMinute } from '../build-times.mjs';
 import { loadConfig, PLACEHOLDERS, renderTemplate } from '../../lib/config.mjs';
+import { renderBuild } from '../cloud-checkout.mjs';
 import { loadSettings, OLD_CLOUD_NAMES } from '../../lib/settings.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { shortHash } from '../../quality/sqlite-views.mjs';
@@ -39,8 +40,8 @@ test('with the defaults every build config renders as before the settings, but f
   fs.rmSync(blank, { recursive: true });
   assert.deepEqual([system.get('region'), system.get('testMachine')], ['europe-central2', 'E2_HIGHCPU_32']);
   for (const [file, hash] of Object.entries(BEFORE)) {
-    const text = renderTemplate(read(file), { ...KEPT, region: system.get('region'), testMachine: system.get('testMachine'), runnerRepository: OLD_CLOUD_NAMES.runnerRepository }, { fact: () => null });
-    assert.equal(shortHash(text.replace(HANDED_ON, '')), hash, `${file} changed since #69; if on purpose, write its new hash here`);
+    const text = renderBuild(read(file), { ...KEPT, repo: 'kept/repo', region: system.get('region'), testMachine: system.get('testMachine'), runnerRepository: OLD_CLOUD_NAMES.runnerRepository }, { fact: () => null });
+    assert.equal(shortHash(text.replace(HANDED_ON, '').replaceAll('kept/repo', '{{repo}}')), hash, `${file} changed since #69; if on purpose, write its new hash here`);
   }
   assert.equal(perMinute('E2_HIGHCPU_32', 'europe-central2'), 32 * 0.002064 + 32 * 0.0004515);
   assert.equal(perMinute('E2_HIGHCPU_8', 'europe-central2'), 8 * 0.002064 + 8 * 0.0004515);
@@ -54,7 +55,7 @@ test('a region set only in rational-trains.env reaches every build config, the w
     const cfg = loadConfig({ env: plain(), root });
     assert.deepEqual([cfg.region, cfg.testMachine], [OTHER, 'E2_HIGHCPU_8']);
     for (const file of Object.keys(BEFORE)) {
-      const text = renderTemplate(read(file), cfg);
+      const text = renderBuild(read(file), cfg);
       assert.ok(!text.includes('europe-central2'), file);
       assert.ok(text.includes(`${OTHER}-docker.pkg.dev/example-project/${cfg.runnerRepository}/app-test-runner`), file);
     }
@@ -62,7 +63,7 @@ test('a region set only in rational-trains.env reaches every build config, the w
     assert.match(tests, /\n {6}- 'RT_GCP_REGION=europe-west9'\n/);
     assert.match(tests, /\n {2}machineType: E2_HIGHCPU_8\n/);
     for (const file of ['ci/coverage-daily-build.json', 'ci/nightly-train-build.json']) {
-      const build = JSON.parse(renderTemplate(read(file), cfg));
+      const build = JSON.parse(renderBuild(read(file), cfg));
       assert.match(build.steps.find((s) => s.id === 'tests').args.join(' '), / -e RT_GCP_PROJECT=example-project -e RT_GCP_REGION=europe-west9 /, file);
       assert.equal(build.options.machineType, 'E2_HIGHCPU_8', file);
     }

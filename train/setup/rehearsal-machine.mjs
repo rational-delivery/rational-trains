@@ -9,7 +9,8 @@ import { compareVersions } from '../../ci/copy-refresh.mjs';
 import { PROVIDER_ENV } from '../../lib/config.mjs';
 import { readJson } from '../../lib/files.mjs';
 import { loadSettings, localFilesOf, machinePath, NOT_SETTINGS, parseEnvLines, readIfThere } from '../../lib/settings.mjs';
-import { JOB_COMMANDS, MARK } from '../deployment.mjs';
+import { sourceHost } from '../../lib/code-host/hosts.mjs';
+import { jobCommands, MARK } from '../deployment.mjs';
 import { gateAccounts } from './claude-accounts.mjs';
 import { catalog } from '../../lib/plugin-settings.mjs';
 import { NAME, redOf, tried } from './rehearsal-repos.mjs';
@@ -164,7 +165,7 @@ function layMachine(home, env) {
     if (tried(() => fs.readFileSync(file, 'utf8')) !== text(home)) fs.writeFileSync(file, text(home));
     fs.chmodSync(file, 0o755);
   }
-  for (const name of JOB_COMMANDS) {
+  for (const name of jobCommands(sourceHost.needs)) {
     const to = name === 'node' ? process.execPath : found(name, env.PATH, bin);
     if (to && !fs.lstatSync(path.join(bin, name), { throwIfNoEntry: false })) fs.symlinkSync(to, path.join(bin, name));
   }

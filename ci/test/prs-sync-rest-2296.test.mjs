@@ -1,8 +1,8 @@
-import '../../lib/test-names.mjs';
+import { REPO } from '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ghJson } from '../../quality/gh.mjs';
+import { ghJson } from '../../lib/code-host/github/gh/run.mjs';
 import { stampTrainCars } from '../../quality/prod-verify.mjs';
 import { syncRows } from '../../quality/reviews.mjs';
 import { fetchCar, syncPr } from '../../quality/sync.mjs';
@@ -92,14 +92,13 @@ const restRepo = ({ pr, issues = {} }) => {
   const s = { graphql: 0, calls: /** @type {string[]} */ ([]) };
   const run = (_, argv) => {
     s.calls.push(argv.join(' '));
-    if (argv[1] === 'repos/{owner}/{repo}') return JSON.stringify({ name: 'r', full_name: 'o/r', owner: { node_id: 'O_1', login: 'o' }, html_url: 'https://github.com/o/r' });
     if (argv[1] === 'graphql') {
       s.graphql += 1;
       throw new Error('GraphQL was asked');
     }
-    if (argv[1] === `repos/o/r/pulls/${pr.number}`) return JSON.stringify(pr);
-    if (argv[1] === `repos/o/r/pulls/${pr.number}/commits?per_page=100`) return JSON.stringify([{ sha: 'd'.repeat(40), commit: { committer: { date: '2026-10-09T06:00:00Z' } } }]);
-    const issue = /^repos\/o\/r\/issues\/(\d+)$/.exec(argv[1])?.[1];
+    if (argv[1] === `repos/${REPO}/pulls/${pr.number}`) return JSON.stringify(pr);
+    if (argv[1] === `repos/${REPO}/pulls/${pr.number}/commits?per_page=100`) return JSON.stringify([{ sha: 'd'.repeat(40), commit: { committer: { date: '2026-10-09T06:00:00Z' } } }]);
+    const issue = /^repos\/example-owner\/example-repo\/issues\/(\d+)$/.exec(argv[1])?.[1];
     if (issue && issues[issue]) return JSON.stringify(issues[issue]);
     if (/\/check-runs\?/.test(argv[1])) return JSON.stringify({ check_runs: [] });
     throw new Error(`unexpected gh ${argv.join(' ')}`);

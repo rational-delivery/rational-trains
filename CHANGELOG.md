@@ -13,6 +13,96 @@ entry here in the same commit.
 
 <!-- new entries go directly below this line -->
 
+## 0.8.15 — 2027-01-01
+
+- **What talks to GitHub is in one folder**, `lib/code-host/github/`: the `gh` wrapper with its limits and REST twins (`gh/`), the checks at a commit (`ci.mjs`) and Dependabot's alerts (`advisories.mjs`). No call, wait, limit or word changes (#2923).
+- `ci/ci-status.mjs`, `ci/static/deps.mjs` and `train/release-artifact.mjs` still export what they did, but a path under `quality/gh/` is gone: import it from `lib/code-host/github/gh/` (#2923).
+- `lib/` imports nothing of `quality/`, `ci/` or `train/` for GitHub any more, so the import rule's list of exceptions names none of the code host's files (#2923).
+- The Gemini reviewer's image takes the wrapper's parts with `lib/`; it is built again at this release's deploy (#2923).
+- **The three ports to a code host are written down**: the host of the code, its CI and its issue tracker, each with only what the system uses, in the system's own words (`carsOf`, `trainOf`, `link`). Nothing changes on GitHub (#2905).
+- An operation a host does not have refuses with `unsupported`, never an empty answer, and each operation has an in-memory fake (#2905).
+- A page per port says what GitHub, GitLab, Forgejo and Bitbucket have for it, lack, or answer otherwise; Forgejo's column is what a trial with real trains measured. The page on GitHub's rate limits moved beside them, to `docs/designs/code-host/transport.md` (#2905).
+- An issue's body has a revision of its own in the contract, apart from the time of its last activity, which moves on some hosts when another issue mentions it (#2905).
+- `node lib/code-host/outside.mjs` finds each `gh` command, import of the GitHub adapter, address written by hand and wrapper that drops `gh`'s options outside the ports, and compares them with lists that may only shrink (#2905).
+- **The code host is a setting, `RT_CODE_HOST`**: `github`, the default and the one value today. Any other is refused by its name, never taken for GitHub. Nothing changes on GitHub (#2906).
+- One chooser, `lib/code-host/hosts.mjs`, gives a repository's code host, CI and issue tracker by the host in its reference, never by a text among a call's arguments. The system's own source has its host apart from the product's (#2906).
+- The web addresses of an issue, a pull request, a commit, a file, a wiki page and a comment, and the clone address, come from one builder for each host. The settings, the push guard and the car's identity use it (#2906).
+- The push guard knows a repository written two ways on any host, where it knew a GitHub one alone: `main` stays guarded through either address (#2906).
+- **The issue tracker's port has its GitHub side**: issues, comments, labels, milestones, a train with its cars, and Discussions, each by the `gh` call the tools make today. No tool uses it yet but the one that did, and nothing changes on GitHub (#2907).
+- A read that fails is a refusal, never an empty list, and a list that GitHub cut short is refused too; a write whose answer was lost says `indeterminate` (#2907).
+- A comment says whose word it is: the repository's owner, one who may write to it, or neither. Where GitHub does not say, as for a member of an organisation, the answer is "not known", and nobody is trusted on it (#2907).
+- A search for words in a title or a body gives only the issues that hold them as written, the newest first (#2907).
+- **The code host has its GitHub side beyond the release queue**: pull requests listed, read, opened, commented on, moved to another base and taken out of draft; releases and tags; the repository's files, commits, branch pushes and statuses. Each sends the `gh` command its tool sends today, and no tool calls them yet, so nothing changes on GitHub (#2908).
+- A pull request's car is read from its branch first, and its closing links are asked for only where the branch names none, so a host without such links still gives the car (#2908).
+- On GitHub a list as long as the most GitHub gives is refused, never handed on as the whole, and a repository that does not read is never taken for "nothing there" (#2908).
+- Over REST, `gh pr edit --base`, `gh pr create --draft` and a pull request's merge time are answered too, where GitHub's GraphQL is refused (#2908).
+- **CI is a port of its own on GitHub**: the checks at a commit, whether every workflow has registered, what a job said, where the workflow files are and what a change to one risks. The release queue's answers and its calls on GitHub are the same (#2909).
+- The contract holds a release rightly on two kinds of host: one with runs and jobs, and one with commit statuses alone, where each job of a workflow is waited for by name and its newest status stands (#2909).
+- A host that cannot say which workflows apply is `unknown`, never "none", and holds; a status in a word its adapter does not know never passes (#2909).
+- On GitHub a commit with more than 1000 checks holds a release and says why; until now the checks past the thousandth were left out (#2909).
+- The judgement of a changed workflow moved to `lib/code-host/github/ci-policy.mjs`; `ci/policy/` exports the old names until the tripwire asks the port (#2909).
+- **The owner's go and Authority are read through the issue tracker's port**: the edits of a train's body with their author and time, and each car's body as it stood at the go. On GitHub the same two questions are asked as before, and nothing changes (#2910).
+- **An issue tracker that keeps no history of a body's edits holds the go and Authority**, and the signal and the release queue say why. The author of the train's issue is never taken for the one who approved it, with the journal off too (#2910).
+- The contract of the evidence has a page of its own, `docs/designs/code-host/go.md`: what an adapter has to give, that the evidence proves the account and not the person, and the second form for a host with no history, the owner's own comment that names the plan's digest. No adapter has the second form yet (#2910).
+- **The release queue and the train's release ask the ports for everything**: the train's body and its cars, the queue's comments, the checks, the release's files and its pull request go through the code host, the CI and the tracker of the repository they are for. The commands sent to GitHub and the queue's words are the ones of the ports built before it (#2911).
+- The checks and whether all of them have registered come from the CI port alone, and the code host no longer answers them (#2911).
+- **The tripwire takes the workflows' folders and the judgement of a changed workflow from the CI port**: a host that keeps them elsewhere trips there, and a list of folders that cannot be read holds the car (#2911).
+- Under `RT_AUTOPILOT=full` a workflow file that the CI's policy cannot judge holds the car. On GitHub that is new only for a file in `.github/workflows/` that is no workflow, such as a README: it passed unjudged until now (#2911).
+- The files of the ports that choose the CI, name its workflows' folders, judge a workflow and say which call the queue may repeat are policy to the tripwire, as the queue's own files are (#2911).
+- A pull request from a fork is never taken for the train's release or for a car, whatever its branch is called: the release used to go on with the newest open one of the train's branch name, a fork's included (#2911).
+- A car is compared by its body's revision at its Done-when check, so on a host that has one of its own a comment does not hold it; on GitHub nothing changes (#2911).
+- **An update, a copy and a pin read the system's releases through the source's own host, apart from the product's**: the tags, the change log and the release's files come from the system's source, and the update's pull request opens, is read and merges at the product's host. On GitHub nothing changes (#2912).
+- The commands an update prints for a person (to view or merge its pull request, to undo a merge) are those of the host the product is on (#2912).
+- **The dispatcher's tick asks the ports for everything it reads and writes**: the signal, the ingestion, the start, the heartbeat and the arrival go through the tracker, the code host and the CI of the host the settings name. On GitHub a tick decides what it did before, within the same time limits (#2913).
+- **One pull request that cannot be read no longer takes the others of its batch with it over REST**: they keep their answers, as they already did over GraphQL. A rate limit met on the way still fails the whole read (#2913).
+- The station records a car's Done-when list with its body's revision. On a host that has one of its own, a comment no longer makes the list look out of date; on GitHub the recorded value is the one it was. A revision that cannot be read is recorded as `unread`, and the car is held (#2913).
+- A train that has another repository's issue under it is held by name until the issue is taken off it, where that issue used to be read as this repository's one of the same number. The other trains go on, unless the next one has to know what that train left to do (#2913).
+- **Lanes, the conductor's start and its messages go through the ports.** A lane's pull request, its last activity, the comments of a start, the ride check and the worktree reaper ask the host the settings name, and every link in a message, the train pane, the health view and the to-do list is the one that host writes. On GitHub the addresses are the ones they were (#2914).
+- A pull request from a fork whose branch has the name of a car's branch is no longer taken for that car's by the lane's driver and the lane watch (#2914).
+- `train/notify.sh` writes no address of its own: what sends the push hands it the issue's as `RT_ISSUE_URL`, `{n}` in place of the number. A push that hands it the repository's name alone, as a train started on an older release does through the installed script, has no link (#2914).
+- The installed watchdog comments on a silent train by the command its heartbeat carries. A heartbeat written by an older release carries none, and is commented on as before; its push has no link (#2914).
+- **Forming, accepting and grilling a train go through the ports**: the settings, the make-up, the grill, the go's record, the manual steps, the close-out, the locked tests' comments and the issue guard make no `gh` call of their own, so another host can answer them. Nothing changes in the calls on GitHub that a person sees (#2915).
+- The make-up compares a car's Done-when list with the revision of the car's body, not with the time of its last activity: on a host that keeps the two apart, a comment that mentions the car no longer reads as an edit (#2915).
+- `node train/done-ids.mjs --car <car> --train <train>` says when the tracker refused the read, by which operation and why, apart from a list not ingested since its last edit (#2915).
+- A car's **Review rounds:** line is read from the car its pull request's branch names, on a host with no closing references too (#2915).
+- The issue guard prints an author's standing as the tracker gives it, and `UNKNOWN` where it gives none; who is trusted is the list of collaborators, as before (#2915).
+- **The Ambulance and the known issues go through the issue tracker's port**: collecting, applying and closing an Ambulance's decisions, and filing a verified known issue, ask the tracker of the host the settings name, and the system's own list is asked for on the system's host. On GitHub the same issues are filed, edited and closed, and a rate limit is still waited out (#2916).
+- An issue a train's plan says a car carries is closed at the release only where it is an issue: the number of a pull request is left as it is, and said (#2916).
+- While the system's repository cannot be read, no backlog item is filed there. A second one in the same run used to be, unseen beside an earlier one (#2916).
+- **The quality journal asks the ports for everything it reads of the code host, its CI and the issue tracker**: a car's rows, the board's fields, the live check at a release, the journal's own check, the test runs and the backfills. On GitHub the rows have the same keys and the same values (#2917).
+- The backfill of reviews finds its pull requests, reads them and writes their rows through the ports too. A report whose totals or findings do not add up still writes no row (#2917).
+- An issue whose parent is in another repository is no car of a train here. Its parent's number used to be read as one of this repository's trains when a test report was filed or a manual car was filled, and a train whose sub-issues are not all of its own repository is refused, where a foreign one's number used to stand for the local issue of that number (#2917).
+- A deployment with no board asks no host for one (#2917).
+- **The train status, the car summary, the Quality history, the discovery comment and a car's size and lines go through the ports** of the host the settings name. On GitHub the texts are the same (#2918).
+- A comment or a history the host refused to write is said with the host's own reason. The line used to open with the command and leave the reason out, and a status that could not even be marked stale said nothing (#2918).
+- The status of a train with another repository's issue under it is refused and said, where that issue's number used to stand for the local one (#2918).
+- **The reviewers, the car report and the cloud runs reach the code host through the ports**: every read of a pull request, every comment and every report goes to the host `RT_CODE_HOST` names. Nothing changes on GitHub (#2919).
+- The Gemini job is told where to clone from and where its comment goes. It takes an address only where it is a known host's own for that repository, since its token goes there; a brief from an older release still works (#2919).
+- Both nightly builds get the clone address and the pinned ssh key from the product's host, through `ci/cloud-checkout.mjs`. With no address or no key nothing is rendered, so nothing is submitted or scheduled (#2919).
+- `node lib/code-host/outside.mjs` finds a pinned host key too, and an address inside a command in a JSON file (#2919).
+- The reviewer's image no longer holds `quality/gh.mjs`, which nothing in it loads (#2919).
+- **The setup, the doctor and the deployment check ask the chosen code host**: each host brings its own checks, sign-in, tools and commands, and none of the three knows a host by name. On GitHub every word and every verdict stays (#2920).
+- The settings' check asks for the chosen host's sign-in, and the check of the scheduled jobs' commands looks for that host's tools beside the common ones (#2920).
+- A time limit the wizard gives a call to the code host reaches the call: it was dropped (#2920).
+- The proof train is filed, linked and found through the issue tracker, and its car is that train's from then on, whichever train it was in before (#2920).
+- **An agent is told one command for the code host**, `node rational-trains/train/host.mjs`, in the lane's brief, the skills, the instructions and the issue templates. It takes the arguments of `gh`, answers for the deployment's own repository from whatever folder it runs in, and on GitHub prints what `gh` prints. A form it does not have, or another host, is refused by name and nothing is sent (#2921).
+- With a car's own identity on (`RT_CAR_TOKEN_FILE`), that command is checked before it runs as `gh` is, and another repository in a route or an address is refused too (#2921).
+- **The Factory Center and the journal's `v_cars` take the address of an issue, a pull request and a commit from its host**, never from a GitHub address written in the page or the view. Nothing changes on GitHub (#2924).
+- The snapshot carries the three addresses as templates (`status.deployment.urls`); over an older snapshot the page shows the links it showed before (#2924).
+- `v_cars` links each row to the host its own pull request is on, in BigQuery and in SQLite alike, so two hosts' cars stand in one view. The new view arrives with the release's machine step (#2924).
+- `quality/check-views.mjs` reads the views as the installer makes them, `--against`'s files too, and a change to a host's address rules dry-runs every view before the merge (#2924).
+- **One test takes a train from its forming to its arrival on hosts that are not GitHub**, with no `gh` on the path and the network refused: its go, its start, a car's pull request and report, the queue, the release and the arrival, and each hold on the way. A real second host is still to be proved (#2922).
+- The list of the places outside the ports is one file, `lib/code-host/outside/on-purpose.txt`: what stays, and why (#2922).
+- `quality/gh.mjs` is gone. A script of your own that imports it takes `lib/code-host/github/gh/run.mjs`, or its neighbours `twins.mjs` and `pages.mjs` (#2922).
+- A reviewer's checkout and a release's stamp that are given the ports ask them for everything: the review rounds, a train's cars and the closing of a car no longer go to `gh` beside them (#2922).
+- **The coverage of a lane with thousands of processes is merged within the memory it has.** `ci/v8-lcov.mjs` kept a copy of every function's ranges for each process, and the `ci` lane's coverage build ran out of memory and left no LCOV. It now adds the counts of equal ranges together, so the memory follows the different shapes and not the processes. The LCOV is the same, byte for byte (#2952).
+- **A train whose plan names a pull request keeps its make-up check at the start**: GitHub's partial answer reached the check without its text, and the train started with "the make-up was not read" (#2955).
+- An issue an App opened is the App's, `name[bot]`, in `issue-guard.mjs`, never a collaborator's of the same name (#2955).
+- `train/host.mjs` prints a binary answer byte for byte, and its refusals, with those of a car's identity, name an address without its user, its password and its query (#2955).
+- A car's identity refuses another repository given in a bunch of short options too, as in `-cR owner/name` (#2955).
+- The setup names a wrong `RT_BOARD_NUMBER` or `RT_CODE_HOST_TRANSPORT` your shell exports, where it ended in a stack trace (#2955).
+- The macOS proof runs on a change to the two files its preflight's refusal reads (#2955).
+
 ## 0.8.14 — 2026-12-30
 
 - **A cloud run stopped at its limit says what it was waiting on**: under each test file that had not ended, the report lists its live processes, each with its pid, parent, age, state and command, and the stop ends them all (#2854).

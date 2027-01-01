@@ -5,7 +5,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { readSwitch } from '../lib/env-names.mjs';
 import { productRoot, systemPrefix } from '../lib/system-root.mjs';
@@ -155,7 +155,25 @@ const run = (cmd, args, { cwd = ROOT, input, timeout = 15_000 } = {}) =>
   execFileSync(cmd, args, { cwd, encoding: 'utf8', input, timeout, stdio: [input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 }).trim();
 
 export const gitIn = (cwd = ROOT) => (args) => run('git', args, { cwd });
-export const ghIn = (cwd = ROOT) => (args) => run('gh', args, { cwd, timeout: 20_000 });
+
+// The code host asked in a Node of its own, for CONFIG_CLI's reason: one read, never waiting a rate limit out.
+const HOSTS_URL = pathToFileURL(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../lib/code-host/hosts.mjs')).href;
+const ASK = `
+const [url, repo, name, args] = process.argv.slice(1);
+try {
+  const { portsAt, productHost, valueOf } = await import(url);
+  const host = productHost();
+  const gh = (a, input, o) => host.runner(a, input, { ...o, timeout: 20_000, waits: [] });
+  const { tracker } = portsAt(host, repo, { gh });
+  const reads = new Map([['ownPr', (branch) => ({ ok: true, value: host.ownPr(gh, branch, repo) })], ['issue', tracker.issue], ['issues', tracker.issues]]);
+  process.stdout.write(JSON.stringify(valueOf(reads.get(name)(...JSON.parse(args)))));
+} catch (error) {
+  process.stderr.write(String(error?.stderr || error?.message || error));
+  process.exitCode = 1;
+}`;
+/** The host's answer by its read's name, or a throw. @typedef {(name: 'ownPr' | 'issue' | 'issues', ...args: any[]) => any} Ask */
+/** @returns {Ask} */
+export const askIn = (cwd = ROOT) => (name, ...args) => JSON.parse(run(process.execPath, ['--input-type=module', '-e', ASK, HOSTS_URL, deploymentRepo(), name, JSON.stringify(args)], { cwd, timeout: 60_000 }));
 
 const why = (error) => String(error?.stderr || error?.message || error).trim().split('\n')[0].slice(0, 200);
 
@@ -167,8 +185,8 @@ export function flagsFromSource(source, { node = process.execPath } = {}) {
   return flags;
 }
 
-/** The branch, the base and its registry, the train, and with `withApprovals` the approvals; git and gh throw on failure. */
-export function collect({ cwd = ROOT, env = process.env, git = gitIn(cwd), gh = ghIn(cwd), withApprovals = true, fetchMissing = false } = {}) {
+/** The branch, the base and its registry, the train, and with `withApprovals` the approvals; `git` and `ask` throw on failure. */
+export function collect({ cwd = ROOT, env = process.env, git = gitIn(cwd), ask = askIn(cwd), withApprovals = true, fetchMissing = false } = {}) {
   const ctx = { version: 1, computedAt: new Date().toISOString(), branch: null, head: null, base: null, train: null, pr: null, approvals: null };
   try {
     ctx.branch = env.RT_RUN_BRANCH || git(['branch', '--show-current']) || null;
@@ -178,12 +196,12 @@ export function collect({ cwd = ROOT, env = process.env, git = gitIn(cwd), gh = 
     return ctx;
   }
 
-  // A hotfix's ticked line is in its PR's body, so the PR is read with RT_FLAG_BASE too; no gh or no PR, the rest works.
+  // A hotfix's ticked line is in its PR's body, so the PR is read with RT_FLAG_BASE too; no host or no PR, the rest works.
   let prError = null;
   if (ctx.branch) {
     try {
-      const pr = JSON.parse(gh(['pr', 'view', ctx.branch, '--repo', deploymentRepo(), '--json', 'number,baseRefName,body,state']));
-      ctx.pr = { number: pr.number, base: pr.baseRefName, state: pr.state, body: pr.body ?? '' };
+      const { number, base, state, body } = ask('ownPr', ctx.branch);
+      ctx.pr = { number, base, state, body };
     } catch (error) {
       prError = why(error);
     }
@@ -227,25 +245,26 @@ export function collect({ cwd = ROOT, env = process.env, git = gitIn(cwd), gh = 
   if (train) ctx.train = { issue: Number(String(train).replace(/^#/, '')), version, from: 'RT_TRAIN' };
   else if (version) ctx.train = { issue: null, version, from: `train/${version}` };
 
-  if (withApprovals) ctx.approvals = readApprovals(ctx, { gh });
+  if (withApprovals) ctx.approvals = readApprovals(ctx, { ask });
   return ctx;
 }
 
 /** The context as it goes up: the PR's body stays here (only its Flags lines, in `approvals`, are needed). */
 export const forUpload = (ctx) => ({ ...ctx, pr: ctx.pr && { number: ctx.pr.number, base: ctx.pr.base, state: ctx.pr.state } });
 
-/** The approvals for `ctx`: the train issue's (found by its Version line when only the version is known), else the PR's. */
-export function readApprovals(ctx, { gh }) {
+/** The approvals for `ctx`: the train issue's (found by its Version line when only the version is known), else the PR's. @param {any} ctx @param {{ ask: Ask }} o */
+export function readApprovals(ctx, { ask }) {
   try {
     if (ctx.train) {
       let body;
       if (ctx.train.issue) {
-        body = JSON.parse(gh(['issue', 'view', String(ctx.train.issue), '--repo', deploymentRepo(), '--json', 'body'])).body;
+        const issue = ask('issue', ctx.train.issue, ['body']);
+        if (!issue) throw new Error(`there is no issue #${ctx.train.issue}`);
+        body = issue.body;
         const said = versionOf(body);
         if (ctx.train.version && said && said !== ctx.train.version) throw new Error(`RT_TRAIN=#${ctx.train.issue} says Version ${said}, but this is train/${ctx.train.version}`);
       } else {
-        const hits = JSON.parse(gh(['api', '-X', 'GET', 'search/issues', '-f', `q=repo:${deploymentRepo()} is:issue in:body "Version:" "${ctx.train.version}"`, '-f', 'per_page=50', '--jq', '[.items[] | {number, body}]']));
-        const trains = hits.filter((i) => versionOf(i.body) === ctx.train.version);
+        const trains = ask('issues', { state: 'all', text: ctx.train.version }, ['number', 'body']).filter((i) => versionOf(i.body) === ctx.train.version);
         if (trains.length !== 1) throw new Error(trains.length ? `issues ${trains.map((t) => `#${t.number}`).join(', ')} all say Version ${ctx.train.version}: set RT_TRAIN` : `no issue says **Version:** ${ctx.train.version} (set RT_TRAIN)`);
         ctx.train.issue = trains[0].number;
         body = trains[0].body;

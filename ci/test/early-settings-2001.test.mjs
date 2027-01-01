@@ -34,7 +34,10 @@ function world(tag, { product = PRODUCT, envFile = '', env = /** @type {Record<s
   return { root, home, conf: path.join(root, PRODUCT_FILE), env: { ...NAMES_ENV, HOME: home, RT_PRODUCT_ROOT: root, ...env } };
 }
 
-function stand({ grants = /** @type {object[]} */ ([]), views = /** @type {object[]} */ ([]), owner = { status: 0, stdout: 'User Example-Owner\n' }, broken = false } = {}) {
+/** The code host's answer for the repository. @param {string} type @param {string} login */
+const repository = (type, login) => ({ status: 0, stdout: JSON.stringify({ owner: { type, login }, name: 'example-product', html_url: `https://github.com/${REPO}`, visibility: 'private' }) });
+
+function stand({ grants = /** @type {object[]} */ ([]), views = /** @type {object[]} */ ([]), owner = repository('User', 'Example-Owner'), broken = false } = {}) {
   const asked = { journal: /** @type {string[]} */ ([]), run: /** @type {string[]} */ ([]) };
   const journal = (/** @type {string} */ sql) => {
     asked.journal.push(sql);
@@ -139,12 +142,12 @@ test('[2001-4f54e9] an update writes RT_OWNERS from the recorded go authors of i
   const u = stand({ grants: rows });
   migrate(user, u);
   assert.deepEqual(linesOf(read(user.conf), 'RT_OWNERS'), ['RT_OWNERS=example-owner'], 'none of its goes recorded: the owner, a user');
-  assert.deepEqual(u.asked.run, [`gh api repos/${REPO} --jq .owner.type + " " + .owner.login`]);
+  assert.deepEqual(u.asked.run, [`gh api repos/${REPO}`]);
 
   for (const [tag, o] of /** @type {[string, Parameters<typeof stand>[0]][]} */ ([
-    ['organisation', { owner: { status: 0, stdout: 'Organization example-owner\n' } }],
+    ['organisation', { owner: repository('Organization', 'example-owner') }],
     ['unreadable', { owner: { status: 1, stdout: '' } }],
-    ['unshaped', { owner: { status: 0, stdout: 'User\n' } }],
+    ['unshaped', { owner: { status: 0, stdout: '{"owner":{"type":"User"}}\n' } }],
     ['no-journal', { broken: true }],
   ])) {
     const w = world(tag, { env: { RT_DEPLOYMENT: 'gamma', RT_INSTALL_ID: 'dddd4444' } });

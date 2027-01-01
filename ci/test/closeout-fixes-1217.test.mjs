@@ -66,18 +66,18 @@ const git = (args) => {
   if (args[0] === 'cat-file') throw new Error('no registry at the merge base');
   throw new Error(`unexpected git ${a}`);
 };
-const gh = (/** @type {string[]} */ args) => {
-  if (args[0] === 'pr' && args[1] === 'view') throw new Error(`no pull requests found for branch "${args[2]}"`);
-  throw new Error(`unexpected gh ${args.join(' ')}`);
+const ask = (/** @type {string} */ name) => {
+  if (name === 'ownPr') throw new Error('no pull requests found for branch');
+  throw new Error(`unexpected read ${name}`);
 };
 
 // protects: the flag context of a detached train run compares the train with main, never with itself
 test('#1217 the flag context takes RT_RUN_BRANCH where HEAD names no branch, so a train ref compares with main', () => {
-  const detached = flagContext({ env: {}, git, gh, withApprovals: false });
+  const detached = flagContext({ env: {}, git, ask, withApprovals: false });
   assert.deepEqual([detached.branch, detached.base.ref, detached.base.mergeBase], [null, 'origin/train/0.7.29', H], 'before #1217: the train against itself');
-  const train = flagContext({ env: { RT_RUN_BRANCH: 'train/0.7.29' }, git, gh, withApprovals: false });
+  const train = flagContext({ env: { RT_RUN_BRANCH: 'train/0.7.29' }, git, ask, withApprovals: false });
   assert.deepEqual([train.branch, train.base.ref, train.base.from, train.base.mergeBase, train.train?.version], ['train/0.7.29', 'origin/main', 'a train branch releases into main', 'c'.repeat(40), '0.7.29']);
-  const both = flagContext({ env: { RT_RUN_BRANCH: 'train/0.7.29', RT_FLAG_BASE: 'origin/main' }, git, gh, withApprovals: false });
+  const both = flagContext({ env: { RT_RUN_BRANCH: 'train/0.7.29', RT_FLAG_BASE: 'origin/main' }, git, ask, withApprovals: false });
   assert.deepEqual([both.branch, both.base.ref, both.base.from], ['train/0.7.29', 'origin/main', 'RT_FLAG_BASE']);
 });
 

@@ -1,4 +1,4 @@
-You are the developer of car #{{car}} ("{{title}}"). Read the issue first, in full (gh issue view {{car}}): a last paragraph that re-reads it against main wins over older text.
+You are the developer of car #{{car}} ("{{title}}"). Read the issue first, in full, once the worktree below is there (node {{worktree}}/{{rt}}train/host.mjs issue view {{car}}): a last paragraph that re-reads it against main wins over older text.
 
 The sandbox rule (#1534), your FIRST act, each command run on its own from your sandbox exactly as written, with no cd before it:
 git fetch -q origin

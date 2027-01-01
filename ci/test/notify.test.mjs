@@ -20,6 +20,7 @@ import { decide, sendPush } from '../../train/notify-decisions.mjs';
 import { MAKE_UP } from '../../train/plan-check.mjs';
 import { EXIT, signal, summaryOf, trainOf } from '../../train/signal.mjs';
 import { writeUi } from '../../train/watch/ui-settings.mjs';
+import { COMMENTED, issueSaid } from './fixtures/issue-gh.mjs';
 
 process.env.RT_GCP_PROJECT = 'none';
 // The transport's tests push every severity; the level's own are notify-level-1651.test.mjs.
@@ -245,8 +246,8 @@ function dispatcher(s) {
     ['SIGNAL', 0, any, () => r(...sig)],
     [process.execPath, 0, MAKE_UP, () => r(0, `${JSON.stringify({ ready: true, line: 'ready' })}\n`)],
     [process.execPath, 0, (a) => a.endsWith('/usage.mjs'), () => r(0, '')],
-    ['GH', 1, 'view', (args) => r(0, `**Short name:** T\n**State:** ${w.states[args[2]]}\n`)],
-    ['GH', 1, 'comment', (_args, opts) => (w.comments.push(opts.input), r(0))],
+    ['GH', 1, 'view', (args) => r(0, issueSaid(`**Short name:** T\n**State:** ${w.states[args[2]]}\n`))],
+    ['GH', 1, 'comment', (_args, opts) => (w.comments.push(opts.input), r(0, COMMENTED))],
     ['GATE', 0, any, () => r(0, 'GATE: GO\n')],
     ['TMUX', 2, 'has-session', (args) => r(w.sessions.has(args[4].replace(/^=/, '')) ? 0 : 1)],
     ['TMUX', 2, 'new-session', (args) => (w.sessions.add(args[args.indexOf('-s') + 1]), r(0))],

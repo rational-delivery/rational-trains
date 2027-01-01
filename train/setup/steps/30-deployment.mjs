@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { planLogin } from '../../../cloud-reviewer/codex-train.mjs';
 import { ignoredFiles } from '../../../ci/copy-integrity.mjs';
-import { identity, ownersLine } from '../../../lib/code-host/github/owners.mjs';
+import { chosenHost, hostFor, portsAt, valueOf } from '../../../lib/code-host/hosts.mjs';
 import { checkSettings } from '../../../lib/config.mjs';
 import { installOf, otherInstall, recordInstall } from '../../../lib/files.mjs';
 import { DIRECTION_DOCS, directionFilesAt } from '../../../lib/instructions.mjs';
@@ -16,7 +16,7 @@ import { GEMINI_JOB, MARK } from '../../deployment.mjs';
 import { TODO_ON_BRANCH } from '../../ops/core/todo.mjs';
 import { ratesVerdict } from '../../rates-verdict.mjs';
 import { placeOf, readList } from '../../todo-list.mjs';
-import { ATTEMPT_FILE, BoardError, boardTitle, createBoard, dropAttempt, ghLogin, readAttempt } from '../board.mjs';
+import { ATTEMPT_FILE, BoardError, boardTitle, createBoard, dropAttempt, ghResult, readAttempt } from '../board.mjs';
 import { applyFile, planFile } from '../../../lib/settings-file.mjs';
 import { AGAIN, NO_PRODUCT, settingsRefused } from './40-product.mjs';
 
@@ -42,20 +42,30 @@ const todoPlace = (answer, kept) => {
   return given === TODO_BRANCH ? TODO_ON_BRANCH : String(given).trim();
 };
 const ownersValid = /** @type {(value: string) => boolean} */ (REGISTRY.find((e) => e.variable === 'RT_OWNERS')?.valid);
-/** #1979: the person running the wizard, as gh is signed in; null where gh does not say. @param {Io} io */
-const whoAmI = (io) => {
-  const r = io.run('gh', ['api', 'user', '--jq', '.login'], { timeoutMs: 30_000 });
-  return r.status === 0 ? identity(r.stdout) : null;
+/** The host each reading's facts are of, for what is asked of the facts alone. @type {WeakMap<object, import('../../../lib/code-host/hosts.mjs').Adapter>} */
+const HOST_OF = new WeakMap();
+/** RT_OWNERS as the facts' host compares its logins. @param {any} f @param {unknown} raw */
+const ownersLine = (f, raw) => (HOST_OF.get(f) ?? chosenHost()).setup.ownersLine(raw);
+/** #1979: the person running the wizard, as the code host's own tool is signed in; null where it does not say. @param {Io} io @param {{ owner: string, name: string } | null} origin */
+const whoAmI = (io, origin) => {
+  if (!origin) return null;
+  const gh = (/** @type {string[]} */ args, /** @type {string | undefined} */ input, /** @type {object | undefined} */ opts) => io.gh(args, input, { ...opts, timeout: 30_000, waits: [] });
+  const { tracker } = portsAt(hostFor(io), `${origin.owner}/${origin.name}`, { gh, env: io.env });
+  try {
+    return valueOf(tracker.identity(valueOf(tracker.account()).login));
+  } catch {
+    return null;
+  }
 };
 /** #1979: whose go a train accepts, kept, else the person running the wizard; not asked where neither is read. @param {any} f @returns {import('../wizard.mjs').Question[]} */
 function ownersQuestion(f) {
   const { kept = null, you = null } = f.owners ?? {};
   if (!kept && !you) return [];
   const text = 'Whose go a train accepts: GitHub logins separated by commas. A go anyone else ticks holds the train';
-  return [{ id: 'RT_OWNERS', text, default: kept ?? you, ...(kept ? { current: kept } : {}), why: kept ? `kept from ${PRODUCT_FILE}` : 'you: the login gh is signed in with', valid: (/** @type {string} */ v) => ownersValid(ownersLine(v)) }];
+  return [{ id: 'RT_OWNERS', text, default: kept ?? you, ...(kept ? { current: kept } : {}), why: kept ? `kept from ${PRODUCT_FILE}` : 'you: the login gh is signed in with', valid: (/** @type {string} */ v) => ownersValid(ownersLine(f, v)) }];
 }
 /** @param {any} f @param {Record<string, unknown>} answers @returns {string | null} */
-const ownersOfAnswer = (f, answers) => (answers.RT_OWNERS != null ? ownersLine(answers.RT_OWNERS) : (f.owners?.kept ?? f.owners?.you ?? null));
+const ownersOfAnswer = (f, answers) => (answers.RT_OWNERS != null ? ownersLine(f, answers.RT_OWNERS) : (f.owners?.kept ?? f.owners?.you ?? null));
 /** @param {string | null} owners */
 const ownersSaid = (owners) => `whose go a train accepts: ${owners ? owners.split(',').join(', ') : 'anyone, as before, until you name them here: each check says so, for this release only'}`;
 /** @param {Record<string, string>} env @param {Record<string, string>} shared */
@@ -173,7 +183,7 @@ const OFFERS = Object.freeze({
 const nameOf = (key) => reviewerOf(key)?.model.split(' ')[0] ?? key;
 /** #1639: Codex is one question, per car and at the close-out. */
 const CODEX = 'codex';
-const NO_LOGINS = Object.freeze(Object.fromEntries(['claude', 'gh', 'gcloud', 'codex', 'wrangler', 'deepseekFile', 'kimiFile', 'supabaseFile'].map((n) => [n, () => null])));
+const NO_LOGINS = Object.freeze(Object.fromEntries(['claude', 'gcloud', 'codex', 'wrangler', 'deepseekFile', 'kimiFile', 'supabaseFile'].map((n) => [n, () => null])));
 
 /**
  * @typedef {import('../wizard.mjs').Io & { catalog?: import('../../../quality/rates/index.mjs').Catalog }} Io  catalog: a test's, in place of the shipped rates (#2594)
@@ -220,6 +230,8 @@ function detect(io, ctx) {
     settings = io.settings();
     region = settings.get('region');
     template = settings.get('boardTemplate');
+    // The tracker asked below reads these two, past this step's refusal.
+    for (const key of ['boardNumber', 'codeHostTransport']) settings.get(key);
     env = linesOf(settings.envFile() ?? path.join(root, ENV_FILE));
     product = linesOf(path.join(root, PRODUCT_FILE));
     store = settings.resolve('stateStore');
@@ -257,9 +269,11 @@ function detect(io, ctx) {
   }
   const other = deployment && origin ? leftBy(io, deployment, origin, kept) : null;
   // #1104 G5: --only deployment has no machine facts, so the scope is read here
-  const ghProject = machine ? Boolean(machine.gh?.project) : projectScope(io);
-  const boardFree = origin != null && factOf({ kept, shared }, 'RT_BOARD_NUMBER') == null && !io.env.RT_BOARD_NUMBER?.trim();
-  return {
+  const host = hostFor(io);
+  const signedIn = host.setup.signIn(io, machine);
+  const ghProject = signedIn.board;
+  const boardFree = host.boards != null && origin != null && factOf({ kept, shared }, 'RT_BOARD_NUMBER') == null && !io.env.RT_BOARD_NUMBER?.trim();
+  const facts = {
     origin,
     deployment,
     other,
@@ -283,8 +297,10 @@ function detect(io, ctx) {
     todo: keptTodo(env, shared),
     docs: Object.fromEntries(DIRECTION_DOCS.map((d) => [d.name, { kept: product[d.variable] ?? null, base: String(settings.atLevel(d.key, 'system') ?? NONE) }])),
     productName: product.RT_SYSTEM_NAME,
-    owners: { kept: product.RT_OWNERS ?? null, you: machine && !machine.gh?.signedIn ? null : whoAmI(io) },
+    owners: { kept: product.RT_OWNERS ?? null, you: machine && !signedIn.signedIn ? null : whoAmI(io, origin) },
   };
+  HOST_OF.set(facts, host);
+  return facts;
 }
 
 /** #1950: this installation's Codex answer, kept beside its other records; an earlier installation's under the name is not its own. */
@@ -315,12 +331,6 @@ function codexOnPlan(io, keys) {
 function boardFacts(io, deployment, origin, offered, template) {
   const attempt = readAttempt(stateFolder(io.home, deployment), `${origin.owner}/${origin.name}`);
   return { offered, template, pending: attempt != null, attempt: attempt?.board?.number ?? null };
-}
-
-/** @param {Io} io */
-function projectScope(io) {
-  const r = io.run('gh', ['auth', 'status']);
-  return Boolean(ghLogin(`${r.stdout}\n${r.stderr}`).scopes?.includes('project'));
 }
 
 /** #1982: an uninstall --keep-journal of this repository left the records for this reinstall. @param {string} home @param {string | null} name @param {any} origin @param {string | null} other */
@@ -546,7 +556,8 @@ export function apply(f, answers, io, check) {
     return { lines, status, commands: status ? [] : commands, ...(next.length && !status ? { next } : {}) };
   };
   if (f.refused) return say(f.refused, BAD), done();
-  if (!f.origin) return say(`your repository has no GitHub address: git remote add origin https://github.com/<owner>/<name>, ${AGAIN}`, BAD), done();
+  const { needs, setup, web } = hostFor(io);
+  if (!f.origin) return say(`your repository has no ${needs.name} address: git remote add origin ${web('<owner>/<name>').repository}, ${AGAIN}`, BAD), done();
   const name = f.unnamed || answers.RT_DEPLOYMENT == null ? null : String(answers.RT_DEPLOYMENT);
   const trains = trainsName(f, answers);
   if (!SYSTEM_NAME.test(trains.shown)) return say(`the name your trains go by must be one line of at most 100 characters, with no backtick: run this step again and give such a name`, BAD), done();
@@ -606,12 +617,12 @@ export function apply(f, answers, io, check) {
   if (f.exportedBoard != null && f.exportedBoard !== board) say(`the board: ${boardOf(f.exportedBoard)}, set in your shell's environment, wins over ${boardOf(board)}: \`unset RT_BOARD_NUMBER\` there and in your shell's profile, ${AGAIN}`, MARK.notMine);
   else if (!create) say(board === NONE ? 'the board: none; the trains keep their own records' : `the board: number ${board}`);
   // #1180: the rerun without --quick, whose board question a kept no would skip
-  if (f.board && !f.board.offered) say(`a board for your trains needs gh's project permission: \`gh auth refresh -s project\`, then \`node ${systemPrefix()}train/setup/wizard.mjs --only deployment\`, which asks the board question`, MARK.notMine);
+  if (f.board && !f.board.offered) say(`a board for your trains needs gh's project permission: \`${setup.commands.boardAccess}\`, then \`node ${systemPrefix()}train/setup/wizard.mjs --only deployment\`, which asks the board question`, MARK.notMine);
   else if (f.board?.pending && !create) say(`${f.board.attempt ? `board ${f.board.attempt}` : 'a board'}, started by an earlier run, is not finished: answer yes to finish it${f.board.attempt ? ', or delete it on GitHub' : ''}`, MARK.notMine);
   const made = create ? boardMade(f, io, name, say) : null;
   if (made) local.push({ variable: 'RT_BOARD_NUMBER', value: String(made.number) });
   next = made?.next ?? [];
-  if (board !== NONE && !f.ghProject) say(`gh cannot reach project boards yet, which a board needs: gh auth refresh -s project, ${AGAIN}`, MARK.notMine);
+  if (board !== NONE && !f.ghProject) say(`gh cannot reach project boards yet, which a board needs: ${setup.commands.boardAccess}, ${AGAIN}`, MARK.notMine);
   if (!cloud && [true, 'yes'].includes(/** @type {any} */ (answers['car-gemini']))) say('Gemini: not added, it reviews in Google Cloud only', MARK.notMine);
   reviewersSaid(f, lists, io, say);
   say(todoSaid(todo));
@@ -673,12 +684,12 @@ function boardMade(f, io, name, say) {
   }
   const dir = stateFolder(io.home, name);
   try {
-    const made = createBoard({ gh: (args) => io.run('gh', args, { timeoutMs: 120_000 }), dir, owner, name: repo, template });
+    const made = createBoard({ gh: ghResult((args, input, opts) => io.gh(args, input, { ...opts, timeout: 120_000, waits: [] })), dir, owner, name: repo, template });
     say(`the board: number ${made.number}, linked to ${owner}/${repo}, with every field the trains read: ${made.url}`, MARK.ok);
     if (made.copied) return { number: made.number, dir, next: [] };
     say(`the board was made field by field, ${template ? `as GitHub refused the template's copy (${made.refused.join('; ')})` : 'as `RT_BOARD_TEMPLATE` is none'}: its trains' view is left to you`, MARK.warn);
     const what = "the board's trains' view, the one step left by hand: group it by Train, sort it by Car # ascending and filter it -no:Train (GitHub's API makes no grouped or sorted view)";
-    return { number: made.number, dir, next: [{ what, step: null, argv: ['gh', 'project', 'view', String(made.number), '--owner', owner, '--web'] }] };
+    return { number: made.number, dir, next: [{ what, step: null, argv: hostFor(io).setup.commands.viewBoard(owner, made.number) }] };
   } catch (error) {
     if (!(error instanceof BoardError)) throw error;
     say(`the board: ${error.message}; ${ATTEMPT_FILE} in ${dir} keeps the attempt, which this step's next run resumes before it makes any other: ${AGAIN}`, BAD);
@@ -703,8 +714,14 @@ function readBack(io, written, check, say) {
   say(`read back: ${settings.get('deployment') ?? 'the first installation'}, Google Cloud ${googleCloudOff(settings) ? 'off: the records are in SQLite' : 'on'}, the reviewers ${reviewers}`, MARK.ok);
 }
 
+/** The settings alone, no login asked. @param {Io} io */
+const settingsAlone = (io) => {
+  const { needs } = hostFor(io);
+  return checkSettings({ env: io.env, root: io.root, logins: { ...NO_LOGINS, [needs.login.key]: () => null }, needs });
+};
+
 /** @param {Check} [check] @returns {import('../wizard.mjs').Step} */
-export const deploymentStep = (check = (io) => checkSettings({ env: io.env, root: io.root, logins: NO_LOGINS })) => ({
+export const deploymentStep = (check = settingsAlone) => ({
   id: 'deployment',
   title: 'This installation: its name and repository, the name your trains go by, cloud or local records, the board, and the reviewers your keys allow',
   detect,

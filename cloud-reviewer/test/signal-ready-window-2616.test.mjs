@@ -8,6 +8,7 @@ import path from 'node:path';
 import { REPO } from '../../lib/test-names.mjs';
 import { setState, tick } from '../../train/signal.mjs';
 import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
+import { COMMENTED, accountSaid, issueGh } from '../../ci/test/fixtures/issue-gh.mjs';
 
 process.env.RT_BOARD_NUMBER = 'none';
 
@@ -65,15 +66,13 @@ function fixture(t, state = 'draft') {
     }
     if (args[0] === 'issue' && args[1] === 'comment') {
       posted.push(input);
-      return 'https://github.test/comment';
+      return COMMENTED;
     }
-    if (args[0] === 'api' && args[1] === 'user') return 'test-author';
+    if (args[0] === 'api' && args[1] === 'user') return accountSaid('test-author');
     if (args[0] === 'api' && args.some((a) => a.includes('/comments?'))) return '';
-    const q = args.find((a) => a.startsWith('query=')) ?? '';
-    if (q.includes(`issue(number: ${TRAIN})`) && q.includes('subIssues')) {
-      return JSON.stringify({ data: { repository: { issue } } });
-    }
     if (args[1] === `repos/${REPO}/issues/${TRAIN}`) seen.bodies.push(issue.body);
+    const said = issueGh(args, (n) => (n === TRAIN ? issue : null));
+    if (said != null) return said;
     const answer = restTrains({ open: [issue], issues: [issue] })(args);
     if (answer != null) return answer;
     throw new Error(`unexpected gh: ${args.join(' ')}`);

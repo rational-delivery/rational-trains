@@ -31,8 +31,8 @@ When the owner has already said both, do not ask.
 Work in a scratch folder, `/tmp/report-pdf-<number>/`.
 
 1. **Fetch the source as published.**
-   - A Discussion: `gh api graphql --paginate -f query='query($endCursor:String){repository(owner:"<owner>",name:"<repo>"){discussion(number:<n>){title url body comments(first:100,after:$endCursor){nodes{url body} pageInfo{hasNextPage endCursor}}}}}'` (owner and repository from `node rational-trains/lib/config.mjs --show`). It prints one JSON per page of comments: take the body once, and every page's comments in order.
-   - An issue: `gh issue view <n> --json title,url,body,comments`.
+   - A Discussion: `node rational-trains/train/host.mjs api graphql --paginate -f query='query($endCursor:String){repository(owner:"<owner>",name:"<repo>"){discussion(number:<n>){title url body comments(first:100,after:$endCursor){nodes{url body} pageInfo{hasNextPage endCursor}}}}}'` (owner and repository from `node rational-trains/lib/config.mjs --show`). It prints one JSON per page of comments: take the body once, and every page's comments in order.
+   - An issue: `node rational-trains/train/host.mjs issue view <n> --json title,url,body,comments`.
    - Write one Markdown file: the body, then each comment in order under a rule (`---`). Leave out comments that are not part of the document (a bot's, a "thanks"); say which you left out. #1220's method section lives in its first comment: it belongs.
    - Point links that went to the comment (`#discussioncomment-…`) at the heading they now sit under.
 2. **The charts.** A weekly report's `<!-- chart:<id> -->` directives survive in the posted body (they are HTML comments). Their data is `docs/internal/reports/weekly/<week>/charts.json`. A source without directives needs no charts file: leave `--charts` out.

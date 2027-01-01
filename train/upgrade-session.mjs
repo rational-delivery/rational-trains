@@ -68,7 +68,7 @@ function rulesOf({ worktree, branch, log, resume, owners }) {
     ],
     deny: [
       ...[...owners, '.git'].map((p) => `Edit(/${worktree}/${p})`),
-      ...['gh *', 'git merge *', 'node *release-queue.mjs *', 'node *update.mjs *', '* --yes', '* --yes *'].map((c) => `Bash(${c})`),
+      ...['gh *', 'node *host.mjs *', 'git merge *', 'node *release-queue.mjs *', 'node *update.mjs *', '* --yes', '* --yes *'].map((c) => `Bash(${c})`),
     ],
   };
 }

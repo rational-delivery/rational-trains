@@ -6,10 +6,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { chosenHost } from '../../lib/code-host/hosts.mjs';
 import { factoryRules } from '../../train/setup/claude-settings.mjs';
 import { CLAUDE_SETTINGS } from '../../lib/plugin-settings.mjs';
 import { newOutcome, startRefused } from '../../train/update-run.mjs';
 import { runCommand } from '../../train/update-trial.mjs';
+import { OWN_PR } from './fixtures/gh-answers.mjs';
 
 const TOP = fs.mkdtempSync(path.join(os.tmpdir(), 'update-rules-2673-'));
 after(() => fs.rmSync(TOP, { recursive: true, force: true }));
@@ -41,7 +43,7 @@ function product() {
   const g = { opened: 0, state: 'NONE', queued: 0 };
   const gh = (args) => {
     if (args[1] === 'create') return ((g.opened += 1), (g.state = 'OPEN'), `https://github.com/${REPO}/pull/7\n`);
-    if (args.includes('number,state,url,headRefOid')) return JSON.stringify({ number: 7, state: g.state, url: `https://github.com/${REPO}/pull/7`, headRefOid: sh(origin, 'rev-parse', BRANCH) });
+    if (args.includes('number,state,url,headRefOid') || args.includes(OWN_PR)) return JSON.stringify({ number: 7, state: g.state, url: `https://github.com/${REPO}/pull/7`, headRefOid: sh(origin, 'rev-parse', BRANCH) });
     return `${g.state}\n`;
   };
   return { base, origin, commit, g, gh, trial: path.join(at, 'rational-trains-update-product') };
@@ -50,7 +52,7 @@ function product() {
 /** What comes before a rollback's trial, with nobody at the terminal. @param {ReturnType<typeof product>} p @param {(at: { heldTo: string }) => { status: number }} [queue] */
 async function before(p, queue = () => ((p.g.state = 'MERGED'), { status: 0 })) {
   const u = {
-    o: { unattended: true }, root: p.base, base: p.base, repo: REPO, deployment: null, env: process.env, pinned: `GH_REPO=${REPO}`, run: runCommand, gh: p.gh, log: () => {},
+    o: { unattended: true }, root: p.base, base: p.base, repo: REPO, host: chosenHost(), deployment: null, env: process.env, pinned: `GH_REPO=${REPO}`, run: runCommand, gh: p.gh, log: () => {},
     git: (cwd, args) => runCommand('git', ['-C', cwd, ...args]), ask: () => assert.fail('--unattended asked a question'), queue: (at) => ((p.g.queued += 1), queue(at)),
     runtime: { ok: true, line: 'runtime: ok' }, stand: { from: '0.8.4', to: '0.8.3', down: true }, s: { did: [], left: [] }, out: newOutcome(), t: null, kept: null, withheld: '',
   };

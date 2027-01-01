@@ -330,7 +330,7 @@ const EXEMPT = {
   'cloud-reviewer/entrypoint.sh': 'a review only reads the tree',
   'cloud-reviewer/lib/pr-checkout.mjs': 'a review only reads the tree',
   'cloud-reviewer/lib/train-run.mjs': 'a review only reads the tree',
-  'lib/version.mjs': 'a command for a person',
+  'lib/reinstall.mjs': 'a command for a person',
   'prompts/conductor/start.txt': 'a session cuts it by hand (#2760)',
   'prompts/lane/brief.txt': 'a session cuts it by hand (#2760)',
   'quality/bench/arm-b.mjs': 'a bench arm holds its own system',

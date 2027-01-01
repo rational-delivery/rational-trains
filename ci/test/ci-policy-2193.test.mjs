@@ -2,8 +2,8 @@ import '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { githubActions } from '../policy/github-actions.mjs';
-import { ciRisks, riskText } from '../policy/port.mjs';
+import { githubActions } from '../../lib/code-host/github/ci-policy.mjs';
+import { ciRisks, riskText } from '../../lib/code-host/port.mjs';
 
 const PATH = '.github/workflows/ci.yml';
 const BASE = `# the checks
@@ -71,7 +71,7 @@ test('[2193-1abacb] a new workflow is read against nothing, a deleted one loses 
 test('[2193-1abacb] the port reads only the files its adapter owns, each on both sides, and words each risk', () => {
   /** @type {string[]} */
   const reads = [];
-  /** @type {import('../policy/port.mjs').CiPolicy} */
+  /** @type {import('../../lib/code-host/port.mjs').CiPolicy} */
   const fake = { host: 'fake', owns: (f) => f.endsWith('.ci'), risks: ({ path, before, after }) => (before === after ? [] : [{ kind: 'check', path, detail: `${before} → ${after}` }]) };
   const found = ciRisks({ policy: fake, files: ['a.ci', 'b.mjs', 'c.ci'], read: (side, file) => (reads.push(`${side}:${file}`), file === 'a.ci' && side === 'head' ? 'loose' : 'strict') });
   assert.deepEqual(reads, ['base:a.ci', 'head:a.ci', 'base:c.ci', 'head:c.ci']);

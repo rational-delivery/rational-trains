@@ -42,7 +42,7 @@ test('#971: the start check holds #872 beside #863 on HoldingDetail.js', () => {
     calls.push([cmd, ...args].join(' '));
     return t.sh(cmd, args);
   };
-  const r = startCheck({ train: 702, car: 872, sh, readStatusImpl: t.readStatusImpl });
+  const r = startCheck({ train: 702, car: 872, ...t, sh });
   assert.deepEqual(r.touches, [HOLDING, 'apps/web/src/metrics/benchmark.js']);
   assert.deepEqual(r.held.map((m) => [m.car, m.status, m.source, m.shared]), [[863, 'Ready for Deployment', 'PR #967', [HOLDING]]]);
   assert.ok(calls.includes('git diff --name-only --no-renames origin/train/0.5.17...FETCH_HEAD'), 'the branch against train/<Version>');
@@ -50,7 +50,7 @@ test('#971: the start check holds #872 beside #863 on HoldingDetail.js', () => {
   assert.ok(fetchTarget >= 0 && fetchTarget < calls.indexOf('git fetch -q origin fix/881-unknown-tax'), 'the target is fetched before the branch');
   const gone = standIn({ ...TRAIN_702, branches: ['main', 'fix/881-unknown-tax'] });
   const noTarget = [];
-  const viaPlan = startCheck({ train: 702, car: 863, sh: (cmd, args) => (noTarget.push([cmd, ...args].join(' ')), gone.sh(cmd, args)), readStatusImpl: () => ({ status: 'In Progress' }) });
+  const viaPlan = startCheck({ train: 702, car: 863, ...gone, sh: (cmd, args) => (noTarget.push([cmd, ...args].join(' ')), gone.sh(cmd, args)), readStatusImpl: () => ({ status: 'In Progress' }) });
   assert.ok(!noTarget.some((c) => c.startsWith('git diff') || c.startsWith('git fetch')));
   assert.equal(viaPlan.overlaps.find((m) => m.car === 881)?.source, 'its planned touches');
   const dash = report({ train: 702, car: 863, ...standIn({ ...TRAIN_702, statuses: { ...TRAIN_702.statuses, 863: 'In Progress' } }), hot: hotFiles(path.join(PRODUCT, '.rational/hot-files.json')) });

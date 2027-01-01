@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { config } from '../../lib/config.mjs';
-import { ghRun } from '../../quality/gh.mjs';
+import { ghRun } from '../../lib/code-host/github/gh/run.mjs';
 import { ensureTrainOptionNamed } from '../../quality/train-options.mjs';
 import { addField, boardRead, boardSettings, boardsNamed, copyBoard, createField, fieldList, fieldOptions, fieldTypes, linkBoard, makeBoard, ownersBoard, projectView, selectFields, writeOptions } from '../../lib/code-host/github/board.mjs';
 
@@ -125,7 +125,7 @@ test('[2300-da5118] no ProjectV2 GraphQL and no gh project command in the code o
   const files = codeFiles('.');
   for (const caller of CALLERS) {
     assert.ok(files.includes(caller), `${caller} is searched`);
-    assert.match(fs.readFileSync(path.join(ROOT, caller), 'utf8'), /lib\/code-host\/github\/board\.mjs'/, `${caller} goes through the module`);
+    assert.match(fs.readFileSync(path.join(ROOT, caller), 'utf8'), /lib\/code-host\/(?:github\/board|hosts)\.mjs'/, `${caller} goes through the module`);
   }
   assert.match(fs.readFileSync(path.join(ROOT, MODULE), 'utf8'), SCHEMA_CALL, "the search finds the module's own");
   assert.deepEqual(files.filter((f) => f !== MODULE && SCHEMA_CALL.test(fs.readFileSync(path.join(ROOT, f), 'utf8'))), []);

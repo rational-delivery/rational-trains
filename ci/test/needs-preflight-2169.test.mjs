@@ -103,6 +103,7 @@ test('a declaration it cannot read whole is a usage error, never a pass; a refus
 });
 
 // protects: [2169-92e582] the workflow's needs block or runner expression drifting from what the preflight and the settings page read
+// protects: [2955-9c6f81] a change to what the preflight's refusal reads merged with no macOS proof
 // protects: [2476-c546e1] a tree without .github/workflows failing here on the missing file instead of skipping
 test("[2169-92e582] macos-smoke declares its needs at its top, takes its runner from RT_RUNNER_MACOS_ARM64 with macos-latest as the default, and runs the preflight before its tests", { skip: noWorkflows }, () => {
   const declared = /^env:\n {2}RT_NEEDS: '([^']+)'$/m.exec(FLOW);
@@ -115,5 +116,5 @@ test("[2169-92e582] macos-smoke declares its needs at its top, takes its runner 
   assert.ok(pre > 0 && pre < steps.indexOf('--test'), 'the preflight runs before any test');
   assert.match(steps, /HEAD_SHA: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/, "the refusal is bound to the PR head, the commit its check run reports");
   const paths = triggersOf(FLOW).pull_request?.paths ?? [];
-  for (const file of ['ci/needs-preflight.mjs', 'ci/test/needs-preflight-2169.test.mjs', 'ci/test/needs-refusal-2169.test.mjs']) assert.ok(paths.includes(file), `${file} starts macos-smoke`);
+  for (const file of ['ci/needs-preflight.mjs', 'lib/code-host/hosts.mjs', 'lib/code-host/github/needs-refusal.mjs', 'ci/test/needs-preflight-2169.test.mjs', 'ci/test/needs-refusal-2169.test.mjs']) assert.ok(paths.includes(file), `${file} starts macos-smoke`);
 });

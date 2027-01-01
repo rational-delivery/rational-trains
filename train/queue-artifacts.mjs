@@ -3,19 +3,18 @@
 // then the factory's release on the public source (#2344).
 import { compareVersions, TAG } from '../ci/copy-refresh.mjs';
 import { releaseRepo } from '../lib/release-names.mjs';
-import { releaseAccount, releaseTags } from '../lib/code-host/github/releases.mjs';
-import { githubHost } from '../lib/code-host/github/pr.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
+import { BY_HAND } from '../lib/code-host/remotes.mjs';
 import { repoOf } from '../lib/config.mjs';
 import { FACTORY_REPO, PUBLIC_SOURCE, systemPrefix } from '../lib/system-root.mjs';
 import { ownersNow } from './plan-digest.mjs';
-import { ghOnce, publishArtifact, verifyArtifact } from './release-artifact.mjs';
+import { publishArtifact, releasesOn, verifyArtifact } from './release-artifact.mjs';
 
 /** The last release before the bridge (#922 row 14): every release from it on carries its artifact. */
 const FIRST = '0.7.23';
 
 /** @typedef {import('./release-artifact.mjs').Gh} Gh */
 /** @typedef {import('../lib/code-host/port.mjs').CodeHost} CodeHost */
-/** @typedef {import('../lib/code-host/port.mjs').Refusal} Refusal */
 /** @typedef {(cmd: string, args: string[]) => string} Sh */
 
 /** @param {unknown} error */
@@ -30,9 +29,7 @@ const remoteTags = (sh, from) => sh('git', ['ls-remote', '--tags', '--refs', fro
 /** The tags at `from` from `first` up to `version`, oldest first, with no published release. @param {{ sh: Sh, host: CodeHost, repo: string, from: string, first: string, version: string }} o */
 function unpublished({ sh, host, repo, from, first, version }) {
   const tags = remoteTags(sh, from);
-  const listed = host.releases(repo);
-  if (!listed.ok) throw (/** @type {Refusal} */ (listed).cause);
-  const released = new Set(listed.value.filter((r) => !r.draft).map((r) => r.tag));
+  const released = new Set(valueOf(host.releases(repo)).filter((r) => !r.draft).map((r) => r.tag));
   const due = tags.filter((t) => compareVersions(versionOf(t), first) >= 0 && compareVersions(versionOf(t), version) < 0 && !released.has(t));
   return [...new Set(due)].sort((a, b) => compareVersions(versionOf(a), versionOf(b)));
 }
@@ -42,7 +39,7 @@ function unpublished({ sh, host, repo, from, first, version }) {
  * @param {{ tag: string, sh: Sh, log: (line: string) => void, repo?: string, from?: string, gh?: Gh, host?: CodeHost, first?: string, train?: number | null }} o
  * @returns {string[]} the tags whose artifact is published and verified
  */
-export function publishReleases({ tag, sh, log, repo, from, gh = ghOnce, host = githubHost({ sh, gh }), first = FIRST, train = null }) {
+export function publishReleases({ tag, sh, log, repo, from, gh, host, first = FIRST, train = null }) {
   if (!TAG.test(tag)) {
     log(`== ${tag} is the system's tag beside a product: an artifact is published only where the system is the repository's root`);
     return [];
@@ -57,7 +54,7 @@ export function publishReleases({ tag, sh, log, repo, from, gh = ghOnce, host = 
   }
   let tags = [tag];
   try {
-    tags = [tag, ...unpublished({ sh, host, ...source, first, version: versionOf(tag) })];
+    tags = [tag, ...unpublished({ sh, host: host ?? releasesOn(source.repo, gh), ...source, first, version: versionOf(tag) })];
   } catch (error) {
     log(`!! the releases from v${first} before ${tag} were not checked for an artifact (${why(error)}); they stand: for each with none, ${hand('v<version>')}`);
   }
@@ -82,22 +79,15 @@ function toolWhy(error) {
   return (verdict ? [verdict, said.find((l) => l !== verdict)].filter(Boolean).join('; ') : (said.at(-1) ?? why(error))).replace(/^!!\s*/, '').slice(0, 300);
 }
 
-/** gh's answer as text, its failure thrown. @param {Gh} gh @returns {(args: string[]) => string} */
-const textOf = (gh) => (args) => {
-  const r = gh(args);
-  if (r.status !== 0) throw new Error(r.stderr.trim().split('\n')[0] || `gh exited ${r.status}`);
-  return r.stdout;
-};
-
 /**
  * The factory's releases the public source lacks between its newest and `tag`, oldest first, then `tag`: the publish writes one
  * commit per release in their order, so one published over a missing release would leave that one unpublishable. `tag` alone
  * where the public source holds none: its first publish is an owner's. The factory's tags are its remote's, `from`, as the
  * artifact's step reads them: a release tagged on another machine is no local tag here.
- * @param {{ sh: Sh, read: (args: string[]) => string, tag: string, from: string }} o
+ * @param {{ sh: Sh, host: CodeHost, tag: string, from: string }} o
  */
-function dueTags({ sh, read, tag, from }) {
-  const newest = releaseTags(read, PUBLIC_SOURCE).at(-1);
+function dueTags({ sh, host, tag, from }) {
+  const newest = valueOf(host.tags('v')).filter((t) => TAG.test(t)).map(versionOf).sort(compareVersions).at(-1);
   if (!newest) return [tag];
   const gap = [...new Set(remoteTags(sh, from).map(versionOf))].filter((v) => compareVersions(v, newest) > 0 && compareVersions(v, versionOf(tag)) < 0).sort(compareVersions);
   return [...gap.map((v) => `v${v}`), tag];
@@ -125,7 +115,7 @@ function publishOne({ sh, tag, email, from }) {
 /** The releases left to publish, said with their commands, and put on the train's manual tail in their order. @param {{ sh: Sh, log: (line: string) => void, train: number | null, tags: string[], reason: string }} o */
 function toTail({ sh, log, train, tags, reason }) {
   const [tool, verify] = [`${systemPrefix()}move/publish.mjs`, `${systemPrefix()}train/release-artifact.mjs`];
-  const hand = (/** @type {string} */ t) => `node ${tool} --dry-run --tag ${t}, then node ${tool} --tag ${t} --author <ID+login@users.noreply.github.com>, then node ${verify} --verify --tag ${t} --repo ${PUBLIC_SOURCE}`;
+  const hand = (/** @type {string} */ t) => `node ${tool} --dry-run --tag ${t}, then node ${tool} --tag ${t} --author ${BY_HAND.noreply}, then node ${verify} --verify --tag ${t} --repo ${PUBLIC_SOURCE}`;
   const [named, order] = [tags.join(', '), tags.length > 1 ? ' in this order' : ''];
   log(`!! ${named} not published on the public source, ${PUBLIC_SOURCE} (${reason}); the factory's release stands. By hand, from the factory's checkout${order}: ${tags.map(hand).join('; ')}`);
   if (!train) return false;
@@ -148,14 +138,14 @@ function toTail({ sh, log, train, tags, reason }) {
  *   `from`: the factory's repository its tags are read from
  * @returns {boolean} published and verified there
  */
-export function publishPublic({ tag, sh, gh = ghOnce, log, train = null, from = releaseRepo(FACTORY_REPO), verified, owners = ownersNow }) {
+export function publishPublic({ tag, sh, gh, log, train = null, from = releaseRepo(FACTORY_REPO), verified, owners = ownersNow }) {
   const tail = (/** @type {string} */ reason, tags = [tag]) => toTail({ sh, log, train, tags, reason });
   if (!verified) return tail(`the factory's own artifact of ${tag} is not verified`);
-  const read = textOf(gh);
+  const host = releasesOn(PUBLIC_SOURCE, gh);
   let account;
   let listed;
   try {
-    account = releaseAccount(read);
+    account = valueOf(host.account());
     listed = owners();
   } catch (error) {
     return tail(`the account the release runs as, or RT_OWNERS, was not read: ${why(error)}`);
@@ -163,7 +153,7 @@ export function publishPublic({ tag, sh, gh = ghOnce, log, train = null, from = 
   if (!listed?.includes(account.login.toLowerCase())) return tail(`the release runs as @${account.login}, ${listed ? `not one of RT_OWNERS (${listed.join(', ')})` : 'and RT_OWNERS is unset'}: only an owner's account publishes there`);
   let due;
   try {
-    due = dueTags({ sh, read, tag, from });
+    due = dueTags({ sh, host, tag, from });
   } catch (error) {
     return tail(`the public source's or the factory's releases were not read: ${why(error)}`);
   }

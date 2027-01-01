@@ -7,19 +7,10 @@ import { ofRepo } from '../../quality/journal.mjs';
 import { bqIso } from '../../lib/time.mjs';
 
 export const MOMENTS_TTL_MS = 5 * 60_000;
-export const FILES_PER_READ = 100;
 const NO_FIGURE = '—';
-const COMMITS_PER_READ = 100;
 
 /** lib/time.mjs bqIso, under the name this file has always exported. */
 export const iso = bqIso;
-
-/** @param {number[]} prs */
-export function prFields(prs) {
-  return [...new Set(prs.filter((n) => Number.isInteger(n) && n > 0))]
-    .map((n) => `pr${n}: pullRequest(number: ${n}) { number state createdAt mergedAt files(first: ${FILES_PER_READ}) { totalCount nodes { path additions deletions } } commits(first: ${COMMITS_PER_READ}) { totalCount nodes { commit { oid } } } }`)
-    .join(' ');
-}
 
 /** Null when that cannot be told. @param {Record<string, any>} node @param {readonly string[]} listed @returns {number | null} */
 export function formatCount(node, listed = formatCommits()) {

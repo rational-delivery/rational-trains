@@ -14,9 +14,10 @@ import { provenanceOf } from '../lib/provenance.mjs';
 import { carIssueOf } from '../lib/car-issue.mjs';
 import { repoStamp } from '../quality/journal.mjs';
 import { isMain, refusedLine } from '../lib/main.mjs';
-import { refuseBeyondLadder } from './lib/pr-checkout.mjs';
+import { refuseBeyondLadder, viewOf } from './lib/pr-checkout.mjs';
 import { lastRoundOf } from '../train/settings.mjs';
 import { config } from '../lib/config.mjs';
+import { productPorts, productRepo, webOf } from '../lib/code-host/hosts.mjs';
 import { reviewsDir } from '../lib/reviewers.mjs';
 import { gcloudEnv } from '../lib/gcloud.mjs';
 
@@ -26,7 +27,8 @@ const run = (cmd, args, env = process.env) =>
   execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, PYTHONWARNINGS: 'ignore::SyntaxWarning' }, maxBuffer: 64 * 1024 * 1024 }).trim();
 const gcloud = (/** @type {string[]} */ args) => run('gcloud', args, gcloudEnv());
 
-export function buildBrief({ pr, title, head, base, focus, car = null }) {
+/** With `web`, the repository's addresses, the job is told where it clones from and where its comment goes. */
+export function buildBrief({ pr, title, head, base, focus, car = null, web = null }) {
   return {
     checkout: head,
     base,
@@ -36,6 +38,7 @@ export function buildBrief({ pr, title, head, base, focus, car = null }) {
     pr,
     ...(car == null ? {} : { car }),
     comment: true,
+    ...(web ? { cloneUrl: web.clone, commentUrl: web.postComment(pr) } : {}),
   };
 }
 
@@ -64,7 +67,7 @@ export function verdictFrom(entries) {
 async function start(a) {
   if (!a.pr) throw new Error('--pr is required');
   const pr = Number(a.pr);
-  const view = JSON.parse(run('gh', ['pr', 'view', String(pr), '--json', 'number,title,headRefOid,headRefName,baseRefName']));
+  const view = viewOf(pr, ['number', 'title', 'headRefOid', 'headRefName', 'baseRefName'], productPorts().codeHost);
   const car = carIssueOf({ branch: view.headRefName });
   const local = run('git', ['rev-parse', 'HEAD']);
   if (view.headRefOid !== local && !a['allow-other-head']) {
@@ -74,7 +77,7 @@ async function start(a) {
   // An explicit refspec: in a single-branch clone a bare `fetch origin <b>` leaves origin/<b> stale.
   run('git', ['fetch', '--quiet', 'origin', `+refs/heads/${view.baseRefName}:refs/remotes/origin/${view.baseRefName}`]);
   const base = run('git', ['merge-base', `origin/${view.baseRefName}`, view.headRefOid]);
-  const brief = buildBrief({ pr, title: view.title, head: view.headRefOid, base, focus: a.focus, car });
+  const brief = buildBrief({ pr, title: view.title, head: view.headRefOid, base, focus: a.focus, car, web: webOf(productRepo()) });
   const encoded = Buffer.from(JSON.stringify(brief)).toString('base64');
   // The job clones the repository alone; the label carries the journal's install-keyed stamp, which the recovery reads (#674, #725).
   // Every run names its repository: the job's default REPO may be a named deployment's, which recreated the job (#1049).
@@ -192,7 +195,7 @@ async function wait(execution, a) {
     process.exit(2);
   }
   let stale;
-  if (a.pr) stale = JSON.parse(run('gh', ['pr', 'view', String(a.pr), '--json', 'headRefOid'])).headRefOid !== verdict.head;
+  if (a.pr) stale = viewOf(Number(a.pr), ['headRefOid'], productPorts().codeHost).headRefOid !== verdict.head;
   const line = JSON.stringify({ execution, executionFailed: failed, ...(a.pr ? { stale } : {}), ...verdict });
   if (a.pr) keepVerdict(a.pr, execution, verdict, line);
   // Dated by when the run ended, not when this wait collected it; stamped with the image's provenance, NULL where its verdict has none.

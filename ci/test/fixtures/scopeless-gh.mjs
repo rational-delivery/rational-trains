@@ -24,21 +24,23 @@ const answer = (value) => {
 };
 
 const issue = (/** @type {number} */ n) => github.issues[String(n)] ?? null;
+const repository = { nameWithOwner: `${process.env.RT_REPO_OWNER}/${process.env.RT_REPO_NAME}` };
+const alone = (/** @type {any} */ i) => ({
+  id: `I_${i.number}`,
+  number: i.number,
+  title: i.title,
+  state: i.state ?? 'OPEN',
+  body: i.body,
+  createdAt: '2026-11-01T08:00:00Z',
+  updatedAt: '2026-11-01T08:00:00Z',
+  closedAt: null,
+  url: `https://github.com/${repository.nameWithOwner}/issues/${i.number}`,
+  repository,
+  milestone: { title: 'Phase 5' },
+  labels: { nodes: (i.labels ?? []).map((/** @type {string} */ name) => ({ name })) },
+});
 const node = (/** @type {any} */ i) =>
-  i && {
-    id: `I_${i.number}`,
-    number: i.number,
-    title: i.title,
-    state: i.state ?? 'OPEN',
-    body: i.body,
-    createdAt: '2026-11-01T08:00:00Z',
-    closedAt: null,
-    url: `https://github.com/${process.env.RT_REPO_OWNER}/${process.env.RT_REPO_NAME}/issues/${i.number}`,
-    repository: { nameWithOwner: `${process.env.RT_REPO_OWNER}/${process.env.RT_REPO_NAME}` },
-    milestone: { title: 'Phase 5' },
-    labels: { nodes: (i.labels ?? []).map((/** @type {string} */ name) => ({ name })) },
-    subIssues: { totalCount: (i.cars ?? []).length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: (i.cars ?? []).map((/** @type {number} */ c) => ({ number: c, title: issue(c)?.title, state: issue(c)?.state ?? 'OPEN', body: issue(c)?.body ?? '' })) },
-  };
+  i && { ...alone(i), subIssues: { totalCount: (i.cars ?? []).length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: (i.cars ?? []).map((/** @type {number} */ c) => alone(issue(c) ?? { number: c, body: '' })) } };
 
 const line = args.join(' ');
 if (args[0] === 'project' || /projectItems|projectv2/i.test(line)) refuse();
@@ -68,7 +70,6 @@ const jq = flag < 0 ? null : args[flag + 1];
 const rest = args[0] === 'api' ? String(args.find((a, i) => i > 0 && !a.startsWith('-'))) : '';
 const of = /^repos\/[^/]+\/[^/]+\/(issues\/(\d+)(\/[a-z_]+)?|collaborators)/.exec(rest);
 if (of?.[1] === 'collaborators') answer('smoke\n');
-if (of?.[3] === '/sub_issues' && jq === '[.[].number]') answer(`${JSON.stringify(issue(Number(of[2]))?.cars ?? [])}\n`);
 if (of?.[3] === '/comments') answer('');
 if (args[0] === 'issue' && args[1] === 'edit' && args.includes('--body-file')) {
   github.issues[args[2]].body = fs.readFileSync(0, 'utf8');
@@ -76,6 +77,7 @@ if (args[0] === 'issue' && args[1] === 'edit' && args.includes('--body-file')) {
   answer('');
 }
 if (args[0] === 'issue' && args[1] === 'view' && jq === '[.labels[].name]') answer(`${JSON.stringify(issue(Number(args[2]))?.labels ?? [])}\n`);
+if (args[0] === 'issue' && args[1] === 'view' && !jq && issue(Number(args[2]))) answer(node(issue(Number(args[2]))));
 if (args[0] === 'pr' && args[1] === 'list') answer(jq ? '' : '[]\n');
 if (args[0] === 'issue' && args[1] === 'list' && !jq) answer('[]\n');
 if (args[0] === 'pr' && args[1] === 'view') {

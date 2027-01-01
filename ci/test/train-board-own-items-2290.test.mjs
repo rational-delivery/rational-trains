@@ -63,7 +63,7 @@ function board(extra = []) {
     }
     throw new Error(`unexpected gh ${args.join(' ').slice(0, 120)}`);
   };
-  const issue = () => ({ data: { repository: { issue: { title: 'Autopilot train: Own Items', body: BODY, createdAt: '2026-12-09T08:00:00Z', subIssues: { nodes: CARS.map((number) => ({ number })) } } } } });
+  const issue = () => ({ data: { repository: { issue: { repository: { nameWithOwner: REPO }, title: 'Autopilot train: Own Items', body: BODY, createdAt: '2026-12-09T08:00:00Z', subIssues: { nodes: CARS.map((number) => ({ number, title: `car ${number}`, state: 'OPEN', repository: { nameWithOwner: REPO } })) } } } } });
   const post = (over = {}) => trainBoard(TRAIN, { post: true, gh, json: issue, tokenImpl: () => 'token', startImpl: async () => '2026-12-09', versionsImpl: async () => [], manualImpl: async () => ({ manual: null }), sleep() {}, ...over });
   return Object.assign(state, { post, at: (/** @type {number} */ n, repo = REPO) => items.get(`${repo}#${n}`) });
 }

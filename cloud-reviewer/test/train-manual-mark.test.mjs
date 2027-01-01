@@ -149,19 +149,19 @@ test("the steps a train's files leave", () => {
 const http404 = () => Object.assign(new Error('Command failed: gh api'), { stderr: 'gh: Not Found (HTTP 404)' });
 
 // `tree`: { ref: { dir: [names] } } per branch; `ahead`: how far each branch is ahead of main.
+const commitSaid = (sha) => JSON.stringify({ sha, parents: [], author: null, commit: { message: '', author: { name: 'x', email: 'x@example.com', date: '2026-10-09T00:00:00Z' }, committer: { date: '2026-10-09T00:00:00Z' } } });
+
 function standIn({ body = '**Manual:** none', cars = [], prs = {}, rest = {}, options = [], tree = {}, ahead = {}, merged = {}, tips = {} } = {}) {
   const calls = [];
   let opts = options;
   const gh = (args) => {
     calls.push(args);
-    const into = String(args[2] ?? '').match(/\/pulls\?state=closed&base=([^&]+)&per_page=100$/);
-    if (args[0] === 'api' && args[1] === '--paginate' && into) return (merged[decodeURIComponent(into[1])] ?? []).join('\n');
-    const tip = String(args[1] ?? '').match(/\/branches\/(.+)$/);
-    if (args[0] === 'api' && tip) return tips[tip[1]]?.sha ?? '0'.repeat(40);
-    if (args[0] === 'api' && /\/pulls\?state=closed&base=main&head=/.test(String(args[1] ?? ''))) {
-      const branch = String(args[1]).match(/head=[^:]+:(.+?)&/)[1];
-      return JSON.stringify(tips[branch]?.mergedHeads ?? []);
+    if (args[0] === 'pr' && args[1] === 'list') {
+      const [of, base] = ['--head', '--base'].map((name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null));
+      return JSON.stringify(of ? (tips[of]?.mergedHeads ?? []).map((headRefOid) => ({ headRefOid, isCrossRepository: false })) : (merged[base] ?? []).map((number) => ({ number })));
     }
+    const tip = String(args[1] ?? '').match(/\/commits\/refs\/heads\/(.+)$/);
+    if (args[0] === 'api' && tip) return commitSaid(tips[tip[1]]?.sha ?? '0'.repeat(40));
     const compare = String(args[1] ?? '').match(/\/compare\/main\.\.\.(.+)$/);
     if (args[0] === 'api' && compare) {
       if (!(compare[1] in ahead)) throw http404();
@@ -174,8 +174,9 @@ function standIn({ body = '**Manual:** none', cars = [], prs = {}, rest = {}, op
       return names.join('\n');
     }
     const q = String(args.find((a) => String(a).startsWith('query=')) ?? '');
-    if (q.includes('subIssues(first: 100) { nodes { number title state }')) {
-      return JSON.stringify({ data: { repository: { issue: { title: 'Autopilot train: T', body, createdAt: '2026-10-09T10:00:00Z', subIssues: { nodes: cars } } } } });
+    if (q.includes('subIssues(first: 100) { nodes { number title state repository')) {
+      const repository = { nameWithOwner: 'example-owner/example-repo' };
+      return JSON.stringify({ data: { repository: { issue: { repository, title: 'Autopilot train: T', body, createdAt: '2026-10-09T10:00:00Z', subIssues: { nodes: cars.map((c) => ({ ...c, repository })) } } } } });
     }
     if (q.includes(': pullRequest(number:')) {
       const repository = {};

@@ -97,7 +97,7 @@ fi
 # #1651: every notification says where its level is set.
 case "$message" in *'notifications: the train panel') ;; *) message="$message"$'\n\n''notifications: the train panel' ;; esac
 
-# Without RT_REPO_OWNER and RT_REPO_NAME the push goes with no link: this copy guesses no repository.
+# RT_ISSUE_URL is an issue's address as its host writes it, {n} the number (#2914); without it the push goes with no link.
 issue=$(printf '%s' "$message" | grep -o '#[0-9][0-9]*' | head -n 1 | tr -d '#')
 # A name that is not a deployment's never reaches the header; the fallback names no product (#596).
 title='trains'
@@ -117,11 +117,9 @@ if [ -n "${name// /}" ]; then
 fi
 headers=(-H "Title: $title" -H "Priority: $priority")
 [ "$priority" = urgent ] && headers+=(-H "Tags: rotating_light")
-owner=${RT_REPO_OWNER:-}; repo=${RT_REPO_NAME:-}
-case "$owner/$repo" in
-  */ | /* | *[!A-Za-z0-9._/-]* | */*/*) owner=''; repo='' ;;
-esac
-[ -n "$issue" ] && [ -n "$owner" ] && [ -n "$repo" ] && headers+=(-H "Click: https://github.com/$owner/$repo/issues/$issue")
+link=${RT_ISSUE_URL:-}
+case "$link" in *[!A-Za-z0-9._:/{}~-]*) link='' ;; http://*'{n}'* | https://*'{n}'*) ;; *) link='' ;; esac
+[ -n "$issue" ] && [ -n "$link" ] && headers+=(-H "Click: ${link%%'{n}'*}$issue${link#*'{n}'}")
 
 # The topic's URL and token reach curl as a -K config on a printf pipe: `ps` shows any process's command line.
 conf_value() {

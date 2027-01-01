@@ -25,6 +25,7 @@ import { linksOutOfCheckout } from '../cloud-reviewer/lib/pr-checkout.mjs';
 import { cachedRounds } from '../cloud-reviewer/lib/round-loader.mjs';
 import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { textOf } from '../cloud-reviewer/verify-findings.mjs';
+import { issueHere, portsAt, valueOf } from '../lib/code-host/hosts.mjs';
 import { config } from '../lib/config.mjs';
 import { oldSwitchName, switchName, SWITCHES } from '../lib/env-names.mjs';
 import { EXPLICIT, executionOf, recordAuthor } from '../lib/execution-identity.mjs';
@@ -35,14 +36,13 @@ import { prompt } from '../lib/prompts.mjs';
 import { reviewsDir } from '../lib/reviewers.mjs';
 import { loadSettings, primaryCheckout, REPO_ROOT } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
-import { ghText } from '../quality/gh.mjs';
 import { gcloudToken } from '../quality/journal.mjs';
 import { record } from '../quality/record.mjs';
-import { branchPushes } from '../quality/reviews.mjs';
 import { worktreePrefix } from '../quality/sessions.mjs';
 import { findSecrets } from './brief-check.mjs';
 import { evidenceLine, evidenceOf } from '../lib/command-result.mjs';
 import { carVerdict } from './done-ids.mjs';
+import { hostHere, hostRunner } from './gh-bounded.mjs';
 import { collaboratorsOf } from './night-hazards.mjs';
 import { manualStep } from './manual-step.mjs';
 import { noteRefusal, sideOfLabels } from './queue-notes.mjs';
@@ -50,6 +50,8 @@ import { checkReviews } from './queue-reviews.mjs';
 import { releaseFiles } from './release-files.mjs';
 import { readJournal } from './render.mjs';
 import { armOf, carLines, DEFAULT_REVIEWERS, inheritedOf, refusalText, resolve } from './settings.mjs';
+
+/** @typedef {import('../lib/code-host/port.mjs').CodeHost} CodeHost */
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LANE_RUN = path.join(HERE, 'lane-run.mjs');
@@ -288,14 +290,14 @@ const jsonOf = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 /**
  * The issue and its comments as the model reads them, each part fenced, a stranger's as untrusted (issue-guard.mjs).
- * @param {number} car @param {(args: string[]) => string} [gh] @param {string} [repo]
+ * @param {number} car @param {import('../lib/code-host/hosts.mjs').Runner} [gh] @param {string} [repo]
  * @returns {{ title: string, body: string, text: string, labels: string[] }}
  */
-export function issueOf(car, gh = (args) => ghText(args), repo = config().repo) {
+export function issueOf(car, gh = hostRunner, repo = config().repo) {
   const read = readIssue(gh, repo, car);
-  const labels = JSON.parse(gh(['issue', 'view', String(car), '--repo', repo, '--json', 'labels'])).labels ?? [];
+  const labels = issueHere(portsAt(hostHere(), repo, { gh }).tracker, car, ['labels']).labels;
   const text = guarded({ repo, number: car, ...read, collaborators: collaboratorsOf(gh, repo) });
-  return { title: String(read.issue.title), body: read.issue.body, text, labels: labels.map((/** @type {{ name: string }} */ l) => l.name) };
+  return { title: String(read.issue.title), body: read.issue.body, text, labels };
 }
 
 /** @param {string} worktree */
@@ -397,21 +399,18 @@ export function diffRefusal({ worktree, repo, before, base, car, labels, release
   return noteRefusal({ target: base.replace(/^origin\//, ''), issue: car, side: sideOfLabels(labels), brought, textOf: (f) => fs.readFileSync(path.join(worktree, f), 'utf8'), copy: isCopy() });
 }
 
-/** @param {{ gh: (args: string[]) => string, repo: string, branch: string }} o @returns {number | null} */
-function openPr({ gh, repo, branch }) {
-  const [open] = JSON.parse(gh(['pr', 'list', '--repo', repo, '--head', branch, '--state', 'open', '--json', 'number']));
-  return open ? Number(open.number) : null;
-}
+/** The product's code host, over the steps' own runner. @param {Pick<Steps, 'gh' | 'codeHost'>} steps @returns {CodeHost} */
+const codeHostOf = ({ codeHost, gh }) => codeHost ?? portsAt(hostHere(), config().repo, { gh }).codeHost;
 
-/** Step 6's PR: the branch's open one, else a new one into the train branch. @param {{ gh: (args: string[]) => string, repo: string, branch: string, target: string, title: string, car: number, summary: string }} o @returns {number} */
-function prOf({ gh, repo, branch, target, title, car, summary }) {
-  const open = openPr({ gh, repo, branch });
+/** The branch's own newest one, never a fork's of its name. @param {CodeHost} codeHost @param {string} branch @param {'open' | 'all'} state @returns {number | null} */
+const prOn = (codeHost, branch, state) => valueOf(codeHost.prs({ state, branch, own: true, limit: 1 }, ['number']))[0]?.number ?? null;
+
+/** Step 6's PR: the branch's open one, else a new one into the train branch. @param {{ codeHost: CodeHost, branch: string, target: string, title: string, car: number, summary: string }} o @returns {number} */
+export function prOf({ codeHost, branch, target, title, car, summary }) {
+  const open = prOn(codeHost, branch, 'open');
   if (open) return open;
   const body = `${summary}\n\nRefs #${car}. Made by train/lane-exec.mjs: the executor changed the files, the driver committed, pushed and opened this PR.`;
-  const url = gh(['pr', 'create', '--repo', repo, '--base', target, '--head', branch, '--title', `${title} (#${car})`, '--body', body]);
-  const n = Number(/\/pull\/(\d+)/.exec(url)?.[1]);
-  if (!n) throw new Error(`gh pr create printed no PR: ${url.trim().slice(0, 120)}`);
-  return n;
+  return valueOf(codeHost.openPr({ title: `${title} (#${car})`, body, branch, base: target })).number;
 }
 
 /** The round step 7 reviews at `head`, 0 for none: the first, or the next one a round's new real blocker earns (the ladder). @param {{ rounds: any[] | null, head: string, lastRound: number }} o */
@@ -510,7 +509,7 @@ export const withoutSecrets = (env) => Object.fromEntries(Object.entries(env).fi
  *   doneIds: (o: { car: number, train: number, worktree: string }) => Promise<string | null>, suite: (o: { car: number, worktree: string, env: NodeJS.ProcessEnv, log: string }) => Promise<{ ok: boolean, tail: string, tests?: string, exit?: number | null, evidence?: Evidence | null }>,
  *   review: (o: { car: number, pr: number, round: number, reviewers: string[], effort: string | null, worktree: string, log: string }) => Promise<unknown>,
  *   report: (o: { car: number, pr: number, worktree: string, log: string }) => Promise<unknown>, verify: (o: { car: number, pr: number, model: string, worktree: string, log: string }) => Promise<unknown>,
- *   rounds: (pr: number) => any[], holds: typeof checkReviews, handBack: (args: string[], worktree: string) => string, stillOut: (pr: number, key: string) => boolean, gh: (args: string[]) => string,
+ *   rounds: (pr: number) => any[], holds: typeof checkReviews, handBack: (args: string[], worktree: string) => string, stillOut: (pr: number, key: string) => boolean, gh: import('../lib/code-host/hosts.mjs').Runner, codeHost?: CodeHost,
  *   lockedTest: (o: { car: number, train: number, base: string, model: string | null, worktree: string, log: string }) => Promise<{ files: string[], block: string | null }>,
  *   stop: (o: { train: number, car: number, block: string }) => Promise<string> }} Steps
  */
@@ -542,11 +541,10 @@ export async function runSuite({ car, worktree, env, log }, { run = runEnded } =
   return { ok, exit: end.code, tail: text.split('\n').slice(-40).join('\n'), tests: ok ? '' : failingTests(text), evidence };
 }
 
-/** A branch's newest PR in any state, so a closed PR's rounds still count its pushes (#2157); null when there is none or the forge cannot say. @param {(args: string[]) => string} gh @param {string} branch */
-function latestPr(gh, branch) {
+/** A branch's newest PR in any state, so a closed PR's rounds still count its pushes (#2157); null when there is none or the forge cannot say. @param {CodeHost} codeHost @param {string} branch */
+function latestPr(codeHost, branch) {
   try {
-    const [p] = JSON.parse(gh(['pr', 'list', '--repo', config().repo, '--head', branch, '--state', 'all', '--json', 'number', '--limit', '1']));
-    return p ? Number(p.number) : null;
+    return prOn(codeHost, branch, 'all');
   } catch {
     return null;
   }
@@ -590,7 +588,7 @@ const STEPS = {
   holds: checkReviews,
   handBack: (args, worktree) => putHandBack(args, worktree),
   stillOut: (pr, key) => stillOut(reviewsDir(), pr, key),
-  gh: (args) => ghText(args),
+  gh: hostRunner,
   lockedTest: async ({ car, train, base, model, worktree, log }) => {
     const out = `${log}.json`;
     fs.rmSync(out, { force: true });
@@ -672,7 +670,7 @@ async function cycle(c, ride, deps) {
   const check = refusal ?? (await committed(c, ride, r.answer));
   if (check) return again(ride, check);
   ride.retried = false;
-  ride.pr ??= prOf({ gh: c.steps.gh, repo: config().repo, branch: String(branch), target: c.target, title: c.t.title, car: c.t.car, summary: r.answer.summary });
+  ride.pr ??= prOf({ codeHost: codeHostOf(c.steps), branch: String(branch), target: c.target, title: c.t.title, car: c.t.car, summary: r.answer.summary });
   const suite = await c.steps.suite({ car: c.t.car, worktree, env: c.env, log: laneFile(worktree, ride.turn - 1, 'suite.log') });
   if (suite.ok) return reviewed(c, ride);
   const { evidence } = /** @type {{ evidence: Evidence }} */ (suite);
@@ -715,7 +713,7 @@ export async function boarded(a, { said, execution, billing, env, repo, steps, i
 /** A resumed car's PR that no --pr named, so a first turn that blocks still hands it back (#1775); null when the forge cannot say. @param {Car} c */
 function resumedPr(c) {
   try {
-    return c.t.branch ? openPr({ gh: c.steps.gh, repo: config().repo, branch: c.t.branch }) : null;
+    return c.t.branch ? prOn(codeHostOf(c.steps), c.t.branch, 'open') : null;
   } catch {
     return null;
   }
@@ -740,13 +738,14 @@ function handedBack(c, ride, end) {
  * @param {Car} c @param {Ride} ride @returns {End | null}
  */
 function loopEnd(c, ride) {
-  const { gh } = c.steps;
+  const codeHost = codeHostOf(c.steps);
   const branch = c.t.branch;
-  if (!ride.pr && ride.closed === undefined) ride.closed = branch ? latestPr(gh, branch) : null;
+  if (!ride.pr && ride.closed === undefined) ride.closed = branch ? latestPr(codeHost, branch) : null;
   const pr = ride.pr ?? ride.closed;
   const rounds = pr ? c.steps.rounds(pr) : [];
   if (!rounds.some(countsOnLadder)) return null;
-  const count = fixPushes({ rounds, pushes: branch ? branchPushes({ repo: config().repo, branch, gh }) : null });
+  const pushed = branch ? codeHost.pushes(branch) : null;
+  const count = fixPushes({ rounds, pushes: pushed?.ok ? pushed.value : null });
   if (!loopPast(count, c.loopMax)) return null;
   const line = loopLine(Number(count.count));
   return { status: 'blocked', block: `${line} (RT_CAR_FIX_PUSHES_MAX ${c.loopMax}): its fixes stop, never a round of the lane's own (#2157)`, loop: line };

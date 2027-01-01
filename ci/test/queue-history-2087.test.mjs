@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { fakeTracker } from '../../lib/code-host/fake.mjs';
 import { carriedReleaseFiles, historyRefusal, trainCarried } from '../../train/queue-history.mjs';
 import { carPlanned } from '../../train/release-queue.mjs';
 import { CHANGELOG_ANCHOR } from '../../train/release-files.mjs';
@@ -44,9 +45,10 @@ test('#2087 the notes file unplanned, or the version file beside it, is still ca
 // protects: the queue reads the car's touches from its train's plan row, and a refused rewrite stops at the start step
 test('#2087 the start check reads the plan row of the car and tags a refusal as the start', () => {
   const body = (touches) => `| # | Car | Depends on | Touches | Effort | State |\n|---|---|---|---|---|---|\n| 1 | #9: A car | — | ${touches} | medium | ⏳ |\n`;
-  const shOf = (touches, after) => (cmd, args) => (cmd === 'gh' ? body(touches) : args[1].startsWith('b0:') ? BEFORE : after);
+  const shOf = (after) => (_cmd, args) => (args[1].startsWith('b0:') ? BEFORE : after);
+  const trackerOf = (touches) => fakeTracker({ issues: [{ number: 7, url: '', state: 'OPEN', body: body(touches) }] });
   const o = { changed: ['CHANGELOG.md'], release: RELEASE, base: 'b0', head: 'h1' };
-  const run = (touches, after) => { const sh = shOf(touches, after); return trainCarried({ ...o, sh, planned: () => carPlanned(sh, 7, 9) }); };
+  const run = (touches, after) => trainCarried({ ...o, sh: shOf(after), planned: () => carPlanned(trackerOf(touches), 7, 9) });
   assert.deepEqual(run('`CHANGELOG.md`, `docs/x.md`', SCRUBBED), []);
   assert.deepEqual(run('`docs/x.md`', SCRUBBED), ['CHANGELOG.md']);
   assert.throws(() => run('`CHANGELOG.md`', BEFORE.replace('## 0.1.0 — 2026-10-29', '## 0.1.0 — 2026-10-30')), { step: 'start' });

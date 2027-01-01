@@ -25,12 +25,12 @@ function world() {
   git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'one');
   const head = git('rev-parse', 'HEAD');
   // gh answers every `pr view` with an open PR whose head is another commit; anything else fails loudly.
-  const view = JSON.stringify({ number: 4242, title: 'fix: x (#1)', headRefOid: OTHER_HEAD, baseRefName: 'main', state: 'OPEN' });
+  const view = JSON.stringify({ number: 4242, title: 'fix: x (#1)', headRefOid: OTHER_HEAD, headRefName: 'a-branch', baseRefName: 'main', state: 'OPEN' });
   fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\nif [ "$1" = pr ] && [ "$2" = view ]; then echo '${view}'; exit 0; fi\necho "unexpected gh $*" >&2; exit 9\n`, { mode: 0o755 });
   for (const tool of ['claude', 'codex']) fs.writeFileSync(path.join(bin, tool), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   for (const tool of ['gcloud']) fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\necho "unexpected ${tool} $*" >&2; exit 9\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(home, '.deepseek', 'auth.json'), JSON.stringify({ DEEPSEEK_API_KEY: 'sk-test-971' }), { mode: 0o600 });
-  const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, XDG_CACHE_HOME: path.join(dir, 'cache'), RT_QUALITY_OFF: '1', GIT_CONFIG_GLOBAL: os.devNull };
+  const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, XDG_CACHE_HOME: path.join(dir, 'cache'), RT_QUALITY_OFF: '1', RT_REPO_OWNER: 'example-owner', RT_REPO_NAME: 'example-repo', GIT_CONFIG_GLOBAL: os.devNull };
   const run = (script, args) => spawnSync(process.execPath, [script, ...args], { cwd: repo, env, encoding: 'utf8', timeout: 60_000 });
   return { dir, repo, head, run, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }

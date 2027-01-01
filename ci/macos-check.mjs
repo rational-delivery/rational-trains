@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { childEnv } from '../cloud-reviewer/claude-pr.mjs';
 import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { serviceOf, signedIn } from '../lib/claude-login.mjs';
+import { chosenHost } from '../lib/code-host/hosts.mjs';
 import { OBSOLETE_FILE } from '../lib/deployment-obsolete.mjs';
 import { stateDir } from '../lib/files.mjs';
 import { contentsOf, sha256 } from '../lib/laid.mjs';
@@ -256,7 +257,7 @@ async function install(ctx) {
   fs.mkdirSync(product);
   fs.writeFileSync(path.join(product, 'package.json'), `${JSON.stringify({ name: ctx.dep, private: true, scripts: { test: 'node --test' } }, null, 2)}\n`);
   fs.writeFileSync(path.join(product, 'one.test.mjs'), "import { test } from 'node:test';\ntest('one', () => {});\n");
-  for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-qm', 'rtcheck'], ['remote', 'add', 'origin', `https://github.com/rtcheck/${ctx.dep}.git`]]) await must(`git ${args[0]}`, git(product, ...args));
+  for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-qm', 'rtcheck'], ['remote', 'add', 'origin', chosenHost().web(`rtcheck/${ctx.dep}`).clone]]) await must(`git ${args[0]}`, git(product, ...args));
   const boot = await run(ctx, process.execPath, [path.join(ROOT, 'train/setup/bootstrap.mjs'), '--root', product, '--to', tag, '--from', bare], { env });
   const branch = `rational-trains/install-${tag}`;
   const one = (await git(product, 'rev-list', '--count', `main..${branch}`)).out.trim() === '1';

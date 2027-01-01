@@ -1,5 +1,8 @@
 // @ts-check
+import { portsAt } from '../lib/code-host/hosts.mjs';
+import { HOSTS } from '../lib/code-host/remotes.mjs';
 import { findSecrets } from './brief-check.mjs';
+import { hostHere } from './gh-bounded.mjs';
 
 /** @typedef {{ level: 'error' | 'warn', text: string }} Hazard */
 
@@ -19,7 +22,9 @@ export const INFRA = Object.freeze(
 );
 
 const PROHIBITION = /\b(?:never|do not|don't|must not|may not)\s+(?:\w+\s+){0,2}?(?:run|runs|apply|applies|deploy|deploys|execute|grant|touch)\b/i;
-const CLOSING = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+(?:[\w.-]+\/[\w.-]+#\d+|#\d+|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+)/gi;
+const ORIGINS = Object.values(HOSTS).map((h) => h.origin.replaceAll('.', '\\.')).join('|');
+// nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp -- built from HOSTS, the hosts this release knows
+const CLOSING = new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\b:?\\s+(?:[\\w.-]+/[\\w.-]+#\\d+|#\\d+|(?:${ORIGINS})[\\w.-]+/[\\w.-]+/issues/\\d+)`, 'gi');
 const MENTION = /(?<![\w`@/.+-])@([A-Za-z\d](?:[A-Za-z\d]|-(?=[A-Za-z\d])){0,38})(?![\w@])/g;
 // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp -- built from TRAIN_LINES, literals above
 const TRAIN_LINE = new RegExp(`^\\s*\\*\\*(${TRAIN_LINES.join('|')})(?::\\*\\*|\\*\\*\\s*:)`, 'i');
@@ -90,14 +95,13 @@ export function withoutCode(text) {
   return lines.join('\n').replace(/(`+)(?!`)[^\n]*?[^`\n]\1(?!`)/g, blank);
 }
 
-/** Null when they cannot be read. @param {(args: string[]) => string} gh @param {string} repo */
-export function collaboratorsOf(gh, repo) {
-  try {
-    const logins = gh(['api', `repos/${repo}/collaborators`, '--paginate', '--jq', '.[].login']).split('\n').map((l) => l.trim()).filter(Boolean);
-    return logins.length ? logins : null;
-  } catch {
-    return null;
-  }
+/**
+ * Null when they cannot be read.
+ * @param {import('../lib/code-host/hosts.mjs').Runner | undefined} gh @param {string} repo owner/name @param {Pick<import('../lib/code-host/port.mjs').CodeHost, 'collaborators'>} [codeHost]
+ */
+export function collaboratorsOf(gh, repo, codeHost = portsAt(hostHere(), repo, { gh }).codeHost) {
+  const read = codeHost.collaborators();
+  return read.ok && read.value.length ? read.value : null;
 }
 
 const lineOf = (text, index) => text.slice(0, index).split('\n').length;

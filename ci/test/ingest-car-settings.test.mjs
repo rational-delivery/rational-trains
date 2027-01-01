@@ -11,6 +11,7 @@ import { agreeLines, ingestInputs, onceEach, readRoad, STATE_FILE, valuesOf } fr
 import { CAR_LINES, carLines, carLineValues, resolve } from '../../train/settings.mjs';
 import { productRoot, systemPrefix } from '../../lib/system-root.mjs';
 import { restTrains } from './fixtures/rest-trains.mjs';
+import { carsAsked, carsSaid } from './fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const AT = '2026-10-30T12:00:00.000Z';
@@ -30,9 +31,9 @@ function github(tails) {
   const asked = [];
   const gh = (/** @type {string[]} */ args) => {
     const q = args.find((a) => a.startsWith('query=')) ?? '';
-    if (/issue\(number: 1900\) \{ subIssues/.test(q)) {
+    if (carsAsked(q)) {
       asked.push('tails');
-      return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: tails.map((s) => ({ number: s.number, state: 'OPEN', body: s.body })) } } } } });
+      return carsSaid(tails.map((s) => ({ number: s.number, state: 'OPEN', body: s.body })));
     }
     // #2216: readAll's reads over REST, said once as the board's vehicles; any other call as before.
     const rest = restTrains({ board: [{ number: 1900, title: 'Autopilot train: #1900', body: TRAIN, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args);

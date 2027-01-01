@@ -68,7 +68,7 @@ ticked in the same turn. A turn that changed something ends with that
 reconcile: which open item does it close or change.
 
 **An item's state comes from its source, read now**: the issue's comments,
-the journal, the repository; never a search index (`gh search` lags by hours)
+the journal, the repository; never the code host's search index (it lags by hours)
 and never memory. A "not done" or "not found" names what was read and when.
 
 ## The list's shape

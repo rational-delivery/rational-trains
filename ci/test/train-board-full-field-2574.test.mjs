@@ -27,7 +27,7 @@ function board({ count = 100, optionError = null, ownOption = false } = {}) {
   const items = new Map([TRAIN, CAR].map((n) => [n, { Status: 'todo', Train: null, 'Car #': null }]));
   const state = { items, optionWrites: [], valueWrites: [], rows: [], unexpected: [] };
   const fieldList = () => fields.map((f) => f.name === 'Train' ? { ...f, options } : f);
-  const issue = () => ({ data: { repository: { issue: { title: 'Autopilot train: Full Field', body: BODY, createdAt: '2026-12-20T08:00:00Z', subIssues: { nodes: [{ number: CAR, title: 'Start', state: 'OPEN' }] } } } } });
+  const issue = () => ({ data: { repository: { issue: { repository: { nameWithOwner: 'example-owner/example-repo' }, title: 'Autopilot train: Full Field', body: BODY, createdAt: '2026-12-20T08:00:00Z', subIssues: { nodes: [{ number: CAR, title: 'Start', state: 'OPEN', repository: { nameWithOwner: 'example-owner/example-repo' } }] } } } } });
   const gh = (args) => {
     const arg = (key) => args.find((a) => a.startsWith(`${key}=`))?.slice(key.length + 1) ?? '';
     const q = arg('query');

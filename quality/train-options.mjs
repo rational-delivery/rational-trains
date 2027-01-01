@@ -1,6 +1,9 @@
-import { boardFields, fieldOf, ghText } from './board.mjs';
-import { fieldOptions, newField, writeOptions } from '../lib/code-host/github/board.mjs';
+import { boardFields, fieldOf } from './board.mjs';
+import { hostText } from './host.mjs';
+import { boards } from '../lib/code-host/hosts.mjs';
 import { parse, versionToken } from '../train/version-words.mjs';
+
+const { fieldOptions, newField, writeOptions } = boards;
 
 export const TRAIN_MARK = '🚅';
 export const KIND_MARKS = { standard: TRAIN_MARK, ambulance: '🚑💉', cart: '🛒' };
@@ -131,7 +134,7 @@ export function placeOption(options, option) {
 }
 
 // Throws when an option the field list shows is missing from the read: the write would delete it with its cars' values.
-export function readTrainOptions(field, { gh = ghText } = {}) {
+export function readTrainOptions(field, { gh = hostText } = {}) {
   const options = fieldOptions(field.id, { gh });
   const lost = (field.options ?? []).filter((o) => !options.some((x) => x.id === o.id));
   if (lost.length) throw new Error(`the Train options read by id miss ${lost.length} the field list shows: nothing written`);
@@ -160,7 +163,7 @@ export function orphanOption(options, train, label) {
 }
 
 /** Null, with nothing written, where the field is full and has no option of this train's (#2574). */
-export function ensureTrainOptionNamed({ projectId, fields, train, label, relabel = true, manual = null, gh = ghText }) {
+export function ensureTrainOptionNamed({ projectId, fields, train, label, relabel = true, manual = null, gh = hostText }) {
   const field = fieldOf(fields, 'Train');
   const added = { name: label, description: trainDescription(train) };
   if (!field) {
@@ -197,7 +200,7 @@ export function ensureTrainOptionNamed({ projectId, fields, train, label, relabe
 }
 
 // Names from a fresh read right before the one write: a list read before a slow loop undid changes made meanwhile.
-export function renameTrainOptions(rename, { gh = ghText } = {}) {
+export function renameTrainOptions(rename, { gh = hostText } = {}) {
   const field = fieldOf(boardFields({ gh }).fields, 'Train');
   if (!field) throw new Error('the board has no Train field');
   const { described } = readTrainOptions(field, { gh });

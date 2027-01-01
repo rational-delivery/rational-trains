@@ -96,14 +96,17 @@ export const BIGQUERY_READS = Object.freeze({
 
 /** A change to the checker or its registry changes what is checked: everything is. */
 const CHECKER_FILES = Object.freeze(['quality/check-views.mjs', 'quality/check-views/queries.mjs']);
+/** What writes the views' addresses, a host's own rules among it: no view's file changes with it (#2924). */
+const URL_RULES = /^(?:quality\/host-url-projections|lib\/code-host\/(?:remotes|\w+\/web))\.mjs$/;
+const checksAll = (/** @type {string} */ file) => CHECKER_FILES.includes(file) || URL_RULES.test(file);
 const VIEW_FILE = /^quality\/views\/([A-Za-z0-9_]+)\.sql$/;
 
 /** @param {string} file system-relative */
-export const checked = (file) => VIEW_FILE.test(file) || CHECKER_FILES.includes(file) || QUERIES.some((q) => q.file === file);
+export const checked = (file) => VIEW_FILE.test(file) || checksAll(file) || QUERIES.some((q) => q.file === file);
 
 /** Null is everything. @param {readonly string[]} files system-relative @returns {{ views: Set<string>, queries: Query[] } | null} */
 export function selectFor(files) {
-  if (files.some((f) => CHECKER_FILES.includes(f))) return null;
+  if (files.some(checksAll)) return null;
   return { views: new Set(files.map((f) => VIEW_FILE.exec(f)?.[1]).filter((v) => v !== undefined)), queries: QUERIES.filter((q) => files.includes(q.file)) };
 }
 

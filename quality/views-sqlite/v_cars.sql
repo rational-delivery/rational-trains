@@ -1,4 +1,4 @@
--- twin of quality/views/v_cars.sql f796912fbbd3
+-- twin of quality/views/v_cars.sql 19388eeb6221
 -- bool: rt_version_mixed
 -- array: rt_versions
 CREATE VIEW v_cars AS
@@ -86,9 +86,9 @@ SELECT
   c.branch,
   c.merge_commit,
   c.url AS pr_url,
-  concat('https://github.com/', c.repo, '/issues/', CAST(c.car_issue AS TEXT)) AS issue_url,
-  concat('https://github.com/', c.repo, '/issues/', CAST(c.train_issue AS TEXT)) AS train_url,
-  concat('https://github.com/', c.repo, '/commit/', c.merge_commit) AS merge_url,
+  {{host_url:issue c.car_issue}} AS issue_url,
+  {{host_url:issue c.train_issue}} AS train_url,
+  {{host_url:commit c.merge_commit}} AS merge_url,
   c.opened_at,
   c.merged_at,
   c.developer_effort,

@@ -19,6 +19,7 @@ import { refresh } from '../../copy-refresh.mjs';
 import { buildArtifact } from '../../../train/release-artifact.mjs';
 import { runCommand, trialFolder } from '../../../train/update-trial.mjs';
 import { update } from '../../../train/update.mjs';
+import { OWN_PR } from './gh-answers.mjs';
 import { putAll } from './laid-release.mjs';
 import { runtimeOf } from './pinned-releases.mjs';
 import { copySystem } from './product.mjs';
@@ -200,7 +201,7 @@ export function forge(p) {
   const view = (/** @type {string[]} */ args) => {
     if (!g.head) throw new Error('no pull requests found for branch');
     const state = g.merged ? 'MERGED' : 'OPEN';
-    if (args.includes('number,state,url,headRefOid')) return JSON.stringify({ number: 7, state, url: PULL, headRefOid: git(p.origin, 'rev-parse', g.head) });
+    if (args.includes('number,state,url,headRefOid') || args.includes(OWN_PR)) return JSON.stringify({ number: 7, state, url: PULL, headRefOid: git(p.origin, 'rev-parse', g.head) });
     if (args.includes('state')) return `${state}\n`;
     return args.includes('title') ? 'v1.0.0.1 Rational Trains\n' : '';
   };

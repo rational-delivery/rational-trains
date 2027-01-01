@@ -17,6 +17,7 @@ import { allViews } from '../../train/ops/core/model.mjs';
 import { refresh } from '../../train/ops/core/refresh.mjs';
 import { mcpClient } from '../../train/ops/node/mcp-client.mjs';
 import { readInbox, writeSnapshot } from '../../train/snapshot.mjs';
+import { sourceAnswer } from './fixtures/gh-answers.mjs';
 
 const ROOT = systemRoot();
 const FIXTURES = path.join(ROOT, 'ci', 'test', 'fixtures');
@@ -76,7 +77,7 @@ async function deployment() {
   let n = 0;
   for (const [table, rows] of Object.entries(JOURNAL)) insertRows(table, rows, { idOf: () => String((n += 1)), db });
   db.close();
-  fs.writeFileSync(path.join(BIN, 'gh'), `#!${process.execPath}\nconst [, at] = process.argv.slice(2);\nif (at.startsWith('/user/starred/')) process.exit(0);\nprocess.stdout.write(at.startsWith('repos/') ? 'false' : ${JSON.stringify(JSON.stringify({ data: { repository: { discussion: TODO.data } } }))});\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(BIN, 'gh'), `#!${process.execPath}\nconst [, at] = process.argv.slice(2);\nif (at.startsWith('/user/starred/')) process.exit(0);\nprocess.stdout.write(at.startsWith('repos/') ? ${JSON.stringify(sourceAnswer())} : ${JSON.stringify(JSON.stringify({ data: { repository: { discussion: TODO.data } } }))});\n`, { mode: 0o755 });
 }
 
 /** @param {any} v */
@@ -171,6 +172,7 @@ test('#1284 a deployment through the status MCP to the Factory Center: every too
     assert.deepEqual(unfilled(served.views), [], 'every view the page reads is filled');
     assert.deepEqual(oversize(served.views), [], 'each view served under 100 KB');
     assert.deepEqual([served.views.line.running.map((/** @type {any} */ t) => t.n), served.views.todo.ok, served.views.usage.five.left_pct], [[TRAIN], true, 70]);
+    assert.match(String(served.views.line.meta.system_urls.glossary), /\/docs\/glossary\.md$/, "#2924: the hub gives the page the words' address");
     assert.deepEqual(fs.readdirSync(PRODUCT).sort(), ['.git', 'rational-trains'], 'nothing written into the product');
     assert.ok(fs.existsSync(path.join(STATE, 'ops-center.json')), "its record in this file's state folder");
     assert.deepEqual(((t) => [t.source, t.state, t.data.url])(JSON.parse(fs.readFileSync(path.join(STATE, 'ops-center.json'), 'utf8')).todo), ['the status MCP (todo)', 'listed', TODO.data.url], "#1298: the Discussion read through the status MCP's todo, never beside it");

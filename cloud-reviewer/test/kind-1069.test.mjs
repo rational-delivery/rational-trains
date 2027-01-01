@@ -7,6 +7,7 @@ import path from 'node:path';
 
 import { FIELDS, FORMING, headOf, KIND_WORDS, kindRefusal, setState, signal, STATES, trainOf } from '../../train/signal.mjs';
 import { productRoot } from '../../lib/system-root.mjs';
+import { issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -18,6 +19,7 @@ function standIn(body) {
   const gh = (args, input) => {
     const q = (args.find((a) => a.startsWith('query=')) ?? '').slice(6);
     if (q.includes('issue(number:')) return JSON.stringify({ data: { repository: { issue: { id: 'I_1100', number: 1100, title: 'Typo Train', state: 'OPEN', body, projectItems: { nodes: [] }, subIssues: { nodes: [] } } } } });
+    if (args[0] === 'issue' && args[1] === 'view') return issueSaid(body, { number: 1100, title: 'Typo Train' });
     if (args[0] === 'issue' && args[1] === 'edit') return edits.push(input), (body = input), '';
     if (q.includes('addProjectV2ItemById')) return JSON.stringify({ data: { addProjectV2ItemById: { item: { id: 'item-1100' } } } });
     if (q.includes('fields(first: 100)')) return JSON.stringify({ data: { node: { fields: { nodes: [{ id: FIELDS['Train state'], name: 'Train state', options: STATES.map((n) => ({ id: `ts-${n}`, name: n })) }] } } } });

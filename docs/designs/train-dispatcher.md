@@ -700,8 +700,10 @@ a grant in `train_inputs`, written by the station's ingestion
 `train/plan-digest.mjs`, which parses no body):
 
 - **`go_edit`**: the edit that gave the go in force, `none` once a box is
-  unticked (the grant is revoked), `unread` when the edits could not be read.
-  The approving edit is read from the train body's edits (`userContentEdits`),
+  unticked (the grant is revoked), `unread` when the edits could not be read,
+  `no history` where the tracker keeps none, which holds the go
+  ([the go's evidence](code-host/go.md), #2910).
+  The approving edit is read from the train body's edits (the tracker's `revisions`),
   newest first by each revision's own time (GitHub's order only where a time
   does not read, #2303), the pages read so far ordered together, and a stop
   within a minute of the oldest revision read reading the next page first,
@@ -863,14 +865,21 @@ Done-when IDs, the locked test, then this one), `checkTripwire` in
 `train/tripwire.mjs`, reads the car's diff against its merge base and holds
 the car for the owner when it:
 
-- changes a CI workflow, a file under `.github/workflows/`;
+- changes a CI workflow, a file in one of the folders the CI port names
+  (`workflowFolders`, `.github/workflows/` on GitHub, #2911); a list of them that
+  cannot be read holds the car;
 - changes a migration, a file under the product's migrations folder
   (`RT_MIGRATIONS_DIR`);
 - changes the merge and review policy: `instructions/release.md`,
   `instructions/reviews.md`, `lib/reviewers.mjs`, the queue and its checks
   (`train/release-queue.mjs`, `train/release-lock.mjs`, `train/queue-*.mjs`, `train/locked-reports.mjs`,
   `lib/car-issue.mjs`, `lib/paths-of-tests.mjs`), the tripwire itself
-  (`train/tripwire.mjs`, `train/tripwire-scope.mjs`), its matcher
+  (`train/tripwire.mjs`, `train/tripwire-scope.mjs`), the
+  ports' part in both (#2911): the choice of a host and its assembly
+  (`lib/code-host/hosts.mjs`, `lib/code-host/*/adapter.mjs`,
+  `lib/code-host/*/ports.mjs`), where a CI's workflows are and what one risks
+  (`lib/code-host/*/ci*.mjs`, `lib/code-host/port.mjs`) and which call the queue
+  may repeat (`lib/code-host/*/gh/calls.mjs`), the tripwire's matcher
   (`lib/glob.mjs`) and the comparison that clears a cosmetic change
   (`ci/static/comment-only.mjs`, `lib/strip-types.mjs`), the go's grant (`train/plan-digest.mjs`,
   `train/signal.mjs`, `train/ingest.mjs`) and Authority
@@ -935,7 +944,8 @@ done and holds only a security change: a gate dropped from `RT_GATES`,
 `RT_OWNERS`, `RT_AUTOPILOT`, `RT_AUTOPILOT_DECIDED`, `RT_TRIPWIRE_PATHS` or
 `RT_CHECK_DECISIONS` changed, the file that last one names at the car's base
 changed (#2602), a workflow that widens its permissions or loses a job, a step or a
-check. `soft` is for a team that wants every trip held unless the go expected
+check by the CI port's `policy`, or one that policy cannot judge ([the CI](code-host/ci.md#the-cis-own-files-2909),
+#2911). `soft` is for a team that wants every trip held unless the go expected
 it: `RT_AUTOPILOT=soft` in `rational-trains.product.conf` keeps it, and no update
 writes or removes that line. The queue reads the mode at the car's base, the
 product file's line over the system's defaults (this copy's where the base
@@ -1069,9 +1079,10 @@ digest unchanged.
 **Authority is recorded apart**, as the go is (`train_inputs`):
 
 - **`authority_edit`**: the edit that ticked the box in force, `none` while it
-  is unticked, `unread` when the edits could not be read; read in draft, ready
-  and running, from the train body's edits as the go's (`authorityEdit` in
-  `signal.mjs`, the same walk with Authority's own predicate).
+  is unticked, `unread` when the edits could not be read, `no history` as the
+  go's; read in draft, ready and running, from the train body's edits as the
+  go's (`authorityEdit` in `signal.mjs`, the same walk with Authority's own
+  predicate).
 - **`authority_grant:<edit>`**: `at <the edit's time> by <its author>`,
   written once by the tick that first reads the edit, never again
   (`immutable`), the state file keeping the edit as it keeps the go's.
@@ -4667,8 +4678,8 @@ wait has a watch of its own, on its own cadence:
 
 ### Every `gh` call goes through the one wrapper (#1736)
 
-Every train tool's `gh` goes through `rational-trains/quality/gh.mjs`
-(`ghRun`, `ghText`, `ghJson`, #1735). A GitHub block (a GraphQL rate limit)
+Every train tool's `gh` goes through
+`rational-trains/lib/code-host/github/gh/run.mjs` (`ghRun`, `ghText`, `ghJson`, #1735). A GitHub block (a GraphQL rate limit)
 is then answered the same way everywhere: a `view` or a `comment` tries its
 REST twin at once, and anything else waits on the wrapper's back-off. A tool
 that called `gh` bare stopped at the first limited call, so a block the
@@ -4677,7 +4688,8 @@ dispatcher's reads and comments, and the make-up lint.
 
 - **Each caller keeps its own time limit.** The wrapper's default back-off
   runs up to `GH_LIMIT_WAIT_MIN` (35) minutes, longer than some callers may
-  live, so those pass their own `waits` (`train/gh-bounded.mjs`):
+  live, so those pass their own `waits` (`train/gh-bounded.mjs`), which the
+  ports' calls carry too (#2913):
   - the dispatcher's train reads and comments, and the make-up read at a start
     (`plan-check.mjs` `ghVia`, with `DISPATCH_GH` still the binary the wrapper
     runs): the REST twin and one 15-second wait (`TICK_WAITS`); the next tick
@@ -4698,7 +4710,7 @@ dispatcher's reads and comments, and the make-up lint.
   - `write-test-run.mjs`'s PR lookup, best effort inside a test run: no wait.
 - **A test holds it**: `cloud-reviewer/test/gh-wrapper-only.test.mjs` scans
   every `.mjs` under `train/` and `quality/`, at any depth, and fails on a process call whose program
-  is `gh` outside `quality/gh.mjs`. Its allowlist names each exception with
+  is `gh`. Its allowlist names each exception with
   its reason, and fails once the reason is gone from the file:
   - `release-queue.mjs` and `train-release.mjs` call `sh('gh', …)`, through
     a `sh` that hands `gh` to the wrapper;

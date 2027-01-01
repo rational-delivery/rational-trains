@@ -67,7 +67,7 @@ The update moves no value into the product file: an operator moves one by a pull
 release that let the product file set a key takes its line out and keeps its
 value in `rational-trains.env` where no local file sets one.
 
-## Every key (218)
+## Every key (219)
 
 Marks after a key: *secret*, shown as (set) by --show, never on this page and never committed; *calibration*, measured from the project's own
 runs, not chosen; *environment only*, read by a CLI from the environment alone (a file holds it for `--check`
@@ -117,8 +117,9 @@ and for a shell that exports it); *lookup*, found by a lookup when no level sets
 | `NTFY_TOPIC` *secret* | env, local | none: a secret is never committed | the push's ntfy topic (#984) | `./train/notify.sh` | machine |
 | `NTFY_SERVER` | env, local, system | `https://ntfy.sh` (system) | the push's ntfy server | `./train/notify.sh` | machine |
 | `NTFY_TOKEN` *secret* | env, local | none: a secret is never committed | the push's ntfy access token, where the server wants one | `./train/notify.sh` | machine |
-| `GH_LIMIT_WAIT_MIN` | env, local, project, system | `35` (system) | how long a gh call GitHub rate-limits may wait in all, in minutes, after its REST fallback (#1735): until a spent budget resets, or as long as GitHub asks, else 30 s, doubling (#2288) | `./quality/gh.mjs` | team |
-| `RT_CODE_HOST_TRANSPORT` | env, local, project, system | `graphql-then-rest` (system) | how the code host is reached (#2289): graphql-then-rest, GraphQL first, then REST where GraphQL is limited, timed out or failed (a write only where GitHub refused it, so it never lands twice); rest, REST first, GraphQL only for a command with no REST twin, which is said; graphql, no fallback. Each adapter names its default: GitHub graphql-then-rest | `./quality/gh/run.mjs` | team |
+| `GH_LIMIT_WAIT_MIN` | env, local, project, system | `35` (system) | how long a gh call GitHub rate-limits may wait in all, in minutes, after its REST fallback (#1735): until a spent budget resets, or as long as GitHub asks, else 30 s, doubling (#2288) | `./lib/code-host/github/gh/run.mjs` | team |
+| `RT_CODE_HOST` | env, local, project, system | `github` (system) | the code host the product's repository, its issues and its CI are on (#2906): github; another is refused by name, never taken for GitHub. The system's own source has its host apart | `./lib/config.mjs` | team |
+| `RT_CODE_HOST_TRANSPORT` | env, local, project, system | `graphql-then-rest` (system) | how the code host is reached (#2289): graphql-then-rest, GraphQL first, then REST where GraphQL is limited, timed out or failed (a write only where GitHub refused it, so it never lands twice); rest, REST first, GraphQL only for a command with no REST twin, which is said; graphql, no fallback. Each adapter names its default: GitHub graphql-then-rest | `./lib/code-host/github/gh/run.mjs` | team |
 | `RT_WAIT_CEILING_MIN` | env, local, project, system | `20` (system) | the longest a wait of train/wait-for.mjs runs, in minutes, whatever its --timeout asks (#1587): every wait ends | `./train/wait-for.mjs` | team |
 | `RT_STEP_CEILING_MIN` | env, local, project, system | `55` (system) | the longest a lane's command run by train/lane-run.mjs runs, in minutes, whatever its --timeout asks (#1588): then its whole group is stopped and the car's block pushed; the release's record (RT_RELEASE_RECORD) is held to it too | `./train/lane-run.mjs`, `./train/train-release.mjs` | team |
 | `RT_APP_DIR` | env, project | none | the app's folder | `./lib/product.mjs` | team |
@@ -300,7 +301,7 @@ Invisible to a reader of the repository, so each is named here with the command 
 
 ### `rational-trains.env`, in the primary checkout (gitignored; a worktree with none of its own reads it)
 
-- **Holds:** this developer's keys: the deployment's names, the services' keys, any override of a default (141 keys may be set here)
+- **Holds:** this developer's keys: the deployment's names, the services' keys, any override of a default (142 keys may be set here)
 - **Read:** `node ./lib/settings.mjs --show` (each key's value and level, a secret as set or not set); `node ./lib/config.mjs --check` (which keys are present)
 - **Set:** edit it, from `rational-trains.env.example`; then `node ./lib/settings.mjs --show`, which refuses a misspelt name with its line
 - **From the repository:** `rational-trains.env.example`
@@ -403,7 +404,7 @@ Invisible to a reader of the repository, so each is named here with the command 
 - **Set:** the board's own settings (a new field: `gh project field-create`, then its id in `./lib/board-names.mjs`'s FIELD_IDS)
 - **From the repository:** `./lib/board-names.mjs`, `./quality/board.mjs`, `./quality/project-fields.mjs`, `./quality/statuses.mjs`
 
-## Read from the environment, and not settings (198)
+## Read from the environment, and not settings (199)
 
 No file of any level sets these, and the loader refuses one there. Each group says why.
 
@@ -437,6 +438,7 @@ A switch, `RT_<name>` for each of `QUALITY_OFF`, `LEDGER_OFF`, `LEASES_OFF`, `TE
 | step | `DISPATCH_KICK`, `DISPATCH_TICK_WAIT`, `DISPATCH_TICK_LOCKED`, `GATE_RESERVE_NOW`, `GATE_WEEKLY_RESERVE_NOW`, `GATE_SOURCE`, `GATE_USAGE_TRAIN`, `GATE_USAGE_CAR`, `GATE_USAGE_LANE`, `GATE_USAGE_SOURCE` | the dispatcher and the gate pass it to the script they call: what this tick is, the reserves already resolved, who asked and for which car |
 | step | `RT_NOTIFY_URGENT` | a push that needs the owner, which commandPush gives the notify command it runs for what waits (train/notify.mjs), as notify.sh --urgent does: notify.sh sends it urgent, its first words ⛔ BLOCK or ⏳ DECIDE, a custom command may ignore it (#1545) |
 | step | `RT_NOTICE_SEVERITY` | a push's severity, action, warn or info, which notify() gives the push command it runs (train/notify.mjs), and the watchdog and the update's health check theirs: notify.sh holds what the machine's notifications level does not let through, its default action (#1651) |
+| step | `RT_ISSUE_URL` | an issue's address as its host writes it, {n} the number, which the push's senders give notify.sh for the link a tap opens (train/notify.mjs), and the watchdog from the beat: with none the push has no link (#2914) |
 | step | `RT_TICKS_HOME` | the ticks' HOME, given for one run: the rehearsal sets it on update.mjs, and update.mjs and activate.mjs on the machine step they start, so the ledger, the state and the machine's settings files go where cron's ticks read them while Claude's accounts stay on HOME (#1484) |
 | step | `RT_TICK_MINUTE_READ` | set by train/activate.mjs on the machine step it starts, whose check after it reads a deployment's own tick minute: the 0.8.7 tick-minute step moves the line then, and under an older activation, whose check reads 4-59/20 alone, leaves it for the next update (#2537) |
 | stand-in | `DISPATCH_GH`, `DISPATCH_GIT`, `DISPATCH_PS`, `DISPATCH_TMUX`, `DISPATCH_CRONTAB`, `DISPATCH_SIGNAL`, `DISPATCH_GATE`, `DISPATCH_CHECKOUT`, `DISPATCH_SOURCE`, `DISPATCH_START_CHECK_MS`, `RT_PLATFORM_STANDIN` | a test's stand-in for a command, a clock or a check the dispatcher runs, or for the platform it runs on (lib/platform.mjs, which says so on stderr) |

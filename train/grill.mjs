@@ -6,24 +6,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { config } from '../lib/config.mjs';
+import { issueHere, portsOf, productRepo, valueOf } from '../lib/code-host/hosts.mjs';
 import { promptText } from '../lib/prompts.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { isMain, runMain } from '../lib/main.mjs';
-import { ghText } from '../quality/gh.mjs';
 import { upsertComment } from './signal-post.mjs';
-import { readTrain } from './signal.mjs';
 
 export const GRILL_HEADING = '### 🔥 Grill of the plan';
 
-/** The latest, null with none; never throws: the make-up never refuses on a comment it does not own. */
-export function grillOf(gh, repo, n) {
-  try {
-    const bodies = gh(['api', '--paginate', `repos/${repo}/issues/${Number(n)}/comments?per_page=100`, '--jq', `.[] | select((.body // "") | startswith(${JSON.stringify(GRILL_HEADING)})) | .body | @json`]).split('\n').filter(Boolean);
-    return bodies.length ? { body: JSON.parse(bodies.at(-1)) } : null;
-  } catch (error) {
-    return { unread: String(error?.message ?? error).split('\n')[0].slice(0, 120) };
-  }
+/** The latest, null with none; never throws: the make-up never refuses on a comment it does not own. @param {import('../lib/code-host/port.mjs').IssueTracker} tracker @param {number} n */
+export function grillOf(tracker, n) {
+  const read = tracker.comments(Number(n));
+  if (read.ok === false) return { unread: read.reason.split('\n')[0].slice(0, 120) };
+  const last = read.value.findLast((c) => c.body.startsWith(GRILL_HEADING));
+  return last ? { body: last.body } : null;
 }
 
 export function subjectOf(arg) {
@@ -248,28 +244,27 @@ function readRun(folder, subject) {
   return { findings, word };
 }
 
-const DISCUSSION = (n) => `query { repository(owner: "${config().repoOwner}", name: "${config().repoName}") { discussion(number: ${Number(n)}) { id number title body } } }`;
-export function readDiscussion(n, gh = ghText) {
-  const d = JSON.parse(gh(['api', 'graphql', '-f', `query=${DISCUSSION(n)}`]))?.data?.repository?.discussion;
+/** @param {number} n @param {import('../lib/code-host/port.mjs').IssueTracker} tracker */
+export function readDiscussion(n, tracker) {
+  const d = valueOf(tracker.discussion(Number(n)));
   if (!d) throw new Error(`no Discussion #${n}`);
   return d;
 }
-const mutate = (gh, query, vars) => gh(['api', 'graphql', '-f', `query=${query}`, ...Object.entries(vars).flatMap(([k, v]) => ['-f', `${k}=${v}`])]);
 
-export function subjectStore(subject, gh = ghText) {
+/** @param {any} subject @param {import('../lib/code-host/hosts.mjs').Runner} [gh] @param {import('../lib/code-host/port.mjs').IssueTracker} [tracker] */
+export function subjectStore(subject, gh, tracker = portsOf(productRepo(), { gh }).tracker) {
   const isDiscussion = (on) => subject.kind === 'discussion' && on === subject.number;
   return {
-    read: (on) => (on === 'plan' ? fs.readFileSync(subject.file, 'utf8') : isDiscussion(on) ? readDiscussion(on, gh).body : readTrain(on, { gh, on: false }).body ?? ''),
+    read: (on) => (on === 'plan' ? fs.readFileSync(subject.file, 'utf8') : isDiscussion(on) ? readDiscussion(on, tracker).body : issueHere(tracker, on, ['body']).body),
     write(on, text) {
       if (on === 'plan') return fs.writeFileSync(subject.file, text);
-      if (!isDiscussion(on)) return gh(['issue', 'edit', String(on), '--repo', config().repo, '--body-file', '-'], text);
-      mutate(gh, 'mutation($id: ID!, $body: String!) { updateDiscussion(input: {discussionId: $id, body: $body}) { discussion { number } } }', { id: readDiscussion(on, gh).id, body: text });
+      return valueOf(isDiscussion(on) ? tracker.editDiscussion(on, text) : tracker.editIssue(on, { body: text }));
     },
     comment(body) {
       if (subject.kind === 'plan') return 'printed only: a plan file has no comments';
       // Keyed by its dated first line: a re-run that day edits its own comment, an older grill stays, and grillOf reads the newest.
-      if (subject.kind !== 'discussion') return upsertComment(subject.number, body.split('\n')[0], body, { gh });
-      mutate(gh, 'mutation($id: ID!, $body: String!) { addDiscussionComment(input: {discussionId: $id, body: $body}) { comment { id } } }', { id: readDiscussion(subject.number, gh).id, body });
+      if (subject.kind !== 'discussion') return upsertComment(subject.number, body.split('\n')[0], body, { tracker });
+      valueOf(tracker.commentDiscussion(subject.number, body));
       return 'posted';
     },
   };

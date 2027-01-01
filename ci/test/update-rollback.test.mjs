@@ -23,6 +23,7 @@ import { migrateMachine } from '../../train/update-migrate.mjs';
 import { LOCAL_SETTINGS, runCommand, settingsStep, trialFolder } from '../../train/update-trial.mjs';
 import { MACHINE_AGAIN, update } from '../../train/update.mjs';
 import { copySystem } from './fixtures/product.mjs';
+import { branchPr, OWN_PR } from './fixtures/gh-answers.mjs';
 
 const BLANK = fileURLToPath(new URL('fixtures/blank-product', import.meta.url));
 const SOURCE = 'example-owner/example-system';
@@ -147,6 +148,7 @@ const github = (p, system = SYSTEM) => {
       g.merged = true;
       return '';
     }
+    if (args[0] === 'pr' && args.includes(OWN_PR)) return branchPr(g);
     if (args[0] === 'pr' && args[1] === 'view') return g.merged ? 'MERGED\n' : 'OPEN\n';
     throw new Error(`gh: unexpected ${args.join(' ')}`);
   };

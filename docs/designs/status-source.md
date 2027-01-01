@@ -80,6 +80,9 @@ rewrote each other's snapshot whole, and the Factory Center flipped its name, us
 - `status.deployment`: `repo`, `deployment`, `product_label`, `versions`, and `system_name` (#1262), the system's
   display name by the factory's own rule (`displayName()` in `lib/settings.mjs`: `RT_SYSTEM_NAME`, else the
   deployment's name, else the repository's), which the Factory Center's header reads.
+- `status.deployment.urls` (#2924): the `issue`, `pr` and `commit` addresses of the repository as its host writes them,
+  each a template with `{n}` or `{sha}` to fill, so a reader builds none from the repository's name. Null where the host
+  could not be read; a snapshot written before it has none, and the Factory Center then reads GitHub's.
 - `status.deployment.activation` (#2210): the deployment's stop when its last activation failed, `activation.json`'s
   `failed` read at each write and never carried (`activationStop()`, `train/ops/core/components.mjs`): `version`, `sha`,
   `step`, `at`, the reason `why` whole, its `lines` (each ❌ item) and `commands` (each one it names, once), `key` (the
@@ -252,7 +255,7 @@ rewrote each other's snapshot whole, and the Factory Center flipped its name, us
   `main` carries its version), clears it at the next write, with no queue run. A draft or ready train's `go` wait
   counts no Authority box: that one holds the merges, never the start.
   **A stop recorded by its producer** (#2307), read at every write from the state folder's `stops/`, one file a
-  stop, and never carried: a `limit`, GitHub's rate limit holding a tool that sleeps through it (`quality/gh.mjs`
+  stop, and never carried: a `limit`, GitHub's rate limit holding a tool that sleeps through it (`lib/code-host/github/gh/run.mjs`
   records it before its first sleep, with the tool, its `RT_TRAIN` where the caller gives it, and its process, and
   removes it on the call's answer or failure; a stop whose process died is removed at the read; its words name the
   limit, "GitHub's secondary limit holds signal.mjs" or "the hourly GraphQL budget holds signal.mjs until 16:44 UTC",
@@ -409,7 +412,8 @@ as a `train_inputs` row when its value changed (`quality/schema/train_inputs.jso
 - **Each car's Done-when list** (#1509), from the same read of the sub-issues as its settings lines, with no second
   GitHub call: `car:<car>:done_ids` (the number of IDs, `none` for a list with no IDs, `no section`, or
   `refused: <the first problem>`), one `car:<car>:done:<id>` per ID (`test`, or `no test: <reason>`) and
-  `car:<car>:done_revision`, the sub-issue's `updatedAt` read with that body. The revision is its own input, so a
+  `car:<car>:done_revision`, the revision of that body as [the tracker](code-host/tracker.md#a-bodys-revision) gives it
+  (`bodyRevision`, on GitHub its `updatedAt`; `unread` where it gives none, which holds the car, #2913). The revision is its own input, so a
   reworded item that keeps its IDs still writes a row, and it goes into the journal in the same write as the IDs it
   vouches for. `train/done-ids.mjs` reads the list; ingest parses nothing. The make-up lint reads these rows back
   (`journalDoneIds` in `train/plan-lint.mjs`), never the body.
@@ -524,7 +528,7 @@ null and its reason when the source could not be read: a signal not read is neve
   clearance, and a failed activation stays the `version` finding's. The Factory Center's upgrade screen (#2209) is
   not linked yet: the finding's `link` is null until a screen has an address to name.
 - `github_limit` (#2288): each GitHub limit standing on a host's resource (GraphQL, REST, search), amber, with its kind,
-  its `since` and the tool that met it, from the state folder's `gh-limit/`, which `quality/gh.mjs` writes at a refusal,
+  its `since` and the tool that met it, from the state folder's `gh-limit/`, which `lib/code-host/github/gh/run.mjs` writes at a refusal,
   a call answered over REST included. A GraphQL limit leaves once a GraphQL call begun after it is answered, or a spent
   hourly budget's reset passes; a REST answer or a read of `rate_limit` never clears it, so a secondary limit nobody
   asked again about still stands. It is the limit itself: a tool waiting on one is the `limit` stop's.

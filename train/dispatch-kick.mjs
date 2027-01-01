@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { hostFor } from '../lib/code-host/hosts.mjs';
 import { runner } from '../lib/command-result.mjs';
 import { installedSettings, noSchedule, placesOf, staleLine, taggedLines } from './dispatch-cron.mjs';
 import { linesOf, readSchedule } from '../lib/schedule.mjs';
@@ -65,7 +66,10 @@ export function config(env = process.env) {
       return loadFacts({ env, settings: s() }).get('carTokenFile') != null;
     },
     crontab: env.DISPATCH_CRONTAB || 'crontab',
-    gh: env.DISPATCH_GH || 'gh',
+    /** The code host's tool, by name or path. */
+    get gh() {
+      return env.DISPATCH_GH || hostFor({ settings: s }).needs.tools[0];
+    },
     signal: env.DISPATCH_SIGNAL ? [env.DISPATCH_SIGNAL] : [process.execPath, path.join(HERE, 'signal.mjs')],
     gate: env.DISPATCH_GATE ? [env.DISPATCH_GATE] : ['bash', path.join(HERE, 'gate.sh'), '--check'],
     startCheckMs: /^\d+$/.test(env.DISPATCH_START_CHECK_MS ?? '') ? Number(env.DISPATCH_START_CHECK_MS) : 5000,

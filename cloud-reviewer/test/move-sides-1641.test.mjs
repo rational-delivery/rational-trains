@@ -52,9 +52,9 @@ test("#1641 known-issue.mjs files a known-issues list with P3 and the product's 
 
 test("#1641 the Ambulance and the close-out template give the product's label", () => {
   const amb = read(`${systemPrefix()}train/ambulance.mjs`);
-  const creates = amb.match(/\['issue', 'create'[^\]]*\]/g) ?? [];
+  const creates = amb.match(/tracker\.createIssue\(\{.*\}\)/g) ?? [];
   assert.ok(creates.length >= 1);
-  for (const c of creates) assert.match(c, /'--label', 'P3', '--label', place\.label/, c);
+  for (const c of creates) assert.match(c, /labels: \['P3', place\.label\]/, c);
   assert.match(amb, /=== 'root' \? SIDE_LABELS\.system : SIDE_LABELS\.product/, "a car: the product's label, but at the system's root (#2253); itemPlace places a backlog item (#122)");
   const closeOut = read('.github/ISSUE_TEMPLATE/train-close-out.md');
   const front = closeOut.split(/^---\s*$/m)[1];
@@ -81,7 +81,7 @@ test('#1641 the Quality history issue is filed with its side label', async () =>
 test('#1641 train-groom, roadmap.md and the boundary page carry the new rule', () => {
   const skill = read(`${systemPrefix()}skills/train-groom/SKILL.md`);
   assert.equal(read('.claude/skills/train-groom/SKILL.md'), skill, 'the host copy is the source, byte for byte');
-  assert.match(skill, /gh issue create --title "<title>" --body-file <draft\.md> --label <P1\|P2\|P3> --label <the product's side label> --milestone/);
+  assert.match(skill, /node rational-trains\/train\/host\.mjs issue create --title "<title>" --body-file <draft\.md> --label <P1\|P2\|P3> --label <the product's side label> --milestone/);
   assert.doesNotMatch(skill, /--label rational-trains/);
   assert.match(skill, /touches\.mjs --sides --plan <filed\.md> --labels --train <train>/);
   assert.match(read(`${systemPrefix()}instructions/roadmap.md`), /\*\*A train's record is the\s+product's\*\* \(#1641/);
@@ -145,11 +145,11 @@ test("#1641 plan-lint holds the train issue to the product's label", () => {
   const got = trainLabels(1700, {
     gh: (args) => {
       asked.push(args);
-      return JSON.stringify(['P1', PROD]);
+      return JSON.stringify({ labels: ['P1', PROD].map((name) => ({ name })), url: 'https://github.com/o/r/issues/1700' });
     },
   });
   assert.deepEqual(got, ['P1', PROD]);
-  assert.deepEqual(asked, [['issue', 'view', '1700', '--json', 'labels', '--jq', '[.labels[].name]']]);
+  assert.deepEqual(asked.map((a) => a.slice(0, 3)), [['issue', 'view', '1700']]);
   assert.match(read(`${systemPrefix()}train/plan-lint.mjs`), /if \(standIn == null\) facts\.labels = trainLabels\(Number\(a\.train\)\);/);
 });
 

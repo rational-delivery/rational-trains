@@ -11,7 +11,7 @@ import { MAX_ROUNDS, p2KindOf, roundLabel } from './lib/ladder.mjs';
 import { lastRoundOf } from '../train/settings.mjs';
 import { reviewsDir } from './lib/pr-checkout.mjs';
 import { cachedRounds, roundsOrRefuse } from './lib/round-loader.mjs';
-import { ghText } from '../quality/gh.mjs';
+import { filingTracker, hostText, issueThere, portsOn } from '../quality/host.mjs';
 import { boardOn, setStatusOf } from '../quality/board.mjs';
 import { eventRow } from '../quality/reviews.mjs';
 import { record } from '../quality/record.mjs';
@@ -22,6 +22,7 @@ import { itemPlace, SIDE_LABELS, treeFiles } from '../lib/boundary.mjs';
 import { REPO_ROOT, systemRepo as systemRepoSetting } from '../lib/product.mjs';
 import { config } from '../lib/config.mjs';
 import { qualify } from '../move/issues.mjs';
+import { sourceRepo, valueOf, webOf } from '../lib/code-host/hosts.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { isSystemKnownList, knownIssuesOf } from '../lib/issue-refs.mjs';
 
@@ -112,18 +113,16 @@ export function appendItems(body, lines) {
 }
 
 // From the open P3 list, not a search: the index lags, and an issue filed a minute ago must be found.
-export function findIssue(train, { gh = ghText } = {}) {
-  const list = JSON.parse(gh(['issue', 'list', '--state', 'open', '--label', 'P3', '--json', 'number,title,body', '--limit', '500']));
+export function findIssue(train, { gh = hostText, tracker = filingTracker(gh) } = {}) {
+  const list = valueOf(tracker.issues({ state: 'open', labels: ['P3'], limit: 500 }, ['number', 'title', 'body']));
   const ours = list.filter((i) => /known issues/i.test(i.title) && new RegExp(`#${Number(train)}\\b`).test(i.title));
   return ours.find((i) => String(i.body ?? '').includes(mark(train))) ?? ours[0] ?? null;
 }
 
 // A train's record, so the product's side, whichever side the findings are on.
-export function createIssue(train, lines, { gh = ghText } = {}) {
-  const t = JSON.parse(gh(['issue', 'view', String(train), '--json', 'milestone']));
-  const url = gh(['issue', 'create', '--title', issueTitle(train), '--label', 'P3', '--label', SIDE_LABELS.product, ...(t.milestone?.title ? ['--milestone', t.milestone.title] : []), '--body-file', '-'], newIssueBody(train, lines)).trim();
-  const number = Number(url.match(/\/issues\/(\d+)/)?.[1]);
-  if (!number) throw new Error(`could not read the new issue's number from "${url}"`);
+export function createIssue(train, lines, { gh = hostText, tracker = filingTracker(gh) } = {}) {
+  const { milestone } = issueThere(train, tracker.issue(Number(train), ['milestone']));
+  const { number } = valueOf(tracker.createIssue({ title: issueTitle(train), body: newIssueBody(train, lines), labels: ['P3', SIDE_LABELS.product], milestone }));
   if (!boardOn()) return number;
   try {
     setStatusOf(number, 'Todo', { gh });
@@ -135,29 +134,27 @@ export function createIssue(train, lines, { gh = ghText } = {}) {
 
 const systemListTitle = (from) => `Known issues reported from ${from}`;
 
-/** Into the system's one open list, references in full: rt#122 @param {string[]} lines @param {{ repo: string, from: string, gh?: (args: string[], input?: string) => string }} o */
-export function fileInSystem(lines, { repo, from, gh = ghText }) {
+/** Into the system's one open list, references in full: rt#122 @param {string[]} lines @param {{ repo: string, from: string, gh?: (args: string[], input?: string) => string, tracker?: import('../lib/code-host/port.mjs').IssueTracker }} o */
+export function fileInSystem(lines, { repo, from, gh = hostText, tracker = filingTracker(gh, repo) }) {
   const title = systemListTitle(from);
   const full = lines.map((l) => qualify(l, from).text);
-  const found = JSON.parse(gh(['issue', 'list', '--repo', repo, '--state', 'open', '--label', SIDE_LABELS.system, '--json', 'number,title,body', '--limit', '500'])).find((i) => i.title === title);
+  const found = valueOf(tracker.issues({ state: 'open', labels: [SIDE_LABELS.system], limit: 500 }, ['number', 'title', 'body'])).find((i) => i.title === title);
   if (found) {
     const { body, added } = appendItems(found.body, full);
-    if (added.length) gh(['issue', 'edit', String(found.number), '--repo', repo, '--body-file', '-'], body);
+    if (added.length) valueOf(tracker.editIssue(found.number, { body }));
     return { issue: found.number, added };
   }
   const body = [`The known issues ${from}'s train reviews found in the system's own files, each verified against the code there before it was filed (#122).`, '', `Filed by \`${systemPrefix()}cloud-reviewer/known-issue.mjs\`.`, '', '## Items', '', ...full, ''].join('\n');
-  const url = gh(['issue', 'create', '--repo', repo, '--title', title, '--label', 'P3', '--label', SIDE_LABELS.system, '--body-file', '-'], body).trim();
-  const number = Number(url.match(/\/issues\/(\d+)/)?.[1]);
-  if (!number) throw new Error(`could not read the new issue's number from "${url}"`);
+  const { number } = valueOf(tracker.createIssue({ title, body, labels: ['P3', SIDE_LABELS.system] }));
   return { issue: number, added: full, created: true };
 }
 
 /**
  * An issue's state, and the known-issues list it is, by the mark or the title written above; null for any other (#2333).
- * @param {number} number @param {Function} json @returns {{ state: string | undefined, list: string | null }}
+ * @param {number} number @param {any} json a runner's answers, read as JSON @returns {{ state: string | undefined, list: string | null }}
  */
 export function issueAsList(number, json) {
-  const { state, body, title } = json(['issue', 'view', String(number), '--repo', config().repo, '--json', 'state,body,title']) ?? {};
+  const { state, body, title } = issueThere(number, portsOn(json).tracker.issue(number, ['state', 'body', 'title']));
   const train = knownIssuesOf(body, title);
   if (train != null) return { state, list: `a known-issues list (train #${train})` };
   return { state, list: isSystemKnownList(title) ? 'a known-issues list' : null };
@@ -182,7 +179,7 @@ export function knownIssueEvents({ train, pr, items, stage, issue = null, at = n
 }
 
 /** `rounds` the loader's (#1597); left out, this host's cache. */
-export function fileItems({ train, pr, ids, dryRun = false, fixed = false, gh = ghText, dir = reviewsDir(), last = MAX_ROUNDS, systemRepo = systemRepoSetting(), files = null, rounds = cachedRounds(pr, dir) }) {
+export function fileItems({ train, pr, ids, dryRun = false, fixed = false, gh = hostText, tracker = undefined, systemTracker = undefined, dir = reviewsDir(), last = MAX_ROUNDS, systemRepo = systemRepoSetting(), files = null, rounds = cachedRounds(pr, dir) }) {
   const store = readJson(path.join(dir, `verdicts-${pr}.json`)) ?? {};
   const asked = ids.map((id) => [id, findItem(id, { rounds, store })]);
   const refused = asked.map(([id, item]) => refusal(id, item, last)).filter(Boolean);
@@ -195,12 +192,12 @@ export function fileItems({ train, pr, ids, dryRun = false, fixed = false, gh = 
   const system = away.length ? { repo: systemRepo, lines: away.map(([, item]) => itemLine(pr, item, last)), filed: away.map(([, item]) => item) } : null;
   if (dryRun) return { issue: null, added: lines, dryRun: true, system };
   if (fixed) return { issue: null, added: [], fixed: items.map(([, item]) => item) };
-  if (system) Object.assign(system, fileInSystem(system.lines, { repo: system.repo, from: config().repo, gh }));
+  if (system) Object.assign(system, fileInSystem(system.lines, { repo: system.repo, from: config().repo, gh, tracker: systemTracker }));
   if (!items.length) return { issue: null, added: [], filed: [], system };
-  const found = findIssue(train, { gh });
-  if (!found) return { issue: createIssue(train, lines, { gh }), added: lines, created: true, filed: items.map(([, item]) => item), system };
+  const found = findIssue(train, { gh, tracker });
+  if (!found) return { issue: createIssue(train, lines, { gh, tracker }), added: lines, created: true, filed: items.map(([, item]) => item), system };
   const { body, added } = appendItems(found.body, lines);
-  if (added.length) gh(['issue', 'edit', String(found.number), '--body-file', '-'], body);
+  if (added.length) valueOf((tracker ?? filingTracker(gh)).editIssue(found.number, { body }));
   // Every item asked for gets its row, ones already in the issue too: running the command again repairs a failed write.
   return { issue: found.number, added, filed: items.map(([, item]) => item), system };
 }
@@ -224,7 +221,7 @@ if (isMain(import.meta.url)) {
     if (sys?.issue) process.stdout.write(`== ${sys.repo}#${sys.issue}${sys.created ? ' (new)' : ''}: ${sys.added.length} of the system's filed${sys.added.length < sys.filed.length ? `, ${sys.filed.length - sys.added.length} already there` : ''}\n`);
     if (!r.dryRun) {
       const stage = r.fixed ? 'known_issue_fixed' : 'known_issue_filed';
-      const rows = [...knownIssueEvents({ train, pr, items: r.fixed ?? r.filed ?? [], stage, issue: r.issue, repoUrl: config().repoUrl }), ...(sys?.issue ? knownIssueEvents({ train, pr, items: sys.filed, stage, issue: sys.issue, repoUrl: `https://github.com/${sys.repo}` }) : [])];
+      const rows = [...knownIssueEvents({ train, pr, items: r.fixed ?? r.filed ?? [], stage, issue: r.issue, repoUrl: config().repoUrl }), ...(sys?.issue ? knownIssueEvents({ train, pr, items: sys.filed, stage, issue: sys.issue, repoUrl: webOf(sourceRepo(sys.repo)).repository }) : [])];
       if (rows.length) await record({ car_events: rows });
     }
   } catch (error) {

@@ -14,6 +14,7 @@ import { verdict } from '../static/ratchet.mjs';
 import { runStage, shape } from '../static/run.mjs';
 import { staticRows } from '../../quality/testRuns.mjs';
 import { loadConfig, renderTemplate } from '../../lib/config.mjs';
+import { renderBuild } from '../cloud-checkout.mjs';
 import { NAMES_ENV } from '../../lib/test-names.mjs';
 import { productRoot, systemPrefix } from '../../lib/system-root.mjs';
 
@@ -216,7 +217,7 @@ test('#1756 the builds: the token fetched when its secret exists, the nightly by
   const daily = read(`${systemPrefix()}ci/coverage-daily.sh`);
   const drop = daily.split('\n').find((l) => l.trim().startsWith('node -e ') && l.includes('RT_GITHUB_ALERTS_TOKEN')).trim();
   const body = path.join(tmp('rt-1756-nightly-'), 'build.json');
-  fs.writeFileSync(body, renderTemplate(nightly, loadConfig({ root: null, env: NAMES_ENV })));
+  fs.writeFileSync(body, renderBuild(nightly, loadConfig({ root: null, env: NAMES_ENV })));
   const r = spawnSync('bash', ['-c', `set -euo pipefail\nbody=${JSON.stringify(body)}\n${drop}`], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const dropped = JSON.parse(fs.readFileSync(body, 'utf8'));

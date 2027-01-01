@@ -158,7 +158,7 @@ test('#1653 the pane says a new release above the versions line', async ($, on) 
   await ui.unmount()
 })
 
-const UNSTARRED = { state: 'none', error: null, repo: 'omicron-soft/rational-trains', ms: 1, read_at: AT, gh: true }
+const UNSTARRED = { state: 'none', error: null, repo: 'omicron-soft/rational-trains', url: 'https://github.com/omicron-soft/rational-trains', ms: 1, read_at: AT, gh: true }
 const textsIn = async (ui: Awaited<ReturnType<typeof open>>['ui']) => (await ui.findAll({ type: 'Text' })).map((t) => t.text ?? '')
 
 // protects: #1654 on the engine's kit: the star centred above the terminal, no frame; a press runs the one PUT through $.process, thanks, then the block is gone

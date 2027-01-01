@@ -60,6 +60,7 @@ export const INSTALL = Object.freeze({
  * @property {() => { name: string, dir: string }[]} accounts
  * @property {() => boolean} login  `claude auth status`: the subscription, for ~/.claude
  * @property {() => { lines: string[], status: number }} checkSettings
+ * @property {import('../../lib/code-host/hosts.mjs').Adapter} [host]  in place of the one RT_CODE_HOST names (#2920)
  * @property {boolean} [fresh]  --fresh: a probe asks again whatever its cache holds (#2099)
  * @property {{ announce: (o: { home: string, env: Record<string, string | undefined>, root: string | null, system: string, accounts: { name: string, dir: string }[], read: (file: string) => string | null }) => { applicable: boolean, rows?: { ok: boolean, found: string, fix?: string }[] }, pluginInterface?: (o: import('./claude-host.mjs').Asked) => import('./claude-host.mjs').Interface }} [conductorHost]  another host's in place of Claude's (#2377, #2549)
  * @typedef {'core' | 'code-host' | 'product'} Source

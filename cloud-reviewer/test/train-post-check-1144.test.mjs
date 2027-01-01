@@ -26,7 +26,7 @@ test('#1144 a failed duplicate check still records the run, writes report.md and
     const ghPost = (args, body) => {
       if (args[0] === 'api') throw new Error('gh: HTTP 502');
       comments.push(body);
-      return 'https://example.test/c/1';
+      return 'https://example.test/c#issuecomment-1';
     };
     let records = 0;
     const done = await finish(out, ghPost, async () => ((records += 1), { run: null, file: null }));

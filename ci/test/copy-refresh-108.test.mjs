@@ -16,6 +16,7 @@ import { changesBetween, fetchRelease, fetchTag, FIRST_ARTIFACT, refresh as refr
 import { artifactFiles, releaseRepo, REPOSITORY_OWN } from '../../lib/release-names.mjs';
 import { COPY_FILE, LICENCE } from '../copy-integrity.mjs';
 import { copySystem, limitTools, runNode, withPath } from './fixtures/product.mjs';
+import { commitAnswer } from './fixtures/gh-answers.mjs';
 
 const TOOL = path.join(systemRoot(), 'ci/copy-refresh.mjs');
 const SOURCE = 'example-owner/example-repo';
@@ -218,7 +219,7 @@ function fakeGh(store, { readable = true } = {}) {
     calls.push(args);
     if (args[0] === 'api') {
       if (!readable) failed('gh: Not Found (HTTP 404)\n');
-      return args[1] === `repos/${SOURCE}` ? SOURCE : git(SYSTEM, 'rev-parse', `${args[1].split('/').at(-1)}^{commit}`).trim();
+      return args[1] === `repos/${SOURCE}` ? SOURCE : commitAnswer(git(SYSTEM, 'rev-parse', `${args[1].split('/').at(-1)}^{commit}`));
     }
     const at = path.join(store, args[2]);
     if (!fs.existsSync(at)) failed('release not found\n');
@@ -279,9 +280,9 @@ test('#944 a refresh installs the release from its artifact through gh, the file
   assert.match(log.said[0], new RegExp(`^copy refresh: rational-trains/ 0\\.1\\.0 → 0\\.2\\.0 \\(example-owner/example-repo v0\\.2\\.0 at [0-9a-f]{12}, artifact sha256:${BUILT.digest}\\): 1 added, 3 changed, 1 removed$`));
   const at = gh.calls[1].at(gh.calls[1].indexOf('--dir') + 1);
   assert.deepEqual(gh.calls, [
-    ['release', 'view', 'v0.2.0', '--repo', SOURCE, '--json', 'isDraft,assets'],
+    ['release', 'view', 'v0.2.0', '--repo', SOURCE, '--json', 'isDraft,isImmutable,assets,url,publishedAt'],
     ['release', 'download', 'v0.2.0', '--repo', SOURCE, '--dir', at, ...artifactFiles('0.2.0').flatMap((n) => ['--pattern', n])],
-    ['api', `repos/${SOURCE}/commits/refs/tags/v0.2.0`, '--jq', '.sha'],
+    ['api', `repos/${SOURCE}/commits/refs/tags/v0.2.0`, '--jq', '{sha, parents, author, commit}'],
   ]);
 });
 

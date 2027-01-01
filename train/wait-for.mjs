@@ -13,13 +13,14 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { parseArgs } from 'node:util';
 
-import { current, github } from '../ci/ci-status.mjs';
+import { current } from '../ci/ci-status.mjs';
+import { chosenHost, portsAt, portsOf, productRepo, valueOf } from '../lib/code-host/hosts.mjs';
 import { isMain, runMain } from '../lib/main.mjs';
 import { deploymentOf, stateDir } from '../lib/files.mjs';
 import { hold } from '../lib/lock.mjs';
 import { loadSettings, parseRemote } from '../lib/settings.mjs';
 import { durationOf, pollUntil, running, TIMED_OUT } from '../lib/supervise.mjs';
-import { ghText } from '../quality/gh.mjs';
+import { ghWithin } from './gh-bounded.mjs';
 
 export const EXIT = Object.freeze({ event: 0, error: 1, failed: 2, missing: 3, unknown: 4, notRun: 5, usage: 64, timeout: TIMED_OUT });
 const EVERY_MS = Object.freeze({ pid: 2000, file: 2000, line: 2000, pr: 30_000 });
@@ -58,21 +59,26 @@ const exitOf = (end) => (end === 'failed' ? EXIT.failed : String(end).startsWith
 
 const OUT_OF_TIME = Symbol('out of time');
 
+/** The product's ports, or those of another repository of its host. @param {string | undefined} repo owner/name @param {import('../lib/code-host/hosts.mjs').Runners} runners */
+const portsFor = (repo, runners) => (repo ? portsAt(chosenHost(loadSettings()), repo, runners) : portsOf(productRepo(), runners));
+
 /**
  * The PR head's checks with their run, attempt and job (#1823), or null once the time left runs out: every read is
  * bounded by it, and none starts past it (PR #1612's C2, PR #1891's C1).
- * @param {{ pr: number, repo?: string }} t @param {number} leftMs @param {typeof ghText} [text] @returns {HostCheck[] | null}
+ * @param {{ pr: number, repo?: string }} t @param {number} leftMs @param {ReturnType<typeof ghWithin>} [text] @returns {HostCheck[] | null}
  */
-export function checksOf({ pr, repo }, leftMs, text = ghText) {
+export function checksOf({ pr, repo }, leftMs, text) {
   const until = Date.now() + leftMs;
-  const gh = (/** @type {string[]} */ args) => {
-    const left = Math.min(60_000, until - Date.now());
-    if (left <= 0) throw OUT_OF_TIME;
-    return JSON.parse(text(args, undefined, { waits: [], timeout: left }));
-  };
+  const bounded = ghWithin(leftMs, { gh: text });
+  const { codeHost, ci } = portsFor(repo, {
+    gh: (args, input, opts) => {
+      const left = Math.min(60_000, until - Date.now());
+      if (left <= 0) throw OUT_OF_TIME;
+      return bounded(args, input, { ...opts, waits: [], timeout: left });
+    },
+  });
   try {
-    const head = gh(['pr', 'view', String(pr), '--json', 'headRefOid', ...(repo ? ['--repo', repo] : [])]).headRefOid;
-    return github(head, { gh, repo: repo ?? '{owner}/{repo}' });
+    return valueOf(ci.checks(valueOf(codeHost.field(pr, 'head'))));
   } catch (error) {
     if (error === OUT_OF_TIME) return null;
     throw error;

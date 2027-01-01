@@ -68,11 +68,12 @@ export const permissionHold = (file, env = process.env) => (/** @type {{ sh: (cm
  * Its lane's hand-over (#2620), its reviews (#1732), its Done-when IDs (#1510), its locked test (#1741), then the tripwire
  * (#1980): the owner is asked only about a car the other holds let through.
  * @param {{ handOver?: Hold, reviews?: Hold | null, doneIds?: Hold, lockedTests?: Hold, tripwire?: Hold, pr: number, issue: number, train: number, target: string, head: string, base: string,
- *   files: string[], sh: (cmd: string, args: string[]) => string, log: (line: string) => void, dryRun?: boolean }} o
+ *   files: string[], sh: (cmd: string, args: string[]) => string, tracker?: import('../lib/code-host/port.mjs').IssueTracker, ci?: import('../lib/code-host/port.mjs').Ci, log: (line: string) => void, dryRun?: boolean }} o
  */
-export async function startHolds({ handOver, reviews, doneIds, lockedTests, tripwire, pr, issue, train, target, head, base, files, sh, log, dryRun }) {
+export async function startHolds({ handOver, reviews, doneIds, lockedTests, tripwire, pr, issue, train, target, head, base, files, sh, tracker, ci, log, dryRun }) {
   await handOver?.({ car: issue, pr, target, head, sh, log });
   await reviews?.({ pr, head, base, changed: files, git: (/** @type {string[]} */ args) => sh('git', args), log });
-  for (const hold of [doneIds, lockedTests]) await hold?.({ car: issue, train, head, sh, log });
-  await tripwire?.({ car: issue, train, pr, base, head, files, sh, log, dryRun });
+  await doneIds?.({ car: issue, train, head, sh, tracker, log });
+  await lockedTests?.({ car: issue, train, head, sh, log });
+  await tripwire?.({ car: issue, train, pr, base, head, files, sh, ci, log, dryRun });
 }

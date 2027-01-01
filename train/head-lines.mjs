@@ -170,6 +170,3 @@ export function goAgain(body) {
   raw[boxes[0].i] = untick(raw[boxes[0].i]);
   return raw.join('\n');
 }
-
-/** A train's body now, for the edit that records a chat go. @param {number} train @param {{ gh: (args: string[]) => string, repo: string }} o */
-export const trainBodyNow = (train, { gh, repo }) => gh(['issue', 'view', String(train), '--repo', repo, '--json', 'body', '--jq', '.body']).replace(/\n$/, '');

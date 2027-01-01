@@ -12,7 +12,8 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { gcloudToken, ofRepo, query } from './journal.mjs';
-import { ghJson } from './gh.mjs';
+import { portsOn } from './host.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
 import { isMain } from '../lib/main.mjs';
 import { REPO_ROOT, loadProduct } from '../lib/product.mjs';
 import { bqMs } from '../lib/time.mjs';
@@ -106,7 +107,7 @@ function replay(run, { scratch, appDir, always, triggers }) {
   let base;
   try {
     git(['checkout', '-q', '--detach', git(['rev-parse', '--verify', `${run.commit}^{commit}`])]);
-    base = ghJson(['pr', 'view', String(run.pr), '--json', 'baseRefOid']).baseRefOid;
+    base = valueOf(portsOn().codeHost.pr(Number(run.pr), ['baseHead']))?.baseHead;
     git(['cat-file', '-e', `${base}^{commit}`]);
   } catch (error) {
     return skip(`commit or base not here (${String(/** @type {any} */ (error)?.stderr || error).trim().split('\n')[0].slice(0, 80)})`);

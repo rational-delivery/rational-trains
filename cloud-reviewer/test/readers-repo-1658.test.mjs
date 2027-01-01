@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { loadConfig, renderTemplate } from '../../lib/config.mjs';
+import { renderBuild } from '../../ci/cloud-checkout.mjs';
+import { withHostUrls } from '../../quality/host-url-projections.mjs';
 import { ofRepo, repoStamp } from '../../quality/journal.mjs';
 import { checkJournal, gateSql, inboxNamesSql, prRowsSql, TABLES } from '../../quality/journal-check.mjs';
 import { readCar } from '../../quality/car-summary.mjs';
@@ -45,8 +47,8 @@ test('the three builds and their launchers hand the run RT_DEPLOYMENT, empty for
   }
   const coverage = read('ci/coverage-daily-build.json');
   JSON.parse(coverage);
-  assert.match(renderTemplate(coverage, FIRST), / -e RT_DEPLOYMENT= -e RUN_DEPLOYMENT= /, 'the first deployment: empty, which is unset');
-  assert.match(renderTemplate(coverage, NAMED), / -e RT_DEPLOYMENT=pilot -e RUN_DEPLOYMENT=pilot /);
+  assert.match(renderBuild(coverage, FIRST), / -e RT_DEPLOYMENT= -e RUN_DEPLOYMENT= /, 'the first deployment: empty, which is unset');
+  assert.match(renderBuild(coverage, NAMED), / -e RT_DEPLOYMENT=pilot -e RUN_DEPLOYMENT=pilot /);
   const step = (value) => loadConfig({ env: { ...NAMES_ENV, RT_DEPLOYMENT: value, RT_REPO_NAME: 'pilot-repo' }, root: null });
   assert.deepEqual([step('').deployment, repoStamp(step(''))], [null, 'example-owner/pilot-repo'], 'empty is unset: the first deployment, which stamps its own repository (#941)');
   assert.equal(repoStamp(step('pilot')), 'example-owner/pilot-repo');
@@ -303,7 +305,7 @@ test("the weekly report's queries: this deployment's rows, the shared ones named
 });
 
 test("v_cars' links from the row's repository; the page lists #1658 as built", () => {
-  const view = read('quality/views/v_cars.sql');
+  const view = withHostUrls(read('quality/views/v_cars.sql'), 'bigquery');
   assert.ok(!view.includes('{{repo_url}}'), 'no link from the checkout');
   for (const link of ["CONCAT('https://github.com/', c.repo, '/issues/', CAST(c.car_issue AS STRING))", "CONCAT('https://github.com/', c.repo, '/issues/', CAST(c.train_issue AS STRING))", "CONCAT('https://github.com/', c.repo, '/commit/', c.merge_commit)"]) assert.ok(view.includes(link), link);
   assert.match(read('quality/views/cars_latest.sql'), /COALESCE\(repo, '\{\{repo\}\}'\) AS repo/, "cars_latest names the first deployment's rows");

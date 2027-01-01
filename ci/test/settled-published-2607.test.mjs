@@ -22,12 +22,17 @@ const PUBLISHED = { '1.0.1': '2026-11-02T12:00:00Z', '1.0.2': '2026-11-03T12:00:
 const SUBJECTS = { '1.0.1': 'Merge pull request #101 from o/train/1.0.1\n\nv1.0.1 train', '1.0.2': 'v1.0.2, tagged by hand (#77)', '1.0.10': 'Merge pull request #110 from o/train/1.0.10' };
 const pageOf = (version) => `https://github.com/${PUBLIC_SOURCE}/releases/tag/v${version}`;
 
-/** The public source's releases, a tag of no release among them, and the factory's tagged commits. */
+/** The public source's releases, a draft and a tag of no release among them, and the factory's tagged commits. */
 function forge(args) {
-  if (args.includes(`repos/${PUBLIC_SOURCE}/releases?per_page=100`)) return [...Object.entries(PUBLISHED).reverse().map(([v, at]) => ({ tag: `v${v}`, at, url: pageOf(v) })), { tag: 'nightly', at: PUBLISHED['1.0.1'], url: pageOf('x') }].map((r) => JSON.stringify(r)).join('\n');
+  const [noun, verb, tag] = args;
+  if (noun === 'release' && args.includes(PUBLIC_SOURCE)) {
+    if (verb === 'list') return JSON.stringify([...Object.keys(PUBLISHED).reverse().map((v) => `v${v}`), 'nightly', 'v1.0.11'].map((tagName) => ({ tagName, isDraft: tagName === 'v1.0.11' })));
+    if (verb === 'view') return JSON.stringify({ isDraft: false, isImmutable: true, assets: [], url: pageOf(tag.slice(1)), publishedAt: PUBLISHED[tag.slice(1)] });
+  }
   const version = Object.keys(SUBJECTS).find((v) => args.includes(`repos/${FACTORY_REPO}/commits/refs/tags/v${v}`));
   if (!version) throw new Error(`the stand-in gh has no ${args.join(' ')}`);
-  return `${SUBJECTS[version]}\n`;
+  const by = { name: 'o', email: 'o@example.invalid', date: PUBLISHED[version] };
+  return JSON.stringify({ sha: 'a'.repeat(40), parents: [], author: null, commit: { message: SUBJECTS[version], author: by, committer: by } });
 }
 
 /** One run of the recorder on a journal that holds `held`; the rows it wrote and what it said. */
@@ -95,6 +100,7 @@ function publishing(t) {
   const [steps, limits] = [[], []];
   const gh = (args) => {
     const [noun, verb] = args;
+    if (args.includes('.full_name')) return { status: 0, stdout: PUBLIC_SOURCE, stderr: '' };
     if (noun === 'api') return { status: 0, stdout: git(target, 'rev-parse', 'v1.2.3^{commit}'), stderr: '' };
     if (verb === 'create') steps.push('released');
     if (verb === 'view' && !steps.includes('released')) return { status: 1, stdout: '', stderr: 'release not found' };

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { config, HAND, tick } from '../../train/dispatch.mjs';
 import { RECOVERY, RESUMED_STAGE, resumeArgs } from '../../train/conductor-start.mjs';
 import { heartbeatFile } from '../../train/beat-file.mjs';
+import { COMMENTED, issueSaid } from './fixtures/issue-gh.mjs';
 
 const STARTED = new Date('2026-12-11T03:00:00Z');
 const BEAT = '2026-12-11T04:50:00.000Z';
@@ -32,7 +33,7 @@ function machine(more = {}) {
     'capture-pane': () => r(0, ''),
   };
   const signal = { '--set-state': (args) => ((w.state = args[2]), r(0)), '--weekly-window': () => r(0, 'default\n') };
-  const gh = { view: () => r(0, `**Short name:** T\n**State:** ${w.state}\n`), comment: (opts) => (w.comments.push(opts.input), r(0)) };
+  const gh = { view: () => r(0, issueSaid(`**Short name:** T\n**State:** ${w.state}\n`)), comment: (opts) => (w.comments.push(opts.input), r(0, COMMENTED)) };
   const stood = {
     SIGNAL: (args) => signal[args[0]]?.(args) ?? r(w.signal[0], w.signal[1]),
     GH: (args, opts) => gh[args[1]]?.(opts),

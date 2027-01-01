@@ -87,7 +87,7 @@ test("[2597-3fd738] the live read asks GitHub's REST for the train's body, and a
     fs.chmodSync(path.join(bin, 'gh'), 0o755);
     return spawnSync(process.execPath, [path.join(TRAIN, 'settings.mjs'), '--reserves', '--train', '39'], { env: { ...CLEAN, PATH: `${bin}:${CLEAN.PATH}` }, encoding: 'utf8', timeout: 60_000 });
   };
-  const codex = reserves(`[ "$1 $2" = "api repos/${REPO}/issues/39" ] && echo '**Developer executor:** codex'`);
+  const codex = reserves(`[ "$1 $2" = "api repos/${REPO}/issues/39" ] && echo '{"number":39,"body":"**Developer executor:** codex","html_url":"https://github.com/${REPO}/issues/39"}'`);
   assert.equal(codex.stdout, '10 system 10 system 2 codex system\n', codex.stderr);
   const down = reserves('echo "HTTP 502: the server is down" >&2; exit 1');
   assert.deepEqual([down.status, down.stdout.split('\n')[0]], [0, '10 system 10 system 5 claude system'], down.stderr);

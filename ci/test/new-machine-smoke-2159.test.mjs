@@ -10,7 +10,7 @@ import path from 'node:path';
 import { ignoredFiles } from '../copy-integrity.mjs';
 import { fixPushes, loopPast } from '../../cloud-reviewer/lib/ladder.mjs';
 import { entryFilesAt, loadInstructions, SESSIONS_POINTER, SESSIONS_RULE_SINCE, todoRuleFilesAt } from '../../lib/instructions.mjs';
-import { fakeHost } from '../../lib/code-host/fake.mjs';
+import { fakeCi } from '../../lib/code-host/fake.mjs';
 import { descriptionBudget, listedBytes } from '../../lib/skills.mjs';
 import { POINTER_READERS_SINCE } from '../../lib/plugin-version.mjs';
 import { MARKER } from '../../lib/skill-pointers.mjs';
@@ -163,10 +163,10 @@ test("the review's retry limit and the release's check gate, through fakes, reru
 
   const incomplete = { state: 'incomplete', producers: [], reason: 'not registered yet: ci' };
   const gate = async (/** @type {number} */ minutes, onNap = (/** @type {any} */ _w, /** @type {number} */ _n) => {}) => {
-    const host = fakeHost({ prs: [{ number: 10, head: HEAD, state: 'OPEN', title: 'release (#10)', branch: 'train/0.8.4' }], registrations: { [HEAD]: incomplete } });
+    const ci = fakeCi({ prs: [{ number: 10, head: HEAD, state: 'OPEN', title: 'release (#10)', branch: 'train/0.8.4' }], registrations: { [HEAD]: incomplete } });
     let [t, naps] = [0, 0];
-    const clock = { now: () => t, pollMs: 30_000, sleep: async (/** @type {number} */ ms) => ((t += ms), onNap(host.world, ++naps)) };
-    return checkRedChecks({ pr: 10, train: 2149, head: HEAD, host, readBody: () => '', log: () => {}, minutes, clock }).catch((/** @type {Error} */ e) => e);
+    const clock = { now: () => t, pollMs: 30_000, sleep: async (/** @type {number} */ ms) => ((t += ms), onNap(ci.world, ++naps)) };
+    return checkRedChecks({ pr: 10, train: 2149, head: HEAD, ci, readBody: () => '', log: () => {}, minutes, clock }).catch((/** @type {Error} */ e) => e);
   };
   assert.match(String((await gate(1))?.message), /hold its merge into main: after 1 min, not registered yet: ci/, 'never registered: held at the limit');
   const late = await gate(30, (w, n) => {

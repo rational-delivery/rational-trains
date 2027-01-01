@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { trackerAnswer } from './fixtures/tracker-gh.mjs';
 import { CHANGELOG, entry, inDir, repo, shIn, WHATSNEW, wn } from '../../cloud-reviewer/test/fixtures/queue-car.mjs';
 import { treeFiles } from '../../lib/boundary.mjs';
 import { modelLabel } from '../../lib/model-label.mjs';
@@ -111,7 +112,7 @@ test("the queue's release commit names its train's conductor model, or the confi
       r.w('apps/web/src/content/release-notes.md', WHATSNEW([wn('0.1.11', 'Ours.'), wn('0.1.10', 'Ten.')]));
       r.g('commit', '-qam', 'the car, its generated file left behind');
       const { sh, calls } = shIn(r.work);
-      const read = (/** @type {string} */ cmd, /** @type {string[]} */ args) => (cmd === 'gh' && args[0] === 'issue' && args[2] === '7' && args.includes('body') ? '**Conductor model:** claude-opus-5-6\n' : sh(cmd, args));
+      const read = (/** @type {string} */ cmd, /** @type {string[]} */ args) => (cmd === 'gh' && trackerAnswer(args, { issues: { 7: { body: '**Conductor model:** claude-opus-5-6\n' } } })) || sh(cmd, args);
       await inDir(r.work, () => releaseCar({ pr: 9, train, releaseDate: () => '2026-10-08', sh: read, log: () => {} }));
       const commit = calls.find((c) => c[0] === 'git' && c[1] === 'commit' && String(c[3]).startsWith('chore: release'));
       assert.equal(commit?.[3].split('\n').at(-1), ['Co-Authored-By: Claude', name, '<noreply@anthropic.com>'].join(' '));

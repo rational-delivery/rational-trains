@@ -6,8 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { loadSettings } from '../../lib/settings.mjs';
-import { ghRun, ghText, restFallback } from '../../quality/gh.mjs';
-import { clearLimit, limitOf, limitRecords, limitWords, recordLimit, resourceOf } from '../../quality/gh/limit.mjs';
+import { ghRun, ghText } from '../../lib/code-host/github/gh/run.mjs';
+import { restFallback } from '../../lib/code-host/github/gh/twins.mjs';
+import { clearLimit, limitOf, limitRecords, limitWords, recordLimit, resourceOf } from '../../lib/code-host/github/gh/limit.mjs';
 import { healthOf, journalUnread, machineReads } from '../../train/status/health-view.mjs';
 
 const LIMIT = 'gh: You have exceeded a secondary rate limit. Please wait a few minutes before you try again.';

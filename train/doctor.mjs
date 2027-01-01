@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util';
 
 import { callersOf } from '../ci/pin-callers.mjs';
 import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
-import { CHECKS as GITHUB } from '../lib/code-host/github/doctor.mjs';
+import { chosenHost, hostFor } from '../lib/code-host/hosts.mjs';
 import { checkSettings, defaultLogins } from '../lib/config.mjs';
 import { isWsl, PlatformError, platformOf, standIn } from '../lib/platform.mjs';
 import { checkoutRoot, ConfigError, isMainModule, loadSettings } from '../lib/settings.mjs';
@@ -29,10 +29,6 @@ import { defaultAccount } from './usage.mjs';
 const SYSTEM = fileURLToPath(new URL('../', import.meta.url));
 const USAGE = 'usage: node train/doctor.mjs [--json] [--before-setup] [--root DIR] [--fresh]';
 const WORD = Object.freeze({ ok: 'ok', warn: 'warn', fail: 'FAIL' });
-
-/** The code hosts' adapters, one row each; the settings name none yet, so the one there is (#78). */
-const CODE_HOSTS = Object.freeze({ github: GITHUB });
-const CODE_HOST = 'github';
 
 const NAMED = 5;
 
@@ -51,11 +47,14 @@ const CI_LAYS = {
   },
 };
 
-/** The core list, then this platform's traps, the product's CI and the code host's checks; the product's follow them at run time (#1506). @type {readonly Check[]} */
-export const CHECKS = Object.freeze([...CORE, ...TRAPS.map(trapCheck), CI_LAYS, ...CODE_HOSTS[CODE_HOST].map((c) => ({ ...c, source: /** @type {const} */ ('code-host') }))]);
+/** The core list, then this platform's traps, the product's CI and the checks the code host brings (#1506). @param {import('../lib/code-host/hosts.mjs').Adapter} host @returns {readonly Check[]} */
+const checksOn = (host) => Object.freeze([...CORE, ...TRAPS.map(trapCheck), CI_LAYS, ...host.setup.checks.map((c) => ({ ...c, source: /** @type {const} */ ('code-host') }))]);
 
-/** The three sources in order: the core list and the traps, the code host's adapter, the product's declared checks. @param {Io} io */
-export const checksOf = (io) => [...CHECKS, ...productChecks(io)];
+/** Those of the host a new installation starts on; the product's follow them at run time. */
+export const CHECKS = checksOn(chosenHost());
+
+/** The three sources in order: the core list and the traps, the chosen code host's (#2920), the product's declared checks. @param {Io} io */
+export const checksOf = (io) => [...checksOn(hostFor(io)), ...productChecks(io)];
 
 /** @param {Record<string, string | undefined>} env @param {string | null} root */
 function loaded(env, root) {
@@ -75,7 +74,7 @@ function loaded(env, root) {
  * @param {{ env?: Record<string, string | undefined>, root?: string | null, beforeSetup?: boolean } & Partial<Io>} [o]
  * @returns {Io}
  */
-export function defaultIo({ env = process.env, root = checkoutRoot(), beforeSetup = false, fresh = false, ...over } = {}) {
+export function defaultIo({ env = process.env, root = checkoutRoot(), beforeSetup = false, fresh = false, host, ...over } = {}) {
   const home = env.HOME || os.homedir();
   /** @type {Io['read']} */
   const read = over.read ?? ((file) => {
@@ -133,7 +132,8 @@ export function defaultIo({ env = process.env, root = checkoutRoot(), beforeSetu
       }
     },
     login: () => Boolean(defaultLogins(/** @type {any} */ (settingsOf()), env, root).claude()),
-    checkSettings: () => checkSettings({ env, root }),
+    checkSettings: () => checkSettings({ env, root, needs: host?.needs }),
+    host,
     ...over,
   };
 }
@@ -166,7 +166,7 @@ export function runChecks(io, checks = CHECKS) {
 
 /**
  * The doctor as --json prints it, in `root` and `env`: the wizard's check step runs it in its target's (#1506).
- * @param {{ env?: Record<string, string | undefined>, root?: string | null, beforeSetup?: boolean, fresh?: boolean }} [o]
+ * @param {Parameters<typeof defaultIo>[0]} [o]
  */
 export function doctor(o = {}) {
   const io = defaultIo(o);

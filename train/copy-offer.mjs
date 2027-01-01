@@ -10,13 +10,15 @@ import { parseArgs } from 'node:util';
 import { isMain } from '../lib/main.mjs';
 import { changesBetween, compareVersions, FIRST_ARTIFACT, FLOOR, Refused, versionAt } from '../ci/copy-refresh.mjs';
 import { COPY_FILE, parseRecord, SYSTEM_DIR } from '../ci/copy-integrity.mjs';
-import { releaseArtifact, releaseTags } from '../lib/code-host/github/releases.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
+import { sourceCode, sourceWords } from '../lib/code-host/source.mjs';
 import { repoCodes, systemRepo as systemRepoSetting } from '../lib/product.mjs';
 import { movedSource, sourceMoves } from '../lib/update-migrations.mjs';
 import { config as deployment } from '../lib/config.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
 import { installationOf, productRoot } from '../lib/system-root.mjs';
-import { ghText } from '../quality/gh.mjs';
+import { compareReleases, RELEASE_TAG } from '../lib/release.mjs';
+import { artifactFiles } from '../lib/release-names.mjs';
 import { CHECK_EVERY_MS, readObject as readState } from './watch/release-check.mjs';
 import { activationStop } from './ops/core/components.mjs';
 import { addressFile, FIRST } from './ops/hub-address.mjs';
@@ -28,7 +30,8 @@ export { CHECK_EVERY_MS };
 const UPDATE = 'train/update.mjs';
 export const COPY_VERSION = `${SYSTEM_DIR}/VERSION`;
 
-/** @typedef {(args: string[]) => string} Gh */
+/** @typedef {import('../lib/code-host/source.mjs').Gh} Gh */
+/** @typedef {{ state: 'complete' } | { state: 'missing' | 'draft' | 'incomplete' | 'unread', why: string }} Artifact */
 /** @typedef {{ state: 'absent' } | { state: 'unsourced' } | { state: 'current', version: string, pinned?: true } | { state: 'behind', product: string, before: string, version: string, changes: number | null, breaking: number | null, source?: string, update?: true, pinned?: true }} Offer */
 /** @typedef {{ state: 'copy', version: string, source: string, commit: string | null, pinned?: true } | { state: 'before-releases', source: string, commit: string }} Copy */
 
@@ -56,13 +59,35 @@ export function releaseSource({ copy, given, systemRepo = systemRepoSetting }) {
 }
 
 /** @param {Gh} gh @param {string} source @param {string} version @returns {string} */
-export const changelogAt = (gh, source, version) => gh(['api', '-H', 'Accept: application/vnd.github.raw', `repos/${source}/contents/CHANGELOG.md?ref=v${version}`]);
+export function changelogAt(gh, source, version) {
+  const text = valueOf(sourceCode(source, gh).fileAt('CHANGELOG.md', `v${version}`));
+  if (text === null) throw new Error(`${source} has no CHANGELOG.md at v${version}`);
+  return text;
+}
 
 /** The source's release versions, oldest first. @param {Gh} gh @param {string} source @returns {string[]} */
-export const releasesOf = (gh, source) => releaseTags(gh, source);
+export const releasesOf = (gh, source) => valueOf(sourceCode(source, gh).tags('v')).flatMap((tag) => RELEASE_TAG.exec(tag)?.[1] ?? []).sort(compareReleases);
 
 /** @param {Gh} gh @param {string} source @returns {string | null} */
 export const latestRelease = (gh, source) => releasesOf(gh, source).at(-1) ?? null;
+
+/** The call's own words before its message, which repeats a command's arguments. @param {unknown} error */
+const saidBy = (error) => `${/** @type {any} */ (error)?.stderr ?? ''}\n${/** @type {any} */ (error)?.message ?? error}`.split('\n').map((l) => l.trim()).find(Boolean)?.slice(0, 200) ?? 'no reason given';
+
+/**
+ * The release of v`version` in `source` as an install reads it (copy-refresh.mjs's fetchRelease): published, not a draft, with
+ * the files of its artifact an install checks. @param {Gh} gh @param {string} source @param {string} version @returns {Artifact}
+ */
+export function artifactOf(gh, source, version) {
+  const tag = `v${version}`;
+  const read = sourceCode(source, gh).release(tag);
+  if (!read.ok) return { state: 'unread', why: `${source}'s release ${tag} was not read (${saidBy(/** @type {import('../lib/code-host/port.mjs').Refusal} */ (read).cause)})` };
+  const release = read.value;
+  if (!release) return { state: 'missing', why: `${source} has no release ${tag}` };
+  if (release.draft) return { state: 'draft', why: `${source}'s release ${tag} is a draft` };
+  const lacking = artifactFiles(version).filter((name) => !release.assets.includes(name));
+  return lacking.length ? { state: 'incomplete', why: `${source}'s release ${tag} lacks its artifact's ${lacking.join(', ')}` } : { state: 'complete' };
+}
 
 /** @typedef {{ version: string, source: string, why: string }} Waiting a release the copy cannot take yet, and the source that lacks it */
 
@@ -82,7 +107,7 @@ export function eligibleTarget({ gh, source, from, releases, to }) {
     const after = movedSource(source, sourceMoves(from, version));
     const stays = after.toLowerCase() === source.toLowerCase();
     if (!tags.has(after.toLowerCase())) tags.set(after.toLowerCase(), releasesOf(gh, after));
-    const held = !tags.get(after.toLowerCase())?.includes(version) ? { state: 'missing', why: `${after} holds no v${version}` } : compareVersions(version, FIRST_ARTIFACT) < 0 ? { state: 'complete' } : releaseArtifact(gh, after, version);
+    const held = !tags.get(after.toLowerCase())?.includes(version) ? { state: 'missing', why: `${after} holds no v${version}` } : compareVersions(version, FIRST_ARTIFACT) < 0 ? { state: 'complete' } : artifactOf(gh, after, version);
     if (held.state === 'complete' || (held.state === 'unread' && stays)) return { to: version, waiting };
     if (held.state === 'unread') throw new Error(/** @type {{ why: string }} */ (held).why);
     waiting.push({ version, source: after, why: /** @type {{ why: string }} */ (held).why });
@@ -92,9 +117,9 @@ export function eligibleTarget({ gh, source, from, releases, to }) {
 
 /** #2344: the factory's command that publishes a release on the public source, its author the owner's noreply address. @param {string} version */
 // nosemgrep: javascript.lang.security.html-in-template-string -- plain command text for a terminal or a push, never HTML: <ID+login@…> is a placeholder
-export const publishLine = (version) => `node move/publish.mjs --dry-run --tag v${version}, then node move/publish.mjs --tag v${version} --author <ID+login@users.noreply.github.com>, from the factory's checkout`;
+export const publishLine = (version) => `node move/publish.mjs --dry-run --tag v${version}, then node move/publish.mjs --tag v${version} --author ${sourceWords.noreply}, from the factory's checkout`;
 
-/** @param {{ root: string, gh: Gh, product: () => string, systemRepo?: () => string | null }} o @returns {Offer} */
+/** @param {{ root: string, gh?: Gh, product: () => string, systemRepo?: () => string | null }} o @returns {Offer} */
 export function offerOf({ root, gh, product, systemRepo = systemRepoSetting }) {
   const copy = copyOf(root);
   if (!copy) return { state: 'absent' };
@@ -272,7 +297,7 @@ if (isMain(import.meta.url)) {
     process.exit(2);
   }
   try {
-    const offer = offerOf({ root: a.root ? path.resolve(a.root) : productRoot(), gh: (args) => ghText(args), product: productName });
+    const offer = offerOf({ root: a.root ? path.resolve(a.root) : productRoot(), product: productName });
     if (offer.state === 'absent') console.log(`copy offer: none (no ${PIN_FILE} and no ${COPY_FILE}: the system is not a copy here)`);
     else if (offer.state === 'unsourced') console.log(`copy offer: not read (${UNSOURCED})`);
     else if (offer.state === 'current') console.log(`copy offer: none (${heldAs(offer)} is on ${offer.version}, the system's latest release)`);

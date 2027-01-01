@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { formatRecord } from '../copy-integrity.mjs';
+import { sourceRepo, webOf } from '../../lib/code-host/remotes.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { activationStop, components, MOVES, partLine, partsBehind } from '../../train/ops/core/components.mjs';
 import { linesOf, readAfter, STATE_SAID, upgradeOf } from '../../train/ops/core/upgrade.mjs';
@@ -156,7 +157,8 @@ test("[2209-c37c84] the screen's three sections in order, the activation's steps
   assert.ok(sections.every((i, k) => i > 0 && (k === 0 || i > sections[k - 1])), `the three sections, in this order: ${sections}`);
   const source = (name) => new RegExp(`const ${name} = (\\([^)]*\\) => [^\\n]+(?:\\n  [^\\n]+)*);\\n`).exec(PAGE)?.[1];
   const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-  const upText = new Function('esc', `return ${source('upText')}`)(esc);
+  const outLink = new Function('esc', `return ${source('outLink')}`)(esc);
+  const upText = new Function('esc', 'outLink', 'systemIssue', `return ${source('upText')}`)(esc, outLink, (repo, n) => webOf(sourceRepo(repo)).issue(n));
   const stepHtml = new Function('esc', 'upText', 'STATE_SAID', 'UPGRADE', `return ${source('stepHtml')}`)(esc, upText, STATE_SAID, { read: null });
   const [tables, skills, , read] = U.you.map((s) => stepHtml(s, SYSTEM));
   assert.match(tables, /<button class="btn primary" data-step="journal-tables" type="button" title="Runs cd \/srv\/p &amp;&amp; bash rational-trains\/quality\/setup\.sh --tables">Run<\/button>/);

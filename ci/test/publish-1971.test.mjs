@@ -14,6 +14,7 @@ import { parseTaboo } from '../../lib/taboo.mjs';
 import { INSTALL_FILES } from '../../move/paths.mjs';
 import { dryRun, main, TRAILER } from '../../move/publish.mjs';
 import { assetNames, MANIFEST, SUMS } from '../../train/release-artifact.mjs';
+import { commitAnswer } from './fixtures/gh-answers.mjs';
 
 const made = [];
 after(() => {
@@ -93,6 +94,12 @@ function bare(files) {
 const refs = (target) => run(target, 'for-each-ref', '--format=%(refname) %(objectname)');
 const lsTree = (target, rev) => run(target, 'ls-tree', '-r', '--full-tree', rev).split('\n').sort();
 
+/** The commit of a tag: its sha alone where that is asked. @param {string[]} args @param {string} sha */
+const tagged = (args, sha) => (args.includes('.sha') ? sha : commitAnswer(sha));
+
+/** Answers that the repository is there, which the port asks where a release is not found. */
+const knownRepository = (gh) => (args) => (args.includes('.full_name') ? { status: 0, stdout: args[1], stderr: '' } : gh(args));
+
 function releases(target, { failCreate = 0, tagAt } = {}) {
   const store = scratch('rt-1971-releases-');
   const calls = [];
@@ -104,7 +111,7 @@ function releases(target, { failCreate = 0, tagAt } = {}) {
     calls.push(args);
     if (args[0] === 'api') {
       const r = commitOf(args[1].split('/').at(-1));
-      return r.status === 0 ? ok(tagAt ?? r.stdout) : no('gh: Not Found (HTTP 404)');
+      return r.status === 0 ? ok(tagged(args, tagAt ?? r.stdout)) : no('gh: Not Found (HTTP 404)');
     }
     const [, verb, tag] = args;
     const at = path.join(store, tag);
@@ -123,7 +130,7 @@ function releases(target, { failCreate = 0, tagAt } = {}) {
     for (const name of fs.readdirSync(at).filter((n) => !patterns.length || patterns.includes(n))) fs.copyFileSync(path.join(at, name), path.join(args[args.indexOf('--dir') + 1], name));
     return ok();
   };
-  return Object.assign(gh, { calls, store });
+  return Object.assign(knownRepository(gh), { calls, store });
 }
 const creates = (gh) => gh.calls.filter((c) => c[1] === 'create');
 const held = (gh, tag) => (fs.existsSync(path.join(gh.store, tag)) ? fs.readdirSync(path.join(gh.store, tag)).sort() : []);

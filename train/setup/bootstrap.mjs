@@ -22,8 +22,9 @@ import { PIN_FILE } from '../../lib/pin.mjs';
 import { filesUnder, SKILLS_HOST } from '../../lib/skills.mjs';
 import { limitedSync } from '../../lib/supervise.mjs';
 import { installedRelease, PUBLIC_SOURCE, systemFolderOf, systemRoot } from '../../lib/system-root.mjs';
-import { inRange, outsideLine, reinstallLine, supportedRange } from '../../lib/version.mjs';
-import { ghText } from '../../quality/gh.mjs';
+import { reinstallLine } from '../../lib/reinstall.mjs';
+import { inRange, outsideLine, supportedRange } from '../../lib/version.mjs';
+import { sourceHost } from '../../lib/code-host/hosts.mjs';
 import { latestRelease, releasesOf } from '../copy-offer.mjs';
 import { defaultIo, labelCommands } from '../deployment.mjs';
 import { appendLine, pinnedStart, pinRefusal, startOf } from './bootstrap-pin.mjs';
@@ -37,7 +38,7 @@ export { labelled } from './templates.mjs';
 export const DEFAULT_SOURCE = PUBLIC_SOURCE;
 export const STARTER_CONF = 'RT_APP_DIR=.\nRT_QA_DIR=none\nRT_FLAG_REGISTRY=none\n';
 export const CHANGELOG_START = '# Changelog\n\n<!-- new entries go directly below this line -->\n';
-export const PRIVATE = "the system's repository is private: gh auth setup-git, and ask for read access";
+export const PRIVATE = `the system's repository is private: ${sourceHost.setup.commands.gitSignIn}, and ask for read access`;
 /** An identity git guesses from the account and a dotted host name does not count, the commit's committer included: user.useConfigOnly #505 */
 export const IDENTITY = Object.freeze(['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT'].map((ident) => Object.freeze(['-c', 'user.useConfigOnly=true', 'var', ident])));
 export const NO_IDENTITY = 'git has no name and email to sign the commit with: git config --global user.name "Your Name", then git config --global user.email you@example.com';
@@ -56,14 +57,14 @@ const LABEL_RULE = REGISTRY.find((e) => e.variable === 'RT_PRODUCT_LABEL')?.inva
 const REFUSED_FETCH = /could not read Username|Authentication failed|Repository not found|Permission denied \(publickey\)|terminal prompts disabled|returned error: 40[13]/i;
 
 /**
- * @typedef {{ say: (line: string) => void, gh: (args: string[]) => string, tty: boolean, ask: (question: string) => Promise<boolean>,
+ * @typedef {{ say: (line: string) => void, gh: import('../../lib/code-host/hosts.mjs').Runner, tty: boolean, ask: (question: string) => Promise<boolean>,
  *   run: (file: string, args: string[]) => { status: number | null } }} Io
  */
 
 /** @returns {Io} */
 export const bootstrapIo = () => ({
   say: (line) => console.log(line),
-  gh: (args) => ghText(args),
+  gh: (args, input, opts) => sourceHost.runner(args, input, opts),
   tty: Boolean(process.stdin.isTTY && process.stdout.isTTY),
   ask: async (question) => {
     const rl = createInterface({ input: process.stdin, output: process.stderr });
@@ -493,12 +494,13 @@ export async function main(argv, o = {}) {
   io.say(`committed on ${branch}: ${git(root, ['rev-parse', '--short', 'HEAD']).out}`);
 
   const labels = labelCommands({ ...defaultIo({ root, env: { ...process.env, RT_REPO_OWNER: found.origin.owner, RT_REPO_NAME: found.origin.name } }), gh: io.gh });
-  const commands = labels.lines.filter((l) => l.startsWith('gh '));
+  const commands = labels.commands ?? [];
   for (const line of labels.lines) io.say(line);
   let failed = labels.status !== 0;
   if (commands.length && (a.yes === 'labels' || (io.tty && (await io.ask(`make these in ${repo}? [y/N] `))))) {
     for (const line of commands) {
-      const made = io.run('gh', argvOf(line).slice(1)).status === 0;
+      const [cmd, ...args] = argvOf(line);
+      const made = io.run(cmd, args).status === 0;
       failed ||= !made;
       io.say(`${made ? 'made' : '❌ failed'}: ${line}`);
     }
@@ -507,7 +509,8 @@ export async function main(argv, o = {}) {
   way.others.forEach((line) => io.say(line));
   io.say('Next:');
   io.say(`  git -C ${root} push -u origin ${branch}`);
-  io.say(`  gh pr create --repo ${repo} --head ${branch} --title "Rational Trains ${tag}" --body "${way.body}, ${READ}${note}"`);
+  const pr = sourceHost.setup.commands.openPr({ repo, branch, title: `Rational Trains ${tag}`, body: `${way.body}, ${READ}${note}` });
+  io.say(`  ${pr.map((word) => (/\s/.test(word) ? `"${word}"` : word)).join(' ')}`);
   io.say('  merge it into main (any merge method), then go back to main, so the wizard writes there:');
   io.say(`  git -C ${root} checkout main`);
   io.say(`  git -C ${root} pull --ff-only origin main`);

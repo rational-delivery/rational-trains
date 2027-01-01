@@ -1,7 +1,6 @@
 const PUBLIC = 'called by its path from outside the repository';
 const BY_PATH = "ci/lib.sh and the telemetry receiver's deploy take it by its path";
 const COPIED = 'the installed session hook copies it by its path';
-const PORT = "the code host's port gathers these calls (#1582, train #2542)";
 const EXECUTOR = 'the executor runs the steps of ci/ itself';
 const LOGIC = 'logic, not a name to move down';
 const LAZY = 'a require() on call, so a reader of the names alone never loads it';
@@ -9,16 +8,9 @@ const LAZY = 'a require() on call, so a reader of the names alone never loads it
 /** What lib/ still imports from above (#2120): each importer with its modules and why. ci/test/lib-stays-below-2120.test.mjs reads it through the rules. */
 const LIB_DEBT = {
   'lib/bundle.mjs': { 'cloud-reviewer/lib/scrub.mjs': BY_PATH, 'quality/journal.mjs': LOGIC },
-  'lib/code-host/fake.mjs': { 'ci/ci-status.mjs': PORT },
-  'lib/code-host/github/batch.mjs': { 'quality/gh.mjs': PORT, 'quality/gh/pages.mjs': PORT, 'quality/gh/twin-parts.mjs': PORT },
-  'lib/code-host/github/board.mjs': { 'quality/gh.mjs': PORT, 'quality/gh/pages.mjs': PORT, 'quality/gh/twin-parts.mjs': PORT },
-  'lib/code-host/github/issues.mjs': { 'ci/static/deps.mjs': PORT, 'quality/gh.mjs': PORT, 'quality/gh/pages.mjs': PORT, 'quality/gh/twin-parts.mjs': PORT },
-  'lib/code-host/github/owners.mjs': { 'quality/gh.mjs': PORT, 'quality/gh/pages.mjs': PORT },
-  'lib/code-host/github/pr.mjs': { 'ci/ci-status.mjs': PORT, 'train/release-artifact.mjs': PORT },
-  'lib/code-host/github/workflows.mjs': { 'ci/ci-status.mjs': PORT, 'quality/gh/twins/pr.mjs': PORT },
   'lib/command-result.mjs': { 'cloud-reviewer/lib/scrub.mjs': BY_PATH },
   'lib/config.mjs': { 'train/release-files.mjs': LAZY },
-  'lib/issue-guard.mjs': { 'quality/gh.mjs': LOGIC, 'train/night-hazards.mjs': LOGIC },
+  'lib/issue-guard.mjs': { 'train/night-hazards.mjs': LOGIC },
   'lib/plugin-settings.mjs': { 'train/setup/claude-settings.mjs': PUBLIC },
   'lib/result-file.mjs': { 'cloud-reviewer/lib/scrub.mjs': BY_PATH, 'quality/journal.mjs': LOGIC },
   'lib/schedule.mjs': { 'train/watch/schedule-line.mjs': PUBLIC },
@@ -26,7 +18,6 @@ const LIB_DEBT = {
   'lib/session-hook.mjs': { 'train/status/mcp-sessions.mjs': COPIED },
   'lib/settings-page.mjs': { 'train/watch/schedule-line.mjs': PUBLIC },
   'lib/skill-pointers.mjs': { 'train/watch/schedule-line.mjs': PUBLIC },
-  'lib/stops.mjs': { 'quality/gh/limit.mjs': PORT },
   'lib/test-executor/bundle.mjs': { 'ci/image-pins.mjs': EXECUTOR, 'ci/link-modules.mjs': EXECUTOR, 'ci/upload-report.mjs': EXECUTOR },
   'lib/test-executor/cloud-build.mjs': { 'ci/build-times.mjs': EXECUTOR },
   'lib/test-executor/coordinator.mjs': { 'ci/link-modules.mjs': EXECUTOR },

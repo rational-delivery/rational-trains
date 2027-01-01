@@ -23,7 +23,7 @@ export function roundOneLine({ keys, level, error = null, off = [], from = null 
 /**
  * The car's own line over the deployment's list; an issue that cannot be read is said, and takes the deployment's.
  * @param {number | null | undefined} issue
- * @param {{ gh?: (args: string[]) => any, deployment?: Readonly<CarList>, err?: (s: string) => void }} [o]
+ * @param {{ gh?: import('../../lib/code-host/hosts.mjs').Runner, deployment?: Readonly<CarList>, err?: (s: string) => void }} [o]
  * @returns {Readonly<CarList>}
  */
 export function carList(issue, { gh, deployment = DEPLOYMENT_LIST, err = (s) => void process.stderr.write(s) } = {}) {

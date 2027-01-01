@@ -21,6 +21,7 @@ import { runStats, trainRows, trainRun } from '../../quality/train-reviews.mjs';
 import { FIELDS, journalState, run as runSignal, setState, STATES } from '../../train/signal.mjs';
 import { renderTrainReport } from '../car-report.mjs';
 import { productRoot, systemPrefix } from '../../lib/system-root.mjs';
+import { issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -138,6 +139,7 @@ test('a writer never reads back: record() and setState() only ever stream', asyn
   const gh = (args, input) => {
     const q = (args.find((a) => a.startsWith('query=')) ?? '').slice(6);
     if (q.includes('issue(number:')) return JSON.stringify({ data: { repository: { issue: { id: 'I_940', number: 940, title: 'One Journal', state: 'OPEN', body, projectItems: { nodes: [] }, subIssues: { nodes: [] } } } } });
+    if (args[0] === 'issue' && args[1] === 'view') return issueSaid(body, { number: 940, title: 'One Journal' });
     if (args[0] === 'issue' && args[1] === 'edit') return log.push(['edit', input]), '';
     const board = boardAnswer(q);
     if (board != null) return board;
@@ -170,6 +172,7 @@ test('setState writes a trains row on every move, and a failed write is only a w
   const gh = (args, input) => {
     const q = (args.find((a) => a.startsWith('query=')) ?? '').slice(6);
     if (q.includes('issue(number:')) return JSON.stringify({ data: { repository: { issue: { id: 'I_940', number: 940, title: 'x', state: 'OPEN', body, projectItems: { nodes: [] }, subIssues: { nodes: [] } } } } });
+    if (args[0] === 'issue' && args[1] === 'view') return issueSaid(body, { number: 940, title: 'x' });
     if (args[0] === 'issue' && args[1] === 'edit') return (body = input), '';
     const board = boardAnswer(q);
     if (board != null) return board;
@@ -195,6 +198,7 @@ test('setState writes a trains row on every move, and a failed write is only a w
   const onBoard = (args, input) => {
     const q = (args.find((a) => a.startsWith('query=')) ?? '').slice(6);
     if (q.includes('issue(number:')) return JSON.stringify({ data: { repository: { issue: { number: 940, title: 'x', state: 'OPEN', body, projectItems: { nodes: [{ id: 'item-940', project: { number: 2 }, fieldValues: { nodes: [] } }] }, subIssues: { nodes: [] } } } } });
+    if (args[0] === 'issue' && args[1] === 'view') return issueSaid(body, { number: 940, title: 'x' });
     if (args[0] === 'issue' && args[1] === 'edit') return (body = input), '';
     throw new Error('GraphQL is rate-limited');
   };
@@ -336,8 +340,9 @@ test('journal-check: one !! per gap, never a verdict', async () => {
 
   const gh = (args) => {
     if (args[0] === 'pr') return merged;
-    if (args[1].endsWith('/sub_issues?per_page=100')) return [944, 945];
-    if (args[1].match(/issues\/940$/)) return { body: '**State:** running\n' };
+    const repository = { nameWithOwner: 'example-owner/example-repo' };
+    if (args.at(-1).includes('issue(number: 940)')) return { data: { repository: { issue: { repository, subIssues: { nodes: [944, 945].map((number) => ({ number, repository })) } } } } };
+    if (args[0] === 'issue' && args[2] === '940') return { body: '**State:** running\n', url: 'https://github.com/example-owner/example-repo/issues/940' };
     throw new Error(`unexpected gh ${args.join(' ')}`);
   };
   const queryImpl = async (q) => {

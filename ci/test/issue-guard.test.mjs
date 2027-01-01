@@ -11,6 +11,7 @@ import { fenceFor, guarded, main, readIssue } from '../../lib/issue-guard.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../../lib/system-root.mjs';
 import { buildArtifact, MANIFEST } from '../../train/release-artifact.mjs';
 import { copySystem } from './fixtures/product.mjs';
+import { commentsSaid } from './fixtures/issue-gh.mjs';
 
 const REPO = 'example-owner/example-repo';
 const OUTSIDE = ['.github/ISSUE_TEMPLATE/bug-report.md', '.github/SECURITY.md'];
@@ -85,8 +86,8 @@ test('#954 the guard reads the issue and every comment page through gh api, and 
   const calls = [];
   const gh = (args) => {
     calls.push(args);
-    if (args[1] === `repos/${REPO}/issues/7`) return `${JSON.stringify(['owner-a', 'OWNER', 'The check failed.', 'A bug'])}\n`;
-    if (args.includes(`repos/${REPO}/issues/7/comments`)) return comments.map((c) => JSON.stringify([c.login, c.association, c.body])).join('\n');
+    if (args[1] === 'view' && args[2] === '7') return JSON.stringify({ author: { login: 'owner-a' }, title: 'A bug', body: 'The check failed.', url: `https://github.com/${REPO}/issues/7` });
+    if (args[2]?.startsWith(`repos/${REPO}/issues/7/comments`)) return commentsSaid(comments.map((c, id) => ({ id, ...c })));
     if (args[1] === `repos/${REPO}/collaborators`) return 'owner-a\n';
     throw new Error(`unexpected ${args.join(' ')}`);
   };

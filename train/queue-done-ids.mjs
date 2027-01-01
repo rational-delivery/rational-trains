@@ -1,20 +1,21 @@
 // @ts-check
 // A car merges into its train only when each Done-when ID is cited by a test or says "no test" (#1510), read from the
-// journal and the repository at its head, never from GitHub text (#47).
+// journal and the repository at its head, never from the issue's text (#47).
+import { portsOf, productRepo, valueOf } from '../lib/code-host/hosts.mjs';
 import { isTestPath } from '../lib/paths-of-tests.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
-import { ghText } from '../quality/gh.mjs';
 import { gcloudToken, query, trainInputsSql } from '../quality/journal.mjs';
 import { qualityOff } from '../quality/record.mjs';
 import { refreshCommand } from './plan-digest.mjs';
 
 /** @typedef {Record<string, any>} Row */
 /** @typedef {(cmd: string, args: string[]) => string} Sh */
-/** @typedef {(car: number) => string} Edited the car issue's `updatedAt`, the revision ingest.mjs records */
+/** @typedef {import('../lib/code-host/port.mjs').IssueTracker} IssueTracker */
+/** @typedef {(car: number) => string | null | undefined} Edited the car's `bodyRevision`, which ingest.mjs records: compared for equality alone (#2911) */
 /** @typedef {(train: number) => unknown} Ingest */
 
-/** @type {Edited} */
-const lastEdit = (car) => ghText(['issue', 'view', String(car), '--json', 'updatedAt', '--jq', '.updatedAt']);
+/** @param {IssueTracker} [tracker] the product's unless given @returns {Edited} */
+const revisionBy = (tracker = portsOf(productRepo()).tracker) => (car) => valueOf(tracker.issue(car, ['bodyRevision']))?.bodyRevision;
 
 const BRACKET = /\[(\d+-[^[\]\n]*)\]/g;
 // A citation opens a test's quoted name or follows a comment's leading protects:; an ID inside a fixture string holds nothing (PR #1659 R1C1, #1838).
@@ -133,10 +134,10 @@ function staleRefusal(car, revision, read) {
 /**
  * Null when the car may merge; else why it is refused or held. Every unread journal or repository is a hold, never a pass.
  * Rows the station has not written yet are read again after one `ingest` of the train, where one is given (#1861).
- * @param {{ car: number, train: number, head: string, sh: Sh, rows?: (train: number) => Promise<Row[]>, edited?: Edited, env?: NodeJS.ProcessEnv, log?: (line: string) => void, ingest?: Ingest | null, ingested?: boolean }} o
+ * @param {{ car: number, train: number, head: string, sh: Sh, rows?: (train: number) => Promise<Row[]>, tracker?: IssueTracker, edited?: Edited, env?: NodeJS.ProcessEnv, log?: (line: string) => void, ingest?: Ingest | null, ingested?: boolean }} o
  * @returns {Promise<string | null>}
  */
-export async function doneIdsRefusal({ car, train, head, sh, rows = journalRows, edited = lastEdit, env = process.env, log = (l) => process.stdout.write(`${l}\n`), ingest, ingested }) {
+export async function doneIdsRefusal({ car, train, head, sh, rows = journalRows, tracker, edited = revisionBy(tracker), env = process.env, log = (l) => process.stdout.write(`${l}\n`), ingest, ingested }) {
   if (qualityOff(env)) {
     log("== the Done-when IDs check is off: RT_QUALITY_OFF=1 writes no row, so none is read (#1510)");
     return null;

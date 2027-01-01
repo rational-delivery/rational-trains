@@ -19,6 +19,7 @@ import { buildFailed, waitLive } from '../../quality/prod-verify.mjs';
 import { verifyPreview } from '../../train/preview-verify.mjs';
 import { productRoot, systemPrefix } from '../../lib/system-root.mjs';
 import { oneSide, productTextCheck } from '../../ci/test/fixtures/product.mjs';
+import { trackerAnswer } from '../../ci/test/fixtures/tracker-gh.mjs';
 
 const textCheck = await productTextCheck();
 
@@ -97,7 +98,8 @@ function shIn(work, { mergeCommit = null } = {}) {
       if (args[1] === 'view' && args.includes('headRefName')) return 'car\n';
       if (args[1] === 'view' && args.includes('headRefOid')) return `${pushed}\n`;
       if (args[1] === 'view' && args.includes('mergeCommit')) return `${mergeCommit ?? ''}\n`;
-      if (args[0] === 'api' && /\/sub_issues/.test(args[1])) return '[]\n';
+      const tracked = trackerAnswer(args);
+      if (tracked !== null) return tracked;
       return '';
     }
     if (cmd === 'node' && /verify\.mjs$/.test(args[0])) return '';

@@ -6,8 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { githubHost } from '../../lib/code-host/github/pr.mjs';
-import { ghRun, restFallback } from '../../quality/gh.mjs';
-import { resourceOf } from '../../quality/gh/limit.mjs';
+import { ghRun } from '../../lib/code-host/github/gh/run.mjs';
+import { restFallback } from '../../lib/code-host/github/gh/twins.mjs';
+import { resourceOf } from '../../lib/code-host/github/gh/limit.mjs';
 import { deleteOf, releasedIn } from '../../train/setup/rehearsal-repos.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -92,7 +93,7 @@ const sources = (dir) =>
 // protects: [2289-aa778d] a repository command added to the code that its twin cannot answer, found only under a limit
 test('[2289-aa778d] the fixtures pass every flag and field the code passes to a repository command, and label list declines', () => {
   const code = ['train', 'quality', 'lib', 'ci', 'cloud-reviewer'].flatMap(sources).flatMap((f) => asked(fs.readFileSync(f, 'utf8')));
-  assert.ok(code.includes('repo view nameWithOwner') && code.includes('release list --exclude-drafts'), 'the scan reads the code');
+  assert.ok(code.includes('repo view name') && code.includes('release list --exclude-drafts'), 'the scan reads the code');
   const covered = new Set(CASES.flatMap((c) => asked(`[${c.args.map((x) => `'${x}'`).join(', ')}]`)));
   assert.deepEqual([...new Set(code.filter((x) => !x.startsWith('label ') && !covered.has(x)))], []);
   assert.equal(restFallback(['label', 'list', '--repo', 'o/r', '--json', 'name', '--limit', '1000']), null, 'REST does not list labels in their order');

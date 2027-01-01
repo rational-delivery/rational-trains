@@ -19,6 +19,7 @@ import { onceEach } from '../../../train/ingest.mjs';
 import { gcsStore, localStore } from '../../../train/lease.mjs';
 import { startFakeGcs } from '../../../cloud-reviewer/test/fake-gcs.mjs';
 import { restTrains } from './rest-trains.mjs';
+import { carsAsked, carsSaid } from './issue-gh.mjs';
 
 /** @typedef {{ id: string, at: string, by: string, body: string }} Edit */
 
@@ -37,7 +38,7 @@ export function host({ train, cars, bodies, edits }) {
       const nodes = edits.slice(from, from + first).map((e) => ({ id: e.id, editedAt: e.at, editor: { login: e.by }, diff: e.body }));
       return repository({ issue: { createdAt: born, author: { login: 'owner' }, body, userContentEdits: { pageInfo: { hasNextPage: from + first < edits.length, endCursor: String(from + first) }, nodes } } });
     }
-    if (/issue\(number: \d+\) \{ subIssues/.test(q)) return repository({ issue: { subIssues: { nodes: cars.map((n) => ({ number: n, state: 'OPEN', body: bodies[n] ?? '' })) } } });
+    if (carsAsked(q)) return carsSaid(cars.map((n) => ({ number: n, state: 'OPEN', body: bodies[n] ?? '' })));
     // #2216, #2311: readAll's reads; the train is open, so its title finds it where the journal keeps no row of it.
     const issue = { number: train, title: `Autopilot train: #${train}`, body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } };
     return restTrains({ board: [issue], open: [issue] })(args) ?? '{}';

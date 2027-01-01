@@ -105,7 +105,7 @@ test('#948 a PR review checkout carries no AGENTS.md', async () => {
   try {
     const bin = path.join(t.top, 'bin');
     fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(t.top, 'pr.json'), JSON.stringify({ number: 7, title: 'a change', headRefOid: t.head, baseRefName: 'main', state: 'OPEN' }));
+    fs.writeFileSync(path.join(t.top, 'pr.json'), JSON.stringify({ number: 7, title: 'a change', headRefOid: t.head, headRefName: 'a-branch', baseRefName: 'main', state: 'OPEN' }));
     fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\ncat '${path.join(t.top, 'pr.json')}'\n`, { mode: 0o755 });
     process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
     process.chdir(t.dir);

@@ -7,12 +7,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { remoteOf, slugOf } from '../lib/code-host/remotes.mjs';
 import { nodeCommand } from '../lib/platform.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 
 // A hook inherits the pusher's RT_PRODUCT_ROOT, which settings.mjs reads as it loads and may not hold this guard: #2546
 if (process.argv[2] === 'pre-push') delete process.env.RT_PRODUCT_ROOT;
-const { isMainModule, parseRemote } = await import('../lib/settings.mjs');
+const { isMainModule } = await import('../lib/settings.mjs');
 
 const SELF = fileURLToPath(import.meta.url);
 export const MARKER = '# rational-trains push guard (#1503)';
@@ -93,11 +94,11 @@ const realPath = (file) => {
   }
 };
 
-/** One repository however its URL is written: a GitHub one by owner/name, a local one by its real path. @param {string} url @param {string} cwd */
+/** One repository however its URL is written: one on a code host by its host, owner and name, a local one by its real path. @param {string} url @param {string} cwd */
 const repoKey = (url, cwd) => {
   const trimmed = url.trim();
-  const remote = parseRemote(trimmed);
-  if (remote) return `github.com/${remote.owner}/${remote.name}`.toLowerCase();
+  const remote = remoteOf(trimmed);
+  if (remote) return `${remote.host}/${slugOf(remote)}`.toLowerCase();
   const local = localPath(trimmed);
   const key = local == null ? trimmed : realPath(path.resolve(cwd, local));
   return key.replace(/\/+$/, '').replace(/\/\.git$/, '').replace(/\.git$/, '');

@@ -14,13 +14,13 @@ const CODES = new Map([
   ['rt', 'o/r'],
 ]);
 /** A pulls/N/files item whose patch adds `lines`. @param {string} filename @param {string[]} lines */
-const added = (filename, lines) => ({ filename, additions: lines.length, deletions: 0, patch: `@@ -0,0 +1,${lines.length} @@\n${lines.map((l) => `+${l}`).join('\n')}` });
+const added = (filename, lines) => ({ filename, status: 'added', additions: lines.length, deletions: 0, patch: `@@ -0,0 +1,${lines.length} @@\n${lines.map((l) => `+${l}`).join('\n')}` });
 
 const FILES = [
   added('train/x.mjs', ['/** @param {string} a */', '// keeps its currency: rt#2148', '// (#789) since #12 → #45', 'const a = 1; // #7', 'run();', '']),
   added('train/test/x.test.mjs', ['// protects: the line', "test('x', () => {});"]),
   added('docs/x.md', ['# #1 a heading', 'prose #2']),
-  { filename: 'src/b.js', additions: 4, deletions: 0 },
+  { filename: 'src/b.js', status: 'added', additions: 4, deletions: 0 },
 ];
 
 // protects: bare refs are those behind no registered code (any lowercase word with none registered), chains are arrows

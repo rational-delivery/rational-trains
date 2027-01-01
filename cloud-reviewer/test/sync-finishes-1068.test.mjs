@@ -121,7 +121,7 @@ test('live is the first run per project, read from all of them', () => {
     return { check_runs: RUNS };
   };
   assert.equal(fetchCar(1, { gh }).checkRuns.length, RUNS.length);
-  assert.ok(asked.includes(`api repos/o/r/commits/${MERGE}/check-runs?per_page=100&filter=all`), asked.join('\n'));
+  assert.ok(asked.includes(`api repos/example-owner/example-repo/commits/${MERGE}/check-runs?per_page=100&filter=all`), asked.join('\n'));
 });
 
 // protects: #755 a one-project product's release (`--train-cars`) stamped with no live, its run named plain `Cloudflare Pages`

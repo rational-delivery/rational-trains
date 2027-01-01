@@ -14,6 +14,7 @@ import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { config } from '../lib/config.mjs';
 import { namesOf } from '../lib/settings.mjs';
 import { qualityOff, record } from '../quality/record.mjs';
+import { hostHere } from './gh-bounded.mjs';
 import { channelOf, handOff } from './push-handoff.mjs';
 import { PENDING_PUSH } from './push-verdict.mjs';
 import { notifyCommandOf } from './settings.mjs';
@@ -48,6 +49,15 @@ export function repoEnv(cfg = config) {
   }
 }
 
+/** The addresses of the repository a push's environment names, on the deployment's host; null where it names none. @param {Record<string, string | undefined>} env */
+const urlsOf = ({ RT_REPO_OWNER: owner, RT_REPO_NAME: name }) => (owner && name ? hostHere().templates(`${owner}/${name}`) : null);
+
+/** What a push command is run with: notify.sh writes no address, so it is handed an issue's (#2914). @param {Record<string, string | undefined>} env @returns {NodeJS.ProcessEnv} */
+export function pushEnv(env) {
+  const urls = urlsOf(env);
+  return { ...env, ...(urls ? { RT_ISSUE_URL: urls.issue } : {}) };
+}
+
 const words = (/** @type {unknown} */ v, /** @type {number} */ max) => (v == null || String(v).trim() === '' ? null : String(v).trim().slice(0, max));
 const issueOf = (/** @type {unknown} */ v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
 
@@ -57,7 +67,7 @@ export function notificationRow(n, { now = new Date(), repo = repoEnv() } = {}) 
   const source = words(n.source, 40) ?? path.basename(process.argv[1] ?? 'node', '.mjs');
   const kind = words(n.kind, 40) ?? 'notice';
   const train = n.train === undefined ? issueOf(/#(\d+)/.exec(text)?.[1]) : issueOf(n.train);
-  const link = words(n.link, 500) ?? (train && repo.RT_REPO_OWNER && repo.RT_REPO_NAME ? `https://github.com/${repo.RT_REPO_OWNER}/${repo.RT_REPO_NAME}/issues/${train}` : null);
+  const link = words(n.link, 500) ?? (train ? (urlsOf(repo)?.issue.replace('{n}', String(train)) ?? null) : null);
   const digest = createHash('sha256').update(text).digest('hex').slice(0, 16);
   return { notification_id: `${source}:${kind}:${train ?? '-'}:${digest}`, recorded_at: now.toISOString(), source, kind, severity: n.severity ?? SEVERITY[kind] ?? 'info', train_issue: train, car_issue: issueOf(n.car), text, link, finding_id: words(n.finding_id, 100), pushed: null, push_error: null };
 }
@@ -132,7 +142,7 @@ export function commandPush(message, { env = process.env, spawn = spawnSync, rep
   const cmd = notifyCommandOf(env);
   return (severity) => {
     if (!cmd) return { pushed: false, error: 'the push command setting could not be read' };
-    const r = spawn('sh', ['-c', String(cmd)], { input: message, env: { ...repo, ...env, ...(urgent ? { RT_NOTIFY_URGENT: '1' } : {}), ...(severity ? { RT_NOTICE_SEVERITY: severity } : {}) }, stdio: ['pipe', 'ignore', 'ignore'], timeout: 60_000 });
+    const r = spawn('sh', ['-c', String(cmd)], { input: message, env: { ...pushEnv({ ...repo, ...env }), ...(urgent ? { RT_NOTIFY_URGENT: '1' } : {}), ...(severity ? { RT_NOTICE_SEVERITY: severity } : {}) }, stdio: ['pipe', 'ignore', 'ignore'], timeout: 60_000 });
     if (r.status === 0) return { pushed: true };
     return noTopic && r.status === NO_TOPIC ? { pushed: null } : { pushed: false, error: r.status == null && r.error ? String(r.error.message) : `exit ${r.status ?? r.signal}` };
   };

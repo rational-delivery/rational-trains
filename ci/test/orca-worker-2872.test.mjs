@@ -414,7 +414,7 @@ test("[2872-b85511] a release's commit moves the Orca manifest's version with th
   const facts = /** @type {Record<string, string>} */ ({ versionFile: conf.RT_VERSION_FILE, versionManifest: conf.RT_VERSION_MANIFEST, notesChangelog: conf.RT_NOTES_CHANGELOG, notesClient: conf.RT_NOTES_CLIENT, notesGenerate: conf.RT_NOTES_GENERATE });
   const release = () => trainRelease({
     train: 5, prefix: '', copy: false, release: loadReleaseFiles({ fact: (key) => facts[key] ?? null }), log: () => {}, today: () => '2026-12-29',
-    sh: (/** @type {string} */ cmd, /** @type {string[]} */ args) => (cmd === 'gh' ? 'https://example.test/pull/9\n' : git(...args)),
+    sh: (/** @type {string} */ cmd, /** @type {string[]} */ args) => (cmd === 'gh' ? (args[1] === 'list' ? '[]' : 'https://example.test/pull/9\n') : git(...args)),
     lowerImpl: () => ({ run: 'stand-in', lowered: [], files: [], didNotRun: [], above: [], invalid: [] }),
     readTrainImpl: () => ({ title: 'Autopilot train: T', body: '**Short name:** T\n**Version:** 0.8.14\n\n| # | car |\n|---|---|\n| 1 | #7: x |\n| 2 | #8: y |\n', cars: [7, 8] }),
     readFile: (/** @type {string} */ f) => fs.readFileSync(path.join(work, f), 'utf8'), writeFile: (/** @type {string} */ f, /** @type {string} */ t) => put(f, t), listDir: (/** @type {string} */ d) => fs.readdirSync(path.join(work, d)),

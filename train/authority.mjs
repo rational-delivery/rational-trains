@@ -1,10 +1,11 @@
 // @ts-check
 // #1981: the Authority box is a grant of its own. The other go boxes start the train; Authority, ticked or not, decides
 // its merges: unticked, the release queue takes each car and the release to its last check and parks it for the owner.
+import { NO_HISTORY } from './go-history.mjs';
 import { AUTHORITY_GRANT, ownersNow, refusedAuthor } from './plan-digest.mjs';
 
 /** @typedef {{ name: string, ticked: boolean }} Box */
-/** @typedef {{ edit?: { id: string, at?: string, by?: string | null } | null, known?: boolean, unread?: string }} Read */
+/** @typedef {{ edit?: { id: string, at?: string, by?: string | null } | null, known?: boolean, unread?: string, row?: string }} Read `row` as a go's (#2910) */
 
 export const AUTHORITY_EDIT = 'authority_edit';
 
@@ -58,7 +59,7 @@ export function authorityRead(train, { boxes, state, kept, since, edits }) {
 /** The edit in force, and its grant on the tick that first reads it, written once. @param {Read | undefined} a @returns {[string, string][]} */
 export function authorityValues(a) {
   if (a === undefined) return [];
-  if (a.unread || !a.edit) return [[AUTHORITY_EDIT, a.unread ? 'unread' : 'none']];
+  if (a.unread || !a.edit) return [[AUTHORITY_EDIT, a.unread ? (a.row ?? 'unread') : 'none']];
   /** @type {[string, string][]} */
   const grant = a.known ? [] : [[`${AUTHORITY_GRANT}${a.edit.id}`, `at ${a.edit.at} by ${a.edit.by ?? 'unknown'}`]];
   return [[AUTHORITY_EDIT, a.edit.id], ...grant];
@@ -78,6 +79,7 @@ export function authorityOf(inputs, { owners = ownersNow() } = {}) {
   }
   if (edit === 'none') return { ok: false, text: 'Authority is unticked' };
   if (edit === 'unread') return { ok: false, text: "Authority's edits could not be read at the station's last tick" };
+  if (edit === NO_HISTORY.row) return { ok: false, text: `Authority cannot be checked: ${NO_HISTORY.unread}` };
   const grant = /^at (\S+) by (\S+)$/.exec(inputs.get(`${AUTHORITY_GRANT}${edit}`) ?? '');
   if (!grant) return { ok: false, text: `Authority's edit ${edit} has no grant row yet: the station's next tick records it` };
   const refused = refusedAuthor(grant[2], owners);

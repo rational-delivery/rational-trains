@@ -9,6 +9,7 @@ import { config, filesOf, tick } from '../../train/dispatch.mjs';
 import { record } from '../../quality/record.mjs';
 import { journalState } from '../../train/signal-journal.mjs';
 import { moveAnswer } from '../../train/signal.mjs';
+import { COMMENTED, issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const NOW = new Date('2026-12-03T10:00:00.000Z');
 const NO_REPO = { head: () => 'a'.repeat(40), files: () => [], resolve: () => null, version: () => null };
@@ -88,8 +89,8 @@ function world({ off = false, legacyLock = false } = {}) {
       return w.state === 'ready' ? result(0, '#1942 🟢 green: may start\n')
         : result(4, '#1942 🔴 red: 1. #1942 is running\n');
     }
-    if (cmd === 'GH' && args[1] === 'view') return result(0, `**Short name:** Journal\n**State:** ${w.state}\n`);
-    if (cmd === 'GH' && args[1] === 'comment') { w.comments.push(opts.input); return result(0); }
+    if (cmd === 'GH' && args[1] === 'view') return result(0, issueSaid(`**Short name:** Journal\n**State:** ${w.state}\n`));
+    if (cmd === 'GH' && args[1] === 'comment') { w.comments.push(opts.input); return result(0, COMMENTED); }
     if (cmd === 'GATE') return result(0, 'GATE: GO\n');
     if (cmd === 'TMUX' && args[2] === 'has-session') return result(sessions.has(args[4].replace(/^=/, '')) ? 0 : 1, '', 'no server running');
     if (cmd === 'TMUX' && args[2] === 'list-sessions') return result(1, '', 'no server running');

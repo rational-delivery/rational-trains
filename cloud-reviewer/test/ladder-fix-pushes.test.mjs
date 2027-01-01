@@ -16,6 +16,7 @@ import { MEMORY_FILE } from '../../train/notify-decisions.mjs';
 import { kindOf } from '../../train/step-kind.mjs';
 import { build, SNAPSHOT_SQL, writeSnapshot } from '../../train/snapshot.mjs';
 import { productRoot, systemPrefix } from '../../lib/system-root.mjs';
+import { restCarsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const made = [];
 after(() => {
@@ -91,7 +92,7 @@ test('[2157-1102bc] unavailable history is unknown, never zero and never a stop'
 test('[2157-1102bc] the heartbeat: the car past RT_CAR_FIX_PUSHES_MAX reads ⛔ loop, the one at it does not', async () => {
   const branches = { 2157: 'feat/2157-loop', 2158: 'feat/2158-other' };
   const counts = { 'feat/2157-loop': 3, 'feat/2158-other': 4 };
-  const gh = (args) => (args[0] === 'api' ? '[2157,2158]' : JSON.stringify(Object.entries(branches).map(([car, headRefName]) => ({ number: Number(car) + 90000, headRefName }))));
+  const gh = (args) => (args[0] === 'api' ? restCarsSaid([2157, 2158]) : JSON.stringify(Object.entries(branches).map(([car, headRefName]) => ({ number: Number(car) + 90000, headRefName }))));
   const loops = (cars) => carLoops(cars, { gh, repo: REPO, rounds: () => [round()], pushes: (branch) => pushesAfter(counts[branch]), max: 3 });
   assert.deepEqual(loops([2157, 2158]), { 2158: 4 });
   const dir = tmp('beat');

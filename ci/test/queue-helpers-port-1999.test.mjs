@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { fakeHost } from '../../lib/code-host/fake.mjs';
+import { fakeCi, fakeHost } from '../../lib/code-host/fake.mjs';
 import { githubHost } from '../../lib/code-host/github/pr.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { publishReleases } from '../../train/queue-artifacts.mjs';
@@ -49,7 +49,7 @@ test('[1999-759ffa] the queue helpers make no gh pr or gh release call of their 
   for (const file of HELPERS) {
     const text = fs.readFileSync(path.join(systemRoot(), file), 'utf8');
     assert.deepEqual(text.split('\n').filter((l) => PR_OR_RELEASE_ARGV.test(l)), [], file);
-    assert.match(text, /import \{ githubHost \} from '\.\.\/lib\/code-host\/github\/pr\.mjs';/, file);
+    assert.doesNotMatch(text, /code-host\/github\//, file);
   }
   assert.ok(PR_OR_RELEASE_ARGV.test("sh('gh', ['pr', 'view', String(pr), '--json', PR_HEAD_FIELDS])"));
   assert.ok(PR_OR_RELEASE_ARGV.test("gh(['release', 'list', '--repo', repo])"));
@@ -83,15 +83,16 @@ test("[1999-e40419] treeTests on the fake host reads the candidate's checks on i
   const ci = async (o) => {
     let now = 0;
     const clock = { now: () => now, sleep: async (ms) => (now += ms) };
-    const host = fakeHost(world(o));
+    const host = fakeHost(world());
+    const checks = fakeCi(world(o));
     const said = [];
     const run = { carHead: A, made: null, pushing: false };
     const step = (_name, fn) => fn();
-    const outcome = await treeTests({ read: () => source, cloudTests: () => assert.fail('a ci source takes no cloud run'), step, sh: gitOnly().sh, pr: 7, head: A, run, log: (l) => said.push(l), skipped: null, dryRun: false, clock, host }).then(
+    const outcome = await treeTests({ read: () => source, cloudTests: () => assert.fail('a ci source takes no cloud run'), step, sh: gitOnly().sh, pr: 7, head: A, run, log: (l) => said.push(l), skipped: null, dryRun: false, clock, host, ci: checks }).then(
       () => 'goes on',
       (error) => error.message,
     );
-    return { outcome, said, candidate: run.candidate, checked: host.calls.filter(([op]) => op === 'checks').map(([, sha]) => sha) };
+    return { outcome, said, candidate: run.candidate, checked: checks.calls.filter(([op]) => op === 'checks').map(([, sha]) => sha) };
   };
   const green = await ci({ checks: { [A]: [{ name: 'test', state: 'passed' }], [B]: [{ name: 'test', state: 'failed' }] } });
   assert.deepEqual([green.outcome, green.candidate, [...new Set(green.checked)]], ['goes on', { sha: A, ref: 'feat/1999-queue-helpers-port' }, [A]]);

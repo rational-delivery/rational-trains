@@ -12,6 +12,7 @@ import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs
 import { inApp } from '../../lib/product.mjs';
 import { notHeld } from '../../ci/test/fixtures/product.mjs';
 import { OLD_SWITCH_PREFIX } from '../../lib/env-names.mjs';
+import { restCarsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
@@ -131,7 +132,7 @@ test('the heartbeat reports the load', () => {
 test('a beat keeps the load and the train\'s Lanes number', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beat-964-'));
   try {
-    const opts = { gh: () => JSON.stringify([871, 872]), readStatusImpl: () => ({ status: 'In Progress' }), statusImpl: async () => {}, dir, clock: null };
+    const opts = { gh: () => restCarsSaid([871, 872]), readStatusImpl: () => ({ status: 'In Progress' }), statusImpl: async () => {}, dir, clock: null };
     await beat(702, { ...opts, named: { 1: 871 }, now: new Date('2026-10-14T01:00:00Z'), load: { avg: [3, 3, 3], cores: 8 } });
     assert.equal(JSON.parse(fs.readFileSync(heartbeatFile(702, dir), 'utf8')).load.lanes, 1, 'held: one lane');
     const s = await beat(702, { ...opts, named: { 2: 872 }, trainLanes: 3, now: new Date('2026-10-14T01:15:00Z'), load: { avg: [10, 11, 12], cores: 8 } });

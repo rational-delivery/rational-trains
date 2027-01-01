@@ -73,7 +73,7 @@ test('[2193-1abacb] full: a product file that drops a gate from RT_GATES, and a 
   await assert.rejects(run(flow, { write: async (/** @type {any[]} */ r) => (rows.push(...r), { ok: true }) }), /a security change: \.github\/workflows\/ci\.yml widens its permissions \(job test: every scope/);
   assert.deepEqual(rows.map((r) => r.status), ['open']);
   const fake = { host: 'fake', owns: () => true, risks: () => [] };
-  assert.equal((await run(flow, { ciPolicy: fake })).rows[0].status, 'done', 'the decision is the adapter’s risks, not the YAML');
+  assert.equal((await run(flow, { ci: { policy: () => ({ ok: true, value: fake }) } })).rows[0].status, 'done', 'the decision is the adapter’s risks, not the YAML');
   assert.deepEqual(settingsRisks(`RT_OWNERS=a\nRT_TRIPWIRE_PATHS=x/**\nRT_GATES=${EVERY}\n`, 'RT_OWNERS=b\nRT_GATES=none\n'), [`${CONF} drops ${EVERY.split(' ').join(', ')} from RT_GATES`, `${CONF} changes RT_OWNERS`, `${CONF} changes RT_TRIPWIRE_PATHS`]);
   assert.deepEqual(settingsRisks('RT_GATES=tests\n', 'RT_AUTOPILOT=full\n'), [`${CONF} changes RT_AUTOPILOT`], 'unset is every gate, so nothing is dropped');
   assert.deepEqual(settingsRisks('', `RT_GATES=${EVERY}\n`), [`${CONF} sets RT_GATES where unset ran every gate and tool, the product's own among them`], 'a product tool unset ran is not in the built-in list');

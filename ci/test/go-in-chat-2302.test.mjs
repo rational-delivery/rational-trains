@@ -21,6 +21,7 @@ import { goBoxes, signal } from '../../train/signal.mjs';
 import { checkTripwire } from '../../train/tripwire.mjs';
 import { pathTrips } from '../../train/tripwire-scope.mjs';
 import { restTrains } from './fixtures/rest-trains.mjs';
+import { carsAsked, carsSaid, COMMENTED, issueSaid } from './fixtures/issue-gh.mjs';
 
 process.env.RT_GCP_PROJECT = 'none';
 
@@ -58,7 +59,7 @@ const BODY = [
 function issueGh(body) {
   /** @type {{ args: string[], input?: string }[]} */
   const calls = [];
-  const gh = (/** @type {string[]} */ args, /** @type {string | undefined} */ input) => (calls.push({ args, input }), args[1] === 'view' ? `${body}\n` : '');
+  const gh = (/** @type {string[]} */ args, /** @type {string | undefined} */ input) => (calls.push({ args, input }), args[1] === 'view' ? issueSaid(body) : args[1] === 'comment' ? COMMENTED : '');
   return { gh, calls, wrote: () => calls.filter((c) => c.args[1] !== 'view') };
 }
 
@@ -81,7 +82,7 @@ function github(edits) {
       const nodes = edits.slice(from, from + first).map((e) => ({ id: e.id, editedAt: e.at, editor: { login: e.by }, diff: e.body }));
       return repository({ issue: { createdAt: edits.at(-1)?.at, author: { login: 'ada-owner' }, body, userContentEdits: { pageInfo: { hasNextPage: from + first < edits.length, endCursor: String(from + first) }, nodes } } });
     }
-    if (/issue\(number: \d+\) \{ subIssues/.test(q)) return repository({ issue: { subIssues: { nodes: [{ number: CAR, state: 'OPEN', body: '' }] } } });
+    if (carsAsked(q)) return carsSaid([{ number: CAR, state: 'OPEN', body: '' }]);
     return restTrains({ board: [{ number: TRAIN, title: `Autopilot train: #${TRAIN}`, body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args) ?? '{}';
   };
   return { gh: onceEach(gh), issue: { body, roster: planRoster(body), cars: [CAR], subIssues: [{ number: CAR, title: null, open: true }] } };
@@ -226,7 +227,7 @@ test("[2302-336ac7] a tripwire cleared by the owner's word in chat is recorded w
   assert.ok(key, first);
   /** @type {(string | undefined)[]} */
   const comments = [];
-  const gh = (/** @type {string[]} */ args, /** @type {string | undefined} */ input) => (args[1] === 'comment' ? (comments.push(input), '') : '[]');
+  const gh = (/** @type {string[]} */ args, /** @type {string | undefined} */ input) => (args[1] === 'comment' ? (comments.push(input), COMMENTED) : '[]');
   const clear = (/** @type {Record<string, any>} */ chat, /** @type {Record<string, any>} */ more = {}) =>
     manualStep({ train: TRAIN, action: 'done', step: 'm1', token: 'sqlite', queryImpl: async (/** @type {string} */ sql) => (sql.includes('manual_steps_latest') ? [...latest.values()] : []), recordImpl: (x) => write(x.manual_steps ?? []), gh, now: T2, owners: OWNERS, chat: { key, owner: 'ada-owner', words: 'пропускай', at: T2, ...chat }, ...more });
 

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { productRepo, templatesOf } from '../lib/code-host/hosts.mjs';
 import { config } from '../lib/config.mjs';
 import { deploymentOf, readJson, stateDir } from '../lib/files.mjs';
 import { gcloudToken, storageCalls, withToken } from '../lib/gcloud.mjs';
@@ -69,6 +70,7 @@ import { pauseKind, upgradeWindowOf } from './status/health-view.mjs';
  * @property {string | null} [inputsReadAt] when the station last read its inputs whole (ingest.mjs READ_STAMP)
  * @property {{ rows: StatusRows | null, error: string | null, carried?: boolean }} [status] carried: another writer's newer status, taken whole
  * @property {{ rows: Row[] | null, at: string | null, error: string | null }} [inbox]
+ * @property {import('../lib/code-host/remotes.mjs').Templates | null} [urls] the repository's addresses as its host writes them (#2924); null where they could not be read
  * @property {string | null} [productLabel]
  * @property {string | null} [systemName] lib/settings.mjs displayName
  * @property {Record<string, any> | null} [telemetry] quality/telemetry.mjs telemetryStatus, read now
@@ -733,7 +735,7 @@ function statusViews(rows, state, one) {
 }
 
 /** @param {State} state @param {Record<string, any>} one */
-const plainOf = (state, one) => ({ repo: state.repo, deployment: state.deployment, product_label: state.productLabel ?? null, system_name: state.systemName ?? null, versions: one.versions });
+const plainOf = (state, one) => ({ repo: state.repo, deployment: state.deployment, product_label: state.productLabel ?? null, system_name: state.systemName ?? null, ...(state.urls === undefined ? {} : { urls: state.urls }), versions: one.versions });
 
 /** The deployment's fields, with its failed activation and its upgrade window where it has them. @param {State} state @param {Record<string, any>} one @param {Row[]} trains */
 function deploymentView(state, one, trains) {
@@ -1045,7 +1047,7 @@ async function inboxOf(inboxImpl, now) {
  * Never throws: a part that cannot be read is null.
  * @param {{ by: State['by'], tick?: TickState | null, train?: number | null, dir?: string, token?: () => string, fetchImpl?: typeof fetch,
  *   queryImpl?: (sql: import('../quality/journal.mjs').Sql) => Promise<Row[]>, now?: () => Date, versionsImpl?: typeof localVersions, componentsImpl?: typeof localComponents,
- *   closeoutImpl?: () => string[] | null, cfg?: () => { repo: string, deployment: string | null, systemName?: string, repoName?: string }, inboxImpl?: () => Promise<Row[]>,
+ *   closeoutImpl?: () => string[] | null, cfg?: () => { repo: string, deployment: string | null, systemName?: string, repoName?: string } & Partial<Parameters<typeof productRepo>[0]>, inboxImpl?: () => Promise<Row[]>,
  *   labelImpl?: () => string | null, telemetryImpl?: (cars: Row[]) => Record<string, any>, machineImpl?: (o: Parameters<typeof localFacts>[0]) => ReturnType<typeof localFacts>, freshnessImpl?: () => import('../quality/journal.mjs').Freshness, dispatchDir?: string }} o  dispatchDir: the dispatcher's own files (#1857 C3)
  * @returns {Promise<{ rows: { trains: Row[] } | null, state: State }>}
  */
@@ -1060,7 +1062,7 @@ export async function gather({ by, tick = null, train = null, dir = stateDir(), 
   const versions = await versionsOf(() => versionsImpl({ trains: known }), componentsImpl, dir);
   return {
     rows,
-    state: { by, at: tick?.at ?? now().toISOString(), repo: c?.repo ?? null, deployment: c?.deployment ?? null, rowsAt, journalError, journalSync, dispatcher: tick, beats, lanes, versions, closeoutReviewers: soft(closeoutImpl), inputs: readJson(path.join(dir, INPUTS_FILE), null), ledger: readJson(path.join(dir, LEDGER_FILE), null), observed: readJson(path.join(dir, OBSERVED_FILE), null), inputsAt: soft(() => changedAt(path.join(dir, INPUTS_FILE))), inputsReadAt: soft(() => stampOf(path.join(dir, INPUTS_READ))), status, inbox, productLabel: soft(labelImpl), systemName: soft(() => displayName(namesOf(cfg))), telemetry: soft(() => telemetryImpl(status.rows?.cars ?? [])), machine, question: soft(() => questionIn(dispatchDir || process.env.DISPATCH_STATE_DIR || dir)), activation: activationStop(readJson(path.join(dir, ACTIVATION_FILE), null)), paused: soft(() => pauseKind(fs.existsSync(path.join(dir, PAUSED_FILE)), readJson(path.join(dir, PAUSED_FILE), null))), stops: soft(() => standingStops(dir)), previous },
+    state: { by, at: tick?.at ?? now().toISOString(), repo: c?.repo ?? null, deployment: c?.deployment ?? null, rowsAt, journalError, journalSync, dispatcher: tick, beats, lanes, versions, closeoutReviewers: soft(closeoutImpl), inputs: readJson(path.join(dir, INPUTS_FILE), null), ledger: readJson(path.join(dir, LEDGER_FILE), null), observed: readJson(path.join(dir, OBSERVED_FILE), null), inputsAt: soft(() => changedAt(path.join(dir, INPUTS_FILE))), inputsReadAt: soft(() => stampOf(path.join(dir, INPUTS_READ))), status, inbox, productLabel: soft(labelImpl), systemName: soft(() => displayName(namesOf(cfg))), urls: soft(() => (c?.codeHost ? templatesOf(productRepo(/** @type {Parameters<typeof productRepo>[0]} */ (c))) : undefined)), telemetry: soft(() => telemetryImpl(status.rows?.cars ?? [])), machine, question: soft(() => questionIn(dispatchDir || process.env.DISPATCH_STATE_DIR || dir)), activation: activationStop(readJson(path.join(dir, ACTIVATION_FILE), null)), paused: soft(() => pauseKind(fs.existsSync(path.join(dir, PAUSED_FILE)), readJson(path.join(dir, PAUSED_FILE), null))), stops: soft(() => standingStops(dir)), previous },
   };
 }
 

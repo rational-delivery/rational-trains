@@ -107,8 +107,8 @@ function issue() {
   const comments = /** @type {{ url: string, body: string }[]} */ ([]);
   const ghPost = (/** @type {string[]} */ args, /** @type {string | undefined} */ body) => {
     if (args[0] === 'api') return comments.map((c) => JSON.stringify(c)).join('\n');
-    comments.push({ url: `https://example.test/c${comments.length + 1}`, body: String(body) });
-    return '';
+    comments.push({ url: `https://example.test/c#issuecomment-${comments.length + 1}`, body: String(body) });
+    return comments.at(-1)?.url;
   };
   return { comments, ghPost };
 }

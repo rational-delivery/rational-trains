@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planOrder, carNumbers, boardMutation, startLine, trainBoard } from '../../quality/train-board.mjs';
-import { ghText } from '../../quality/gh.mjs';
+import { ghText } from '../../lib/code-host/github/gh/run.mjs';
 import { startFallback } from '../../quality/project-fields.mjs';
 import { refreshTrainStatus, stampFile } from '../../quality/refresh.mjs';
 import { isLatest } from '../../quality/train-status.mjs';
@@ -97,7 +97,7 @@ test('a train goes on the board, paced, and never throws', async () => {
     }
     return '{}';
   };
-  const json = () => ({ data: { repository: { issue: { title: 'Autopilot train: cost you can see', body: PLAN, createdAt: '2026-10-07T10:00:00Z', subIssues: { nodes: [{ number: 563 }, { number: 564 }, { number: 559 }, { number: 569 }] } } } } });
+  const json = () => ({ data: { repository: { issue: { repository: { nameWithOwner: 'example-owner/example-repo' }, title: 'Autopilot train: cost you can see', body: PLAN, createdAt: '2026-10-07T10:00:00Z', subIssues: { nodes: [563, 564, 559, 569].map((number) => ({ number, title: `car ${number}`, state: 'OPEN', repository: { nameWithOwner: 'example-owner/example-repo' } })) } } } } });
   const sleeps = [];
   const moves = [];
   const moveImpl = async (issue, status, opts) => moves.push([issue, status, opts.from ?? null]);
@@ -141,7 +141,7 @@ test('a train goes on the board, paced, and never throws', async () => {
   assert.equal(dry.ok, true);
   assert.equal(calls.length, 0);
   let made = null;
-  const late = () => ({ data: { repository: { issue: { title: 'Autopilot train: night', body: '', createdAt: '2026-10-07T22:30:00Z', subIssues: { nodes: [] } } } } });
+  const late = () => ({ data: { repository: { issue: { repository: { nameWithOwner: 'example-owner/example-repo' }, title: 'Autopilot train: night', body: '', createdAt: '2026-10-07T22:30:00Z', subIssues: { nodes: [] } } } } });
   const fieldsAt = [...fields.filter((f) => f.name !== 'Train'), { id: 'T', name: 'Train', options: [] }];
   const ghLate = (args) => {
     const q = String(args.find((a) => String(a).startsWith('query=')) ?? '');
@@ -258,7 +258,7 @@ function boardOf904({ train, cars, body, createdAt = '2026-10-09T08:00:00Z' }) {
     }
     throw new Error(`unexpected gh ${args.join(' ').slice(0, 100)}`);
   };
-  b.json = () => ({ data: { repository: { issue: { title: `Autopilot train: T${train}`, body: b.body ?? body, createdAt, subIssues: { nodes: cars.map((number) => ({ number })) } } } } });
+  b.json = () => ({ data: { repository: { issue: { repository: { nameWithOwner: 'example-owner/example-repo' }, title: `Autopilot train: T${train}`, body: b.body ?? body, createdAt, subIssues: { nodes: cars.map((number) => ({ number, title: `car ${number}`, state: 'OPEN', repository: { nameWithOwner: 'example-owner/example-repo' } })) } } } } });
   b.post = (over = {}) => trainBoard(train, { post: true, gh: b.gh, json: b.json, tokenImpl: () => 'token', startImpl: async () => null, versionsImpl: async () => [], manualImpl: async () => ({ manual: null }), sleep() {}, ...over });
   return b;
 }
@@ -376,7 +376,7 @@ test('#417 a car unlinked from the train is cleared from its group', async () =>
     }
     return '{}';
   };
-  const json = () => ({ data: { repository: { issue: { title: 'Autopilot train: x', body: '', createdAt: '2026-10-07T10:00:00Z', subIssues: { nodes: [{ number: 563 }] } } } } });
+  const json = () => ({ data: { repository: { issue: { repository: { nameWithOwner: 'example-owner/example-repo' }, title: 'Autopilot train: x', body: '', createdAt: '2026-10-07T10:00:00Z', subIssues: { nodes: [{ number: 563, title: 'car 563', state: 'OPEN', repository: { nameWithOwner: 'example-owner/example-repo' } }] } } } } });
   const opts = { post: true, json, startImpl: async () => null, tokenImpl: () => null, manualImpl: async () => ({ manual: null }), sleep() {} };
   const r = await trainBoard(565, { ...opts, gh });
   assert.equal(r.ok, true, r.error);

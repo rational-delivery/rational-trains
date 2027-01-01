@@ -9,14 +9,12 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { loadFacts, productLabel } from '../../../lib/product.mjs';
-import { githubApprovals } from '../../../lib/code-host/github/owners.mjs';
+import { chosenHost, hostFor, portsAt, sourceHost, valueOf } from '../../../lib/code-host/hosts.mjs';
 import { minutesOf } from '../../../lib/launchd.mjs';
 import { CAR_GATING_REVIEWER, ENV_FILE, googleCloudOff, isMainModule, loadSettings, localFilesOf, MACHINE_DIR, PRODUCT_FILE, REGISTRY, REPO_ROOT } from '../../../lib/settings.mjs';
 import { PIN_FILE } from '../../../lib/pin.mjs';
 import { PUBLIC_SOURCE, SYSTEM_FOLDER, systemFolderOf, systemPrefix, systemRoot } from '../../../lib/system-root.mjs';
 import { bqMs } from '../../../lib/time.mjs';
-import { ghText } from '../../../quality/gh.mjs';
-import { projectView } from '../../../lib/code-host/github/board.mjs';
 import { ofRepo } from '../../../quality/journal.mjs';
 import { querySync } from '../../../quality/journal-sync.mjs';
 import { checksHere, decidedSaid, heldSaid, LIFT } from '../../../lib/seams/check-decisions.mjs';
@@ -154,8 +152,8 @@ const gitIn = (args) => spawnSync('git', ['-C', REPO_ROOT, ...args], { encoding:
 const nodeRun = (file, args) => spawnSync(process.execPath, [path.join(systemRoot(), file), ...args], { encoding: 'utf8', timeout: 5 * 60_000 });
 
 /**
- * @typedef {{ gh?: (args: string[], input?: string) => string, git?: typeof gitIn, run?: typeof nodeRun, settings?: any, root?: string, env?: Record<string, string | undefined>, now?: Date, versionFile?: string | null }} FileOptions
- * @typedef {{ open: { number: number, title: string }[], create: (title: string, body: string) => number, gh: (args: string[], input?: string) => string, repo: string, milestone: string, label: string, got: Record<string, any> }} CarsContext
+ * @typedef {{ gh?: import('../../../lib/code-host/hosts.mjs').Runner, host?: import('../../../lib/code-host/hosts.mjs').Adapter, git?: typeof gitIn, run?: typeof nodeRun, settings?: any, root?: string, env?: Record<string, string | undefined>, now?: Date, versionFile?: string | null }} FileOptions
+ * @typedef {{ open: { number: number, title: string }[], create: (title: string, body: string) => number, gh: import('../../../lib/code-host/hosts.mjs').Runner, repo: string, milestone: string, label: string, got: Record<string, any> }} CarsContext
  * @typedef {{ shape: Shape, bodies: string[], cars: (c: CarsContext) => Row[] }} Spec
  */
 
@@ -163,15 +161,19 @@ const nodeRun = (file, args) => spawnSync(process.execPath, [path.join(systemRoo
  * A train of `spec`'s cars, filed and linked, every go box unticked; throws, with what it filed so far in `got`.
  * @param {FileOptions} o @param {Record<string, any>} got @param {(settings: any) => Spec} specOf
  */
-export function fileTrain({ gh = ghText, git = gitIn, run = nodeRun, settings = loadSettings(), root = REPO_ROOT, env = process.env, now = new Date(), versionFile = releaseFiles().version }, got, specOf) {
+export function fileTrain({ settings = loadSettings(), host = chosenHost(settings), gh = host.runner, git = gitIn, run = nodeRun, root = REPO_ROOT, env = process.env, now = new Date(), versionFile = releaseFiles().version }, got, specOf) {
   const spec = specOf(settings);
   const repo = `${settings.get('repoOwner')}/${settings.get('repoName')}`;
-  const open = JSON.parse(gh(['issue', 'list', '--repo', repo, '--state', 'open', '--limit', '500', '--json', 'number,title']));
-  const filed = open.find((/** @type {any} */ i) => i.title.startsWith(`Autopilot train: ${spec.shape.short} `));
+  const { commands } = host.setup;
+  // A limit is waited out, as it always was: a train half filed is worse than one filed late.
+  const patient = (/** @type {string[]} */ args, /** @type {string | undefined} */ input, /** @type {object | undefined} */ opts) => gh(args, input, { ...opts, waits: undefined });
+  const { tracker } = portsAt(host, repo, { gh: patient, env });
+  const open = valueOf(tracker.issues({ state: 'open', limit: 500 }, ['number', 'title']));
+  const filed = open.find((i) => i.title.startsWith(`Autopilot train: ${spec.shape.short} `));
   if (filed) throw new Error(`the proof train is filed already, issue ${filed.number}: once its car is its sub-issue, \`node ${systemPrefix()}train/signal.mjs --set-state ${filed.number} draft\` records it; or close both, ${AGAIN}`);
-  const login = gh(['api', 'user', '--jq', '.login']).trim();
-  const milestone = gh(['api', `repos/${repo}/milestones?state=open&sort=due_on&direction=asc`, '--jq', '.[0].title // ""']).trim();
-  if (!milestone) throw new Error(`${repo} has no open milestone, and a car and its train are filed in one: \`gh api repos/${repo}/milestones -f title=<its name>\` opens one, ${AGAIN}`);
+  const { login } = valueOf(tracker.account());
+  const milestone = valueOf(tracker.milestones())[0]?.title;
+  if (!milestone) throw new Error(`${repo} has no open milestone, and a car and its train are filed in one: \`${commands.createMilestone(repo)}\` opens one, ${AGAIN}`);
   const said = (/** @type {string[]} */ args) => {
     const r = git(args);
     if (r.status !== 0) throw new Error(`git ${args[0]} failed (exit ${r.status}), so origin/main could not be read: git -C ${REPO_ROOT} fetch origin main, ${AGAIN}`);
@@ -186,19 +188,15 @@ export function fileTrain({ gh = ghText, git = gitIn, run = nodeRun, settings = 
   const secrets = REGISTRY.filter((e) => e.secret).flatMap((e) => [env[e.variable], settings.atLevel(e.key, 'local')]).map((v) => String(v ?? '').trim()).filter((v) => v.length >= 8);
   const label = productLabel(loadFacts({ settings }).get);
   const create = (/** @type {string} */ title, /** @type {string} */ body) => {
-    const url = gh(['issue', 'create', '--repo', repo, '--title', title, '--body-file', '-', '--label', label, '--label', 'P1', '--milestone', milestone], body);
-    const n = Number(/\/issues\/(\d+)\s*$/.exec(url)?.[1]);
-    if (!n) throw new Error(`gh issue create named no issue for "${title}": gh auth status says why, ${AGAIN}`);
-    return n;
+    const made = tracker.createIssue({ title, body, labels: [label, 'P1'], milestone });
+    if (made.ok === false && /^could not read the new issue's number/.test(made.reason)) throw new Error(`${commands.newIssue} named no issue for "${title}": ${commands.signInState} says why, ${AGAIN}`);
+    return valueOf(made).number;
   };
   const fill = (/** @type {Row[] | undefined} */ rows) => trainBody(template, { rows, shape: spec.shape, version, sha, mainVersion, login, date: now.toISOString().slice(0, 10) });
   if ([...spec.bodies, fill(undefined)].some((text) => secrets.some((v) => text.includes(v)))) throw new Error("the car or its train would hold a secret's value: nothing filed");
   const rows = spec.cars({ open, create, gh, repo, milestone, label, got });
   got.train = create(`Autopilot train: ${spec.shape.short} ${version} (${rows.map((r) => `#${r.number}`).join(', ')})`, fill(rows));
-  for (const r of rows) {
-    const id = gh(['api', `repos/${repo}/issues/${r.number}`, '--jq', '.id']).trim();
-    gh(['api', '-X', 'POST', `repos/${repo}/issues/${got.train}/sub_issues`, '-F', `sub_issue_id=${id}`]);
-  }
+  for (const r of rows) valueOf(tracker.link(got.train, r.number));
   const draft = run('train/signal.mjs', ['--set-state', String(got.train), 'draft']);
   if (draft.status !== 0) throw new Error(`the train, issue ${got.train}, could not be recorded as a draft (exit ${draft.status}): \`node ${systemPrefix()}train/signal.mjs --set-state ${got.train} draft\`, ${AGAIN}`);
   const lint = run('train/plan-lint.mjs', ['--train', String(got.train), '--json']);
@@ -266,12 +264,12 @@ function issueGo(io, train) {
 /** GitHub's page of the board, which knows whether its owner is a user or an organization. @param {import('../wizard.mjs').Io} io @param {string} owner @param {string} n */
 function boardPage(io, owner, n) {
   try {
-    const url = projectView({ owner, number: n, key: 'url' }, { gh: io.gh }).trim();
-    if (/^https:\/\/\S+$/.test(url)) return url;
+    const url = hostFor(io).boards?.projectView({ owner, number: n, key: 'url' }, { gh: io.gh }).trim();
+    if (url && /^https:\/\/\S+$/.test(url)) return url;
   } catch {
     // unread: the command below opens it all the same
   }
-  return `\`gh project view ${n} --owner ${owner} --web\``;
+  return `\`${hostFor(io).setup.commands.viewBoard(owner, n).join(' ')}\``;
 }
 
 /** #2302: the go asked by a link to the train's go section, naming the train's issue. @param {import('../wizard.mjs').Io} io @param {number} train */
@@ -292,7 +290,7 @@ function watchIt(io, train) {
   try {
     const s = io.settings();
     const owner = String(s.get('repoOwner'));
-    lines.push({ mark: '', text: `the train's issue: https://github.com/${owner}/${s.get('repoName')}/issues/${train}` });
+    lines.push({ mark: '', text: `the train's issue: ${hostFor(io).web(`${owner}/${s.get('repoName')}`).issue(train)}` });
     const board = String(s.get('boardNumber') ?? '');
     if (/^\d+$/.test(board)) lines.push({ mark: '', text: `Train Guard's board: ${boardPage(io, owner, board)}` });
   } catch {
@@ -313,7 +311,7 @@ function notYetOn(s) {
 async function saidOff(io) {
   try {
     const s = io.settings();
-    const off = await checksHere({ root: io.root ?? undefined, settings: s, host: () => githubApprovals({ gh: io.gh, repo: `${s.get('repoOwner')}/${s.get('repoName')}` }) });
+    const off = await checksHere({ root: io.root ?? undefined, settings: s, host: () => portsAt(hostFor(io), `${s.get('repoOwner')}/${s.get('repoName')}`, { gh: io.gh, env: io.env }).tracker });
     const pushes = pushesOff({ settings: s, home: io.home });
     const [held, decided] = [heldSaid(off), decidedSaid(off)];
     const checks = [
@@ -349,7 +347,7 @@ async function finale(io, { train, version, riding } = {}) {
     `Your next step: install the code analysers (\`node ${rt}train/analysers.mjs\` prints the commands), so the trains set the baselines across your whole repository and hold them as ratchets from the next train on; without them the trains skip those checks`,
     ...off.checks,
     'How to work from here: development goes by release trains. File an issue, then say "form a train from issue #N" (the train-groom skill). Polish by hand in a local session; once the result is what you want, say "train-polish": it files the findings, pushes the branch as a draft PR and asks which train carries it',
-    `The words the trains use, each with one meaning: https://github.com/${PUBLIC_SOURCE}/blob/main/docs/glossary.md (a product's copy carries no docs/)`,
+    `The words the trains use, each with one meaning: ${sourceHost.web(PUBLIC_SOURCE).file('docs/glossary.md', 'main')} (a product's copy carries no docs/)`,
     "To ask about your trains in chat, ask in a Claude Code session here: its trains tools find the installation at their next call; a new session is needed only when the plugin's server was started on an older release",
     `What was installed: ${PAGE}; an update: \`node ${rt}train/update.mjs --check\`; a removal: \`node ${rt}train/uninstall.mjs --root . --dry-run\``,
   ];

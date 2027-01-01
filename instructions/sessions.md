@@ -66,13 +66,13 @@ was cut at about 64 KB, mid-letter, and lost three sections.
   failed generator not chained once blanked a shared body).
 - Before the submission, check that the body is not empty, and not shorter
   than the body just read by more than the intended change.
-- On GitHub: `gh … --body-file <file>`, or a GraphQL file input,
-  `-F body=@<file>`.
+- On the code host: `node rational-trains/train/host.mjs … --body-file <file>`, or a
+  field read from a file, `-F body=@<file>`.
 
 ## A SHA is read, never typed
 
-A full SHA in a command or a comment comes from `git rev-parse` or `gh` in
-the same step, never from memory or from an earlier output copied by hand: a
+A full SHA in a command or a comment comes from `git rev-parse` or
+`node rational-trains/train/host.mjs` in the same step, never from memory or from an earlier output copied by hand: a
 SHA typed with a made-up tail was refused by `--match-head-commit`, and the
 same habit in a `reset` or in a comment fails silently. The skills and rules
 that already say it are instances of this one:

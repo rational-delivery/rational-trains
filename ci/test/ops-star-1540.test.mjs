@@ -10,12 +10,13 @@ import { PUBLIC_SOURCE, systemRoot } from '../../lib/system-root.mjs';
 import { allViews } from '../../train/ops/core/model.mjs';
 import { STAR_HIDDEN_KEY, starPill, starView } from '../../train/ops/core/star.mjs';
 import { readStar, STAR_EVERY_MS, starSource } from '../../train/ops/node/star-source.mjs';
+import { sourceAnswer } from './fixtures/gh-answers.mjs';
 
 const ROOT = systemRoot();
 const page = fs.readFileSync(path.join(ROOT, 'train/ops/index.html'), 'utf8');
 const RAW = JSON.parse(fs.readFileSync(path.join(ROOT, 'ci/test/fixtures/ops/raw.json'), 'utf8'));
 
-/** A stand-in gh: `private` is the repository's flag, `starred` the starred call's answer (204, 404 or an error's words). */
+/** A stand-in gh: `priv` is whether the repository is private, `starred` the starred call's answer (204, 404 or an error's words). */
 function standIn(dir, { priv = 'false', starred = '204', repoFails = '' } = {}) {
   const file = path.join(dir, `gh-${priv}-${starred}-${repoFails ? 'x' : ''}`);
   const asked = path.join(dir, 'asked.log');
@@ -24,7 +25,7 @@ const a = process.argv.slice(2);
 require('fs').appendFileSync(${JSON.stringify(asked)}, a.join(' ') + '\\n');
 if (a[1].startsWith('repos/')) {
   if (${JSON.stringify(repoFails)}) { process.stderr.write(${JSON.stringify(repoFails)}); process.exit(1); }
-  console.log(${JSON.stringify(priv)});
+  console.log(${JSON.stringify(sourceAnswer(priv === 'true' ? 'private' : 'public'))});
 } else if (${JSON.stringify(starred)} === '204') process.exit(0);
 else if (${JSON.stringify(starred)} === '404') { console.log('{"message":"Not Found"}'); process.stderr.write('gh: Not Found (HTTP 404)'); process.exit(1); }
 else { process.stderr.write(${JSON.stringify(starred)}); process.exit(1); }
@@ -44,7 +45,7 @@ const withDir = async (fn) => {
 // protects: the star's four states from gh, read-only, on the system's own repository
 test('#1540 star-source on a stand-in gh: private, starred on 204, none on 404, unknown with its words', () => withDir(async (dir) => {
   const priv = standIn(dir, { priv: 'true' });
-  assert.deepEqual([(await readStar({ gh: priv.gh })).state, priv.asked()], ['private', [`api repos/${PUBLIC_SOURCE} --jq .private`]], 'a private repository asks nothing more');
+  assert.deepEqual([(await readStar({ gh: priv.gh })).state, priv.asked()], ['private', [`api repos/${PUBLIC_SOURCE}`]], 'a private repository asks nothing more');
   const yes = standIn(dir, { starred: '204' });
   const r = await readStar({ gh: yes.gh });
   assert.deepEqual([r.state, r.error, r.repo], ['starred', null, PUBLIC_SOURCE]);
@@ -131,7 +132,7 @@ function slowStarProduct(dir) {
 const fs = require('fs');
 const t0 = Date.now();
 const wait = () => (fs.existsSync(${JSON.stringify(open)}) || Date.now() - t0 > 60000 ? answer() : setTimeout(wait, 100));
-const answer = () => (process.argv[3].startsWith('repos/') ? console.log('false') : process.exit(0));
+const answer = () => (process.argv[3].startsWith('repos/') ? console.log(${JSON.stringify(sourceAnswer('public'))}) : process.exit(0));
 wait();
 `, { mode: 0o755 });
   return { product, home: path.join(dir, 'home'), bin, open };

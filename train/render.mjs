@@ -1,11 +1,12 @@
 // @ts-check
 // No tool reads a train's state out of a markdown body: a ticked box is an event ingested once into the journal,
 // and the renderer puts the box back as the row says.
-import { ghText } from '../quality/gh.mjs';
 import { manualStepRow, ofRepo, query, trainEventRow, TRAIN_STATES } from '../quality/journal.mjs';
+import { portsAt, valueOf } from '../lib/code-host/hosts.mjs';
 import { config } from '../lib/config.mjs';
 import { bqIso, utcMinute } from '../lib/time.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
+import { hostHere } from './gh-bounded.mjs';
 import { TAIL_MARK, tailLines } from './manual-tail.mjs';
 import { stepName } from './holds.mjs';
 import { kindLines, kindOf } from './step-kind.mjs';
@@ -13,6 +14,12 @@ import { kindLines, kindOf } from './step-kind.mjs';
 /** @typedef {{ train: number, state: string | null, stateAt: string | null, kind: string | null, shortName: string | null, version: string | null }} TrainRow */
 /** @typedef {{ stepId: string, train: number, status: 'open' | 'done' | 'dropped', issue: number | null, ordinal: number | null, title: string | null, why: string | null, blocks: string | null, owner: string | null, ts: string | null, recordedAt: string | null, source: string | null, kind: string | null }} Step */
 /** @typedef {{ trains: Map<number, TrainRow>, steps: Map<number, Step[]> }} Journal */
+
+/** @typedef {import('../lib/code-host/port.mjs').IssueTracker} IssueTracker */
+/** Whose issues a close-out is among: the tracker, else `repo`'s through the caller's own runner. @typedef {{ gh?: import('../lib/code-host/hosts.mjs').Runner, repo?: string, tracker?: IssueTracker }} Asked */
+
+/** @param {Asked} o @returns {IssueTracker} */
+export const trackerOf = ({ gh, repo = config().repo, tracker }) => tracker ?? portsAt(hostHere(), repo, { gh }).tracker;
 
 const STATUSES = ['open', 'done', 'dropped'];
 
@@ -241,21 +248,19 @@ export function closeOutSteps(body) {
 }
 
 /**
- * One search for all of them when `train` is null; several for one train: the newest. Throws when GitHub cannot be read.
- * @param {{ train?: number | null, gh?: (args: string[], input?: string) => string, repo?: string }} [o]
+ * One search for all of them when `train` is null; several for one train: the newest. Throws when they cannot be read.
+ * @param {{ train?: number | null } & Asked} [o]
  * @returns {Map<number, { number: number, title: string, body: string, open: boolean }>}
  */
-export function readCloseOuts({ train = null, gh = ghText, repo = config().repo } = {}) {
-  const search = train == null ? '"Close-out: train #" in:title' : `"Close-out: train #${Number(train)}" in:title`;
-  const list = JSON.parse(gh(['issue', 'list', '--repo', repo, '--state', 'all', '--search', search, '--limit', '300', '--json', 'number,title,body,state']) || '[]');
-  if (!Array.isArray(list)) throw new Error('the close-outs could not be read');
+export function readCloseOuts({ train = null, ...asked } = {}) {
+  const list = valueOf(trackerOf(asked).issues({ state: 'all', title: `Close-out: train #${train == null ? '' : Number(train)}` }, ['number', 'title', 'body', 'state']));
   /** @type {Map<number, { number: number, title: string, body: string, open: boolean }>} */
   const out = new Map();
   for (const i of list) {
-    const t = closeOutTrain(i?.title);
+    const t = closeOutTrain(i.title);
     if (t == null || (train != null && t !== Number(train))) continue;
     const had = out.get(t);
-    if (!had || Number(i.number) > had.number) out.set(t, { number: Number(i.number), title: String(i.title), body: String(i.body ?? ''), open: String(i.state ?? 'OPEN').toUpperCase() === 'OPEN' });
+    if (!had || i.number > had.number) out.set(t, { number: i.number, title: i.title, body: i.body, open: i.state === 'OPEN' });
   }
   return out;
 }
@@ -387,20 +392,21 @@ function tailChecks(seven, lines, folded, missing, depth, cr) {
   return out.filter(([, more]) => more.length).sort((a, b) => b[0] - a[0]);
 }
 
-/** Throws when GitHub cannot read it. @param {{ number: number, gh?: typeof ghText, repo?: string }} o */
-export function bodyNow({ number, gh = ghText, repo = config().repo }) {
-  const now = JSON.parse(gh(['issue', 'view', String(number), '--repo', repo, '--json', 'body']) || 'null');
-  if (now == null || typeof now !== 'object') throw new Error(`close-out #${Number(number)} could not be read again`);
-  return String(now.body ?? '');
+/** Throws when it cannot be read. @param {{ number: number } & Asked} o */
+export function bodyNow({ number, ...asked }) {
+  const now = valueOf(trackerOf(asked).issue(number, ['body']));
+  if (!now) throw new Error(`close-out #${Number(number)} could not be read again`);
+  return now.body;
 }
 
 /**
- * Writes nothing when the body changed since `read`, so a tick from the phone is not erased; throws when GitHub fails.
- * @param {{ number: number, read: string, body: string, gh?: typeof ghText, repo?: string }} o
+ * Writes nothing when the body changed since `read`, so a tick from the phone is not erased; throws when a read or the write fails.
+ * @param {{ number: number, read: string, body: string } & Asked} o
  */
-export function writeCloseOut({ number, read, body, gh = ghText, repo = config().repo }) {
-  if (bodyNow({ number, gh, repo }) !== String(read)) return { edited: false, changed: true };
-  gh(['issue', 'edit', String(number), '--repo', repo, '--body-file', '-'], body);
+export function writeCloseOut({ number, read, body, ...asked }) {
+  const tracker = trackerOf(asked);
+  if (bodyNow({ number, tracker }) !== String(read)) return { edited: false, changed: true };
+  valueOf(tracker.editIssue(number, { body }));
   return { edited: true, changed: false };
 }
 

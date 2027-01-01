@@ -11,6 +11,7 @@ import { flagText } from '../../train/beat-file.mjs';
 import { activityOf, conductorRoot, KIND, machineIo, pushUnanswered, readProc, readPs, stateFile, watch, watchLanes, watchLines } from '../../train/lane-watch.mjs';
 import { beat, heartbeatFile } from '../../train/heartbeat.mjs';
 import { laneWatchBlock, updateTrainStatus } from '../../quality/train-status.mjs';
+import { carsSaid, restCarsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const MIN = 60_000;
 const NOW = new Date('2026-11-22T12:00:00Z');
@@ -134,6 +135,7 @@ test('#1585 the lane watch: a wait on a live pid, a running process or a changed
   assert.deepEqual(kinds([...loop('until [ -s ~/out.json ]; do sleep 20; done'), p([412, 410, 0, 'gh pr view 1', WT(1580)])]), [KIND.self], 'something under it');
   assert.deepEqual(kinds(loop('until false; do sleep 20; done')), [KIND.self], 'it names nothing: not judged');
   assert.deepEqual(kinds(loop('until gh pr view 1611 --json state | grep -q claude-pr.mjs; do sleep 30; done')), [KIND.self, KIND.empty], 'a loop that names a review is no review');
+  assert.deepEqual(kinds(loop('until node /w/rational-trains/train/host.mjs pr view 1611 --json state | grep -q MERGED; do sleep 30; done')), [KIND.self, KIND.empty], "the host command's pull request is read as gh's");
 });
 
 test('#1585 no command text leaves the watch: flags, lines, the heartbeat, the status and the push', async () => {
@@ -171,9 +173,8 @@ test('#1585 an unanswered self-matching or empty wait is pushed once as a block;
   }
 });
 
-const BOARD = { gh: () => JSON.stringify([1585]), readStatusImpl: () => ({ status: 'In Progress' }), named: { 1: 1585 }, clock: () => null, load: () => null, account: () => null, systemName: () => null, leasesImpl: async () => [], closeOut: () => [], notify: () => null };
-const REPO = 'https://github.com/example-owner/example-repo';
-const ghSub = (args) => (args[0] === 'repo' ? { owner: { login: 'example-owner' }, name: 'r', url: REPO } : { data: { repository: { issue: { subIssues: { nodes: [{ number: 1585, title: 'lane watch', state: 'OPEN' }] } } } } });
+const BOARD = { gh: () => restCarsSaid([1585]), readStatusImpl: () => ({ status: 'In Progress' }), named: { 1: 1585 }, clock: () => null, load: () => null, account: () => null, systemName: () => null, leasesImpl: async () => [], closeOut: () => [], notify: () => null };
+const ghSub = () => carsSaid([{ number: 1585, title: 'lane watch', state: 'OPEN' }]);
 const STATUS = { gh: ghSub, ghRaw: () => '', token: 't', queryImpl: async () => [] };
 
 test('#1585 the heartbeat keeps the flags, says one line each, renders them, and a refresh reads them from disk', async () => {
@@ -246,7 +247,8 @@ test("#1585 a lane's activity: its commit, edits, PR and test runs; what is not 
     const tests = path.join(dir, 'tests');
     fs.mkdirSync(tests);
     const asked = [];
-    const gh = (args) => (asked.push(args.slice(0, 4).join(' ')), '2026-11-22T11:00:00Z\n');
+    const UPDATED = { updatedAt: '2026-11-22T11:00:00Z' };
+    const gh = (args) => (asked.push(args.slice(0, 4).join(' ')), JSON.stringify(args[1] === 'view' ? UPDATED : [{ ...UPDATED, isCrossRepository: false }]));
     assert.deepEqual(activityOf(wt, { gh, run: spawnSync, tests: () => tests }), { at: Date.parse('2026-11-22T11:00:00Z'), unread: [] });
     assert.deepEqual(asked, ['pr list --head feat/1585-x']);
     fs.writeFileSync(path.join(tests, 'feat-1585-x.json'), '{}');

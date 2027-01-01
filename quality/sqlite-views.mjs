@@ -17,6 +17,7 @@ import { isMainModule, loadSettings } from '../lib/settings.mjs';
 import { openDatabase } from '../lib/sqlite.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { rtVersion } from '../lib/version.mjs';
+import { withHostUrls } from './host-url-projections.mjs';
 import { registerBigQueryFunctions } from './sqlite-functions.mjs';
 import { ensureTables, journalTables, tableSchema } from './sqlite-schema.mjs';
 
@@ -174,7 +175,7 @@ export function expandTwin(text, fills = FILLS) {
 /** @param {Twin} twin @param {Readonly<Record<string, () => string>>} [fills] @returns {string} */
 export function renderTwin(twin, fills) {
   if (/\{\{\s*(?:project|dataset)\s*\}\}/.test(twin.sql)) throw new Error('one database file is the whole dataset: a twin names a table or view by its name alone, never {{project}}.{{dataset}}');
-  return renderTemplate(expandTwin(twin.sql, fills));
+  return renderTemplate(expandTwin(withHostUrls(twin.sql, 'sqlite'), fills));
 }
 
 /** @typedef {{ text: string, at: number, end: number, kw: string | null, name: string | null }} Token */

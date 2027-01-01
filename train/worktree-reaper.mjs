@@ -11,9 +11,11 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { firstLine, runner } from '../lib/command-result.mjs';
+import { portsAt, valueOf } from '../lib/code-host/hosts.mjs';
 import { sessionAlive } from './conductor-pane.mjs';
 import { placesOf, taggedLines } from './dispatch-cron.mjs';
 import { readSchedule } from '../lib/schedule.mjs';
+import { hostHere, hostRunner } from './gh-bounded.mjs';
 import { accountsOf } from './usage.mjs';
 import { bytesSaid, freeOf, inventory, partSaid, sizeOf, underFloor } from './disk.mjs';
 import { repoOf } from '../lib/config.mjs';
@@ -21,7 +23,6 @@ import { conductorsDir, readJson, stateDir } from '../lib/files.mjs';
 import { processCwds } from '../lib/platform.mjs';
 import { ENV_FILE, isMainModule, loadSettings, primaryCheckout } from '../lib/settings.mjs';
 import { productRoot, systemPrefix } from '../lib/system-root.mjs';
-import { ghText } from '../quality/gh.mjs';
 import { worktreePrefix } from '../quality/sessions.mjs';
 
 /** Inside the tick's REAP_TIMEOUT_MS (reap-step.mjs): a worktree not judged by then waits for the next run. */
@@ -42,7 +43,7 @@ const USAGE = 'usage: node rational-trains/train/worktree-reaper.mjs [--apply] [
  * @typedef {{ status: number | null, stdout: string, stderr: string, error: string | null }} Result
  * @typedef {(args: string[], opts?: { timeout?: number, env?: Record<string, string> }) => Result} Git
  * @typedef {{ keep: boolean, said: string, why?: string, id?: string | null }} Verdict
- * @typedef {{ git: Git, gh: (args: string[]) => string, cwds: () => import('../lib/platform.mjs').ProcessCwd[] | null,
+ * @typedef {{ git: Git, gh: import('../lib/code-host/hosts.mjs').Runner, cwds: () => import('../lib/platform.mjs').ProcessCwd[] | null,
  *   alive: (pid: number) => boolean, accounts: () => string[], repo: () => string, clock: () => number, session: (train: number) => boolean | null,
  *   free: (dir: string) => number | null }} Reader
  */
@@ -171,20 +172,20 @@ function sandboxFinished(id, ctx) {
 
 /** Every PR of the branch closed, the latest at least the hours ago and at this HEAD, so a reused name is no evidence. @param {string} branch @param {string | null} head @param {Ctx} ctx @returns {Verdict} */
 function carFinished(branch, head, ctx) {
-  /** @type {{ number: number, state: string, closedAt: string | null, headRefOid: string }[]} */
+  /** @type {Pick<import('../lib/code-host/port.mjs').Pr, 'number' | 'state' | 'closedAt' | 'head'>[]} */
   let prs;
   try {
-    prs = JSON.parse(ctx.reader.gh(['pr', 'list', '--repo', ctx.reader.repo(), '--head', branch, '--state', 'all', '--limit', '100', '--json', 'number,state,closedAt,headRefOid']));
+    prs = valueOf(portsAt(hostHere(), ctx.reader.repo(), { gh: ctx.reader.gh }).codeHost.prs({ state: 'all', branch, limit: 100 }, ['number', 'state', 'closedAt', 'head']));
   } catch (error) {
     return keep('PR unread', `its PRs could not be read (${firstOf(error)})`);
   }
-  if (!Array.isArray(prs) || !prs.length) return keep('no PR', `no PR has ${branch} as its head`);
+  if (!prs.length) return keep('no PR', `no PR has ${branch} as its head`);
   const open = prs.find((p) => p.state !== 'MERGED' && p.state !== 'CLOSED');
   if (open) return keep('PR open', `PR #${open.number} is ${String(open.state).toLowerCase()}`);
   const closed = prs.map((p) => Date.parse(p.closedAt ?? ''));
   const last = prs[closed.indexOf(Math.max(...closed))];
   if (!last) return keep('PR unread', 'a closed PR with no close time');
-  if (last.headRefOid !== head) return keep('not its PR head', `its HEAD is not PR #${last.number}'s head (${String(last.headRefOid).slice(0, 7)}): the branch may be in use again`);
+  if (last.head !== head) return keep('not its PR head', `its HEAD is not PR #${last.number}'s head (${String(last.head).slice(0, 7)}): the branch may be in use again`);
   const age = ctx.now - Date.parse(String(last.closedAt));
   if (age < ctx.hours * HOUR_MS) return keep('PR recent', `its last PR closed ${hoursOf(age)} h ago, under ${ctx.hours} h`);
   return { keep: false, said: `its last PR closed ${hoursOf(age)} h ago`, id: null };
@@ -350,7 +351,7 @@ export function reap({ checkout, apply: asked, onFloor = false, floor = 0, hours
 const liveReader = (env, deployment) => ({
   session: (train) => sessionAlive({ tmux: env.DISPATCH_TMUX || 'tmux', deployment }, runner, train),
   git: (args, opts = {}) => runner('git', args, { timeout: 60_000, ...opts }),
-  gh: (args) => ghText(args, undefined, { timeout: 30_000, waits: [] }),
+  gh: (args, input, opts) => hostRunner(args, input, { timeout: 30_000, waits: [], ...opts }),
   cwds: () => {
     try {
       return processCwds();

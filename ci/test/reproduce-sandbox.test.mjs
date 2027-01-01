@@ -12,6 +12,7 @@ import { readSnapshot, replayPlan, reproduce } from '../../train/reproduce.mjs';
 import { Refused } from '../copy-refresh.mjs';
 import { COPY_FILE } from '../copy-integrity.mjs';
 import { copySystem } from './fixtures/product.mjs';
+import { commitAnswer } from './fixtures/gh-answers.mjs';
 
 const SOURCE = 'example-owner/example-repo';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reproduce-945-'));
@@ -29,7 +30,7 @@ const STORE = path.join(dir, 'releases');
 const BUILT = buildArtifact({ tag: TAG, out: path.join(STORE, TAG), from: SYSTEM });
 
 const gh = (args) => {
-  if (args[0] === 'api') return git(SYSTEM, 'rev-parse', `${TAG}^{commit}`).trim();
+  if (args[0] === 'api') return commitAnswer(git(SYSTEM, 'rev-parse', `${TAG}^{commit}`));
   const at = path.join(STORE, args[2]);
   if (args[1] === 'view') return JSON.stringify({ isDraft: false, assets: fs.readdirSync(at).map((name) => ({ name })) });
   for (const name of fs.readdirSync(at)) fs.copyFileSync(path.join(at, name), path.join(args[args.indexOf('--dir') + 1], name));

@@ -7,6 +7,7 @@ import { CAR_LINES, carLines, lastRoundOf } from '../../train/settings.mjs';
 import { readyToDeploy } from '../car-report.mjs';
 import { refusal } from '../known-issue.mjs';
 import { productRoot, systemPrefix } from '../../lib/system-root.mjs';
+import { issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const DOCS = [`${systemPrefix()}skills/train-review/SKILL.md`, `${systemPrefix()}instructions/reviews.md`, '.github/ISSUE_TEMPLATE/autopilot-train.md', 'docs/designs/cloud-reviewer.md', '.claude/skills/train-review/SKILL.md', '.github/ISSUE_TEMPLATE/ambulance-train.md'];
@@ -118,7 +119,7 @@ test('two rounds by default, three only by the car issue\'s line (#1776)', () =>
   assert.equal(CAR_LINES.reviewRounds, 'Review rounds');
   assert.deepEqual(carLines('**Review rounds:** 3\n\nThe reason: money code.', 9).set, { reviewRounds: 3 });
   for (const said of ['4', '1', 'three', '3 rounds']) assert.equal(carLines(`**Review rounds:** ${said}`, 9).refused[0]?.key, 'reviewRounds', said);
-  const gh = (bodies) => (args) => (args[0] === 'pr' ? { headRefName: 'feat/1776-two-rounds', closingIssuesReferences: [{ number: 5 }] } : { body: bodies[args[2]] });
+  const gh = (bodies) => (args) => (args[0] === 'pr' ? 'feat/1776-two-rounds' : issueSaid(bodies[args[2]]));
   assert.equal(lastRoundOf(9, { gh: gh({ 1776: '**Review rounds:** 3\n\nThe reason: money code.' }) }), 3);
   assert.equal(lastRoundOf(9, { gh: gh({ 1776: 'no line' }) }), 2);
   assert.equal(lastRoundOf(9, { gh: () => { throw new Error('offline'); } }), 2);

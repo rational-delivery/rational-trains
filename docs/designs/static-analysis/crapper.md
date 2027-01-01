@@ -158,7 +158,10 @@ process's raw file into the lane's `system-<lane>.lcov`, then deletes them:
   nest read exactly as before.
 
 No order of processes or of lanes changes the result, nor which lane a
-process ran in; only what the tests ran does.
+process ran in; only what the tests ran does. Processes that give a function
+the same ranges, in the same order and of the same kind, are held as one with
+their counts added, so the converter's memory follows the different shapes and
+not the number of processes (#2952, `ci/test/v8-lcov-2952.test.mjs`).
 
 **A raw file cut short is left out, never the lane** (#2798). Node writes the
 file as it exits, so a process killed at that moment leaves a part of it. The

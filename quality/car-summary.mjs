@@ -4,7 +4,7 @@
 import { parseArgs } from 'node:util';
 
 import { gcloudToken, ofRepo, query, readToken } from './journal.mjs';
-import { ghText as ghRetry } from './gh.mjs';
+import { ownComment, portsOn, putOwnComment, whyOf } from './host.mjs';
 import { carRideEvents } from './train-status.mjs';
 import { renderCarSummary, SUMMARY_MARK } from './summary.mjs';
 import { isTrainReview } from './train-reviews.mjs';
@@ -14,7 +14,6 @@ import { bqIso, bqMs } from '../lib/time.mjs';
 const Q = '`{{project}}.{{dataset}}';
 // This deployment's rows only: a PR or issue number is its repository's.
 const MINE = ofRepo();
-const gh = (args, input) => ghRetry(args, input);
 
 // Rows this process wrote, by PR: a row streamed seconds before may not be served yet, so the newer of it and the store's is read.
 const written = new Map();
@@ -86,14 +85,10 @@ export async function readCar(pr, { token, queryImpl = query, from = 'read' } = 
   };
 }
 
-export function mySummary(issue) {
-  const me = gh(['api', 'user', '--jq', '.login']);
-  const lines = gh(['api', '--paginate', `repos/{owner}/{repo}/issues/${issue}/comments?per_page=100`, '--jq', '.[] | {id, body, login: .user.login}']);
-  return lines.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((c) => c.login === me && c.body?.startsWith(SUMMARY_MARK)) ?? null;
-}
+export const mySummary = (issue, { tracker = portsOn().tracker } = {}) => ownComment(tracker, issue, SUMMARY_MARK);
 
-/** A release's writer reads the rows it just wrote with `from: 'write'` (#1445). @param {number | string} pr @param {{ post?: boolean, token?: string, queryImpl?: typeof query, now?: string, readCarImpl?: typeof readCar } & import('./journal.mjs').From} [opts] */
-export async function carSummary(pr, { post = false, token, queryImpl, now, readCarImpl = readCar, from = 'read' } = {}) {
+/** A release's writer reads the rows it just wrote with `from: 'write'` (#1445). @param {number | string} pr @param {{ post?: boolean, token?: string, queryImpl?: typeof query, now?: string, readCarImpl?: typeof readCar, tracker?: import('./host.mjs').Tracker } & import('./journal.mjs').From} [opts] */
+export async function carSummary(pr, { post = false, token, queryImpl, now, readCarImpl = readCar, tracker, from = 'read' } = {}) {
   try {
     const auth = token ?? (from === 'write' ? gcloudToken() : readToken());
     const data = await readCarImpl(pr, { token: auth, queryImpl, from });
@@ -108,13 +103,12 @@ export async function carSummary(pr, { post = false, token, queryImpl, now, read
     }).join('\n\n---\n\n');
     if (post) {
       if (!issue) throw new Error(`PR #${pr} closes no issue: nowhere to post the summary`);
-      const mine = mySummary(issue);
-      if (mine) gh(['api', '-X', 'PATCH', `repos/{owner}/{repo}/issues/comments/${mine.id}`, '-f', `body=${body}`]);
-      else gh(['issue', 'comment', String(issue), '--body-file', '-'], body);
+      const on = tracker ?? portsOn().tracker;
+      putOwnComment(on, issue, body, mySummary(issue, { tracker: on }));
     }
     return { ok: true, body, issue };
   } catch (error) {
-    const reason = String(error?.message ?? error).split('\n')[0].slice(0, 200);
+    const reason = whyOf(error);
     process.stderr.write(`== car summary: PR #${pr} not ${post ? 'posted' : 'built'} (${reason}); nothing else is affected\n`);
     return { ok: false, error: reason };
   }

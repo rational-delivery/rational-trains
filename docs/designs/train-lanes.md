@@ -1049,7 +1049,7 @@ other way, with the same exits. The prompt carries, in this order:
   at a time, never two runs at once; the full suite only in the cloud";
 - **the car identity, only when it is on** (#1463, §6): "run
   `car-identity.mjs check` in your worktree first, and every `git push` and
-  `gh` command through `car-identity.mjs run -- <command>`". Off (the first product), the
+  every command to the code host (`node train/host.mjs …`, #2921) through `car-identity.mjs run -- <command>`". Off (the first product), the
   brief carries no such line;
 - **where to stop:** Ready for Deployment, never the merge: the merge is the
   conductor's, and so is the heartbeat right after it (§7, #1569);
@@ -1301,7 +1301,8 @@ run [--worktree <wt>] -- <command>`, from the car's worktree):
   mutation (`updateRef`, `mergePullRequest` and every other) is refused, and so
   is a query the guard cannot read (`-F query=@file`, `--input`): a car needs
   no GraphQL write, since it pushes with git and opens and comments on its
-  pull request with `gh pr`;
+  pull request with `gh pr`. The neutral command, `train/host.mjs`, is held to the same and to
+  its own repository ([the one command](code-host/command.md), #2921);
 - git's credential helpers **reset** (an empty `credential.helper` clears the
   list, url-scoped ones included) and the identity's own helper in their
   place: the token for `https://github.com/<the repository>` alone, and
@@ -1629,7 +1630,7 @@ ended. `pkill -f <name>` from such a shell kills that shell the same way. So:
   bytes, #1823), `--line <text> --in <log>` (the text is in the log, read
   as it grows, a line printed before the wait included) or
   `--pr <n> --check <name>` (the check ends, read on the PR's head through
-  `ci/ci-status.mjs`'s host with each run's identity, #1823: the newest run of each
+  `lib/code-host/github/ci.mjs`'s host with each run's identity, #1823: the newest run of each
   workflow and its latest attempt stand, so a passing re-run stands for the failed run before
   it, a re-run still running or queued is no end, same-named jobs of one
   attempt (matrix entries) each count, NEUTRAL and SKIPPED pass, and a commit status never
@@ -2061,9 +2062,11 @@ in the close-out of the train that built it (#616). The timer runs a **copy**
 of the watchdog, which imports nothing from the repo, so no checkout's state
 can break it (the primary checkout is stale on purpose, and a worktree goes
 with its car). Nor does the copy read `rational-trains.env` (#944): it posts
-its notice to the repository the heartbeat names (`heartbeat.mjs` writes it
-from the config), and hands it to `notify.sh` as `RT_REPO_OWNER` and
-`RT_REPO_NAME` for the push's link, and the display name the heartbeat
+its notice by the command the heartbeat carries (`host.comment`, the host's own
+words, which `heartbeat.mjs` writes, #2914; a beat of an older release has none
+and gets GitHub's), and hands `notify.sh` the heartbeat's issue address
+(`host.issue`) as `RT_ISSUE_URL` for the push's link, its repository as `RT_REPO_OWNER`
+and `RT_REPO_NAME`, and the display name the heartbeat
 carries (`systemName`, #470) as `RT_SYSTEM_NAME` for its title. From a checkout of `origin/main`:
 
 ```bash
@@ -2162,7 +2165,7 @@ so this one comes with its proof.
 **What it is.** `rational-trains/train/notify.sh` takes the message on stdin and posts
 it to an [ntfy](https://ntfy.sh) topic; the ntfy app on the phone (Android and
 iOS) shows it as a push, titled "<deployment> trains" (an unnamed deployment: "<repository> trains", #596), and a tap opens the train issue
-the message names first. It needs `curl` and nothing else: no account, no key,
+the message names first, at the address its sender hands it (`RT_ISSUE_URL`, #2914; none, no link). It needs `curl` and nothing else: no account, no key,
 no secret in the repo. The topic's name lives only in
 `~/.config/rt-train/notify.env` (`NTFY_TOPIC=`; `NTFY_SERVER` for a server
 of one's own, `NTFY_TOKEN` for one that wants a token). A topic on ntfy.sh is

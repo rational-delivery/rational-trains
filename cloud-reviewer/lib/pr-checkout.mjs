@@ -9,13 +9,27 @@ import { listFiles } from './diff.mjs';
 import { MAX_ROUNDS, startRefusal } from './ladder.mjs';
 import { decideSavedFile } from './read-gate.mjs';
 import { roundsFile, roundsOrRefuse } from './round-loader.mjs';
-import { ghRun } from '../../quality/gh.mjs';
+import { productPorts, valueOf } from '../../lib/code-host/hosts.mjs';
 import { reviewedSystemFolder } from './prompt.mjs';
 
-const NET = { timeout: 120_000 };
+export const NET = { timeout: 120_000 };
 export const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 300_000 }).trim();
-const gh = (...args) => ghRun(args, NET);
 export { reviewsDir };
+
+/** The names these tools read a pull request's fields by. @type {Readonly<Record<string, keyof import('../../lib/code-host/port.mjs').Pr>>} */
+const VIEW = Object.freeze({ number: 'number', title: 'title', headRefOid: 'head', headRefName: 'branch', baseRefName: 'base', state: 'state', mergeCommit: 'mergeCommit' });
+
+/**
+ * A pull request's fields, `commits` read apart and oldest first; one that does not read, or is not there, throws.
+ * @param {number} pr @param {string[]} names @param {import('../../lib/code-host/port.mjs').CodeHost} host @returns {Record<string, any>}
+ */
+export function viewOf(pr, names, host) {
+  const own = names.filter((n) => n !== 'commits');
+  const found = valueOf(host.pr(pr, own.map((n) => VIEW[n])));
+  if (!found) throw new Error(`there is no pull request #${pr}`);
+  const commits = () => valueOf(host.commits(pr)).map((c) => ({ oid: c.sha, authoredDate: c.authoredAt, committedDate: c.committedAt }));
+  return { ...Object.fromEntries(own.map((n) => [n, found[VIEW[n]]])), ...(own.length < names.length ? { commits: commits() } : {}) };
+}
 
 // A name at any depth, or a folder (trailing slash) from the root. A reviewer reports defects, not rule-keeping, and its
 // token counts stay comparable. No CLAUDE.md: the Claude reviewers run with --safe-mode, which loads none.
@@ -191,7 +205,7 @@ export async function refuseBeyondLadder(pr, head, dir = reviewsDir(), last = MA
 }
 
 function mergedView(repo, view) {
-  const merge = view.mergeCommit?.oid;
+  const merge = view.mergeCommit;
   if (view.state !== 'MERGED' || !/^[0-9a-f]{40}$/.test(String(merge ?? ''))) throw new Error(`PR #${view.number} is ${String(view.state).toLowerCase()}: --merged reviews a merged PR only`);
   const has = () => {
     try {
@@ -208,9 +222,9 @@ function mergedView(repo, view) {
   return { view: { ...view, headRefOid: merge, prHead: view.headRefOid, reviewed: 'merge' }, base: parents[0] };
 }
 
-export async function withPrCheckout({ pr, name, out: outArg, allowOtherHead = false, merged = false }, fn) {
+export async function withPrCheckout({ pr, name, out: outArg, allowOtherHead = false, merged = false, ports = undefined, host = (ports ?? productPorts(NET)).codeHost }, fn) {
   const repo = git(process.cwd(), 'rev-parse', '--show-toplevel');
-  let view = JSON.parse(gh('pr', 'view', String(pr), '--json', `number,title,headRefOid,headRefName,baseRefName,state${merged ? ',mergeCommit' : ''}`));
+  let view = viewOf(pr, ['number', 'title', 'headRefOid', 'headRefName', 'baseRefName', 'state', ...(merged ? ['mergeCommit'] : [])], host);
   let base;
   if (merged) {
     ({ view, base } = mergedView(repo, view));
@@ -221,7 +235,8 @@ export async function withPrCheckout({ pr, name, out: outArg, allowOtherHead = f
       throw new Error(`PR #${pr}'s head on GitHub is ${view.headRefOid.slice(0, 7)}, but this checkout is at ${local.slice(0, 7)}: push first, or the review misses what is not pushed`);
     }
     // Imported here, not at the top: review.mjs loads this file in the Gemini image, which has no train/.
-    const { lastRoundOf } = await import('../../train/settings.mjs');
+    const settings = await import('../../train/settings.mjs');
+    const lastRoundOf = (n) => settings.lastRoundOf(n, { ports });
     await refuseBeyondLadder(pr, view.headRefOid, reviewsDir(), lastRoundOf(pr));
     execFileSync('git', ['fetch', '--quiet', 'origin', `+refs/heads/${view.baseRefName}:refs/remotes/origin/${view.baseRefName}`], { cwd: repo, ...NET });
     base = git(repo, 'merge-base', `origin/${view.baseRefName}`, view.headRefOid);

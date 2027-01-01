@@ -217,8 +217,8 @@ wait.
   run finds the issue already made for it (its body names the train and the
   item's key) before it would make another. A second run otherwise only ticks
   off what is still open at the source.
-- Writes are paced a second apart, and gh retries a rate limit
-  (`rational-trains/quality/gh.mjs`).
+- Writes are paced a second apart, and a rate limit is waited out
+  (`filingTracker` in `rational-trains/quality/host.mjs`, #2916).
 - **A backlog issue takes its side from its items** (#122): one whose every
   item names only the system's files is labelled `rational-trains`, or, with
   `RT_SYSTEM_REPO` set, made in the system's repository with its references
@@ -313,3 +313,4 @@ sweep) are copied as written, and a test fails when they differ from
 | `.github/ISSUE_TEMPLATE/autopilot-train.md` | the gate's weekly-window bullet (#705's rule, now written) |
 | `rational-trains/cloud-reviewer/test/ambulance.test.mjs` | the titles, #662's contract on the close-out skeleton, the item formats, the list and its parts, the ticks kept, the plan, `apply` against a stand-in `gh`, the label, the template's standing sections |
 | `rational-trains/cloud-reviewer/test/ambulance-shrink.test.mjs` | the Shrink candidates issue read by `collect` as a known-issues one, and the Shrink step in the template and this page (#2160) |
+| `rational-trains/ci/test/port-ambulance-2916.test.mjs` | `collect` and `apply` on the fake tracker, a new issue whose answer was lost found by the next run (#2916) |

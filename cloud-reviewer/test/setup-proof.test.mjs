@@ -23,6 +23,7 @@ import { goBoxes, headOf, kindRefusal, setState } from '../../train/signal.mjs';
 import { CAR_TITLE, carRungs, fileProof, PAGE, proofStep, RUNGS, TEMPLATE, trainBody } from '../../train/setup/steps/95-proof.mjs';
 import { main } from '../../train/setup/wizard.mjs';
 import { OLD_TEXT_CHECK } from '../../train/train-release.mjs';
+import { issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 process.env.RT_BOARD_NUMBER = 'none';
 
@@ -48,8 +49,8 @@ function github({ open = [] } = {}) {
     calls.push(args);
     const line = args.join(' ');
     if (line.startsWith('issue list')) return JSON.stringify(open);
-    if (line === 'api user --jq .login') return `${LOGIN}\n`;
-    if (line.startsWith(`api repos/${REPO}/milestones`)) return 'Phase 1\n';
+    if (line === 'api user') return JSON.stringify({ id: 7, login: LOGIN });
+    if (line.startsWith(`api --paginate repos/${REPO}/milestones`)) return '{"title":"Phase 1","dueOn":null}\n';
     if (args[0] === 'issue' && args[1] === 'create') {
       const title = args[args.indexOf('--title') + 1];
       const n = title.startsWith('Autopilot') ? TRAIN : CAR;
@@ -94,7 +95,7 @@ test('#207 the step files exactly one car and one train, links them, and ticks n
   const { issues, calls, ran, got, env } = filed();
   assert.deepEqual(got, { car: CAR, train: TRAIN, lint: { ok: true, line: '#42 make-up: ready for the go (1 warning)', warnings: ["## What's new is still the template's placeholder: right before the go; the conductor writes it before the release"] } });
   assert.equal(calls.filter((c) => c[1] === 'create').length, 2);
-  assert.deepEqual(calls.at(-1), ['api', '-X', 'POST', `repos/${REPO}/issues/${TRAIN}/sub_issues`, '-F', 'sub_issue_id=9041']);
+  assert.deepEqual(calls.at(-1), ['api', '-X', 'POST', `repos/${REPO}/issues/${TRAIN}/sub_issues`, '-F', 'sub_issue_id=9041', '-F', 'replace_parent=true']);
   assert.deepEqual(ran.map((r) => r.slice(1).join(' ')), [`--set-state ${TRAIN} draft`, `--train ${TRAIN} --json`]);
   const car = /** @type {any} */ (issues.get(CAR));
   const train = /** @type {any} */ (issues.get(TRAIN));
@@ -154,6 +155,7 @@ test('#207 the filed train from the real template lints clean, and --set-state r
   /** @type {any} */
   const gh = (/** @type {string[]} */ args, /** @type {string | undefined} */ input) => {
     if (args[0] === 'issue' && args[1] === 'edit') return ((now = String(input)), '');
+    if (args[0] === 'issue' && args[1] === 'view') return issueSaid(now, { number: TRAIN, title: `Autopilot train: Proof 0.5.4 (#${CAR})` });
     return JSON.stringify({ data: { repository: { issue: { number: TRAIN, title: `Autopilot train: Proof 0.5.4 (#${CAR})`, state: 'OPEN', body: now, repository: { nameWithOwner: REPO }, subIssues: { nodes: [{ number: CAR, state: 'OPEN' }] }, id: 'I_42' } } } });
   };
   /** @type {any[]} */
@@ -263,7 +265,7 @@ function standIn({ body, onReady, kicked = { status: 0, stdout: '', stderr: '' }
       if (out) fs.writeFileSync(out, JSON.stringify({ car: CAR, train: TRAIN, lint: { ok: true, line: '#42 make-up: ready for the go (2 warnings)', warnings: ["## What's new is still the template's placeholder: right before the go; the conductor writes it before the release", 'no number in the go\'s Lanes: box'] } }));
       return { status: 0, stdout: '', stderr: '' };
     },
-    gh: (/** @type {string[]} */ args) => (body != null && args.join(' ') === `issue view ${TRAIN} --repo ${REPO} --json body --jq .body` ? body : assert.fail(args.join(' '))),
+    gh: (/** @type {string[]} */ args) => (body != null && args.join(' ') === `issue view ${TRAIN} --repo ${REPO} --json body,url` ? issueSaid(body, { number: TRAIN }) : assert.fail(args.join(' '))),
     say: (/** @type {string} */ line) => said.push(line),
     ask: async () => false,
     settings: () => SETTINGS,

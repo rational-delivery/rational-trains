@@ -29,7 +29,8 @@ import { isMain, runMain } from '../lib/main.mjs';
 import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { modelOfRun } from '../cloud-reviewer/verify-findings.mjs';
 import { linkModules } from '../ci/link-modules.mjs';
-import { identity } from '../lib/code-host/github/owners.mjs';
+import { productPorts, valueOf } from '../lib/code-host/hosts.mjs';
+import { wordsHere } from '../lib/code-host/words.mjs';
 import { config } from '../lib/config.mjs';
 import { authorsOf, executionOf, recordAuthor, testAuthors } from '../lib/execution-identity.mjs';
 import { fenceFor } from '../lib/issue-guard.mjs';
@@ -38,9 +39,9 @@ import { prompt } from '../lib/prompts.mjs';
 import { isRunnableTest, isTestPath } from '../lib/paths-of-tests.mjs';
 import { isModelName, loadSettings } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
-import { ghText } from '../quality/gh.mjs';
 import { qualityOff, record, recordLate } from '../quality/record.mjs';
 import { eventRow } from '../quality/reviews.mjs';
+import { hostRunner } from './gh-bounded.mjs';
 import { codexArgs, executorEnv, issueOf, withoutSecrets } from './lane-exec.mjs';
 import { commitProblems, lockedRevisions, OWNER } from './locked-reports.mjs';
 import { armState, testOne } from './one-test-run.mjs';
@@ -204,11 +205,11 @@ function judged(ran, { git, head, one }) {
 }
 
 /** @typedef {{ repo: string, text: string, url: string }} Ruling */
-/** @typedef {{ issue: typeof issueOf, run: typeof runAuthor, login: typeof planLogin, sandbox: () => import('../cloud-reviewer/lib/codex-sandbox.mjs').Verdict, one: typeof testOne, author: (car: number, who: NonNullable<ReturnType<typeof executionOf>>) => void, write: typeof record, now: () => number, revisions: (car: number) => ReturnType<typeof lockedRevisions>, comment: (n: number, body: string) => void, ruling: (url: string) => Ruling, developers: typeof authorsOf, repo: () => string }} Deps */
+/** @typedef {{ issue: typeof issueOf, run: typeof runAuthor, login: typeof planLogin, sandbox: () => import('../cloud-reviewer/lib/codex-sandbox.mjs').Verdict, one: typeof testOne, author: (car: number, who: NonNullable<ReturnType<typeof executionOf>>) => void, write: typeof record, now: () => number, revisions: (car: number) => ReturnType<typeof lockedRevisions>, comment: (n: number, body: string, onPr: boolean) => void, ruling: (url: string) => Ruling, developers: typeof authorsOf, repo: () => string }} Deps */
 /** @type {Deps} */
 const DEPS = {
   issue: issueOf, run: runAuthor, login: planLogin, sandbox: () => sandboxVerdict(), one: testOne, author: (car, who) => void recordAuthor(car, who, { role: 'tester' }), write: (tables) => recordLate(tables, { what: "the locked test's rows" }), now: Date.now,
-  revisions: (car) => lockedRevisions(car), comment: (n, body) => void ghText(['issue', 'comment', String(n), '--repo', config().repo, '--body-file', '-'], body),
+  revisions: (car) => lockedRevisions(car), comment: (n, body, onPr) => void valueOf((onPr ? productPorts().codeHost : productPorts().tracker).comment(n, body)),
   ruling: (url) => githubRuling(url), developers: authorsOf, repo: () => config().repo,
 };
 
@@ -515,10 +516,11 @@ function judgedRevision(ran, { git, top, locked, own, one }) {
   return unrun ? { why: `${unrun.file} did not run at the car's base: ${unrun.why.join('; ')}` } : { files: change.files };
 }
 
-/** @param {Deps} d @param {number} n @param {string} body */
-function post(d, n, body) {
+/** On the car's pull request, or on its issue before there is one. @param {Deps} d @param {{ pr: number | null | undefined, car: number }} on @param {string} body */
+function post(d, { pr, car }, body) {
+  const n = pr ?? car;
   try {
-    d.comment(n, body);
+    d.comment(n, body, pr != null);
   } catch (error) {
     process.stderr.write(`locked-test: the comment on #${n} was not posted (${firstLine(error)})\n`);
   }
@@ -598,7 +600,7 @@ async function recordAnswer({ d, car, train, pr, lock, flag, ran, got, harness, 
   const failed = await unwritten(d, { locked_tests: files.map((p) => ({ ...row, path: p, state: revise ? 'locked' : 'kept', commit: made.commit, blob: blobs.get(p) ?? null })), car_events: [event(revise ? 'test_revised' : 'test_kept', `revision ${revision}: ${answer} by ${ran.execution}`, revise ? made.commit : undefined)] });
   if (failed) return { state: /** @type {const} */ ('unrecorded'), more: { flag, revision, commit: made.commit, files, why: revise ? notRecorded(made.commit, failed) : `the keep was not recorded (${failed}): flag again` } };
   const lead = revise ? `revised in \`${made.commit.slice(0, 7)}\`` : 'kept';
-  post(d, pr ?? car, `**Locked test ${lead} (#1742):** revision ${revision} of #${car}'s locked test answers flag ${flag}, by ${inlineCode(ran.execution)}.\n\n${codeBlock(scrubPosted(said), 4000)}\n`);
+  post(d, { pr, car }, `**Locked test ${lead} (#1742):** revision ${revision} of #${car}'s locked test answers flag ${flag}, by ${inlineCode(ran.execution)}.\n\n${codeBlock(scrubPosted(said), 4000)}\n`);
   const more = { flag, revision, commit: made.commit, files, author: ran.execution, model: ran.model, why: ran.answer?.why ?? null };
   return { state: revise ? /** @type {const} */ ('revised') : /** @type {const} */ ('kept'), more: made.pushed == null ? more : { ...more, pushed: made.pushed } };
 }
@@ -659,7 +661,7 @@ export async function flagTest({ car, train = null, why, finding = null, pr = nu
   const blocked = flag > FLAGS_ANSWERED;
   await d.write({ car_events: [event('test_flagged', blocked ? `${CONTESTED}: ${words}` : words)] });
   const locked = lock.files.map((f) => f.path);
-  post(d, pr ?? car, flagComment({ car, flag, finding, said: words, files: locked, blocked }));
+  post(d, { pr, car }, flagComment({ car, flag, finding, said: words, files: locked, blocked }));
   if (blocked) return end('blocked', { flag, block: CONTESTED, why: `#${car}: ${CONTESTED}. Two flags were answered and this third one starts no author: the car stops at its stage, the lane hands it back blocked (car-result.mjs --block "${CONTESTED}"), and the owner reads it with the train's report` });
   const skip = unanswerable(who, armState(settings), command, d);
   if (skip || 'why' in who) return end('unanswered', { flag, why: skip });
@@ -677,22 +679,13 @@ export async function flagTest({ car, train = null, why, finding = null, pr = nu
   return end(answered.state, answered.more);
 }
 
-const RULING_LINK = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/([1-9]\d{0,9})(?:#issuecomment-([1-9]\d{0,19}))?$/;
-
-/** @param {string} url @param {typeof ghText} [gh] @returns {Ruling} */
-export function githubRuling(url, gh = ghText) {
-  const asked = RULING_LINK.exec(url.trim());
-  if (!asked) throw new Error('not a link to an issue, a pull request or a comment on one on GitHub');
-  const got = JSON.parse(gh(['api', `repos/${asked[1]}/issues/${asked[3] ? `comments/${asked[3]}` : asked[2]}`]));
-  const at = RULING_LINK.exec(String(got?.html_url ?? ''));
-  if (!at || at[2] !== asked[2] || at[3] !== asked[3]) throw new Error(`GitHub answered with ${String(got?.html_url ?? 'no link').slice(0, 200)}`);
-  return { repo: at[1].toLowerCase(), text: String(got.body ?? ''), url: at[0] };
-}
+/** @param {string} url @param {typeof hostRunner} [gh] @returns {Ruling} */
+export const githubRuling = (url, gh = hostRunner) => wordsHere().linked(url, gh);
 
 /** @param {{ d: Deps, car: number, owner: string, env: NodeJS.ProcessEnv, settings: ReturnType<typeof loadSettings> }} c @returns {{ why: string } | { login: string }} */
 function ruler({ d, car, owner, env, settings }) {
   const owners = ownersNow((k) => settings.get(k));
-  const login = identity(owner);
+  const login = wordsHere().identity(owner);
   if (!owners) return { why: 'RT_OWNERS is unset, so no login may rule a locked test: name the owners in the product file (#1979)' };
   if (!login || !owners.includes(login)) return { why: `${owner} is not one of RT_OWNERS (${owners.join(', ')})` };
   const me = executionOf({ env });
@@ -822,7 +815,7 @@ export async function ruleTest({ car, train, commit, ruling, owner, pr = null, w
   const event = eventRow({ id: `${car}:test_revised:${revision}`, stage: 'test_revised', ts: row.recorded_at, pr, car, branch: git(['branch', '--show-current']).trim(), head: sha, detail: `revision ${revision}: the owner's ruling`, source: 'locked-test' });
   const failed = await unwritten(d, { locked_tests: files.map((p) => ({ ...row, path: p, blob: blobs.get(p) ?? null })), car_events: [event] });
   if (failed) return end('unrecorded', { revision, commit: sha, files, why: `the ruling was not recorded (${failed}): run ruling again` });
-  post(d, pr ?? car, `**Locked test ruled (#2090):** revision ${revision} of #${car}'s locked test is the owner's ruling, ${inlineCode(author)}: ${files.map((p) => inlineCode(p)).join(', ')} as \`${sha.slice(0, 7)}\` has it. A ruling counts no flag.\n\n${ruled.url}\n\n${codeBlock(scrubPosted(said), 4000)}\n`);
+  post(d, { pr, car }, `**Locked test ruled (#2090):** revision ${revision} of #${car}'s locked test is the owner's ruling, ${inlineCode(author)}: ${files.map((p) => inlineCode(p)).join(', ')} as \`${sha.slice(0, 7)}\` has it. A ruling counts no flag.\n\n${ruled.url}\n\n${codeBlock(scrubPosted(said), 4000)}\n`);
   return end('ruled', { revision, commit: sha, files, author, ruling: ruled.url });
 }
 

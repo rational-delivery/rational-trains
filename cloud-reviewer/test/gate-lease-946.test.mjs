@@ -16,6 +16,7 @@ import { VIEWS } from '../../quality/journal-install.mjs';
 import { START_GENERATION, startFakeGcs } from './fake-gcs.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
+import { restCarsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
@@ -365,7 +366,7 @@ test('the heartbeat renews and releases, and never fails on a lease', async () =
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beat-946-'));
   try {
     const seen = [];
-    const opts = { gh: () => JSON.stringify([946, 947]), readStatusImpl: (n) => ({ status: n === 946 ? 'Done' : 'In Progress' }), statusImpl: async () => {}, dir, clock: null, load: null };
+    const opts = { gh: () => restCarsSaid([946, 947]), readStatusImpl: (n) => ({ status: n === 946 ? 'Done' : 'In Progress' }), statusImpl: async () => {}, dir, clock: null, load: null };
     const s = await beat(940, { ...opts, leasesImpl: async (o) => (seen.push(o), ['lane 1: released (car #946 is Done)']) });
     assert.deepEqual(seen, [{ train: 940, statuses: { 946: 'Done', 947: 'In Progress' } }]);
     assert.deepEqual(s.leases, ['lane 1: released (car #946 is Done)']);

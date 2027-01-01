@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { sleepSync } from './gh.mjs';
+import { sleepSync } from '../train/gh-bounded.mjs';
 import { byProducer, record, recordEach } from './record.mjs';
 import { ownProvenance } from '../lib/provenance.mjs';
 import { BILLING, REVIEWER_KEYS, harnessOf, idParts, inputTokens, iso, keyColumn, methodColumn, planColumns, planMarks, sha, syncRows, text } from './reviews.mjs';
@@ -20,9 +20,10 @@ import { keyOfText, matchOf } from '../cloud-reviewer/lib/finding-key.mjs';
 import { minSec, utcMinute } from '../lib/time.mjs';
 import { billingNote, byBilling, LETTER, LETTERS, NAMES, READS, reviewsDir, TOOLLESS_READS } from '../lib/reviewers.mjs';
 import { PUBLIC_SOURCE } from '../lib/system-root.mjs';
+import { sourceRepo, webOf } from '../lib/code-host/remotes.mjs';
 
 /** The system's Quality metrics page, which a product's history links and does not hold (#760). @param {string} anchor */
-export const metricsPage = (anchor) => `https://github.com/${PUBLIC_SOURCE}/blob/main/docs/designs/quality-metrics.md#${anchor}`;
+export const metricsPage = (anchor) => `${webOf(sourceRepo(PUBLIC_SOURCE)).file('docs/designs/quality-metrics.md', 'main')}#${anchor}`;
 export const TRAIN_LEVEL_DOC = metricsPage('train-level-reviews-recorded-against-the-train-live-since-986');
 
 export { LETTER };

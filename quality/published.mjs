@@ -5,11 +5,11 @@
 // Exit 0, a release whose PR is not read one `!!` line; 1 the releases or the journal not read, or not written; 2 usage.
 import { parseArgs } from 'node:util';
 
-import { publishedReleases, releasePr } from '../lib/code-host/github/releases.mjs';
+import { portsAt, sourceHost, valueOf } from '../lib/code-host/hosts.mjs';
 import { repoOf } from '../lib/config.mjs';
+import { compareReleases, RELEASE_TAG } from '../lib/release.mjs';
 import { isMainModule } from '../lib/settings.mjs';
 import { FACTORY_REPO, PUBLIC_SOURCE } from '../lib/system-root.mjs';
-import { ghText } from './gh.mjs';
 import { gcloudToken, ofRepo, query } from './journal.mjs';
 import { qualityOff, record } from './record.mjs';
 import { eventRow } from './reviews.mjs';
@@ -21,15 +21,26 @@ const recordedSql = () => `SELECT event_id FROM \`{{project}}.{{dataset}}.car_ev
 const why = (error) => String(/** @type {any} */ (error)?.stderr || /** @type {any} */ (error)?.message || error).trim().split('\n')[0].slice(0, 200);
 
 /** @typedef {(args: string[]) => string} Gh */
+/** @typedef {import('../lib/code-host/port.mjs').CodeHost} CodeHost */
 /** @typedef {NonNullable<ReturnType<typeof eventRow>>} Event */
 
 /** A release PR's number is the factory's, so in any other repository's journal it would name another PR. @param {string} repo */
 const notHere = (repo) => (repo.toLowerCase() === FACTORY_REPO.toLowerCase() ? null : `the releases of ${PUBLIC_SOURCE} are ${FACTORY_REPO}'s, and this journal is ${repo}'s`);
 
-/** @param {{ version: string, at: string, url: string }} release @param {Gh} gh @returns {Event} */
-function eventOf({ version, at, url }, gh) {
-  const pr = releasePr(gh, FACTORY_REPO, version);
+/** The source's code host, over the caller's runner. @param {string} repo @param {Gh} [gh] */
+const hostOf = (repo, gh) => portsAt(sourceHost, repo, { gh }).codeHost;
+
+/** The repository's published releases of the system, oldest first. @param {CodeHost} host @param {string} repo */
+const releasesOf = (host, repo) =>
+  valueOf(host.releases(repo))
+    .flatMap((r) => (r.draft ? [] : (RELEASE_TAG.exec(r.tag)?.[1] ?? [])))
+    .sort(compareReleases);
+
+/** @param {string} version @param {CodeHost} source @param {CodeHost} factory @returns {Event} */
+function eventOf(version, source, factory) {
+  const pr = Number(/^Merge pull request #(\d+) /.exec(valueOf(factory.commit(`refs/tags/v${version}`))?.message ?? '')?.[1]) || null;
   if (!pr) throw new Error(`the commit of ${FACTORY_REPO}'s v${version} names no pull request`);
+  const { publishedAt: at = null, url = null } = valueOf(source.release(`v${version}`)) ?? {};
   const row = eventRow({ id: `${pr}:${STAGE}:${version}`, stage: STAGE, ts: at, pr, detail: `${version}: published on ${PUBLIC_SOURCE}`, link: url, source: STAGE });
   if (!row) throw new Error(`its moment reads ${JSON.stringify(at)}`);
   return row;
@@ -37,14 +48,15 @@ function eventOf({ version, at, url }, gh) {
 
 /**
  * The events of the public releases not in `recorded`; one that cannot be told is said and left out.
- * @param {Set<string>} recorded versions @param {Gh} gh @param {(line: string) => void} log @returns {Event[]}
+ * @param {Set<string>} recorded versions @param {Gh | undefined} gh @param {(line: string) => void} log @returns {Event[]}
  */
 function missing(recorded, gh, log) {
-  return publishedReleases(gh, PUBLIC_SOURCE).filter((r) => !recorded.has(r.version)).flatMap((release) => {
+  const [source, factory] = [PUBLIC_SOURCE, FACTORY_REPO].map((repo) => hostOf(repo, gh));
+  return releasesOf(source, PUBLIC_SOURCE).filter((version) => !recorded.has(version)).flatMap((version) => {
     try {
-      return [eventOf(release, gh)];
+      return [eventOf(version, source, factory)];
     } catch (error) {
-      log(`!! ${release.version} is published on ${PUBLIC_SOURCE} and not recorded: ${why(error)}`);
+      log(`!! ${version} is published on ${PUBLIC_SOURCE} and not recorded: ${why(error)}`);
       return [];
     }
   });
@@ -54,7 +66,7 @@ function missing(recorded, gh, log) {
  * @param {{ post?: boolean, repo?: string, off?: boolean, gh?: Gh, queryImpl?: typeof query, recordImpl?: typeof record, token?: () => string, log?: (line: string) => void }} [o]
  * @returns {Promise<Event[]>} the events recorded, or without `post` to record
  */
-export async function recordPublished({ post = false, repo = repoOf(), off = qualityOff(), gh = ghText, queryImpl = query, recordImpl = record, token = gcloudToken, log = console.log } = {}) {
+export async function recordPublished({ post = false, repo = repoOf(), off = qualityOff(), gh, queryImpl = query, recordImpl = record, token = gcloudToken, log = console.log } = {}) {
   const reason = off ? 'the journal is off here' : notHere(repo);
   if (reason) {
     log(`== no publication recorded: ${reason}`);

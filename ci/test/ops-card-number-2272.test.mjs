@@ -5,13 +5,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { REPO } from '../../lib/test-names.mjs';
+import { sourceRepo, templatesOf } from '../../lib/code-host/remotes.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { iconOf } from '../../train/ops/core/base.mjs';
 
 const page = fs.readFileSync(path.join(systemRoot(), 'train/ops/index.html'), 'utf8');
 
 function rendered(t) {
-  const helpers = ['esc', 'gh', 'link', 'stateTag', 'lagTag'].map((name) => {
+  const helpers = ['esc', 'fill', 'gh', 'outLink', 'link', 'stateTag', 'lagTag'].map((name) => {
     const source = page.match(new RegExp(`^const ${name} = .*`, 'm'))?.[0];
     assert.ok(source, `the page declares ${name}`);
     return source;
@@ -19,9 +20,9 @@ function rendered(t) {
   const card = page.slice(page.indexOf('const goSaid = '), page.indexOf('\nconst until = '));
   assert.ok(card.includes('function trainCard('), 'the page declares trainCard');
   const empty = () => '';
-  const trainCard = new Function('REPO', 'store', 'V', 'progressLine', 'saidHtml', 'aliveHtml', 'ago',
+  const trainCard = new Function('URLS', 'store', 'V', 'progressLine', 'saidHtml', 'aliveHtml', 'ago',
     `${helpers.join('\n')}\n${card}\nreturn trainCard;`)(
-    REPO, { open: { [t.n]: false } }, { details: {} }, empty, empty, empty, empty,
+    templatesOf(sourceRepo(REPO)), { open: { [t.n]: false } }, { details: {} }, empty, empty, empty, empty,
   );
   return trainCard(t);
 }

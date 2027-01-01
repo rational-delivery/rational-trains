@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { watchSaid } from '../../train/arrival.mjs';
 import '../../train/signal.mjs';
 import { REPO } from '../../lib/test-names.mjs';
+import { issueGh } from './fixtures/issue-gh.mjs';
 
 const TRAIN = 92616;
 const SIGNAL = fileURLToPath(new URL('../../train/signal.mjs', import.meta.url));
@@ -37,10 +38,8 @@ function fixture(t, deployment) {
     const exit = new Error('CLI exit');
     const exec = t.mock.method(childProcess, 'execFileSync', (command, args, options) => {
       if (command === 'gh') {
-        const q = args.find((a) => a.startsWith('query=')) ?? '';
-        if (q.includes(`issue(number: ${TRAIN})`) && q.includes('subIssues')) {
-          return JSON.stringify({ data: { repository: { issue } } });
-        }
+        const said = issueGh(args, (n) => (n === TRAIN ? issue : null));
+        if (said != null) return said;
         if (args[0] === 'issue' && args[1] === 'edit') {
           issue.body = options.input;
           return '';

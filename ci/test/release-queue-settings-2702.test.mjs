@@ -36,6 +36,7 @@ const RUN = `
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { releaseCar, liveSh, PR_HEAD_FIELDS } from './work/rational-trains/train/release-queue.mjs';
+import { trackerAnswer } from '${new URL('./fixtures/tracker-gh.mjs', import.meta.url)}';
 
 const calls = [];
 const logs = [];
@@ -50,8 +51,7 @@ const execute = (cmd, args, opts) => {
     if (args.includes('headRefName')) return 'feat/9-car';
     if (args.includes('headRefOid')) return published ?? entry;
     if (args.includes('state')) return 'MERGED';
-    if (args[0] === 'api' && args[1].includes('/sub_issues')) return '[]';
-    return '';
+    return trackerAnswer(args) ?? '';
   }
   if (cmd === 'git' && args[0] === 'push') {
     published = git('rev-parse', 'HEAD').trim();

@@ -14,7 +14,7 @@ import { guarded, readIssue } from '../lib/issue-guard.mjs';
 import { authorsOf, EXPLICIT } from '../lib/execution-identity.mjs';
 import { prompt } from '../lib/prompts.mjs';
 import { isModelName } from '../lib/settings.mjs';
-import { ghText } from '../quality/gh.mjs';
+import { productHost, productPorts } from '../lib/code-host/hosts.mjs';
 import { collaboratorsOf } from '../train/night-hazards.mjs';
 import { lastRoundOf } from '../train/settings.mjs';
 import { buildCar, reviewFiles, saveEarlierRounds } from './car-report.mjs';
@@ -22,6 +22,7 @@ import { childEnv, runClaude, TOOLS } from './claude-pr.mjs';
 import { couldBeSame, fixesToVerify, kindsToGive, P2_KINDS } from './lib/ladder.mjs';
 import { isMain, runMain } from '../lib/main.mjs';
 import { fileOf, FIXED, keyOf, placed, VERDICTS } from './lib/report-findings.mjs';
+import { viewOf } from './lib/pr-checkout.mjs';
 import { cachedRounds, roundsOrRefuse } from './lib/round-loader.mjs';
 import { scrub } from './lib/scrub.mjs';
 import { recordRounds, roundsInJournal } from './lib/rounds-import.mjs';
@@ -158,7 +159,7 @@ const gitOut = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio:
  * #2164: the car's issue, each part fenced as data by issue-guard, and its whole diff against the PR's base; past DIFF_MAX the
  * diff of `files` where it names any, `read` false as not whole (#2358). `issueRead` false where the issue or its comments failed.
  */
-function subjectOf(view, files, git = gitOut, gh = (/** @type {string[]} */ args) => ghText(args)) {
+function subjectOf(view, files, git = gitOut, gh = productHost().runner) {
   const base = `origin/${view.baseRefName}`;
   const issue = Number(issueOfBranch(view.headRefName) ?? issueOfTitle(view.title));
   const said = (what, e) => `(${what} could not be read: ${String(e instanceof Error ? e.message : e).split('\n')[0].slice(0, 200)})`;
@@ -230,7 +231,7 @@ export async function judgeable(car, load = roundsOrRefuse, recordImpl = recordR
 
 async function main() {
   const { pr, model: asked, post } = argsOf(process.argv.slice(2));
-  const view = JSON.parse(ghText(['pr', 'view', String(pr), '--json', 'headRefName,headRefOid,baseRefName,title,commits']));
+  const view = viewOf(pr, ['headRefName', 'headRefOid', 'baseRefName', 'title', 'commits'], productPorts().codeHost);
   const car = { pr, view, authors: authorsOfPr(pr, view), last: lastRoundOf(pr) };
   assertCheckout(view.headRefOid);
   const items = await judgeable(car);

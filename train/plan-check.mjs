@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 import { noVersionFile, OLD_RELEASE_FILES, releaseFiles, shortName } from './release-files.mjs';
 import { compare, full, next, parse } from './versions.mjs';
-import { ghRun } from '../quality/gh.mjs';
-import { TICK_WAITS } from './gh-bounded.mjs';
+import { issueHere, portsAt } from '../lib/code-host/hosts.mjs';
+import { hostHere, hostRunner, TICK_WAITS } from './gh-bounded.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
 import { installedManifest, systemAt } from '../lib/system-at.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
@@ -516,33 +516,24 @@ export const MAKE_UP = path.join(path.dirname(fileURLToPath(import.meta.url)), '
 export const ghVia =
   (cmd, run, waits = TICK_WAITS) =>
   (args, input, opts = {}) =>
-    ghRun(args, {
+    hostRunner(args, input, {
       ...opts,
-      input,
       waits,
-      run: (_gh, argv, o) => {
+      run: (tool, argv, o) => {
         const r = run(cmd, argv, { timeout: 60_000, ...(o.input == null ? {} : { input: o.input }) });
-        if (r.status !== 0) throw Object.assign(new Error(`gh ${argv.slice(0, 2).join(' ')}: ${String(r.error || r.stderr || r.stdout || `exit ${r.status}`).trim().split('\n')[0].slice(0, 160)}`), { stderr: r.stderr });
+        if (r.status !== 0) throw Object.assign(new Error(`${tool} ${argv.slice(0, 2).join(' ')}: ${String(r.error || r.stderr || r.stdout || `exit ${r.status}`).trim().split('\n')[0].slice(0, 160)}`), { stdout: r.stdout, stderr: r.stderr });
         return String(r.stdout ?? '');
       },
     });
 
-export const ghOrNull = (cmd, run, args, input) => {
-  try {
-    return ghVia(cmd, run)(args, input);
-  } catch {
-    return null;
-  }
-};
-
 /** A child process: a dynamic import of the lint deadlocks under the dispatcher's top-level await. Never throws. */
-export function makeUpAtStart(n, { gh, run, repo, read, repoName, lint = [process.execPath, MAKE_UP] }) {
+export function makeUpAtStart(n, { gh, run, repo, read, repoName, tracker = undefined, lint = [process.execPath, MAKE_UP] }) {
   const notRead = (why) => ({ result: null, comment: makeUpStartComment(null, n, String(why).split('\n')[0].slice(0, 200)) });
   // A make-up is read only against a freshly fetched main.
   if (repo?.fetched && repo.fetched !== 'yes') return notRead(`main was not freshly fetched: ${repo.fetched}`);
   try {
     const facts = read(Number(n), { gh, repo });
-    facts.labels = JSON.parse(gh(['issue', 'view', String(Number(n)), '--repo', repoName, '--json', 'labels', '--jq', '[.labels[].name]']));
+    facts.labels = issueHere(tracker ?? portsAt(hostHere(), repoName, { gh }).tracker, n, ['labels']).labels;
     // A child's stdin is a socket, which /dev/stdin cannot open.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'make-up-'));
     let r;

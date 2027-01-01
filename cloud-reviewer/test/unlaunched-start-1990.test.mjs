@@ -7,6 +7,7 @@ import path from 'node:path';
 
 import { config, filesOf, tick } from '../../train/dispatch.mjs';
 import { stateOf } from '../../train/status/state-line.mjs';
+import { COMMENTED, issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const NO_REPO = { head: () => 'a'.repeat(40), files: () => [], resolve: () => null, version: () => null };
 const at = (minute) => new Date(`2026-12-03T10:${String(minute).padStart(2, '0')}:00.000Z`);
@@ -28,7 +29,7 @@ function world({ fails }) {
   /** @type {Record<string, (args: string[]) => ReturnType<typeof result> | undefined>} */
   const answers = {
     SIGNAL: (args) => ({ '--set-state': () => move(args[2]), '--weekly-window': () => result(0, 'default\n') })[args[0]]?.() ?? light(),
-    GH: (args) => ({ view: result(0, `**Short name:** Journal\n**State:** ${w.state}\n`), comment: result(0) })[args[1]],
+    GH: (args) => ({ view: result(0, issueSaid(`**Short name:** Journal\n**State:** ${w.state}\n`)), comment: result(0, COMMENTED) })[args[1]],
     GATE: () => result(0, 'GATE: GO\n'),
     TMUX: (args) => ({ 'has-session': () => result(w.sessions.has(args[4].replace(/^=/, '')) ? 0 : 1), 'list-sessions': () => result(1, '', 'no server running'), 'new-session': () => launch(args) })[args[2]]?.(),
   };

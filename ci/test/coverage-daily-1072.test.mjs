@@ -6,7 +6,8 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { loadConfig, renderTemplate } from '../../lib/config.mjs';
+import { loadConfig } from '../../lib/config.mjs';
+import { renderBuild } from '../cloud-checkout.mjs';
 import { SYSTEM_TEST_DIRS } from '../../lib/product.mjs';
 import { loadSettings, RESERVED_DEPLOYMENTS } from '../../lib/settings.mjs';
 import { NAMES_ENV } from '../../lib/test-names.mjs';
@@ -140,7 +141,7 @@ const k = args[args.indexOf('-K') + 1];
 fs.writeFileSync(${JSON.stringify(path.join(d, 'curl.json'))}, JSON.stringify({ args, config: fs.readFileSync(k, 'utf8'), body: fs.readFileSync(0, 'utf8') }));
 process.exit(${curlRc});
 `, { mode: 0o755 });
-  const build = JSON.parse(renderTemplate(fs.readFileSync(path.join(path.dirname(script), 'coverage-daily-build.json'), 'utf8'), loadConfig({ root: null, env: NAMES_ENV })));
+  const build = JSON.parse(renderBuild(fs.readFileSync(path.join(path.dirname(script), 'coverage-daily-build.json'), 'utf8'), loadConfig({ root: null, env: NAMES_ENV })));
   const step = build.steps.find((s) => s.id === 'tests');
   const body = step.args[1].replace(/(?<!\$)\$BUILD_ID/g, 'b-1699').replaceAll('$$', '$').replaceAll('/workspace', ws);
   const topic = 'secret-topic-1699';
@@ -186,8 +187,7 @@ process.stdout.write(JSON.stringify({ metadata: { build: { id: 'b-2014' } } }));
   try {
     const r = spawnSync('bash', [from, 'run'], { env: { ...base, ...env, PATH: `${d}:${process.env.PATH}` }, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
-    const config = path.join(path.dirname(from), '..', 'lib', 'config.mjs');
-    const rendered = execFileSync('node', [config, '--render', path.join(path.dirname(from), 'coverage-daily-build.json')], { env: { ...base, ...env }, encoding: 'utf8' });
+    const rendered = execFileSync('node', [path.join(path.dirname(from), 'cloud-checkout.mjs'), path.join(path.dirname(from), 'coverage-daily-build.json')], { env: { ...base, ...env }, encoding: 'utf8' });
     return { sent: fs.readFileSync(path.join(d, 'body.json'), 'utf8'), rendered };
   } finally {
     fs.rmSync(d, { recursive: true, force: true });
@@ -441,7 +441,7 @@ test("#1071 the collector's read is tabledata.list: every page, in the live tabl
 const journalSteps = (src, env = {}) => {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'cov-1071-ws-'));
   fs.symlinkSync(src, path.join(ws, 'src'));
-  const build = JSON.parse(renderTemplate(fs.readFileSync(path.join(path.dirname(script), 'coverage-daily-build.json'), 'utf8'), loadConfig({ root: null, env: NAMES_ENV })));
+  const build = JSON.parse(renderBuild(fs.readFileSync(path.join(path.dirname(script), 'coverage-daily-build.json'), 'utf8'), loadConfig({ root: null, env: NAMES_ENV })));
   const run = (id) => {
     const step = build.steps.find((s) => s.id === id);
     const stepEnv = Object.fromEntries((step.env ?? []).map((e) => e.split(/=(.*)/s).slice(0, 2)));

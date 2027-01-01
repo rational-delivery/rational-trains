@@ -18,6 +18,8 @@ import { PR_HEAD_FIELDS, releaseCar, startCheck, touchesCheck } from '../../trai
 import { standIn } from '../../train/touches.mjs';
 import { inDir, repo, shIn } from '../../cloud-reviewer/test/fixtures/queue-car.mjs';
 import { oneSide } from './fixtures/product.mjs';
+import { restCarsSaid } from './fixtures/issue-gh.mjs';
+import { trackerAnswer } from './fixtures/tracker-gh.mjs';
 
 const TRAIN = 7;
 const BRANCH = 'train/0.5.x';
@@ -57,7 +59,8 @@ function github(/** @type {string} */ work, /** @type {number} */ car) {
   /** @type {(cmd: string, args: string[], opts?: object) => string} */
   const wrapped = (cmd, args, opts) => {
     if (cmd === 'gh' && args.includes(PR_HEAD_FIELDS)) return JSON.stringify({ headRefName: `feat/${car}-car`, headRefOid: head(), title: `fix: car ${car} (#${car})` });
-    if (cmd === 'gh' && args[0] === 'api' && /\/sub_issues/.test(args[1])) return JSON.stringify([9, 10]);
+    const tracked = cmd === 'gh' ? trackerAnswer(args, { cars: [9, 10] }) : null;
+    if (tracked !== null) return tracked;
     if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'list') return JSON.stringify([{ number: 100 + other, title: `fix: car ${other} (#${other})`, headRefName: `feat/${other}-car` }]);
     if (cmd === 'gh' && args[0] === 'api' && args.some((a) => /\/pulls\/\d+\/files/.test(a))) return `src/shared.js\nchangelog.d/${other}.md\n`;
     if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'merge') {
@@ -117,7 +120,7 @@ test('[1873-9af89c] a docs-only overlap and the shared static-analysis baselines
 
   const files = ['docs/designs/train-lanes.md', ...(baseline ? [baseline] : []), 'train/mine.mjs'];
   const host = fakeHost({ prs: [{ number: 50, head: 'a'.repeat(40), state: 'OPEN', title: 'fix: five (#5)', branch: 'feat/5-five', files: [{ path: 'docs/designs/train-lanes.md' }, ...(baseline ? [{ path: baseline }] : [])] }] });
-  const sh = (/** @type {string} */ cmd, /** @type {string[]} */ args) => (cmd === 'gh' && /\/sub_issues/.test(args[1]) ? '[5, 9]' : assert.fail(`${cmd} ${args.join(' ')}`));
+  const sh = (/** @type {string} */ cmd, /** @type {string[]} */ args) => ((cmd === 'gh' ? trackerAnswer(args, { cars: [5, 9] }) : null) ?? assert.fail(`${cmd} ${args.join(' ')}`));
   /** @type {string[]} */
   const logs = [];
   const r = touchesCheck({ pr: 90, issue: 9, train: TRAIN, target: null, files, sh, readStatusImpl: () => ({ status: 'In Progress' }), host, hot: [], release: { list: [] }, log: (l) => logs.push(l) });
@@ -144,7 +147,7 @@ test('[1873-692d5a] a Ready car held past a heartbeat holds no lease, takes one 
   const beatAt = async (/** @type {number} */ min) => {
     clock = at(min);
     const s = await beat(TRAIN, {
-      gh: () => JSON.stringify([9, 12]), readStatusImpl: (n) => ({ status: statuses[n] }), primeImpl: () => {}, statusImpl: async () => {}, dir, clock: null, load: null, now: () => new Date(clock), fresh: null, loops: () => ({}),
+      gh: () => restCarsSaid([9, 12]), readStatusImpl: (n) => ({ status: statuses[n] }), primeImpl: () => {}, statusImpl: async () => {}, dir, clock: null, load: null, now: () => new Date(clock), fresh: null, loops: () => ({}),
       leasesImpl: ({ since, ...o }) => heartbeatLeases({ ...o, store, now, write, cap: async () => 2, parked: async () => new Map(), held: async () => heldPast(o.train, since, { dir }) }),
     });
     return s.leases ?? [];

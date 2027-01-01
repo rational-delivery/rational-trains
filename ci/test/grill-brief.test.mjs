@@ -13,6 +13,8 @@ import { runRow } from '../../cloud-reviewer/codex-run.mjs';
 import { rowsWithoutTouches, touchCells } from '../../train/release-queue.mjs';
 import { carLines } from '../../train/settings.mjs';
 import { promptText } from '../../lib/prompts.mjs';
+import { COMMENTED, accountSaid, commentsSaid } from './fixtures/issue-gh.mjs';
+import { fakeTracker } from '../../lib/code-host/fake.mjs';
 
 const made = [];
 const tmp = () => {
@@ -150,7 +152,7 @@ test("a train's run folder: edits on its cars, one comment whose Verdict plan-li
   const again = applyRun({ folder, subject: subjectOf('500'), runner: 'Codex, high', date: '2026-11-04', store: { ...store, read: () => wrote[0][1] } });
   assert.equal(again.comment.split('\n')[2], done.comment.split('\n')[2], 'a second apply reports the same');
   assert.match(done.comment, /^\*\*Verdict:\*\* GO WITH CHANGES: 1 verified P1\/P2 applied, 1 not applied \(G3\), 1 rejected \(Codex, high\)\.$/m);
-  assert.equal(grillOf(() => `${JSON.stringify(done.comment)}\n`, 'o/r', 500).body, done.comment);
+  assert.equal(grillOf(fakeTracker({ issues: [{ number: 500, comments: [{ id: '1', body: done.comment }] }] }), 500).body, done.comment);
   const body = table([[11, ['a/0.mjs']]]);
   const plan = planOf(body, 1900);
   const cars = { 11: { title: 'car', body: 'A car.', open: true, effort: 'medium', size: { lines: 40 }, refused: [], labels: ['P2', 'rational-trains'], milestone: 'P', onBoard: true, status: 'Todo' } };
@@ -163,6 +165,8 @@ test('a Discussion is edited and commented on through GraphQL, never as an issue
   const asked = [];
   const gh = (args) => {
     asked.push(args.join(' '));
+    const wrote = /(updateDiscussion|addDiscussionComment)\(/.exec(args.join(' '))?.[1];
+    if (wrote) return JSON.stringify({ data: { [wrote]: { discussion: { number: 323 }, comment: { id: 'DC_1', url: 'u' } } } });
     return args.join(' ').includes('discussion(number') ? JSON.stringify({ data: { repository: { discussion: { id: 'D_1', number: 323, title: 't', body: 'The plan of #601.' } } } }) : '{}';
   };
   const store = subjectStore(subjectOf('discussion:323'), gh);
@@ -217,7 +221,7 @@ test("a plan file's edits stay in the file, whatever issue the verifier names; a
   assert.equal(fs.readFileSync(file, 'utf8'), 'The plan of #601.\n\nIt reads the old rows too. <!-- the grill of d, verified -->');
   const posted = (older) => {
     const asked = [];
-    const gh = (args) => (asked.push(args.join(' ')), args[1] === 'user' ? 'me' : args[0] === 'api' && args.includes('--paginate') ? JSON.stringify({ id: 7, body: `${GRILL_HEADING}, ${older}\n\nold`, login: 'me' }) : '');
+    const gh = (args) => (asked.push(args.join(' ')), args[1] === 'user' ? accountSaid('me') : args[0] === 'api' && args.includes('--paginate') ? commentsSaid([{ id: 7, body: `${GRILL_HEADING}, ${older}\n\nold`, login: 'me' }]) : args[1] === 'comment' ? COMMENTED : '');
     return [subjectStore(subjectOf('car:601'), gh).comment(`${GRILL_HEADING}, 2026-11-04\n\nnew`), asked.some((a) => a.includes('PATCH'))];
   };
   assert.deepEqual(posted('2026-11-03'), ['posted', false]);

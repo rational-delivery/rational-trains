@@ -2,8 +2,9 @@
 // The classes, first match wins, must stay in the same order as views/v_pr_size.sql's CASE (pr-size-1254.test.mjs).
 // It reports and never blocks: the cap guards the planner's rule, a car whole, connected and finished.
 import { GENERATED_FILES } from './human.mjs';
-import { addedComments, lineKinds, movedBlocks, NO_KINDS, PATH_CLASSES, releaseNames, releasePattern } from './railgun.mjs';
-import { ghJson } from './gh.mjs';
+import { addedComments, fileOf, lineKinds, movedBlocks, NO_KINDS, PATH_CLASSES, releaseNames, releasePattern } from './railgun.mjs';
+import { portsOn, whyOf } from './host.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
 import { config } from '../lib/config.mjs';
 import { ConfigError, loadSettings } from '../lib/settings.mjs';
 import { anchorCounts } from '../lib/line-kinds.mjs';
@@ -151,13 +152,11 @@ export function commentShare(files, codes = repoCodes(), classes = sizeClasses()
 
 /**
  * @param {number} pr
- * @param {{ gh?: (args: string[]) => any, repo?: string }} [o]
+ * @param {{ gh?: import('./host.mjs').Gh, repo?: string, codeHost?: import('../lib/code-host/port.mjs').CodeHost }} [o]
  * @returns {PrSize & { added: AddedComments }}
  */
-export function readPrSize(pr, { gh = ghJson, repo = config().repo } = {}) {
-  const pages = gh(['api', '--paginate', '--slurp', `repos/${repo}/pulls/${Number(pr)}/files?per_page=100`]);
-  if (!Array.isArray(pages) || !pages.every(Array.isArray)) throw new Error(`PR #${pr}: its file list is not a list`);
-  const files = pages.flat();
+export function readPrSize(pr, { gh, repo = config().repo, codeHost = portsOn(gh, repo).codeHost } = {}) {
+  const files = valueOf(codeHost.changes(Number(pr))).map(fileOf);
   return { ...prSize(files), added: commentShare(files) };
 }
 
@@ -199,19 +198,18 @@ export function sizeStatusText(size, est) {
  * @param {string} head
  * @param {PrSize} size
  * @param {Estimate | undefined} est
- * @param {{ gh?: (args: string[]) => any, repo?: string, warn?: (line: string) => void }} [o]
+ * @param {{ gh?: import('./host.mjs').Gh, repo?: string, codeHost?: import('../lib/code-host/port.mjs').CodeHost, warn?: (line: string) => void }} [o]
  * @returns {'set' | 'kept' | 'failed'}
  */
-export function postSizeStatus(head, size, est, { gh = ghJson, repo = undefined, warn = (line) => process.stderr.write(`${line}\n`) } = {}) {
+export function postSizeStatus(head, size, est, { gh, repo, codeHost, warn = (line) => process.stderr.write(`${line}\n`) } = {}) {
   const description = sizeStatusText(size, est);
   try {
-    const r = repo ?? config().repo;
-    const seen = gh(['api', `repos/${r}/commits/${head}/statuses?per_page=100`]);
-    if (Array.isArray(seen) && seen.find((s) => s?.context === SIZE_CONTEXT)?.description === description) return 'kept';
-    gh(['api', '-X', 'POST', `repos/${r}/statuses/${head}`, '-f', 'state=success', '-f', `context=${SIZE_CONTEXT}`, '-f', `description=${description}`]);
+    const host = codeHost ?? portsOn(gh, repo).codeHost;
+    if (valueOf(host.statuses(head)).find((s) => s.context === SIZE_CONTEXT)?.description === description) return 'kept';
+    valueOf(host.setStatus(head, { context: SIZE_CONTEXT, state: 'success', description }));
     return 'set';
   } catch (error) {
-    warn(`== the size status was not set on ${String(head).slice(0, 7)}: ${String(error instanceof Error ? error.message : error).split('\n')[0]}`);
+    warn(`== the size status was not set on ${String(head).slice(0, 7)}: ${whyOf(error)}`);
     return 'failed';
   }
 }

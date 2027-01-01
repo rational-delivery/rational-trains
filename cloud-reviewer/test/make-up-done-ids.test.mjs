@@ -11,6 +11,7 @@ import { makeUpOf, planOf } from '../../train/dispatch.mjs';
 import { ingestInputs, onceEach, readRoad, STATE_FILE } from '../../train/ingest.mjs';
 import { trainInputsSql } from '../../quality/journal.mjs';
 import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
+import { carsAsked, carsSaid, issueGh } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const R1 = '2026-11-23T10:00:00Z';
 const R2 = '2026-11-23T10:07:00Z';
@@ -31,7 +32,7 @@ const LISTED = '## What\n\nA car.\n\n### Done when\n\n- [ ] [9004-a3f9c2] one\n-
 /** Facts as makeUpOf gives them; `doneIds` the journal's rows, or left out. @param {Record<string, any>} [over] */
 function factsOf(over = {}) {
   const plan = planOf(TRAIN, 1900);
-  const car = (/** @type {number} */ c) => ({ title: `car ${c}`, body: c === 9004 ? LISTED : '', updatedAt: R1, open: true, effort: 'high', size: { lines: 50 }, refused: [], labels: ['P2', 'rational-trains'], milestone: 'M', onBoard: true, status: 'Todo' });
+  const car = (/** @type {number} */ c) => ({ title: `car ${c}`, body: c === 9004 ? LISTED : '', bodyRevision: R1, open: true, effort: 'high', size: { lines: 50 }, refused: [], labels: ['P2', 'rational-trains'], milestone: 'M', onBoard: true, status: 'Todo' });
   return {
     train: 1900,
     head: { state: 'draft', stateWord: 'draft', kind: 'standard', version: '0.5.27', shortName: 'Done', manual: 'none' },
@@ -71,7 +72,7 @@ test('#1509 the lint reads the Done-when IDs from the journal: a count, a refusa
   ]);
   assert.equal(r.ready, true, 'no ❌ while IDS_ENFORCED is null');
   const edited = factsOf({ doneIds: ROWS });
-  edited.cars[9001].updatedAt = R2;
+  edited.cars[9001].bodyRevision = R2;
   assert.match(idItems(lintMakeUp(edited, { board: true }))[0], /^warn #9001: its Done-when list not ingested since its last edit \(2026-11-23T10:07:00Z\)/);
 
   const enforced = lintMakeUp(factsOf({ doneIds: ROWS }), { board: true, idsEnforced: '2026-11-01', now: new Date('2026-11-23T12:00:00Z') });
@@ -108,7 +109,7 @@ test('#1509 a reworded car keeps its IDs: re-ingested, its revision alone is wri
   const ingest = async (/** @type {string} */ body, /** @type {string} */ updatedAt, /** @type {string} */ at) => {
     const gh = (/** @type {string[]} */ args) => {
       const q = args.find((a) => a.startsWith('query=')) ?? '';
-      if (/issue\(number: 1900\) \{ subIssues/.test(q)) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: [{ number: 9004, state: 'OPEN', body, updatedAt }] } } } } });
+      if (carsAsked(q)) return carsSaid([{ number: 9004, state: 'OPEN', body, updatedAt }]);
       // #2216: readAll over REST.
       return restTrains({ board: [{ number: 1900, title: 'Autopilot train: #1900', body: TRAIN, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args) ?? '{}';
     };
@@ -118,7 +119,7 @@ test('#1509 a reworded car keeps its IDs: re-ingested, its revision alone is wri
   const newest = async () => [...new Map(journal.map((r) => [r.input, r])).values()];
   const lint = async (/** @type {string} */ updatedAt) => {
     const f = factsOf(await journalDoneIds(1900, { token: () => 't', queryImpl: newest }));
-    f.cars[9004].updatedAt = updatedAt;
+    f.cars[9004].bodyRevision = updatedAt;
     return idItems(lintMakeUp(f, { board: true })).find((i) => i.includes('#9004'));
   };
 
@@ -130,7 +131,7 @@ test('#1509 a reworded car keeps its IDs: re-ingested, its revision alone is wri
   assert.equal(await lint(R2), 'ok #9004: 2 Done-when IDs (1 with no test)');
 });
 
-// protects: makeUpOf hands the lint each car's updatedAt, GitHub's metadata, beside the fields it read
+// protects: makeUpOf hands the lint each car's body revision, GitHub's updatedAt, beside the fields it read
 test('#1509 makeUpOf reads each car\'s updatedAt in the same query as its fields', () => {
   /** @type {string[]} */
   const queries = [];
@@ -140,15 +141,13 @@ test('#1509 makeUpOf reads each car\'s updatedAt in the same query as its fields
     const q = (args.find((a) => a.startsWith('query=')) ?? '').slice(6);
     queries.push(q);
     if (args[0] === 'pr') return '[]';
-    if (q.includes('t: issue(number: 1900)')) return JSON.stringify({ data: { repository: { t: { milestone: { title: 'M' } }, ...Object.fromEntries(order.map((n) => [`c${n}`, carNode(n)])) } } });
-    if (q.includes('issue(number: 1900)')) return JSON.stringify({ data: { repository: { issue: { id: 'I', number: 1900, title: 'Autopilot train: Done', state: 'OPEN', body: TRAIN, projectItems: { nodes: [] }, subIssues: { nodes: order.map((n) => ({ number: n, state: 'OPEN' })) } } } } });
     // #2216: readAll over REST, an empty board.
-    const rest = restTrains({})(args);
+    const rest = restTrains({ items: order.map(carNode) })(args) ?? issueGh(args, (n) => (n === 1900 ? { number: 1900, title: 'Autopilot train: Done', body: TRAIN, milestone: { title: 'M' }, subIssues: { nodes: order.map(carNode) } } : null));
     if (rest != null) return rest;
     throw new Error(`unexpected gh ${args.join(' ').slice(0, 120)}`);
   };
   const repo = { head: () => 'f'.repeat(40), files: () => ['a.mjs'], resolve: () => 'e'.repeat(40), behind: () => 0, dateOf: () => null, changes: () => [], recent: () => [], version: () => '0.5.26.0' };
   const f = makeUpOf(1900, { gh, repo, read: undefined });
-  assert.deepEqual(order.map((c) => f.cars[c].updatedAt), [R2, R2, R2, R2]);
-  assert.match(String(queries.find((q) => q.includes('t: issue(number: 1900)'))), /c9001: issueOrPullRequest\(number: 9001\) \{ \.\.\. on Issue \{ number title state body updatedAt /);
+  assert.deepEqual(order.map((c) => f.cars[c].bodyRevision), [R2, R2, R2, R2]);
+  assert.match(String(queries.find((q) => q.includes('subIssues('))), /issue\(number: 1900\) \{ .*subIssues\(first: 100\) \{ nodes \{ number title state body updatedAt /);
 });

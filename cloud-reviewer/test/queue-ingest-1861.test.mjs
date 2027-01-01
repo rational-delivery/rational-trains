@@ -11,6 +11,7 @@ import { checkDoneIds, doneIdsRefusal, ingestLine } from '../../train/queue-done
 import { carNoteRefusal } from '../../train/queue-notes.mjs';
 import { releaseCar } from '../../train/release-queue.mjs';
 import { oneSide } from '../../ci/test/fixtures/product.mjs';
+import { trackerAnswer } from '../../ci/test/fixtures/tracker-gh.mjs';
 import { CHANGELOG, entry, inDir, repo, shIn, trainCar, WHATSNEW, wn } from './fixtures/queue-car.mjs';
 
 process.env.RT_GCP_PROJECT = 'none';
@@ -23,6 +24,7 @@ const ID = `${CAR}-a3f9c2`;
 const LIST = { done_ids: '1', [`done:${ID}`]: 'test' };
 const edited = () => `${EDITED}\n`;
 const noGit = () => assert.fail('no repository read');
+const SYSTEM_CAR = (/** @type {number} */ car) => ({ issues: { [car]: { labels: [{ name: 'rational-trains' }] } } });
 const isIngestion = (/** @type {string[]} */ args) => args.includes('--refresh');
 const lastThree = (/** @type {string[][]} */ ran) => ran.map((args) => args.slice(-3));
 
@@ -117,7 +119,7 @@ test('[1861-e23feb] a car the ingestion writes no row for is still refused, its 
 
 // protects: a fix car held at its **Bug fix:** line for a row the station had not rewritten yet
 test('#1861 the Bug fix line: a row that refuses the car is read again after one ingestion of its train; a second miss names the ingestion, and no row is not checked, as before', () => {
-  const note = (/** @type {string} */ kind) => (/** @type {string} */ cmd) => (cmd === 'gh' ? 'rational-trains\n' : `**Change:** ${kind}\n\n- a thing (#9)\n`);
+  const note = (/** @type {string} */ kind) => (/** @type {string} */ cmd, /** @type {string[]} */ args) => (cmd === 'gh' ? trackerAnswer(args, SYSTEM_CAR(9)) : `**Change:** ${kind}\n\n- a thing (#9)\n`);
   /** @param {string} kind @param {(string | null)[]} reads @param {Record<string, any>} [o] */
   const check = (kind, reads, o = {}) => {
     /** @type {number[]} */
@@ -149,7 +151,7 @@ test('#1861 the Bug fix line: a row that refuses the car is read again after one
 
   /** @type {string[][]} */
   const ran = [];
-  const sh = (/** @type {string} */ cmd, /** @type {string[]} */ args) => (isIngestion(args) ? (ran.push(args), '') : note('fix')(cmd));
+  const sh = (/** @type {string} */ cmd, /** @type {string[]} */ args) => (isIngestion(args) ? (ran.push(args), '') : note('fix')(cmd, args));
   const left = ['no', 'yes'];
   assert.equal(carNoteRefusal({ sh, target: 'train/0.9.45', issue: 9, status: [['A', 'changelog.d/9.md']], head: 'abc', copy: false, prefix: '', train: 7, bugFix: () => left.shift() ?? null, env: ON, log: () => {} }), null);
   assert.deepEqual(lastThree(ran), [['--refresh', '--train', '7']], "the queue's own shell runs it");
@@ -163,7 +165,7 @@ test('#1861 into a train branch the queue judges the Bug fix line after the Done
   const sh = (/** @type {string} */ cmd, /** @type {string[]} */ args) => {
     if (isIngestion(args)) return (ran.push(args), '');
     if (args.includes('MERGE_HEAD')) throw new Error('no merge');
-    if (cmd === 'gh') return args[0] === 'pr' ? JSON.stringify({ headRefOid: head, headRefName: 'fix/9861-a-defect', title: 'fix: a defect (#9861)' }) : 'rational-trains\n';
+    if (cmd === 'gh') return args[0] === 'pr' ? JSON.stringify({ headRefOid: head, headRefName: 'fix/9861-a-defect', title: 'fix: a defect (#9861)' }) : trackerAnswer(args, SYSTEM_CAR(9861));
     if (args[0] === 'rev-parse' && args[1] === 'HEAD') return head;
     if (args[0] === 'merge-base') return 'c'.repeat(40);
     if (args[0] === 'diff') return 'A\tchangelog.d/9861.md\n';

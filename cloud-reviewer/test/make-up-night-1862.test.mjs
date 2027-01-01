@@ -10,6 +10,7 @@ import { makeUpOf, planOf } from '../../train/dispatch.mjs';
 import { lanesWhy } from '../../train/head-lines.mjs';
 import { productRoot, systemPrefix } from '../../lib/system-root.mjs';
 import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
+import { issueGh } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
@@ -212,13 +213,10 @@ test('#1862 makeUpOf: bodies, the Lanes reason and the collaborators', () => {
   const body = `**Kind:** standard\n**Version:** 0.5.50.\n**State:** draft\n\n- [ ] **Lanes: 2**\n  Why: one file.\n\n| # | car | depends on | touches | developer effort | status |\n|---|---|---|---|---|---|\n| 1 | #11: car | — | \`a/x.mjs\` | | ⏳ |\n`;
   const node = { number: 11, title: 'car 11', state: 'OPEN', body: 'Car body.', milestone: { title: 'Phase 5' }, labels: { nodes: [] }, projectItems: { nodes: [] } };
   const stub = (collaborators) => (args) => {
-    const q = (args.find((a) => a.startsWith('query=')) ?? '').slice(6);
     if (args[0] === 'pr') return '[]';
     if (args[0] === 'api' && String(args[1]).endsWith('/collaborators')) return collaborators();
-    if (q.includes('t: issue(number: 1900)')) return JSON.stringify({ data: { repository: { t: { milestone: { title: 'Phase 5' } }, c11: node } } });
-    if (q.includes('issue(number: 1900)')) return JSON.stringify({ data: { repository: { issue: { id: 'I', number: 1900, title: 'Autopilot train: Night 0.5.50', state: 'OPEN', body, projectItems: { nodes: [] }, subIssues: { nodes: [{ number: 11, state: 'OPEN' }] } } } } });
     // #2216: readAll over REST, an empty board.
-    const rest = restTrains({})(args);
+    const rest = restTrains({ items: [node] })(args) ?? issueGh(args, (n) => (n === 1900 ? { number: 1900, title: 'Autopilot train: Night 0.5.50', body, milestone: { title: 'Phase 5' }, subIssues: { nodes: [node] } } : null));
     if (rest != null) return rest;
     throw new Error(`unexpected gh ${args.join(' ').slice(0, 120)}`);
   };

@@ -5,11 +5,11 @@ import fs from 'node:fs';
 import nodePath from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ghJson } from './gh.mjs';
+import { portsOn } from './host.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
 import { COPY_PATHS, kindOf } from './human.mjs';
 import { gcloudToken, query } from './journal.mjs';
 import { qualityOff, record } from './record.mjs';
-import { config } from '../lib/config.mjs';
 import { commentRule, lineKind } from '../lib/line-kinds.mjs';
 import { loadReleaseFiles, releaseFiles, releaseNames as namesOf } from '../train/release-files.mjs';
 
@@ -468,41 +468,24 @@ export function mainRows(commits, { recordedAt = new Date().toISOString(), sourc
   return [...files, ...own];
 }
 
-const PAGE = 100;
-const MAX_PAGES = 30;
+/** @typedef {import('../lib/code-host/port.mjs').CodeHost} CodeHost */
 
-function list(gh, url) {
-  const pages = gh(['api', '--paginate', '--slurp', url]);
-  if (!Array.isArray(pages) || !pages.every(Array.isArray)) throw new Error(`${url.split('?')[0]}: not a list`);
-  return pages.flat();
+/** A change under the names the rows and the sizes are counted by. @param {import('../lib/code-host/port.mjs').Change} change */
+export const fileOf = ({ path: filename, previous, change, additions, deletions, patch }) => ({ filename, previous_filename: previous, status: change, additions, deletions, patch });
+
+/** @param {number} pr @param {import('../lib/code-host/port.mjs').Commit[]} commits */
+function listed(pr, commits) {
+  for (const c of commits) if (!sha(c.sha)) throw new Error(`PR #${pr}: a commit with no sha`);
+  return commits.map(({ sha: id, parents, committedAt }) => ({ sha: id, parents, commit: { committer: { date: committedAt } } }));
 }
 
-/** @param {number} pr @param {{ gh?: (args: string[]) => any, repo?: string }} [o] */
-export function fetchFiles(pr, { gh = ghJson, repo = config().repo } = {}) {
-  return list(gh, `repos/${repo}/pulls/${Number(pr)}/files?per_page=${PAGE}`);
-}
-
-/** @param {number} pr @param {{ gh?: (args: string[]) => any, repo?: string }} [o] */
-export function listCommits(pr, { gh = ghJson, repo = config().repo } = {}) {
-  const commits = list(gh, `repos/${repo}/pulls/${Number(pr)}/commits?per_page=${PAGE}`);
-  for (const c of commits) if (!sha(c?.sha)) throw new Error(`PR #${pr}: a commit with no sha`);
-  return commits;
-}
-
-/** @param {Array<Record<string, any>>} commits @param {{ gh?: (args: string[]) => any, repo?: string }} [o] */
-export function commitDetails(commits, { gh = ghJson, repo = config().repo } = {}) {
+/** Each with its files and their lines summed; a merge as it is. @param {CodeHost} codeHost @param {ReturnType<typeof listed>} commits */
+function commitDetails(codeHost, commits) {
   return commits.map((c) => {
-    if ((c.parents?.length ?? 0) > 1) return c;
-    let stats = null;
-    const changed = [];
-    for (let page = 1; page <= MAX_PAGES; page += 1) {
-      const one = gh(['api', `repos/${repo}/commits/${c.sha}?per_page=${PAGE}&page=${page}`]);
-      if (!one || !Array.isArray(one.files)) throw new Error(`commit ${String(c.sha).slice(0, 7)}: no files in the answer`);
-      stats ??= one.stats ?? null;
-      changed.push(...one.files);
-      if (one.files.length < PAGE) break;
-    }
-    return { ...c, stats, files: changed };
+    if (c.parents.length > 1) return c;
+    const files = valueOf(codeHost.commitChanges(c.sha)).map(fileOf);
+    const sum = (/** @type {'additions' | 'deletions'} */ side) => files.reduce((n, f) => n + f[side], 0);
+    return { ...c, stats: { additions: sum('additions'), deletions: sum('deletions') }, files };
   });
 }
 
@@ -529,20 +512,26 @@ const say = (/** @type {string} */ line) => process.stderr.write(`== quality dat
 /** @typedef {{ ok: boolean, pr?: number | null, head?: string | null, skipped?: string | boolean, written?: Record<string, any>, error?: string }} RailgunResult */
 
 /**
- * @param {{ pr: number, head: string, carIssue: number | null, gh: (args: string[]) => any, recordImpl: typeof record, seenImpl: typeof seenHead, source: string, warn: (line: string) => void, again: boolean, recordedAt: string | undefined }} o
+ * @param {{ pr: number, head: string, carIssue: number | null, codeHost: CodeHost, recordImpl: typeof record, seenImpl: typeof seenHead, source: string, warn: (line: string) => void, again: boolean, recordedAt: string | undefined }} o
  * @returns {Promise<RailgunResult>}
  */
-async function writeRailgun({ pr, head, carIssue, gh, recordImpl, seenImpl, source, warn, again, recordedAt }) {
+async function writeRailgun({ pr, head, carIssue, codeHost, recordImpl, seenImpl, source, warn, again, recordedAt }) {
   const at = recordedAt ?? new Date().toISOString();
-  const diffs = diffRows({ pr, carIssue, head, files: fetchFiles(pr, { gh }), recordedAt: at, source, warn });
-  const listed = listCommits(pr, { gh });
-  const want = { diffs: new Set(diffs.map((r) => r.path)).size, commits: new Set(listed.map((c) => c.sha)).size };
-  if (!want.diffs && !want.commits) return { ok: true, pr, head, skipped: 'no rows', written: {} };
+  const diffs = diffRows({ pr, carIssue, head, files: valueOf(codeHost.changes(pr)).map(fileOf), recordedAt: at, source, warn });
+  const read = codeHost.commits(pr);
+  const all = read.ok ? listed(pr, read.value) : [];
+  const want = { diffs: new Set(diffs.map((r) => r.path)).size, commits: new Set(all.map((c) => c.sha)).size };
+  if (read.ok && !want.diffs && !want.commits) return { ok: true, pr, head, skipped: 'no rows', written: {} };
   const seen = await seenImpl(pr, head);
   const done = { diffs: !again && seen != null && seen.diffs >= want.diffs, commits: seen != null && seen.commits >= want.commits };
+  // GitHub lists 250 commits at most, and more are refused: the files' rows do not wait for them.
+  if (read.ok === false) {
+    const files = want.diffs && !done.diffs ? await recordTables({ car_diffs: diffs, car_commits: [] }, recordImpl, pr, warn) : null;
+    throw new Error(`its commits were not read: ${read.reason}${files?.ok === false ? `; nor its files recorded: ${files.error}` : ''}`);
+  }
   if (done.diffs && done.commits) return { ok: true, pr, head, skipped: 'seen', written: {} };
   // A commit's own row after its file rows: a cut write leaves it uncounted, never counted with files missing.
-  const commits = done.commits ? [] : commitRows({ pr, carIssue, head, commits: commitDetails(listed, { gh }), recordedAt: at, source });
+  const commits = done.commits ? [] : commitRows({ pr, carIssue, head, commits: commitDetails(codeHost, all), recordedAt: at, source });
   // The diff first: record() stops at the first table that fails, so commit rows for a head mean its diff went in whole.
   const tables = {
     car_diffs: done.diffs ? [] : diffs,
@@ -570,17 +559,17 @@ async function recordTables(tables, recordImpl, pr, warn) {
 /**
  * Never throws; a failure warns and is the result. `again` rewrites the diff, never the commits.
  * @param {Record<string, any>} node
- * @param {{ carIssue?: number | null, gh?: (args: string[]) => any, recordImpl?: typeof record, seenImpl?: typeof seenHead, env?: Record<string, string | undefined>, source?: string, warn?: (line: string) => void, recordedAt?: string, again?: boolean }} [o]
+ * @param {{ carIssue?: number | null, gh?: import('./host.mjs').Gh, codeHost?: CodeHost, recordImpl?: typeof record, seenImpl?: typeof seenHead, env?: Record<string, string | undefined>, source?: string, warn?: (line: string) => void, recordedAt?: string, again?: boolean }} [o]
  * @returns {Promise<RailgunResult>}
  */
-export async function recordRailgun(node, { carIssue = null, gh = ghJson, recordImpl = record, seenImpl = seenHead, env = process.env, source = 'sync', warn = say, recordedAt, again = false } = {}) {
+export async function recordRailgun(node, { carIssue = null, gh, codeHost, recordImpl = record, seenImpl = seenHead, env = process.env, source = 'sync', warn = say, recordedAt, again = false } = {}) {
   const pr = int(node?.number);
   const head = sha(node?.headRefOid);
   if (!pr || !node?.mergedAt) return { ok: true, skipped: 'not merged' };
   if (qualityOff(env)) return { ok: true, skipped: 'quality data off' };
   try {
     if (!head) throw new Error('no head commit');
-    return await writeRailgun({ pr, head, carIssue, gh, recordImpl, seenImpl, source, warn, again, recordedAt });
+    return await writeRailgun({ pr, head, carIssue, codeHost: codeHost ?? portsOn(gh).codeHost, recordImpl, seenImpl, source, warn, again, recordedAt });
   } catch (error) {
     const message = String(/** @type {any} */ (error)?.message ?? error).slice(0, 300);
     warn(`PR #${pr} lines not recorded (${message}); nothing else is affected`);

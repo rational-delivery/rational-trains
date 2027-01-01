@@ -89,9 +89,9 @@ cd "$W" && node rational-trains/train/snapshot.mjs --now --fresh
 ### 4. Each depot train's details
 
 From the snapshot's train (the `train` tool, or `manual_tail`'s own row): `state`, `version`, `short_name`, and the Manual line as its `line` step. Then GitHub, by number only, and only for text no snapshot holds:
-- **Its manual sheet:** each `car` step's issue, `gh issue view <car> --json title,state,body`.
+- **Its manual sheet:** each `car` step's issue, `node rational-trains/train/host.mjs issue view <car> --json title,state,body`.
   - Read the unticked `- [ ]` items under `## Steps` with their commands, and under `## Decisions` with their recommended options. Keep each item's number and its exact command.
-- **Its close-out issue** (the train's `closeout.issue`; `gh issue view <it>`): only to explain a step whose sheet line is too short.
+- **Its close-out issue** (the train's `closeout.issue`; `node rational-trains/train/host.mjs issue view <it>`): only to explain a step whose sheet line is too short.
 
 ### 5. Across all trains: migrations nobody applied
 

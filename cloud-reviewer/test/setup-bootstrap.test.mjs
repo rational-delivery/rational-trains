@@ -59,7 +59,7 @@ function product(files = {}, origin = `https://github.com/${PRODUCT_REPO}.git`) 
   return root;
 }
 
-function fakeIo({ labels = '[{"name":"P1"}]', milestones = '0' } = {}) {
+function fakeIo({ labels = '[{"name":"P1"}]', milestones = '' } = {}) {
   const said = [];
   const gh = [];
   const ran = [];

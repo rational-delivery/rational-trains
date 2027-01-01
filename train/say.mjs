@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { portsAt, valueOf } from '../lib/code-host/hosts.mjs';
 import { repoOf } from '../lib/config.mjs';
 import { readJson, stateRoot } from '../lib/files.mjs';
 import { openInbox } from '../lib/inbox.mjs';
@@ -17,9 +18,9 @@ import { findingActionFile, GITHUB_LOGIN, MESSAGE_ID, messageRefusal, OWNER_MESS
 import { isMainModule } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { bqIso, utcMinute } from '../lib/time.mjs';
-import { ghText } from '../quality/gh.mjs';
 import { gcloudToken, ofRepo, query, readToken, repoStamp } from '../quality/journal.mjs';
 import { MEMORY_FILE } from './finding-closes.mjs';
+import { hostHere, hostRunner } from './gh-bounded.mjs';
 
 /** @typedef {import('../lib/inbox.mjs').Inbox} Inbox */
 /** @typedef {{ id: string, login: string | null }} Operator */
@@ -60,11 +61,14 @@ function profileId(home) {
   return id;
 }
 
-/** The GitHub adapter: the signed-in login as provenance, null where gh is not there or not signed in. @param {NodeJS.ProcessEnv} env */
+/** The product's tracker, each call under `limits`. @param {NodeJS.ProcessEnv} env @param {object} limits */
+const trackerIn = (env, limits) => portsAt(hostHere(), repoOf(env), { gh: (args, input, opts) => hostRunner(args, input, { env, ...limits, ...opts }) }).tracker;
+
+/** The signed-in login as provenance, null where the host's tool is not there or not signed in. @param {NodeJS.ProcessEnv} env */
 export function githubLogin(env) {
   let login = '';
   try {
-    login = ghText(['api', 'user', '--jq', '.login'], undefined, { env, timeout: 10_000, waits: [] });
+    login = valueOf(trackerIn(env, { timeout: 10_000, waits: [] }).account()).login;
   } catch {
     return null;
   }
@@ -145,8 +149,8 @@ export async function say({ train, text: given, env = process.env, home = env.HO
   return { ok: true, id: String(file.subject.message), train, file: put.where.endsWith('/') ? `${put.where}${put.name}` : path.join(put.where, put.name), where: put.where, kicked };
 }
 
-/** The answer's comment on train N, its link as gh prints it. @param {number} train @param {string} body @param {NodeJS.ProcessEnv} env */
-const postComment = (train, body, env) => ghText(['issue', 'comment', String(train), '--repo', repoOf(env), '--body-file', '-'], body, { env, timeout: 60_000 }).split('\n').pop() ?? '';
+/** The answer's comment on train N, its link as the host gives it. @param {number} train @param {string} body @param {NodeJS.ProcessEnv} env */
+const postComment = (train, body, env) => valueOf(trackerIn(env, { timeout: 60_000 }).comment(train, body)).url;
 
 /** The write store: a message the station has just taken is not in the local copy yet. @param {string} sql @param {Record<string, string>} params */
 const writeRead = (sql, params) => query(sql, { from: 'write', token: gcloudToken(), params });

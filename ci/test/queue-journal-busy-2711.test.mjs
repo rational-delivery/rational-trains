@@ -21,6 +21,7 @@ import { beat } from '../../train/heartbeat.mjs';
 import { waitingRead } from '../../train/queue-journal.mjs';
 import { touchesCheck } from '../../train/release-queue.mjs';
 import { standIn } from '../../train/touches.mjs';
+import { restCarsSaid } from './fixtures/issue-gh.mjs';
 
 process.env.RT_BOARD_NUMBER = 'none';
 const ROOT = systemRoot();
@@ -65,7 +66,10 @@ const PLAN = {
   body: ['| # | car | depends on | touches |', '|---|---|---|---|', ...[CAR, OTHER, THIRD].map((n, i) => `| ${i + 1} | #${n}: a car | — | \`${n === THIRD ? 'lib/' : TOUCH}\` |`)].join('\n'),
   cars: [CAR, OTHER, THIRD],
 };
-const check = (/** @type {any} */ run, /** @type {any} */ busy) => touchesCheck({ pr: 9, issue: CAR, train: TRAIN, target: 'train/0.8.10', files: [TOUCH], sh: standIn(PLAN).sh, journal: { read: waitingRead({ spawn: run, ...busy }) }, host: undefined });
+const check = (/** @type {any} */ run, /** @type {any} */ busy) => {
+  const { sh, host, tracker } = standIn(PLAN);
+  return touchesCheck({ pr: 9, issue: CAR, train: TRAIN, target: 'train/0.8.10', files: [TOUCH], sh, host, tracker, journal: { read: waitingRead({ spawn: run, ...busy }) } });
+};
 
 // protects: a queue run lost to a pull that ends a minute later (integration)
 test('[2711-64e8fa] a read of a journal another connection holds gets its rows once the lock is released, and says it waited', () => {
@@ -134,7 +138,7 @@ test("[2711-9b7ef5] the heartbeat's Status read does not wait", async (t) => {
   });
   childProcess.spawnSync = run;
   syncBuiltinESMExports();
-  const s = await beat(TRAIN, { gh: /** @type {any} */ (() => JSON.stringify([OTHER])), dir: fs.mkdtempSync(path.join(dir, 'beat-')), load: () => ({ avg: [1, 1, 1], cores: 8 }), leasesImpl: async () => [], account: () => null, fresh: null });
+  const s = await beat(TRAIN, { gh: /** @type {any} */ (() => restCarsSaid([OTHER])), dir: fs.mkdtempSync(path.join(dir, 'beat-')), load: () => ({ avg: [1, 1, 1], cores: 8 }), leasesImpl: async () => [], account: () => null, fresh: null });
   assert.deepEqual([s.error, asked.length], ['the journal could not be read: database is locked', 1]);
 });
 

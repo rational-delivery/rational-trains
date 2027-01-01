@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { config } from '../../lib/config.mjs';
-import { ghRun } from '../../quality/gh.mjs';
+import { ghRun } from '../../lib/code-host/github/gh/run.mjs';
 import { STATUS_ITEMS } from '../../lib/code-host/github/board.mjs';
 import { parentOf, subIssuesOf } from '../../lib/code-host/github/issues.mjs';
 import { readTails, readTrain as signalTrain } from '../../train/signal.mjs';
@@ -11,6 +11,7 @@ import { discovery } from '../../train/signal-journal.mjs';
 import { trainAndCars } from '../../train/settings.mjs';
 import { readTrain as guardTrain } from '../../quality/project-fields.mjs';
 import { subIssues } from '../../quality/train-status.mjs';
+import { issueSaid } from './fixtures/issue-gh.mjs';
 
 const TRAIN = 500;
 const at = (i) => `2026-12-${String(1 + (i % 28)).padStart(2, '0')}T10:00:00Z`;
@@ -19,7 +20,7 @@ const ISSUES = new Map([[TRAIN, { number: TRAIN, title: 'Autopilot train: 0.9.0'
 const LIMIT = 'GraphQL: API rate limit already exceeded for user ID 1.';
 
 /** @param {any} r */
-const restOf = (r) => ({ number: r.number, title: r.title, state: r.state, body: r.body, created_at: r.created_at, updated_at: r.updated_at, closed_at: null, node_id: `I_${r.number}`, repository_url: `https://api.github.com/repos/${config().repo}`, sub_issues_summary: { total: r.number === TRAIN ? CARS.length : 0 }, ...(r.parent ? { parent_issue_url: `https://api.github.com/repos/${config().repo}/issues/${r.parent}` } : {}) });
+const restOf = (r) => ({ number: r.number, title: r.title, state: r.state, body: r.body, created_at: r.created_at, updated_at: r.updated_at, closed_at: null, node_id: `I_${r.number}`, html_url: `https://github.com/${config().repo}/issues/${r.number}`, repository_url: `https://api.github.com/repos/${config().repo}`, sub_issues_summary: { total: r.number === TRAIN ? CARS.length : 0 }, ...(r.parent ? { parent_issue_url: `https://api.github.com/repos/${config().repo}/issues/${r.parent}` } : {}) });
 
 /** GraphQL's value of one selection. @type {Record<string, (r: any) => unknown>} */
 const GRAPHQL = {
@@ -98,7 +99,10 @@ function github({ limited = false, incomplete = false, count = null } = {}) {
     }
     throw new Error(`unexpected gh ${argv.join(' ')}`);
   };
-  const run = (/** @type {string} */ _, /** @type {string[]} */ argv) => JSON.stringify(argv[1] === 'graphql' ? graphql(String(argv.find((a) => String(a).startsWith('query='))).slice(6)) : rest(argv));
+  const run = (/** @type {string} */ _, /** @type {string[]} */ argv) => {
+    if (argv[0] === 'issue') return issueSaid(ISSUES.get(Number(argv[2])).body, nodeOf(ISSUES.get(Number(argv[2])), ['number', 'title', 'state']));
+    return JSON.stringify(argv[1] === 'graphql' ? graphql(String(argv.find((a) => String(a).startsWith('query='))).slice(6)) : rest(argv));
+  };
   return { asked, run };
 }
 
@@ -151,7 +155,7 @@ test('[2293-49d1f7] under rest the signal, settings, Train Guard and the status 
     boardSettings: (gh) => trainAndCars(TRAIN, { gh, on: true }),
     journalSettings: (gh) => trainAndCars(TRAIN, { gh, on: false, statuses: (ns) => new Map(ns.map((n) => [n, { status: 'Todo' }])) }),
     guard: (gh) => guardTrain(TRAIN, { gh }),
-    status: (gh) => subIssues(TRAIN, { gh: (args, input, opts) => (args[0] === 'repo' ? { owner: { login: config().repoOwner }, name: config().repoName, url: 'https://github.test/r' } : JSON.parse(gh(args, input, opts))) }),
+    status: (gh) => subIssues(TRAIN, { gh }),
   };
   for (const [name, read] of Object.entries(reads)) {
     const r = both(read);

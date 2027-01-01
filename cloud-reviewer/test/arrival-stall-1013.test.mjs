@@ -14,6 +14,7 @@ import { writeUi } from '../../train/watch/ui-settings.mjs';
 import { SOCKET } from '../../lib/files.mjs';
 import { OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
 import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
+import { COMMENTED, accountSaid, carsAsked, carsSaid, commentsSaid, issueGh } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -157,22 +158,24 @@ function fakeGh(state, log) {
     const rest = restTrains({ board: state.issues() })(args);
     if (rest != null) return rest;
     if (q.includes('fields(first: 100)')) return JSON.stringify({ data: { node: { fields: { nodes: fields } } } });
-    if (q.includes('nodes { number state body')) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: [] } } } } });
+    if (carsAsked(q)) return carsSaid([]);
+    const said = issueGh(args, (n) => state.issues().find((i) => i.number === n) ?? null);
+    if (said != null) return said;
     if (q.includes('issue(number:')) {
       const n = Number(q.match(/issue\(number: (\d+)\)/)[1]);
       return JSON.stringify({ data: { repository: { issue: state.issues().find((i) => i.number === n) } } });
     }
     if (q.startsWith('mutation')) return log.push(['mutation', q]), '{}';
-    if (args[0] === 'api' && args[1] === 'user') return 'example-owner';
+    if (args[0] === 'api' && args[1] === 'user') return accountSaid('example-owner');
     if (args[0] === 'api' && args[1] === '--paginate') {
       const n = Number(args[2].match(/issues\/(\d+)\/comments/)[1]);
       const comments = state.comments[n] ?? [];
-      return args.at(-1).includes('split') ? comments.map((c) => c.body.split('\n')[0]).join('\n') : comments.map((c) => JSON.stringify(c)).join('\n');
+      return args.at(-1).includes('split') ? comments.map((c) => c.body.split('\n')[0]).join('\n') : commentsSaid(comments);
     }
     if (args[0] === 'issue' && args[1] === 'comment') {
       const n = Number(args[2]);
       state.comments[n] = [...(state.comments[n] ?? []), { id: 100 + n, login: 'example-owner', body: input }];
-      return log.push(['comment', n, input]), '';
+      return log.push(['comment', n, input]), COMMENTED;
     }
     if (args[0] === 'issue' && args[1] === 'edit') return log.push(['edit', Number(args[2]), input]), '';
     if (args[0] === 'api' && args.includes('PATCH')) return log.push(['patch', args[3]]), '';

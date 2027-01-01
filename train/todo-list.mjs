@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { HOSTS, remoteOf } from '../lib/code-host/remotes.mjs';
 import { directionPlaces, readDirection } from '../lib/instructions.mjs';
 import { stateDir } from '../lib/files.mjs';
 import { isMainModule, loadSettings, NONE, REGISTRY, REPO_ROOT } from '../lib/settings.mjs';
@@ -75,11 +76,15 @@ export function readList(repo, place) {
 
 const missingWhy = (read, place) => (read.head ? `${place.branch} has no ${place.file}: --init adds it` : `${place.branch} does not exist yet: --init creates it`);
 
-function webOf(repo, place) {
+/** The list's own page on its host; null on a host this release does not know. @param {string} repo the checkout @param {any} place a git one */
+export function webOf(repo, place) {
   const r = git(repo, ['remote', 'get-url', place.remote], { ok: [0, 2] });
-  const m = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(\.wiki)?(?:\.git)?$/.exec(r.status === 0 ? r.stdout.trim() : place.remote);
-  if (!m) return null;
-  return m[3] ? `https://github.com/${m[1]}/${m[2]}/wiki/${place.file.replace(/\.md$/, '')}` : `https://github.com/${m[1]}/${m[2]}/blob/${place.branch}/${place.file}`;
+  const at = remoteOf(r.status === 0 ? r.stdout : place.remote);
+  const host = Object.values(HOSTS).find((h) => h.host === at?.host);
+  if (!at || !host) return null;
+  const name = at.name.replace(/\.wiki$/, '');
+  const web = host.web(`${at.owner}/${name}`);
+  return name === at.name ? web.file(place.file, place.branch) : web.wiki(place.file.replace(/\.md$/, ''));
 }
 
 async function discussionOf(value, gh) {

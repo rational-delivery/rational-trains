@@ -91,7 +91,7 @@ test('[1984-611c44] every source the product recorded or read names the public s
   const reads = w.calls().split('\n').filter((l) => /^gh release |^gh api .*\/(?:git\/matching-refs|commits\/refs\/tags|contents\/CHANGELOG\.md)\b|^claude plugin marketplace add /.test(l));
   assert.ok(reads.some((l) => l.startsWith('gh release download ')) && reads.some((l) => l.startsWith('claude ')), reads.join('\n'));
   assert.deepEqual([...new Set(reads.map((l) => /(?:--repo |repos\/|marketplace add )([\w.-]+\/[\w.-]+)/.exec(l)?.[1]))], [PUBLIC_SOURCE], 'every read of a release, a tag, a changelog or the marketplace');
-  assert.ok(w.calls().includes(`-R ${PRODUCT}`), "the update's PRs are the product's own");
+  assert.ok(w.calls().includes(`gh pr create --repo ${PRODUCT} `), "the update's PRs are the product's own");
 });
 
 // protects: the go, Authority or the tripwire of a public installation not reading its owners from the product's own file

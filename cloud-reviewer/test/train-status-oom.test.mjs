@@ -2,6 +2,7 @@
 import '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { accountSaid, carsSaid, COMMENTED } from '../../ci/test/fixtures/issue-gh.mjs';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,18 +13,18 @@ import { assembleCars, boundedScorecard, SCORECARD_MAX_AGE_MS, trainScorecard, u
 import { tryHold } from '../../lib/lock.mjs';
 
 // #1454: five status posters of one train, about 3 GB each, took the box down on 2026-11-20.
-const REPO = 'https://github.com/example-owner/example-repo';
 const NOW = '2026-11-20T21:00:00.000Z';
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'rt-1454-'));
 const asked = (dir) => path.join(dir, 'status-485.pending');
 
 function ghStub({ onWrite = () => {} } = {}) {
   const writes = [];
-  const sub = (args) => (args[0] === 'repo' ? { owner: { login: 'example-owner' }, name: 'r', url: REPO } : { data: { repository: { issue: { subIssues: { nodes: [{ number: 1, title: 'a car', state: 'OPEN' }] } } } } });
+  const sub = () => carsSaid([{ number: 1, title: 'a car', state: 'OPEN' }]);
   const raw = (args) => {
-    if (args[1] === 'user') return 'example-owner';
-    if (args[0] === 'issue' && args[1] === 'comment') (writes.push(args[2]), onWrite());
-    return '';
+    if (args[1] === 'user') return accountSaid('example-owner');
+    if (args[1] !== 'comment') return '';
+    (writes.push(args[2]), onWrite());
+    return COMMENTED;
   };
   return { writes, sub, raw };
 }

@@ -17,10 +17,12 @@ import { bootIdOf } from './host-clock.mjs';
 import { trainEventRow } from '../quality/journal.mjs';
 import { record } from '../quality/record.mjs';
 import { readJson } from '../lib/files.mjs';
-import { ghOrNull, makeUpRefusal } from './plan-check.mjs';
+import { hostHere } from './gh-bounded.mjs';
+import { ghVia, makeUpRefusal } from './plan-check.mjs';
 import { CODEX_DEFAULT, DEFAULT_EXECUTOR, executorModel, settingsOf, trainAccount, trainLines } from './settings.mjs';
 import { accountsOf, cacheKey, unsetAccount } from './usage.mjs';
 import { signedIn } from '../lib/claude-login.mjs';
+import { portsAt } from '../lib/code-host/hosts.mjs';
 import { config as deployment } from '../lib/config.mjs';
 import { accessName, API_KEY, claudeAccess, ownVersion } from '../lib/settings.mjs';
 import { prompt } from '../lib/prompts.mjs';
@@ -428,6 +430,9 @@ export function diedAtOnce(t, { lock, resumed, keep, now, made, how = RESTART })
   return { why: `Its ${how === RESTART ? 'one resume in this boot' : 'resume by hand'}, at ${utcMinute(now)}, did not stay up (${made.status === 0 ? 'its session ended at once' : `tmux: ${firstLine(made)}`}; ${how.ref}).`, key: keyOf(t, { ...lock, ...resumed }) };
 }
 
+/** Whether the train took the comment: by the tick's own tool, or the tracker a test brings. @param {any} c @param {typeof runner} run @param {number} n @param {string} body */
+const commented = (c, run, n, body) => (c.tracker ?? portsAt(hostHere(), deployment().repo, { gh: ghVia(c.gh, run) }).tracker).comment(n, body).ok;
+
 /** A held start's report, on the train and as a push. @param {(body: string) => boolean} say @param {(m: string, about: object) => boolean | null} notify */
 export const reportBy = (say, notify) => (_key, text) => ([say(`⚠️ ${text}`), notify(`Train dispatcher: ${text.replace(/\*\*|`/g, '')}`, { kind: 'report' })].some(Boolean) ? 'reported' : 'reported nowhere');
 
@@ -465,7 +470,7 @@ export async function resumeTrain(c, n, d, { run = runner, now = new Date(), not
   const args = resumeArgs(r, resumeWords(c, n, `your conductor stopped, and a person resumed this session of yours with dispatch.sh --resume-train ${n} after ${down} min down (#2376).`, `The host did not restart, so a lane or a command you started may still run: before you start a lane again, look for its process group (${systemPrefix()}train/lane-watch.mjs --train ${n}) and for processes still at work in its worktree, and stop or wait for them.`));
   const rows = [];
   const keep = (fields) => fs.writeFileSync(f.lock, `${JSON.stringify({ ...lock, ...fields })}\n`);
-  const say = (body) => ghOrNull(c.gh, run, ['issue', 'comment', String(n), '--repo', deployment().repo, '--body-file', '-'], `${body}\n\n<sub>\`${systemPrefix()}train/dispatch.sh --resume-train\` (#2376); \`docs/designs/train-dispatcher.md\` has the rules.</sub>`) != null;
+  const say = (body) => commented(c, run, n, `${body}\n\n<sub>\`${systemPrefix()}train/dispatch.sh --resume-train\` (#2376); \`docs/designs/train-dispatcher.md\` has the rules.</sub>`);
   const out = relaunch(c, run, n, { lock, args, keep, now, boot, seen, down, files: f, notify, journal: (row) => rows.push(row), say, sleep, how: BY_HAND });
   if (rows.length) await put({ train_events: rows });
   return 'step' in out ? said(out.step, true) : said(`not resumed: ${out.why}`);
@@ -529,6 +534,6 @@ export function startByHand(c, n, d, { run = runner, now = new Date(), notify = 
   let planOn = null;
   const step = d.start(c, run, notify, n, sig.signal, { dry: false, now, sleep, repo: () => (planOn ??= repo ?? d.planRepo(c, run, true)), chosen });
   if (!step.startsWith('STARTED')) return said(sig.signal, step);
-  const posted = ghOrNull(c.gh, run, ['issue', 'comment', String(n), '--repo', deployment().repo, '--body-file', '-'], pastRedComment(n, red, now)) != null;
+  const posted = commented(c, run, n, pastRedComment(n, red, now));
   return said(sig.signal, `${step}; past the red: ${red.map((x) => x.id).join(', ')}${posted ? '' : ' (the comment naming them was not posted)'}`, true);
 }

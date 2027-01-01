@@ -11,6 +11,7 @@ import { authorityHold } from '../../train/queue-authority.mjs';
 import { releaseCar, touchesCheck } from '../../train/release-queue.mjs';
 import { CHANGELOG, entry, inDir, repo, shIn, trainCar, wn, WHATSNEW } from '../../cloud-reviewer/test/fixtures/queue-car.mjs';
 import { oneSide } from './fixtures/product.mjs';
+import { trackerAnswer } from './fixtures/tracker-gh.mjs';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -29,7 +30,7 @@ const prCalls = (text) => text.split('\n').filter((l) => !COMMENT.test(l) && GH_
 test('[1998-e704ad] train/release-queue.mjs makes no gh pr call of its own: none of its code lines asks gh for a pull request', () => {
   const text = fs.readFileSync(path.join(systemRoot(), 'train/release-queue.mjs'), 'utf8');
   assert.deepEqual(prCalls(text), []);
-  assert.match(text, /import \{ githubHost \} from '\.\.\/lib\/code-host\/github\/pr\.mjs';/);
+  assert.doesNotMatch(text, /code-host\/github\//);
   const before = [
     "sh('gh', ['pr', 'merge', String(pr), '--merge', '--match-head-commit', head]);",
     "state = sh('gh', ['pr', 'view', String(pr), '--json', 'state', '--jq', '.state']).trim();",
@@ -144,7 +145,7 @@ test("[1998-8e4a7b] the touches check reads the other cars' pull requests and th
       { ...openPr(9, C, 'feat/9-car'), files: [{ path: 'train/a.mjs' }] },
     ],
   });
-  const sh = (cmd, args) => (cmd === 'gh' && /\/sub_issues/.test(args[1]) ? '[5, 6, 9]' : assert.fail(`the runner was asked ${cmd} ${args.join(' ')}`));
+  const sh = (cmd, args) => (trackerAnswer(args, { cars: [5, 6, 9] }) ?? assert.fail(`the runner was asked ${cmd} ${args.join(' ')}`));
   const status = { 5: 'In Progress', 6: 'Ready for Deployment' };
   const check = (files, on = host) => touchesCheck({ pr: 9, issue: 9, train: 7, target: null, files, sh, readStatusImpl: (n) => ({ status: status[n] ?? 'Todo' }), host: on, hot: [], release: { list: [] } });
   assert.throws(() => check(['train/old-a.mjs', 'train/b.mjs']), { message: /^the touches check holds PR #9: it shares files with #5 \(In Progress, PR #50\): train\/old-a\.mjs, a car still in progress\. / });

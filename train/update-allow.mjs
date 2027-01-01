@@ -3,6 +3,7 @@ import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { Refused } from '../ci/copy-refresh.mjs';
 import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { NONE, parseEnvFile, PRODUCT_FILE } from '../lib/settings.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
 import { quote } from '../lib/command-result.mjs';
 import { ownedAt } from './setup/claude-settings.mjs';
 import { CLAUDE_SETTINGS } from '../lib/plugin-settings.mjs';
@@ -14,10 +15,10 @@ const firstOf = (error) => scrub(String(/** @type {Error} */ (error)?.message ??
 /**
  * @typedef {{ status: number | null, stdout: string, stderr: string }} Ran
  * @typedef {{ root: string, base: string, deployment: string | null, from: string, to: string, check: boolean, yes: boolean, repo: string, pinned: string,
- *   git: (dir: string, args: string[]) => Ran, own: (args: string[]) => string, state: (pr: string) => string, ask: (q: string) => Promise<boolean>,
+ *   git: (dir: string, args: string[]) => Ran, own: () => import('../lib/code-host/port.mjs').CodeHost, words: Readonly<import('../lib/code-host/words.mjs').Words>, state: (pr: string) => string, ask: (q: string) => Promise<boolean>,
  *   queue: (o: { worktree: string, pr: string, repo: string, local?: string | null }) => Promise<{ status: number | null, withheld: boolean }>,
  *   run: import('./update-trial.mjs').Run, log: (line: string) => void, earlier?: Earlier | null,
- *   opened?: (at: { worktree: string, branch: string }, pr: { pr: string, url: string }) => void, stopped?: () => void, changed?: (at: { worktree: string, branch: string }) => string | null }} Allow `opened` and `stopped` record what is pushed, for the run that takes it up; `changed`: why the trial of a merged one is not the update's to remove
+ *   opened?: (at: { worktree: string, branch: string }, pr: { pr: string, url: string }) => void, stopped?: () => void, changed?: (at: { worktree: string, branch: string }) => string | null }} Allow `opened` and `stopped` record what is pushed, for the run that takes it up; `own`: the product's code host, and `words` that host's; `changed`: why the trial of a merged one is not the update's to remove
  * @typedef {{ code: number, closed: boolean, why: string }} Stop why an earlier run's pull request is not taken up: 2 a person's, left as it is, 1 a step that failed
  * @typedef {{ worktree: string, branch: string, n: string, url: string, merged: boolean, stop: Stop | null }} Earlier an earlier run's own trial and pull request (#2673)
  * @typedef {{ code: number | null, did: string[], left: string[], command?: string }} Out `command`: what goes on from here
@@ -109,14 +110,13 @@ export async function allowOutFirst(o) {
     const r = git(wt, args);
     if (r.status !== 0) return failed(`git ${args[0]} failed (${firstOf(r.stderr || r.stdout)})`);
   }
-  let url;
+  let made;
   try {
-    url = o.own(['pr', 'create', '--base', 'main', '--head', branch, '--title', title, '--body', `${what}, which v${to}'s queue takes no change to under RT_COPY_UPDATE_RELEASE=none: this release's queue takes exactly their removal, then the rollback's own PR follows (#2156).`]).trim();
+    made = valueOf(o.own().openPr({ base: 'main', branch, title, body: `${what}, which v${to}'s queue takes no change to under RT_COPY_UPDATE_RELEASE=none: this release's queue takes exactly their removal, then the rollback's own PR follows (#2156).` }));
   } catch (error) {
-    return failed(`gh pr create failed (${firstOf(error)})`, true);
+    return failed(`${o.words.newPr} ${o.words.noLink(error) === null ? `failed (${firstOf(error)})` : 'printed no PR link'}`, true);
   }
-  const n = /\/pull\/(\d+)/.exec(url)?.[1];
-  if (!n) return failed('gh pr create printed no PR link', true);
+  const [n, url] = [String(made.number), made.url];
   o.opened?.({ worktree: wt, branch }, { pr: n, url });
   return land(o, { worktree: wt, branch, n }, what);
 }

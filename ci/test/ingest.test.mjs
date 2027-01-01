@@ -16,6 +16,7 @@ import { planOrder, planRoster, readManual } from '../../quality/project-fields.
 import { readJournal, readTailJournal } from '../../train/render.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { restTrains } from './fixtures/rest-trains.mjs';
+import { carsAsked, carsSaid } from './fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const AT = '2026-10-30T12:00:00.000Z';
@@ -49,11 +50,11 @@ function github(trains) {
   const asked = [];
   const gh = (/** @type {string[]} */ args) => {
     const q = args.find((a) => a.startsWith('query=')) ?? '';
-    const tails = /issue\(number: (\d+)\) \{ subIssues/.exec(q);
+    const tails = carsAsked(q) && /issue\(number: (\d+)\)/.exec(q);
     if (tails) {
       asked.push(`tails ${tails[1]}`);
       const t = trains.find((x) => x.number === Number(tails[1]));
-      return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: (t?.tails ?? []).map((s) => ({ number: s.number, state: s.open ? 'OPEN' : 'CLOSED', body: s.body, updatedAt: s.updatedAt })) } } } } });
+      return carsSaid((t?.tails ?? []).map((s) => ({ number: s.number, state: s.open ? 'OPEN' : 'CLOSED', body: s.body, updatedAt: s.updatedAt ?? null })));
     }
     // #2216, #2311: readAll's reads, said once as the board's vehicles; any other call as before.
     const board = trains.map((t) => ({ number: t.number, title: `Autopilot train: #${t.number}`, body: t.body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }));

@@ -173,7 +173,7 @@ login, the checkout's folder, sleep on AC, and both agents
 - **The refusal reads as not run, never red.** Its line carries a marker
   bound to the PR head, the workflow run and its attempt; GitHub keeps it as
   an annotation of the job's check run. The code-host adapter
-  (`ci/ci-status.mjs`'s `github()`) reads the annotations of a failed job of
+  (`github()` in `lib/code-host/github/ci.mjs`) reads the annotations of a failed job of
   a workflow that counts any, and only a marker of that commit, run and attempt makes it
   `not run`, with the needs in `refused`; annotations it cannot read leave it
   red. The release gate (`train/queue-red-checks.mjs`, #2155) then holds the

@@ -11,6 +11,7 @@ import { systemPrefix } from '../../lib/system-root.mjs';
 import { coverageCache } from '../../train/queue-crap.mjs';
 import { stopComment } from '../../train/queue-stop.mjs';
 import { PR_HEAD_FIELDS, releaseCar } from '../../train/release-queue.mjs';
+import { trackerAnswer } from './fixtures/tracker-gh.mjs';
 
 // protects: [2742-5820af] the queue truncating crapper's refusal before naming the function to fix (integration)
 test('[2742-5820af] the queue own step message and train comment preserve the new function name', async (t) => {
@@ -55,8 +56,7 @@ test('[2742-5820af] the queue own step message and train comment preserve the ne
     if (cmd === `${systemPrefix()}ci/cloud-test.sh` || cmd === 'node') return '';
     if (cmd === 'gh') {
       if (args.includes(PR_HEAD_FIELDS)) return JSON.stringify({ headRefName: branch, headRefOid: head, title: 'fix: coverage machinery (#9)' });
-      if (args[0] === 'api' && args[1].includes('/sub_issues')) return '[]';
-      return '';
+      return trackerAnswer(args) ?? '';
     }
     assert.equal(cmd, 'git', 'all commands stay in the fixture');
     if (args[0] === 'rev-parse') {

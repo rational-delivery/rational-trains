@@ -10,6 +10,7 @@ import path from 'node:path';
 import { commentBody, FIELDS, headOf, readWeeklyWindow, runGate, signal, tick, trainOf, WEEKLY_IGNORED, weeklyWindowLine, weeklyWindowNote, weeklyWindowOf, withState } from '../../train/signal.mjs';
 import { productRoot, systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
+import { carsAsked, carsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -64,6 +65,8 @@ test('a state change keeps the line, and the other head lines read as before', (
   assert.deepEqual(headOf(b), { state: 'ready', stateWord: 'ready', kind: 'standard', kindWord: null, version: '0.5.5' });
 });
 
+const restSaid = (number, text) => JSON.stringify({ number, state: 'open', body: text, html_url: `https://github.com/${REPO}/issues/${number}` });
+
 function standIns(bodies = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weekly-738-'));
   const bin = path.join(dir, 'bin');
@@ -71,8 +74,11 @@ function standIns(bodies = {}) {
   fs.mkdirSync(bin);
   fs.mkdirSync(trains);
   for (const [name, script] of [['pgrep', 'exit 1'], ['sleep', 'exit 0']]) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, 'gh'), ['#!/bin/sh', `echo "$*" >> "${path.join(dir, 'gh.log')}"`, `f="${trains}/\${2##*/}.md"`, 'if [ -f "$f" ]; then cat "$f"; else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi', ''].join('\n'), { mode: 0o755 });
-  for (const [n, text] of Object.entries(bodies)) fs.writeFileSync(path.join(trains, `${n}.md`), text);
+  fs.writeFileSync(path.join(bin, 'gh'), ['#!/bin/sh', `echo "$*" >> "${path.join(dir, 'gh.log')}"`, `f="${dir}/\${2##*/}.json"`, 'if [ -f "$f" ]; then cat "$f"; else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi', ''].join('\n'), { mode: 0o755 });
+  for (const [n, text] of Object.entries(bodies)) {
+    fs.writeFileSync(path.join(trains, `${n}.md`), text);
+    fs.writeFileSync(path.join(dir, `${n}.json`), restSaid(Number(n), text));
+  }
   const ghLog = () => (fs.existsSync(path.join(dir, 'gh.log')) ? fs.readFileSync(path.join(dir, 'gh.log'), 'utf8').trim().split('\n') : []);
   return { dir, bin, trains, ghLog, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
@@ -189,7 +195,7 @@ test('the gate, as a conductor runs it: it asks GitHub for its own train only', 
     assert.match(lastLine(own), /^GATE: WAIT \(usage unreadable/);
     assert.deepEqual(said(gate(698)), [], 'a train without the line: nothing said');
     assert.deepEqual(said(gate(703)), ["weekly window: train #703's issue could not be read, so its Weekly window line was not looked for: the weekly reserve holds"]);
-    assert.deepEqual(s.ghLog(), [699, 698, 703].map((n) => `api repos/${REPO}/issues/${n} --jq .body // ""`), 'one read per run, of the train named');
+    assert.deepEqual(s.ghLog(), [699, 698, 703].map((n) => `api repos/${REPO}/issues/${n}`), 'one read per run, of the train named');
   } finally {
     s.done();
   }
@@ -219,9 +225,9 @@ test('signal.mjs --weekly-window: one word for the gate, and never a wait', () =
   }
 
   const asked = [];
-  const w = readWeeklyWindow(699, { gh: (args) => (asked.push(args), BODIES[699]) });
+  const w = readWeeklyWindow(699, { gh: (args) => (asked.push(args), restSaid(699, BODIES[699])) });
   assert.ok(w.ignored);
-  assert.deepEqual(asked, [['api', `repos/${REPO}/issues/699`, '--jq', '.body // ""']]);
+  assert.deepEqual(asked, [['api', `repos/${REPO}/issues/699`]]);
   assert.throws(() => readWeeklyWindow(699, { gh: () => { throw new Error('HTTP 502'); } }), /HTTP 502/);
 });
 
@@ -318,7 +324,7 @@ test('a tick, to the real gate: the line on the issue decides', () => {
     // #2216: readAll over REST.
     const rest = restTrains({ board: issues })(args);
     if (rest != null) return rest;
-    if (q.includes('nodes { number state body')) return JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: [] } } } } });
+    if (carsAsked(q)) return carsSaid([]);
     throw new Error(`unexpected gh ${args.join(' ').slice(0, 120)}`);
   };
   const before = { ...process.env };

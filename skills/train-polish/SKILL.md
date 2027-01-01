@@ -107,7 +107,7 @@ findings issue's number comes in step 1, so the branch may be renamed then
 Bugs found by hand are what no reviewer and no test finds (that is why the
 mobile sweep is a gate at all), so the issue comes first, before any push.
 
-`gh issue create` bypasses templates; write the body yourself:
+`node rational-trains/train/host.mjs issue create` bypasses templates; write the body yourself:
 
 - **What was clicked:** the pages, dialogs and flows, the roles (the
   product's test accounts, read-only where it says so), the profiles (its
@@ -134,8 +134,8 @@ Then, as for any issue (`roadmap.md`, "Roadmap"): exactly one side label
 label (the highest finding's), the current phase's milestone, and, only
 where the deployment has a board (`RT_BOARD_NUMBER` is a number; `none` or
 unset is no board), the Roadmap
-board with its Status set explicitly (`gh project item-add`, then the Status
-field: a new item has none). With none the journal holds the state and nothing
+board with its Status set explicitly (`node rational-trains/train/host.mjs project item-add`,
+then the Status field: a new item has none). With none the journal holds the state and nothing
 is added.
 
 ## 2. The work is pushed: nothing stays local
@@ -143,7 +143,7 @@ is added.
 ```bash
 git status                                  # every change is yours and committed; nothing else is in the tree
 git push -u origin <branch>
-gh pr create --draft --base main --title "<type>(<scope>): <summary> (#<issue>)" --body "..."
+node rational-trains/train/host.mjs pr create --draft --base main --title "<type>(<scope>): <summary> (#<issue>)" --body "..."
 ```
 
 - The PR's base is the branch the work was cut from (usually `main`); step 4
@@ -235,9 +235,10 @@ a fragment and a version together, and never neither.
    `**Change:** fix` fragment whose issue has no such line;
    `**Locked test:** none: <why, three words or more>` where no test can show
    it, [Locked tests §1](/docs/designs/locked-tests.md#1-how-a-car-is-marked-as-a-bug-fix)). Link it as a sub-issue of the
-   train (`gh api -X POST repos/{owner}/{repo}/issues/<train>/sub_issues -F
-   sub_issue_id=<the issue's numeric id>`, the id from `gh api
-   repos/{owner}/{repo}/issues/<issue> --jq .id`), append its row at the end
+   train (`node rational-trains/train/host.mjs api -X POST
+   repos/{owner}/{repo}/issues/<train>/sub_issues -F
+   sub_issue_id=<the issue's numeric id>`, the id from
+   `node rational-trains/train/host.mjs api repos/{owner}/{repo}/issues/<issue> --jq .id`), append its row at the end
    of the train's plan table (`| N | #<issue>: <title> | — | <touches> | | ⏳ |`;
    the effort cell is generated, `node rational-trains/train/settings.mjs
    --train <train> --table --post`), and run `node
@@ -248,15 +249,15 @@ a fragment and a version together, and never neither.
    `git rebase --onto origin/train/<version> <the commit it was cut from>`,
    then `git -c rt.pushRewrite=<branch> push --force-with-lease` (the
    checkout's push guard refuses any other rewrite of a pushed branch, and
-   this names the one branch it lets through), and `gh pr edit <PR> --base
-   train/<version>`. Merging the train branch in instead would leave the
+   this names the one branch it lets through), and `node rational-trains/train/host.mjs pr edit <PR>
+   --base train/<version>`. Merging the train branch in instead would leave the
    car carrying any `main` commit the train branch has not merged yet, a
    hotfix's release files among them, and the queue refuses a car into a
    train branch that changes a release file.
 3. **Write the fragment** in its side's folder (above), commit, push.
 4. **Take it to Ready for Deployment as a lane would**, never further: the
    cloud test run (`rational-trains/ci/cloud-test.sh`, which records its own
-   run), `gh pr ready`, the
+   run), `node rational-trains/train/host.mjs pr ready`, the
    review by the `train-review` skill and its ladder, the car report
    (`car-report.mjs --pr <PR> --post`), which moves the car to Ready for
    Deployment when the tests are green and the last round blocks nothing.
@@ -278,14 +279,14 @@ a fragment and a version together, and never neither.
 2. The PR stays a **draft** against `main`: the train branch does not exist
    until the train starts. Say on the PR and on the next train's issue that
    its conductor retargets it once `train/<version>` is cut (`git merge
-   origin/train/<version>` into the car's branch, `gh pr edit --base`), then
+   origin/train/<version>` into the car's branch, `node rational-trains/train/host.mjs pr edit --base`), then
    reviews and releases it as any car.
 3. Nothing waits for that train: it starts on its own signal.
 
 ### Its own cart
 
 1. File the cart's control issue from `.github/ISSUE_TEMPLATE/autopilot-train.md`
-   (paste the body: `gh issue create` bypasses templates), `**Kind:** cart`,
+   (paste the body: `node rational-trains/train/host.mjs issue create` bypasses templates), `**Kind:** cart`,
    and **its `**Version:**` line first**: the next free fourth digit that no
    other formed train holds. The forming is the
    [`train-groom` skill](../train-groom/SKILL.md)'s, step by step, with the
@@ -329,8 +330,8 @@ a fragment and a version together, and never neither.
    Where the product holds the system as a copy (`rational-trains.copy`) or by its pin (`rational-trains.pin`),
    `--system` refuses: the hotfix leaves `rational-trains/` alone, and the
    system's fix is made and released in the system's own repository.
-4. **The cloud test run** (`rational-trains/ci/cloud-test.sh`), `gh pr
-   ready`, and **the car review**
+4. **The cloud test run** (`rational-trains/ci/cloud-test.sh`),
+   `node rational-trains/train/host.mjs pr ready`, and **the car review**
    by the `train-review` skill, its ladder and its car report. The PR's
    title stays `<polish|hotfix>: <summary> (#<issue>)`: the queue puts
    `v<version>` in front of it at the release.

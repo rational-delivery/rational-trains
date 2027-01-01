@@ -39,7 +39,7 @@ deployment's name reads as that deployment's car of the same number
 ([Quality metrics](/docs/designs/quality-metrics.md#the-worktree-prefix-per-deployment-1644)).
 
 **Every train starts from a control issue** (#492), from
-`.github/ISSUE_TEMPLATE/autopilot-train.md` (`gh issue create` bypasses
+`.github/ISSUE_TEMPLATE/autopilot-train.md` (`node rational-trains/train/host.mjs issue create` bypasses
 templates: paste the body yourself, here and for the close-out), its cars as
 sub-issues. **Form it with the
 [`train-groom` skill](../skills/train-groom/SKILL.md)** (#1039):
@@ -467,7 +467,8 @@ health finding is never pushed.
 
 **Times and ids in a train's comments are read, never written from memory**
 (#2140): a time from `date -u` or the record it comes from, a PR, commit, run
-or issue number from the board, `gh api` or `git`, at the moment of writing.
+or issue number from the board, `node rational-trains/train/host.mjs api` or `git`, at the
+moment of writing.
 A conductor's comments on train #698 carried times and ids typed from what it
 remembered; the weekly report and the car report's sections already read
 theirs.

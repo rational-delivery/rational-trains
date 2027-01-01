@@ -39,8 +39,8 @@ case "${1:-}" in run | run-train)
   [ -z "$account" ] || export CLOUDSDK_CORE_ACCOUNT=$account
   ;;
 esac
-node "$config" --render "$here/coverage-daily-build.json" > "$body"
-node "$config" --render "$here/nightly-train-build.json" > "$train"
+node "$here/cloud-checkout.mjs" "$here/coverage-daily-build.json" > "$body"
+node "$here/cloud-checkout.mjs" "$here/nightly-train-build.json" > "$train"
 # #2231 SK1: a runner published to RT_RUNNER_REGISTRY is pulled from there, never looked for in Artifact Registry and rebuilt.
 registry=$(node "$here/../lib/settings.mjs" runnerRegistry) || exit 1
 if [ -n "$registry" ] && [ "$registry" != none ]; then

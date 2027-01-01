@@ -37,7 +37,7 @@ test("[2609-a59470] the setup's import closure, as the selector reads it, is its
 
 // protects: a change to the core is judged by the tests that reach it, never by the setup
 test('[2609-ce4bd8] the settings, the config, gh and the board are not in the setup, env-names.mjs still is', () => {
-  for (const rel of ['lib/settings.mjs', 'lib/config.mjs', 'quality/gh.mjs', 'train/board-id.mjs']) {
+  for (const rel of ['lib/settings.mjs', 'lib/config.mjs', 'lib/code-host/github/gh/run.mjs', 'train/board-id.mjs']) {
     assert.ok(files.includes(`${prefix}${rel}`), rel);
     assert.equal(bySetup(rel), false, rel);
   }
@@ -131,7 +131,7 @@ function seenBy(dir, lines, flags) {
 // protects: a lane test that would write into the person's HOME, read their settings or call their gh, whatever it imports first
 test('[2609-b4e498] a test sees the made-up names, its own HOME and the stubs first on PATH, with the setup alone or the core before it', () => {
   const setup = `import ${JSON.stringify(hrefOf('lib/test-names.mjs'))};`;
-  const core = ['lib/config.mjs', 'lib/settings.mjs', 'quality/gh.mjs', 'train/board-id.mjs'].map((f) => `import ${JSON.stringify(hrefOf(f))};`);
+  const core = ['lib/config.mjs', 'lib/settings.mjs', 'lib/code-host/github/gh/run.mjs', 'train/board-id.mjs'].map((f) => `import ${JSON.stringify(hrefOf(f))};`);
   const lane = ['--import', hrefOf('lib/test-names.mjs')];
   /** @type {[string, string[], string[]][]} */
   const runs = [

@@ -6,13 +6,13 @@ import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 
 import { gcloudToken, ofRepo, query, writersColumns } from './journal.mjs';
-import { ghText } from './gh.mjs';
+import { hostText } from './host.mjs';
 import { carSummary, mySummary, rememberCostRows } from './car-summary.mjs';
 import { historyLine, updateHistory } from './history.mjs';
 import { diffFiles, humanHours, isReleaseHead, movedLines } from './human.mjs';
 import { boardOn } from './board.mjs';
-import { boardFields, completeFiles, itemState, roundsOf, writesFor } from './project-fields.mjs';
-import { writeValues } from '../lib/code-host/github/board.mjs';
+import { boardFields, completeFiles, itemState, prView, roundsOf, writesFor } from './project-fields.mjs';
+import { boards } from '../lib/code-host/hosts.mjs';
 import { LATE_COLUMNS, record } from './record.mjs';
 import { local } from './ride.mjs';
 import { myStatus, updateTrainStatus } from './train-status.mjs';
@@ -76,13 +76,11 @@ export function boardTotals(issues, { rows, carPrs }) {
 
 export const trainsOf = (changes) => [...new Set(changes.map((c) => c.train_issue ?? (isReleaseHead(c.head) ? c.car_issue : null)).filter(Boolean))].sort((a, b) => a - b);
 
-const prView = (pr, { gh }) => JSON.parse(gh(['pr', 'view', String(pr), '--json', 'files,headRefName,mergeCommit']));
-
 const inList = (prs) => prs.map(Number).filter(Number.isInteger).join(', ');
 
 // Throws when a write fails (the rows, a board write); the refreshes after it only warn.
-/** @param {{ prs?: (string | number)[], post?: boolean, gh?: typeof ghText, queryImpl?: typeof query, recordImpl?: typeof record, diffImpl?: typeof diffFiles, statusImpl?: typeof updateTrainStatus, hasStatusImpl?: typeof myStatus, summaryImpl?: typeof carSummary, hasSummaryImpl?: typeof mySummary, historyImpl?: typeof updateHistory, settleMs?: number, token?: string, log?: (s: string) => void, now?: () => string }} [opts] */
-export async function backfill({ prs = [], post = false, gh = ghText, queryImpl = query, recordImpl = record, diffImpl = diffFiles, statusImpl = updateTrainStatus, hasStatusImpl = myStatus, summaryImpl = carSummary, hasSummaryImpl = mySummary, historyImpl = updateHistory, settleMs = 15_000, token, log = (s) => process.stdout.write(`${s}\n`), now = () => new Date().toISOString() } = {}) {
+/** @param {{ prs?: (string | number)[], post?: boolean, gh?: typeof hostText, queryImpl?: typeof query, recordImpl?: typeof record, diffImpl?: typeof diffFiles, statusImpl?: typeof updateTrainStatus, hasStatusImpl?: typeof myStatus, summaryImpl?: typeof carSummary, hasSummaryImpl?: typeof mySummary, historyImpl?: typeof updateHistory, settleMs?: number, token?: string, log?: (s: string) => void, now?: () => string }} [opts] */
+export async function backfill({ prs = [], post = false, gh = hostText, queryImpl = query, recordImpl = record, diffImpl = diffFiles, statusImpl = updateTrainStatus, hasStatusImpl = myStatus, summaryImpl = carSummary, hasSummaryImpl = mySummary, historyImpl = updateHistory, settleMs = 15_000, token, log = (s) => process.stdout.write(`${s}\n`), now = () => new Date().toISOString() } = {}) {
   // Refused before any read: a dropped --pr left `WHERE pr IN ()` and a SQL error.
   const bad = prs.filter((pr) => !(Number.isInteger(Number(pr)) && Number(pr) > 0 && /^\d+$/.test(String(pr).trim())));
   if (bad.length) throw new Error(`--pr takes PR numbers, not ${bad.map((pr) => JSON.stringify(String(pr))).join(', ')}`);
@@ -158,7 +156,7 @@ export async function backfill({ prs = [], post = false, gh = ghText, queryImpl 
     for (const [issue, hours] of totals) {
       const { id: itemId, values: current } = itemState(issue, { gh });
       const was = current[FIELD] ?? null;
-      if (writeValues({ projectId, itemId, writes: writesFor({ fieldIds: { [FIELD]: fieldId }, values: { [FIELD]: hours }, current }) }, { gh })) {
+      if (boards.writeValues({ projectId, itemId, writes: writesFor({ fieldIds: { [FIELD]: fieldId }, values: { [FIELD]: hours }, current }) }, { gh })) {
         board.push({ issue, was, hours });
         log(`board #${issue}: ${FIELD} ${was ?? '–'} → ${hours}`);
       }

@@ -11,6 +11,7 @@ import { SYSTEM_FOLDER, systemRoot } from '../../../lib/system-root.mjs';
 import { catalog, CLAUDE_SETTINGS } from '../../../lib/plugin-settings.mjs';
 import { runCommand, trialFolder } from '../../../train/update-trial.mjs';
 import { update } from '../../../train/update.mjs';
+import { OWN_PR } from './gh-answers.mjs';
 import { copySystem } from './product.mjs';
 import { endTmux } from './session-tmux.mjs';
 
@@ -108,7 +109,7 @@ export const forge = (p) => {
     if (args[1] === 'view' && g.state === 'NONE') throw new Error(`no pull requests found for branch "${args[2]}"`);
     if (args[1] === 'create') return ((g.opened += 1), (g.state = 'OPEN'), `https://github.com/${PRODUCT}/pull/7\n`);
     if (args[1] === 'merge') return ((g.mergedAt = args[args.indexOf('--match-head-commit') + 1]), g.merge(), '');
-    if (args.includes('number,state,url,headRefOid')) return JSON.stringify({ number: 7, state: g.state, url: `https://github.com/${PRODUCT}/pull/7`, headRefOid: git(p.origin, 'rev-parse', `refs/heads/${BRANCH}`) });
+    if (args.includes('number,state,url,headRefOid') || args.includes(OWN_PR)) return JSON.stringify({ number: 7, state: g.state, url: `https://github.com/${PRODUCT}/pull/7`, headRefOid: git(p.origin, 'rev-parse', `refs/heads/${BRANCH}`) });
     if (args.includes('state')) return `${g.state}\n`;
     throw new Error(`gh: unexpected ${args.join(' ')}`);
   };

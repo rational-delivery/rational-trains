@@ -4,9 +4,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 
-import { githubActions } from '../ci/policy/github-actions.mjs';
-import { ciRisks, riskText } from '../ci/policy/port.mjs';
 import { compareFile, espreeAt, messageOnly, yamlCommentsOnly } from '../ci/static/comment-only.mjs';
+import { portsOf, productRepo } from '../lib/code-host/hosts.mjs';
+import { ciRisks, riskText } from '../lib/code-host/port.mjs';
 import { isTestPath } from '../lib/paths-of-tests.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
 import { GATE_NAMES, NONE, parseEnvLines, PRODUCT_FILE, SYSTEM_FILE } from '../lib/settings.mjs';
@@ -26,6 +26,8 @@ export { pathTrips, productPaths } from './tripwire-scope.mjs';
 /** @typedef {(cmd: string, args: string[]) => string} Sh */
 /** @typedef {import('./render.mjs').Step} Step */
 /** @typedef {import('./tripwire-scope.mjs').Trip} Trip */
+/** @typedef {import('../lib/code-host/port.mjs').Ci} Ci */
+/** @typedef {import('../lib/code-host/port.mjs').Refusal} Refusal */
 
 const STEP = 'Tripwire ';
 /** #2167: a step the queue journalled done itself, which a later run judges again rather than reuse. */
@@ -265,23 +267,35 @@ function pinRisks(sh, base, head) {
   }
 }
 
-/** #2193: what still holds a trip under RT_AUTOPILOT=full, in words. @param {{ trips: Trip[], base: string, head: string, sh: Sh, ciPolicy: import('../ci/policy/port.mjs').CiPolicy, prefix?: string }} o */
-function securityOf({ trips, base, head, sh, ciPolicy, prefix = systemPrefix() }) {
+/**
+ * What the CI's own policy says the changed workflow files risk, in words; one it cannot judge is a risk itself, never none (#2911).
+ * @param {{ trips: Trip[], files: string[], read: (side: 'base' | 'head', file: string) => string | null, ci: Ci }} o
+ */
+function workflowRisks({ trips, files, read, ci }) {
+  const flows = files.filter((f) => trips.some((t) => t.kind === 'workflow' && t.path === f));
+  const policy = ci.policy();
+  if (!policy.ok) return flows.map((f) => `${f} cannot be judged (${why(/** @type {Refusal} */ (policy).reason)})`);
+  const unjudged = flows.filter((f) => !policy.value.owns(f)).map((f) => `${f} is a workflow file ${policy.value.host}'s policy does not judge`);
+  return [...unjudged, ...ciRisks({ policy: policy.value, files, read }).map(riskText)];
+}
+
+/** #2193: what still holds a trip under RT_AUTOPILOT=full, in words. @param {{ trips: Trip[], base: string, head: string, sh: Sh, ci: Ci, prefix?: string }} o */
+function securityOf({ trips, base, head, sh, ci, prefix = systemPrefix() }) {
   const files = [...new Set(trips.map((t) => t.path))];
   const read = (/** @type {'base' | 'head'} */ side, /** @type {string} */ file) => shownAt(sh, side === 'base' ? base : head, file);
   const pinned = files.includes(PIN_FILE);
   const settings = [PRODUCT_FILE, ...(pinned ? [] : [`${prefix}${DEFAULTS}`])].filter((f) => files.includes(f)).flatMap((f) => settingsRisks(read('base', f), read('head', f), f));
   const decisions = files.filter((f) => f === decisionsAt(sh, base)).map((f) => `${f} holds the owner's check decisions (RT_CHECK_DECISIONS)`);
-  return [...settings, ...(pinned ? pinRisks(sh, base, head) : []), ...decisions, ...ciRisks({ policy: ciPolicy, files, read }).map(riskText)];
+  return [...settings, ...(pinned ? pinRisks(sh, base, head) : []), ...decisions, ...workflowRisks({ trips, files, read, ci })];
 }
 
 /**
  * #2193: the trip's reasons and whether it is routine: under RT_AUTOPILOT=full with no security change.
- * @param {{ trips: Trip[], base: string, head: string, sh: Sh, autopilot?: 'soft' | 'full' | null, ciPolicy?: import('../ci/policy/port.mjs').CiPolicy, prefix?: string }} o
+ * @param {{ trips: Trip[], base: string, head: string, sh: Sh, autopilot?: 'soft' | 'full' | null, ci: Ci, prefix?: string }} o
  */
-function modeOf({ trips, base, head, sh, autopilot, ciPolicy = githubActions, prefix }) {
+function modeOf({ trips, base, head, sh, autopilot, ci, prefix }) {
   const full = (autopilot ?? autopilotAt({ base, sh, prefix })) === 'full';
-  const security = full ? securityOf({ trips, base, head, sh, ciPolicy, prefix }) : [];
+  const security = full ? securityOf({ trips, base, head, sh, ci, prefix }) : [];
   return { routine: full && !security.length, reasons: `${reasonsOf(trips)}${security.length ? `; under RT_AUTOPILOT=full, a security change: ${security.join('; ')}` : ''}` };
 }
 
@@ -352,6 +366,13 @@ function newStep({ train, car, pr, key, trips, all, expected, owners, now }) {
   return manualStepRow({ train, step: id, status: expected.ok ? 'done' : 'open', issue: train, ordinal, title: `${STEP}${key}: PR #${pr} of #${car} ${what}`, why, owner: owners ? owners.join(',') : 'owner', ts: now, kind: 'decision', source: 'tripwire', recordedAt: now });
 }
 
+/** Each path's kind, by the folders the CI says its workflows are in; a list that cannot be read holds the car (#2911). @param {Ci} ci */
+function kindsOver(ci) {
+  const folders = ci.workflowFolders();
+  if (folders.ok) return pathTrips({ folders: folders.value });
+  throw Object.assign(new Error(`the tripwire cannot tell which files are the CI's workflows (${why(/** @type {Refusal} */ (folders).reason)}): nothing was released; run the queue again`), { step: 'start', tripwire: false });
+}
+
 /**
  * The queue's last start hold into a train branch (#1980): a car its diff trips passes on a step the owner cleared or on
  * the owner's line in the go, else its step opens and the car is held; a car that trips nothing reads and writes nothing.
@@ -359,13 +380,13 @@ function newStep({ train, car, pr, key, trips, all, expected, owners, now }) {
  * @param {{ car: number, train: number, pr: number, base: string, head: string, files: string[], sh: Sh, log: (line: string) => void, dryRun?: boolean,
  *   env?: NodeJS.ProcessEnv, owners?: string[] | null, kindOf?: (file: string) => Trip['kind'] | null, steps?: (train: number) => Promise<Step[]>,
  *   inputs?: (train: number) => Promise<Map<string, string>>, write?: (rows: Record<string, any>[]) => Promise<{ ok: boolean, error?: string }>, now?: string,
- *   autopilot?: 'soft' | 'full' | null, ciPolicy?: import('../ci/policy/port.mjs').CiPolicy, parser?: Parser, prefix?: string }} o
+ *   autopilot?: 'soft' | 'full' | null, ci?: Ci, parser?: Parser, prefix?: string }} o
  */
-export async function checkTripwire({ car, train, pr, base, head, files, sh, log, dryRun = false, env = process.env, owners = ownersNow(), kindOf = pathTrips(), steps = journalSteps, inputs = trainInputs, write = writeSteps, now = new Date().toISOString(), autopilot, ciPolicy, parser, prefix }) {
+export async function checkTripwire({ car, train, pr, base, head, files, sh, log, dryRun = false, env = process.env, owners = ownersNow(), ci = portsOf(productRepo(), { sh }).ci, kindOf = kindsOver(ci), steps = journalSteps, inputs = trainInputs, write = writeSteps, now = new Date().toISOString(), autopilot, parser, prefix }) {
   const decisions = decisionsAt(sh, base);
   const trips = tripsOf({ files, kindOf: (f) => (f === decisions ? 'policy' : kindOf(f)), base, head, sh, parser });
   if (!trips.length) return log('== tripwire: nothing in the diff trips it');
-  const { routine, reasons } = modeOf({ trips, base, head, sh, autopilot, ciPolicy, prefix });
+  const { routine, reasons } = modeOf({ trips, base, head, sh, autopilot, ci, prefix });
   /** @type {Hold} */
   const hold = (route, owner = true) => {
     throw Object.assign(new Error(`the tripwire holds PR #${pr} of #${car} for the owner (${whoOf(owners)}): it changes ${reasons}. ${route}`), { step: 'start', tripwire: owner });

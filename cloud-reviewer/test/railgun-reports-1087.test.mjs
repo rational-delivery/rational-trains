@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { accountSaid, COMMENTED, commentsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -180,8 +181,9 @@ test('#1087 the Quality history: speed, quality and cost by train, under the tra
     calls.push(args.join(' '));
     if (args[0] === 'issue' && args[1] === 'list' && args.includes(DISCOVERY_LABEL)) return JSON.stringify([{ number: 773, labels: [{ name: DISCOVERY_LABEL }] }]);
     if (args[0] === 'issue' && args[1] === 'list' && args.includes('quality-history')) return JSON.stringify([{ number: 557, body: `${HISTORY_MARK}\nold` }]);
-    if (args[0] === 'api' && args[1] === 'user') return 'me';
+    if (args[0] === 'api' && args[1] === 'user') return accountSaid('me');
     if (args[0] === 'api' && args[1] === '--paginate') return '';
+    if (args[1] === 'comment') return COMMENTED;
     return '[]';
   };
   const dry = await updateHistory({ token: 't', queryImpl, syncImpl: async () => ({ ok: true }), now: NOW, ghImpl });
@@ -211,16 +213,16 @@ test("#1087 #773's comment: found by its label, never the history (told apart by
   const gh = (existing) => (args, input) => {
     calls.push({ args, input });
     if (args[1] === 'list') return JSON.stringify([{ number: 773, labels: [{ name: DISCOVERY_LABEL }] }]);
-    if (args[1] === 'user') return 'me';
-    if (args[1] === '--paginate') return existing.map((c) => JSON.stringify(c)).join('\n');
-    return '';
+    if (args[1] === 'user') return accountSaid('me');
+    if (args[1] === '--paginate') return commentsSaid(existing);
+    return args[1] === 'comment' ? COMMENTED : '';
   };
   const body = `${SLICES_MARK}\nnew`;
   assert.deepEqual(postDiscovery(body, { ghImpl: gh([{ id: 5, login: 'someone', body: `${SLICES_MARK}\nnot mine` }, { id: 9, login: 'me', body: `${SLICES_MARK}\nold` }]) }), { ok: true, issue: 773, edited: true });
-  assert.deepEqual(calls.at(-1).args, ['api', '-X', 'PATCH', 'repos/{owner}/{repo}/issues/comments/9', '-f', `body=${body}`]);
+  assert.deepEqual(calls.at(-1), { args: ['api', '-X', 'PATCH', 'repos/example-owner/example-repo/issues/comments/9', '--input', '-'], input: JSON.stringify({ body }) });
   calls.length = 0;
   assert.deepEqual(postDiscovery(body, { ghImpl: gh([]) }), { ok: true, issue: 773, edited: false });
-  assert.deepEqual(calls.at(-1), { args: ['issue', 'comment', '773', '--body-file', '-'], input: body });
+  assert.deepEqual(calls.at(-1), { args: ['issue', 'comment', '773', '--repo', 'example-owner/example-repo', '--body-file', '-'], input: body });
   assert.ok(!calls.some((c) => c.args.includes('edit')), 'never the issue body');
   const failed = postDiscovery(body, { ghImpl: () => { throw new Error('gh: HTTP 502'); } });
   assert.deepEqual(failed, { ok: false, error: 'gh: HTTP 502' });

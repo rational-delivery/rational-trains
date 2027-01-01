@@ -10,6 +10,7 @@ import { ingestInputs, onceEach, readRoad, STATE_FILE } from '../../train/ingest
 import { checkGo, digestOf, goVerdict } from '../../train/plan-digest.mjs';
 import { goCheckOf, goWaitOf } from '../../train/status/go-wait.mjs';
 import { restTrains } from './fixtures/rest-trains.mjs';
+import { carsAsked, carsSaid } from './fixtures/issue-gh.mjs';
 
 const TRAIN = 92196;
 const DONE = 92197;
@@ -64,7 +65,7 @@ function station(t, initial = new Map()) {
         createdAt: T0, author: { login: 'owner' }, body,
         userContentEdits: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: edits.map((e) => ({ id: e.id, editedAt: e.at, editor: { login: e.by }, diff: e.body })) },
       } });
-      if (q.includes('subIssues')) return repository({ issue: { subIssues: { nodes: subs } } });
+      if (carsAsked(q)) return carsSaid(subs);
       const answer = rest(args);
       assert.notEqual(answer, null, `unexpected GitHub read: ${args.join(' ')}`);
       return answer;

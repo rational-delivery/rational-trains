@@ -2,6 +2,7 @@
 import '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { accountSaid, COMMENTED } from './fixtures/issue-gh.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,7 +34,8 @@ test('#1381 history off with v_costs throwing: ok, and the discovery comment pos
   const gh = (/** @type {string[]} */ args) => {
     calls.push(args);
     if (args[1] === 'list') return args.includes(DISCOVERY_LABEL) ? JSON.stringify([{ number: 77, labels: [] }]) : '[]';
-    return args[0] === 'api' && args[1] === 'user' ? 'me' : '';
+    if (args[1] === 'comment') return COMMENTED;
+    return args[1] === 'user' ? accountSaid('me') : '';
   };
   const r = await updateHistory({ post: true, token: 't', queryImpl, syncImpl: async () => ({ ok: true }), ghImpl: gh, on: () => false });
   assert.equal(r.ok, true, r.error);

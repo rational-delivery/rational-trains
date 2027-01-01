@@ -2,6 +2,7 @@
 import '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { accountSaid, carsSaid, COMMENTED, commentsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 import { rideBars, gantt, carSections, carRide, renderStatus, staleStatus, label, span, local, STATUS_MARK } from '../../quality/ride.mjs';
 import { subIssues, assembleCars, updateTrainStatus, runEvents } from '../../quality/train-status.mjs';
 import { nowState } from '../../quality/summary.mjs';
@@ -166,19 +167,18 @@ test('the cars are the train issue\'s sub-issues, from recorded API JSON', () =>
   const calls = [];
   const gh = (args) => {
     calls.push(args[0]);
-    if (args[0] === 'repo') return { owner: { login: 'example-owner' }, name: 'example-repo', url: REPO };
-    return { data: { repository: { issue: { subIssues: { nodes: ISSUES } } } } };
+    return carsSaid(ISSUES);
   };
   assert.deepEqual(subIssues(485, { gh }), { repoUrl: REPO, issues: ISSUES, planned: null });
-  assert.deepEqual(calls, ['repo', 'api']);
-  assert.throws(() => subIssues(1, { gh: (args) => (args[0] === 'repo' ? { owner: { login: 'o' }, name: 'r', url: REPO } : { data: { repository: { issue: null } } }) }), /no issue #1/);
+  assert.deepEqual(calls, ['api']);
+  assert.throws(() => subIssues(1, { gh: () => ({ data: { repository: { issue: null } } }) }), /no issue #1/);
 });
 
 // protects: [1829-66acc4] the open manual tail #1546 shown as "Next: car 23, not started" while the release ran (#1485)
 test('[1829-66acc4] a sub-issue with no plan row is a manual tail: the Now line names it as one, never as the next car', () => {
   const body = ['| # | car | depends on |', '|---|---|---|', '| 1 | #497 Drawer (with #499) | — |', '| 2 | #486 Quality | #497 |'].join('\n');
   const subs = [ISSUES[0], ISSUES[2], { number: 1546, title: 'Manual tail of #485', state: 'OPEN' }];
-  const gh = (args) => (args[0] === 'repo' ? { owner: { login: 'example-owner' }, name: 'example-repo', url: REPO } : { data: { repository: { issue: { body, subIssues: { nodes: subs } } } } });
+  const gh = () => carsSaid(subs, { body });
   const { issues, planned } = subIssues(485, { gh });
   assert.deepEqual(planned, [497, 499, 486], 'an issue a row carries is planned too');
   const live = [{ event_id: 'l', stage: 'production_verified', ts: NOW }];
@@ -194,12 +194,12 @@ test('[1829-66acc4] a sub-issue with no plan row is a manual tail: the Now line 
 
 const ghStub = ({ existing = null } = {}) => {
   const calls = [];
-  const sub = (args) => (args[0] === 'repo' ? { owner: { login: 'example-owner' }, name: 'r', url: REPO } : { data: { repository: { issue: { subIssues: { nodes: ISSUES } } } } });
+  const sub = () => carsSaid(ISSUES);
   const raw = (args) => {
     calls.push(args.slice(0, 3).join(' '));
-    if (args[1] === 'user') return 'example-owner';
-    if (args[1] === '--paginate') return existing ? JSON.stringify({ id: 77, body: existing, login: 'example-owner' }) : '';
-    return '';
+    if (args[1] === 'user') return accountSaid('example-owner');
+    if (args[1] === '--paginate') return existing ? commentsSaid([{ id: 77, body: existing, login: 'example-owner' }]) : '';
+    return args[1] === 'comment' ? COMMENTED : '';
   };
   return { calls, sub, raw };
 };

@@ -18,6 +18,7 @@ import { LOCAL_SETTINGS, runCommand, trialFolder } from '../../train/update-tria
 import { update } from '../../train/update.mjs';
 import { DRY_NOTHING, MACHINE, migrateMachine, MIGRATION_FLOOR, migrateOwnMachine, migrateProductFile, migrateSettings } from '../../train/update-migrate.mjs';
 import { copySystem } from './fixtures/product.mjs';
+import { branchPr, OWN_PR } from './fixtures/gh-answers.mjs';
 
 const BLANK = fileURLToPath(new URL('fixtures/blank-product', import.meta.url));
 const SOURCE = 'example-owner/example-system';
@@ -128,6 +129,7 @@ const github = (p, system = SYSTEM) => {
       return 'https://github.com/example-owner/example-product/pull/7\n';
     }
     if (args[0] === 'pr' && args[1] === 'merge') return (g.merge(), '');
+    if (args[0] === 'pr' && args.includes(OWN_PR)) return branchPr(g);
     if (args[0] === 'pr' && args[1] === 'view') return g.merged ? 'MERGED\n' : 'OPEN\n';
     throw new Error(`gh: unexpected ${args.join(' ')}`);
   };

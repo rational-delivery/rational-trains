@@ -26,12 +26,13 @@ import { loadConfig } from '../lib/config.mjs';
 import { obsoleteOf, skipLine } from '../lib/deployment-obsolete.mjs';
 import { isRelease } from '../lib/release.mjs';
 import { PIN_FILE, PIN_SINCE } from '../lib/pin.mjs';
-import { isNewer, ownVersion, parseRemote, primaryCheckout } from '../lib/settings.mjs';
+import { isNewer, ownVersion, primaryCheckout } from '../lib/settings.mjs';
 import { releaseAt } from '../lib/system-at.mjs';
 import { FACTORY_REPO } from '../lib/system-root.mjs';
 import { keepUpdate, ledgerFile, moveSources, readLedger, readsThreeParts, sourceMoves } from '../lib/update-migrations.mjs';
-import { ghText } from '../quality/gh.mjs';
 import { activate as activateRelease } from './activate.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
+import { repoAt } from '../lib/code-host/source.mjs';
 import { quote } from '../lib/command-result.mjs';
 import { config } from './dispatch-kick.mjs';
 import { CALL_LIMIT_MS } from './release-queue.mjs';
@@ -42,9 +43,11 @@ import { isMove } from './move-words.mjs';
 import { idOf, moveCommand, movedAlready, movedMarkdown, movedNotes, moveStand, moveStands, othersOf, stepSaysMove, trialMove, wordOf } from './update-move.mjs';
 import { dropCommands, dropRemote, keptRun, LOCAL_SETTINGS, onOrigin, runCommand, STEPS, trial, trialOf, trialPlace } from './update-trial.mjs';
 import { outsideScopes, servesTeammates } from './update-plugin.mjs';
-import { begins, behindMain, beyond, earlierRun, end, firstOf, gitSteps, holdRefused, hookFollows, JOB_SYNC, keepHead, keepNewerNames, keptAfter, lastJson, logDiscard, machine, machineStep, mayMerge, newOutcome, NO_REPO, notDeployedHere, outcome, outcomeLine, ownCheck, ownGh, pinUnwritten, pinWritten, prOf, pushOwn, QUEUE, queueCommand, reasonOf, recordNames, refuseIfRuns, RELEASE_STEP, releaseStep, releaseThroughQueue, runtimeRefused, settle, standing, startRefused, stateOf, teammatesDown, toCheck, trialSaid, unfinished, unmoved, untaken, versionOf } from './update-run.mjs';
+import { firstOf, NO_REPO, ownHost, ownWords, prOf, reasonOf, stateOf } from './update-pr.mjs';
+import { begins, behindMain, beyond, earlierRun, end, gitSteps, holdRefused, hookFollows, JOB_SYNC, keepHead, keepNewerNames, keptAfter, lastJson, logDiscard, machine, machineStep, mayMerge, newOutcome, notDeployedHere, outcome, outcomeLine, ownCheck, pinUnwritten, pinWritten, pushOwn, QUEUE, queueCommand, recordNames, refuseIfRuns, RELEASE_STEP, releaseStep, releaseThroughQueue, runtimeRefused, settle, standing, startRefused, teammatesDown, toCheck, trialSaid, unfinished, unmoved, untaken, versionOf } from './update-run.mjs';
 
-export { BRIDGE, NO_REPO } from './update-run.mjs';
+export { NO_REPO } from './update-pr.mjs';
+export { BRIDGE } from './update-run.mjs';
 
 const USAGE = 'node rational-trains/train/update.mjs [--check] [--to v<version> | --move pin|copy] [--source <owner/repo>] [--yes | --unattended] [--machine] [--json] [--root DIR]';
 export const MACHINE_AGAIN = `node ${SYSTEM_DIR}/train/update.mjs --machine`;
@@ -185,14 +188,14 @@ const COPY_ONLY = 'a copy update, not a release of the app (RT_COPY_UPDATE_RELEA
 /** @param {Release} r */
 const releasedLine = (r) => (r.version ? `Released as v${r.version} through the product's own queue (\`${SYSTEM_DIR}/${QUEUE}\`): its version, both notes, its cloud run and its checks.` : `Merged through the product's own queue (\`${SYSTEM_DIR}/${QUEUE}\`) as ${COPY_ONLY}: its cloud run, its checks, and the copy verified at the merge.`);
 
-/** @param {(dir: string, args: string[]) => { status: number | null, stdout: string }} git @param {string} root @returns {string | null} owner/name */
-function productRepo(git, root) {
+/** The origin's repository, owner/name, and its host. @param {(dir: string, args: string[]) => { status: number | null, stdout: string }} git @param {string} root @param {Parameters<typeof repoAt>[1]} hosts */
+function productRepo(git, root, hosts) {
   for (const args of [['remote', 'get-url', 'origin'], ['config', '--get', 'remote.origin.url']]) {
     const r = git(root, args);
-    const remote = r.status === 0 ? parseRemote(r.stdout) : null;
-    if (remote) return `${remote.owner}/${remote.name}`;
+    const at = r.status === 0 ? repoAt(r.stdout, hosts) : null;
+    if (at) return at;
   }
-  return null;
+  return { repo: null, host: null };
 }
 
 /**
@@ -219,9 +222,9 @@ function sourceBack(worktree, stand, files, log) {
 }
 
 /**
- * @param {{ root: string, check?: boolean, to?: string, move?: import('./upgrade-record.mjs').Move, source?: string, yes?: boolean, unattended?: boolean, machine?: boolean, json?: boolean, gh?: (args: string[]) => string,
+ * @param {{ root: string, check?: boolean, to?: string, move?: import('./upgrade-record.mjs').Move, source?: string, yes?: boolean, unattended?: boolean, machine?: boolean, json?: boolean, gh?: import('./copy-offer.mjs').Gh, hosts?: Parameters<typeof repoAt>[1],
  *   run?: Run, env?: NodeJS.ProcessEnv, home?: string, deployment?: string | null, from?: string, ask?: (q: string) => Promise<boolean>,
- *   log?: (line: string) => void, tests?: Child, queue?: Child, activate?: typeof activateRelease, sync?: Sync, receiver?: Receiver }} o `from` fetches the release from a local repository, as copy-refresh.mjs --from does
+ *   log?: (line: string) => void, tests?: Child, queue?: Child, activate?: typeof activateRelease, sync?: Sync, receiver?: Receiver }} o `from` fetches the release from a local repository, as copy-refresh.mjs --from does; `hosts`: those the product may be on, every one this release knows unless given
  * @returns {Promise<number>}
  */
 export async function update(o) {
@@ -259,19 +262,19 @@ async function updateHere(o, out) {
 
 /** The run's context, its defaults filled in. @param {Parameters<typeof update>[0]} o @param {Outcome} out @returns {Here} */
 function hereOf(o, out) {
-  const { root, gh = (args) => ghText(args), run = runCommand, env = process.env, log = console.log, ask = askTerminal, tests = cloudTests, queue = releaseQueue, activate = activateRelease, sync = jobSync, receiver = receiverDeploy } = o;
+  const { root, gh, run = runCommand, env = process.env, log = console.log, ask = askTerminal, tests = cloudTests, queue = releaseQueue, activate = activateRelease, sync = jobSync, receiver = receiverDeploy } = o;
   const { home, ticks, claudeHome } = homesOf(o.home, env);
   const deployment = o.deployment === undefined ? deploymentOf(env, root) : o.deployment;
   // The pre-push hook's guard refuses a root that does not hold the pushing worktree: #2546
   const git = (/** @type {string} */ dir, /** @type {string[]} */ args) => run('git', ['-C', dir, ...args], { env: { RT_PRODUCT_ROOT: dir } });
   const base = primaryCheckout(root) ?? root;
-  const repo = productRepo(git, root);
+  const { repo, host } = productRepo(git, root, o.hosts);
   // Asked again at each use: the machine step's state move leaves a link at the old name, which a rename would replace.
   const ledger = () => ledgerFile(home, deployment);
   const open = readLedger(ledger()).update ?? null;
   // The update the machine step migrates: #561
   const pending = o.machine ? open : null;
-  return { o, root, gh, run, env, log, ask, tests, queue, activate, sync, receiver, home, ticks, claudeHome, deployment, git, base, repo, ledger, open, pending, runtime: null, stand: null, atRoot: false, again: o.move ? moveCommand(o.move, idOf(deployment)) : '', back: o.move === 'pin' ? moveCommand('copy', idOf(deployment)) : null, from: '', s: null, refresh: '', stepped: null, t: null, local: null, since: '', recorded: false, pinned: repo ? `GH_REPO=${quote(repo)}` : '', hasStep: false, settingsBack: false, out, begun: '', kept: null, withheld: '', unhealthy: '', held: false, move: o.move ?? null, mainKind: null };
+  return { o, root, gh, host, run, env, log, ask, tests, queue, activate, sync, receiver, home, ticks, claudeHome, deployment, git, base, repo, ledger, open, pending, runtime: null, stand: null, atRoot: false, again: o.move ? moveCommand(o.move, idOf(deployment)) : '', back: o.move === 'pin' ? moveCommand('copy', idOf(deployment)) : null, from: '', s: null, refresh: '', stepped: null, t: null, local: null, since: '', recorded: false, pinned: repo ? `GH_REPO=${quote(repo)}` : '', hasStep: false, settingsBack: false, out, begun: '', kept: null, withheld: '', unhealthy: '', held: false, move: o.move ?? null, mainKind: null };
 }
 
 /** @param {Here} u */
@@ -751,13 +754,14 @@ const trialTail = (t, released) => ['', '### The trial', '', '```text', ...t.lin
 /** The update's PR on the product's repository: its number, or why there is none. @param {Here} u @param {string} title @param {Release | null} released @returns {{ n?: string, url: string, why: string }} */
 function openPr(u, title, released) {
   const tail = trialTail(u.t, released);
-  let url;
   try {
-    url = ownGh(u, ['pr', 'create', '--base', 'main', '--head', u.t.branch, '--title', title, '--body', `${u.move ? movedMarkdown(u) : changesMarkdown(u.stand, MARKDOWN_CAP - tail.length, contextOf(u.root, u.o.source, u.env))}${tail}`]).trim().split('\n').at(-1) ?? '';
+    const { number, url } = valueOf(ownHost(u).openPr({ base: 'main', branch: u.t.branch, title, body: `${u.move ? movedMarkdown(u) : changesMarkdown(u.stand, MARKDOWN_CAP - tail.length, contextOf(u.root, u.o.source, u.env))}${tail}` }));
+    return { n: String(number), url, why: '' };
   } catch (error) {
-    return { url: '', why: `gh pr create failed: ${reasonOf(error)}` };
+    const { newPr, noLink } = ownWords(u);
+    const printed = noLink(error);
+    return { url: '', why: `${newPr} ${printed === null ? `failed: ${reasonOf(error)}` : `printed no PR link: ${printed}`}` };
   }
-  return { n: /\/pull\/(\d+)/.exec(url)?.[1], url, why: `gh pr create printed no PR link: ${url.slice(0, 160)}` };
 }
 
 /** @param {Here} u @param {string} n */
@@ -799,7 +803,7 @@ async function changeRoute(u) {
 }
 
 /** The merge by hand, as this update makes it. @param {Here} u @param {string} n */
-const mergeCommand = (u, n) => (u.kept?.released ? queueCommand(u, n) : `gh pr merge ${n} --merge -R ${u.repo}`);
+const mergeCommand = (u, n) => (u.kept?.released ? queueCommand(u, n) : ownWords(u).mergePr(n, String(u.repo)));
 
 /** The PR left open, and what is left to merge it. @param {Here} u @param {{ n: string, url: string }} pr @param {string} why @param {{ code?: number, because?: string }} [o] code: 1 failed, 0 waits */
 function keep(u, { n, url }, why, { code = 0, because = why } = {}) {
@@ -812,12 +816,8 @@ function keep(u, { n, url }, why, { code = 0, because = why } = {}) {
 
 /** @param {Here} u @param {{ n: string, url: string }} pr */
 function mergeNow(u, pr) {
-  let refused = null;
-  try {
-    ownGh(u, ['pr', 'merge', pr.n, '--merge', '--match-head-commit', String(u.kept?.head)]);
-  } catch (error) {
-    refused = reasonOf(error);
-  }
+  const merged = ownHost(u).merge(Number(pr.n), String(u.kept?.head));
+  const refused = merged.ok ? null : reasonOf(/** @type {import('../lib/code-host/port.mjs').Refusal} */ (merged).cause);
   const state = stateOf(u, pr.n);
   if (state !== 'MERGED') return keep(u, pr, `not merged (${refused ?? state})`, { code: 1 });
   u.s.did.push(`PR #${pr.n}: merged`);

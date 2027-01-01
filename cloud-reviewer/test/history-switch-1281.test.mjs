@@ -48,7 +48,7 @@ test('#1281 the setting: on unless it says off, registered on or off', () => {
 
 // protects: off, the train status's Earlier trains points at the Factory Center, never #97
 test('#1281 Earlier trains: the Factory Center when off, #97 when on', () => {
-  const gh = () => 'https://github.com/example-owner/example-repo/issues/97';
+  const gh = () => [{ url: 'https://github.com/example-owner/example-repo/issues/97' }];
   assert.equal(earlierTrains({ gh, on: () => false }), FACTORY_CENTER);
   assert.deepEqual(earlierTrains({ gh, on: () => true }), { name: 'Quality history', url: 'https://github.com/example-owner/example-repo/issues/97' });
   assert.equal(earlierTrains({ gh: () => '', on: () => true }), null);

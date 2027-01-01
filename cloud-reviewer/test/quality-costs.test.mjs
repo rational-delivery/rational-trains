@@ -200,7 +200,7 @@ test('project-fields: a release PR, and a PR with moved lines', async () => {
     const seen = [];
     const moved = await run({ branch: 'feat/1-x', view: { files, headRefName: 'feat/1-x', mergeCommit: { oid: 'abc1234' } }, diffImpl: (sha) => (seen.push(sha), [{ path: 'tools/a.mjs', added: block, deleted: block }]) });
     assert.deepEqual([moved.row.human_hours, seen], [4.5, ['abc1234']]);
-    const unread = await run({ branch: 'feat/1-x', view: { files, headRefName: 'feat/1-x' }, diffImpl: () => null });
+    const unread = await run({ branch: 'feat/1-x', view: { files, headRefName: 'feat/1-x', mergeCommit: null }, diffImpl: () => null });
     assert.equal(unread.row.human_hours, 32.5);
   } finally {
     process.stderr.write = quiet;
@@ -324,7 +324,7 @@ test('project-fields: a redone car, totals in memory, a missing transcript', asy
   const written = [];
   const recordImpl = async (t) => (written.push(...t.car_costs), { ok: true });
   const queryImpl = (stored) => async (sql) => (sql.includes('FROM `{{project}}.{{dataset}}.cars_latest`') ? [{ pr: '548', opened_at: '1791360000' }] : sql.includes('pr != 549') ? [older] : stored);
-  const gh = (args) => (args[1] === 'view' && args[0] === 'pr' ? JSON.stringify({ files: [] }) : args[0] === 'project' && args[1] === 'view' ? 'P' : args[0] === 'project' ? JSON.stringify({ fields: Object.keys(FIELDS).map((name, i) => ({ name, id: `F${i}` })) }) : args[0] === 'issue' ? 't' : JSON.stringify({ data: { repository: { issue: { url: 'u', projectItems: { nodes: [{ id: 'I', project: { number: 2 } }] } } } } }));
+  const gh = (args) => (args[1] === 'view' && args[0] === 'pr' ? JSON.stringify({ files: [], headRefName: 'feat/1-x', mergeCommit: null }) : args[0] === 'project' && args[1] === 'view' ? 'P' : args[0] === 'project' ? JSON.stringify({ fields: Object.keys(FIELDS).map((name, i) => ({ name, id: `F${i}` })) }) : args[0] === 'issue' ? 't' : JSON.stringify({ data: { repository: { issue: { url: 'u', projectItems: { nodes: [{ id: 'I', project: { number: 2 } }] } } } } }));
   const sessionsImpl = async () => new Map([[488, { requests: 151, costUsd: 12.62, unpriced: 0 }]]);
   const errs = [];
   const write = process.stderr.write;
@@ -348,7 +348,7 @@ test('project-fields: an older unknown session, and a PR with no row yet', async
   const car = { pr: 549, car_issue: 488, train_issue: null, version: '0.1.207', opened_at: '2026-10-07T08:50:47.000Z' };
   const readCarImpl = async () => ({ car, events: [], reviews: [{ round: '1', source: 'car-report', cost_usd: '1' }], tests: [{ cost_usd: '0.5', verdict: 'PASSED' }] });
   const older = { pr: '548', car_issue: '488', review_cost_usd: '2', test_cost_usd: '1', session_requests: null, session_cost_usd: null, api_price_usd: null, human_hours: '10' };
-  const gh = (args) => (args[1] === 'view' && args[0] === 'pr' ? JSON.stringify({ files: [] }) : args[0] === 'project' && args[1] === 'view' ? 'P' : args[0] === 'project' ? JSON.stringify({ fields: Object.keys(FIELDS).map((name, i) => ({ name, id: `F${i}` })) }) : args[0] === 'issue' ? 't' : JSON.stringify({ data: { repository: { issue: { url: 'u', projectItems: { nodes: [{ id: 'I', project: { number: 2 } }] } } } } }));
+  const gh = (args) => (args[1] === 'view' && args[0] === 'pr' ? JSON.stringify({ files: [], headRefName: 'feat/1-x', mergeCommit: null }) : args[0] === 'project' && args[1] === 'view' ? 'P' : args[0] === 'project' ? JSON.stringify({ fields: Object.keys(FIELDS).map((name, i) => ({ name, id: `F${i}` })) }) : args[0] === 'issue' ? 't' : JSON.stringify({ data: { repository: { issue: { url: 'u', projectItems: { nodes: [{ id: 'I', project: { number: 2 } }] } } } } }));
   const sessionsImpl = async () => new Map([[488, { requests: 151, costUsd: 12.62, unpriced: 0 }]]);
   const run = async (others, rows) => {
     const written = [];

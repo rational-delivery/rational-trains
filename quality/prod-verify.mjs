@@ -15,25 +15,25 @@ import { PIN_FILE } from '../lib/pin.mjs';
 import { installedManifest, systemAt } from '../lib/system-at.mjs';
 import { productRoot, systemPrefix } from '../lib/system-root.mjs';
 import { COPY_VERSION } from '../train/copy-offer.mjs';
+import { sleepSync } from '../train/gh-bounded.mjs';
 
 import { full } from '../train/versions.mjs';
 
 import { record } from './record.mjs';
 import { eventRow, firstLive, pagesProject, syncRows } from './reviews.mjs';
-import { fetchCar, namedIssue, restPrNode, syncPr } from './sync.mjs';
+import { appRunsAt, fetchCar, namedIssue, syncPr } from './sync.mjs';
 import { subIssues, updateTrainStatus } from './train-status.mjs';
 import { carSummary, readCar } from './car-summary.mjs';
 import { historyLine, updateHistory } from './history.mjs';
 import { fillManualCars, projectFields, readTrain } from './project-fields.mjs';
 import { gcloudToken, ofRepo, query } from './journal.mjs';
-import { ghJson, ghText, sleepSync } from './gh.mjs';
-import { need, readPages } from './gh/twin-parts.mjs';
+import { hostJson, hostText, portsOn } from './host.mjs';
 import { sessionUsage } from './sessions.mjs';
 import { moveStatus, statusEvent } from './statuses.mjs';
 import { checkLedgers, describe } from './migration-ledger.mjs';
 import { missingAsset } from './deploy-smoke.mjs';
 import { carIssueOf } from '../lib/car-issue.mjs';
-import { config } from '../lib/config.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
 import { tokenHolder, withToken } from '../lib/gcloud.mjs';
 import { carriedIssues, planRow } from '../lib/issue-refs.mjs';
 import { liveDetail, NO_PRODUCTION, previewProject, production, productFact } from '../lib/product.mjs';
@@ -147,8 +147,6 @@ function trainReleased(node, car, pr) {
 
 export { firstLive };
 
-const allCheckRuns = (sha, { gh = ghJson } = {}) => gh(['api', `repos/${config().repo}/commits/${sha}/check-runs?per_page=100&filter=all`])?.check_runs ?? [];
-
 const FAILED = new Set(['failure', 'cancelled', 'timed_out', 'action_required', 'startup_failure', 'stale']);
 
 // Failed only when every deployment of `project` on the commit completed and none succeeded: one still building or retried is something to wait for.
@@ -170,7 +168,7 @@ export function buildFailed(checkRuns, project = previewProject()) {
 }
 
 /** null (keep waiting) when GitHub cannot be read. */
-export const buildCheck = (sha, { project = previewProject(), runs = allCheckRuns } = {}) => {
+export const buildCheck = (sha, { project = previewProject(), runs = appRunsAt } = {}) => {
   try {
     return buildFailed(runs(sha), project);
   } catch {
@@ -195,48 +193,13 @@ export async function waitLive({ version, sha = null, timeoutMs, servesImpl = se
   }
 }
 
-const TRAIN_PRS = `query($owner: String!, $name: String!, $base: String!, $after: String) {
-  repository(owner: $owner, name: $name) {
-    pullRequests(baseRefName: $base, states: MERGED, first: 100, after: $after) {
-      pageInfo { hasNextPage endCursor }
-      nodes { number title headRefName createdAt closingIssuesReferences(first: 20) { nodes { number parent { number } } } }
-    }
-  }
-}`;
-
-/**
- * #2296: TRAIN_PRS over REST, every page as one: merged ones only, their closing references unread, so a car comes from its
- * branch or title alone. Any page's twin answers the whole list; trainPrs keeps each PR once, with the car an earlier page confirmed.
- * @param {string} branch
- */
-const trainPrsTwin = (branch) => () => ({
-  compound: (/** @type {(args: string[]) => string} */ call) => {
-    const merged = readPages(call, `repos/${config().repo}/pulls?base=${encodeURIComponent(branch)}&state=all&per_page=100`, (page) => (Array.isArray(page) ? page.filter((r) => need(r.merged_at, 'merged_at')) : null));
-    return merged && JSON.stringify({ data: { repository: { pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: merged.map(restPrNode) } } } });
-  },
-});
-
-/** @param {any} node one of TRAIN_PRS's */
-function prRow(node) {
-  const named = (node.closingIssuesReferences?.nodes ?? []).length ? null : namedIssue(node);
-  const { car } = syncRows({ ...node, namedIssue: named ? { number: named } : null });
-  return { pr: car.pr, issue: car.car_issue, branch: node.headRefName ?? null, opened: node.createdAt ?? null };
-}
-
-function trainPrs(branch, { gh = ghJson } = {}) {
-  const out = new Map();
-  let after = null;
-  do {
-    const args = ['api', 'graphql', '-f', `query=${TRAIN_PRS}`, '-F', `owner=${config().repoOwner}`, '-F', `name=${config().repoName}`, '-f', `base=${branch}`, ...(after ? ['-f', `after=${after}`] : [])];
-    const page = gh(args, undefined, { twinOf: trainPrsTwin(branch) })?.data?.repository?.pullRequests;
-    if (!page) throw new Error(`the PRs merged into ${branch} could not be read`);
-    for (const node of page.nodes ?? []) {
-      const row = prRow(node);
-      out.set(row.pr, { ...row, issue: out.get(row.pr)?.issue ?? row.issue });
-    }
-    after = page.pageInfo?.hasNextPage ? page.pageInfo.endCursor : null;
-  } while (after);
-  return [...out.values()];
+/** @param {import('../lib/code-host/port.mjs').MergedCarPr} p */
+function prRow(p) {
+  const node = { number: p.number, title: p.title, headRefName: p.branch, createdAt: p.createdAt };
+  const nodes = (p.closes.issues ?? []).map((i) => ({ number: i.number, parent: i.train == null ? null : { number: i.train } }));
+  const named = nodes.length ? null : namedIssue(node);
+  const { car } = syncRows({ ...node, closingIssuesReferences: { nodes }, namedIssue: named ? { number: named } : null });
+  return { pr: car.pr, issue: car.car_issue, branch: p.branch ?? null, opened: p.createdAt ?? null };
 }
 
 // `newest` per car issue is the PR its board item is filled from.
@@ -267,16 +230,17 @@ function authedBy({ token, tokens, own }) {
 }
 
 // The rows just written are added in memory: a row streamed seconds ago may not be readable yet. Without `post`, nothing is written. Never throws.
-/** @param {number} pr @param {{ post?: boolean, gh?: typeof ghJson, fetchImpl?: typeof fetchCar, subsImpl?: typeof subIssues, recordImpl?: typeof record, fieldsImpl?: typeof projectFields, summaryImpl?: typeof carSummary | null, readCarImpl?: typeof readCar, sessionsImpl?: typeof sessionUsage, statusImpl?: typeof updateTrainStatus, closeImpl?: typeof ghText, token?: string, tokens?: import('../lib/gcloud.mjs').TokenHolder, fallbackTs?: string | null, fact?: typeof productFact, deployment?: string | null, source?: string, pause?: number, sleep?: typeof sleepSync, log?: (line: string) => void }} [opts] */
-export async function stampTrainCars(pr, { post = false, gh = ghJson, fetchImpl = fetchCar, subsImpl = subIssues, recordImpl = record, fieldsImpl = projectFields, summaryImpl = fieldsImpl === projectFields ? carSummary : null, readCarImpl = readCar, sessionsImpl = sessionUsage, statusImpl = updateTrainStatus, closeImpl = ghText, token, tokens, fallbackTs = null, fact = productFact, deployment = undefined, source = 'prod-verify', pause = 1500, sleep = sleepSync, log = (line) => console.log(line) } = {}) {
+/** @param {number} pr @param {{ post?: boolean, gh?: import('./host.mjs').Gh, ports?: import('../lib/code-host/hosts.mjs').Ports, fetchImpl?: typeof fetchCar, subsImpl?: typeof subIssues, recordImpl?: typeof record, fieldsImpl?: typeof projectFields, summaryImpl?: typeof carSummary | null, readCarImpl?: typeof readCar, sessionsImpl?: typeof sessionUsage, statusImpl?: typeof updateTrainStatus, closeImpl?: import('./host.mjs').Gh, token?: string, tokens?: import('../lib/gcloud.mjs').TokenHolder, fallbackTs?: string | null, fact?: typeof productFact, deployment?: string | null, source?: string, pause?: number, sleep?: typeof sleepSync, log?: (line: string) => void }} [opts] */
+export async function stampTrainCars(pr, { post = false, gh = hostJson, ports = undefined, fetchImpl = fetchCar, subsImpl = subIssues, recordImpl = record, fieldsImpl = projectFields, summaryImpl = fieldsImpl === projectFields ? carSummary : null, readCarImpl = readCar, sessionsImpl = sessionUsage, statusImpl = updateTrainStatus, closeImpl = hostText, token, tokens, fallbackTs = null, fact = productFact, deployment = undefined, source = 'prod-verify', pause = 1500, sleep = sleepSync, log = (line) => console.log(line) } = {}) {
   try {
-    const { node } = fetchImpl(pr, { gh });
+    const at = ports ?? portsOn(gh);
+    const { node } = fetchImpl(pr, { gh, ports: at });
     /** @type {{ car: import('./journal.mjs').Row }} */
     const { car } = syncRows(node);
     const train = trainReleased(node, car, pr);
     if (!train) return { ok: true, train: null, cars: [], rows: [] };
     if (!car.merged_at || !car.merge_commit) throw new Error(`PR #${pr} is not merged`);
-    let live = firstLive(allCheckRuns(car.merge_commit, { gh }), car.merge_commit);
+    let live = firstLive(appRunsAt(car.merge_commit, { ports: at }), car.merge_commit);
 // No check run yet but production seen serving it: the product's Pages project went live then.
     const project = previewProject(fact);
     const served = production(fact);
@@ -284,9 +248,9 @@ export async function stampTrainCars(pr, { post = false, gh = ghJson, fetchImpl 
     const productLive = live.some((l) => l.project === project);
     if (!productLive && fallbackTs && project && served) live = [...live, { project, ts: fallbackTs, head: car.merge_commit, link: served.url }];
     else if (!productLive && project && served) throw new Error(`PR #${pr} has not gone live yet: ${project} has no successful deployment of ${car.merge_commit.slice(0, 8)}`);
-    const subList = subsImpl(train, { gh }).issues;
+    const subList = subsImpl(train, { gh, tracker: at.tracker }).issues;
     const subs = subList.map((i) => Number(i.number));
-    const { prs, newest, others } = trainCars(trainPrs(car.branch, { gh }), subs);
+    const { prs, newest, others } = trainCars(valueOf(at.codeHost.carPrs(car.branch)).map(prRow), subs);
     for (const o of others) log(`== PR #${o.pr} into ${car.branch} is no car of train #${train} (#${o.issue ?? '?'}): left as it is`);
     const rows = carLiveRows({ prs, live, source, fact, detailOf: (p) => liveDetail(p, { fact, deployment }) });
     if (post && rows.length) {
@@ -342,14 +306,14 @@ export async function stampTrainCars(pr, { post = false, gh = ghJson, fetchImpl 
         continue;
       }
       try {
-        closeImpl(['issue', 'close', String(c.issue), '--repo', config().repo, '--reason', 'completed', '--comment', `Closed by prod-verify: its train #${train} is released (PR #${pr}).`]);
+        closeDone(Number(c.issue), `Closed by prod-verify: its train #${train} is released (PR #${pr}).`, closeImpl, ports?.tracker);
         closed.push(Number(c.issue));
         log(`== closed #${c.issue}: train #${train} is released`);
       } catch (error) {
         log(`!! #${c.issue} not closed (${String(error?.message ?? error).split('\n')[0].slice(0, 200)})`);
       }
     }
-    const carried = closeCarried({ train, pr, cars: newest.map((n) => Number(n.issue)), skip: new Set(subs), post, gh, closeImpl, log });
+    const carried = closeCarried({ train, pr, cars: newest.map((n) => Number(n.issue)), skip: new Set(subs), post, gh, readTrainImpl: (/** @type {number} */ t) => readTrain(t, { tracker: at.tracker }), closeImpl, log });
     if (post) await statusImpl(train, { post: true });
     return { ok: true, train, live, rows, cars, others, closed, carried, warnings: [...warnings] };
   } catch (error) {
@@ -359,15 +323,18 @@ export async function stampTrainCars(pr, { post = false, gh = ghJson, fetchImpl 
   }
 }
 
+/** @param {number} issue @param {string} comment @param {import('./host.mjs').Gh} gh @param {import('./host.mjs').Tracker} [tracker] */
+const closeDone = (issue, comment, gh, tracker = portsOn(gh).tracker) => valueOf(tracker.closeIssue(issue, 'completed', comment));
+
 const firstLine = (/** @type {any} */ error) => String(error?.message ?? error).split('\n')[0].slice(0, 200);
 
 /**
  * #760: each issue a released car carries, its plan row's `(with #a, #b)`, closed with it while still open. Never throws.
- * @param {{ train: number, pr: number, cars: number[], skip: Set<number>, post: boolean, gh?: Function, readTrainImpl?: Function, closeImpl?: Function, log: (line: string) => void }} o
+ * @param {{ train: number, pr: number, cars: number[], skip: Set<number>, post: boolean, gh?: import('./host.mjs').Gh, readTrainImpl?: Function, closeImpl?: import('./host.mjs').Gh, log: (line: string) => void }} o
  *   cars: the released ones; skip: the train's sub-issues, which the cars' own close covers; the plan is read where Train Guard reads it
  * @returns {number[]} the issues closed
  */
-export function closeCarried({ train, pr, cars, skip, post, gh = ghJson, readTrainImpl = (/** @type {number} */ t) => readTrain(t, { gh: (/** @type {string[]} */ args, /** @type {string | undefined} */ input, /** @type {object | undefined} */ opts) => JSON.stringify(gh(args, input, opts)) }), closeImpl = ghText, log }) {
+export function closeCarried({ train, pr, cars, skip, post, gh = hostJson, readTrainImpl = (/** @type {number} */ t) => readTrain(t, { gh }), closeImpl = hostText, log }) {
   let body;
   try {
     body = String(readTrainImpl(train)?.body ?? '');
@@ -385,7 +352,7 @@ export function closeCarried({ train, pr, cars, skip, post, gh = ghJson, readTra
       continue;
     }
     try {
-      closeImpl(['issue', 'close', String(n), '--repo', config().repo, '--reason', 'completed', '--comment', `Closed by prod-verify: carried by car #${car}, whose train #${train} is released (PR #${pr}).`]);
+      closeDone(n, `Closed by prod-verify: carried by car #${car}, whose train #${train} is released (PR #${pr}).`, closeImpl);
       closed.push(n);
       log(`== closed #${n}: ${why}`);
     } catch (error) {
@@ -502,7 +469,7 @@ function heldLine({ version: held, integrity }, { version, at }) {
  * @param {{ version: string, sha: string, pr?: number | null, timeoutMs: number }} a
  * @returns {Promise<number>} the exit code
  */
-export async function verifyCopyUpdate({ version, sha, pr = null, timeoutMs }, { copy = copyAt, target = production(), project = previewProject(), runs = allCheckRuns, fetchImpl = fetch, sleep = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = () => Date.now(), recordImpl = record, log = (/** @type {string} */ line) => console.log(line) } = {}) {
+export async function verifyCopyUpdate({ version, sha, pr = null, timeoutMs }, { copy = copyAt, target = production(), project = previewProject(), runs = appRunsAt, fetchImpl = fetch, sleep = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = () => Date.now(), recordImpl = record, log = (/** @type {string} */ line) => console.log(line) } = {}) {
   const at = sha.slice(0, 8);
   const fail = (/** @type {string} */ line) => {
     log(line);
@@ -580,7 +547,7 @@ if (isMain(import.meta.url)) {
   let sha = a.sha ?? null;
   if (!sha && a.pr) {
     try {
-      sha = /^[0-9a-f]{40}$/.exec(ghText(['pr', 'view', a.pr, '--json', 'mergeCommit', '--jq', '.mergeCommit.oid']))?.[0] ?? null;
+      sha = /^[0-9a-f]{40}$/.exec(valueOf(portsOn().codeHost.field(Number(a.pr), 'mergeCommit')))?.[0] ?? null;
     } catch {
       sha = null;
     }

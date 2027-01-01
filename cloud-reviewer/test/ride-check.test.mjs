@@ -13,6 +13,7 @@ import { insertRows, query, readyJournal } from '../../quality/sqlite-journal.mj
 import { carKey, machineFile, outboxDir, RECEIPTS } from '../../quality/telemetry.mjs';
 import { MARK as DEPLOYMENT_MARK } from '../../train/deployment.mjs';
 import { main, RIDE, WAIT } from '../../train/ride-check.mjs';
+import { commentsSaid, restCarsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 import { evaluate, exitOf, MARK, releaseFacts, statusFacts, UNKNOWN, verdictOf } from '../../train/ride-rungs.mjs';
 
 const TRAIN = 50;
@@ -26,6 +27,9 @@ const VERSION = '0.5.3.1';
 const at = (/** @type {number} */ minute) => new Date(Date.UTC(2026, 10, 4, 10, minute)).toISOString();
 const homes = fs.mkdtempSync(path.join(os.tmpdir(), 'ride-check-'));
 after(() => fs.rmSync(homes, { recursive: true, force: true }));
+
+/** The read of the train's comments, whose bodies it needs. */
+const ofComments = (/** @type {string[]} */ args) => args.some((a) => a.startsWith(`repos/${REPO}/issues/${TRAIN}/comments`));
 
 const put = (db, table, rows) => insertRows(table, rows.map((r) => ({ repo: REPO, ...r })), { idOf: ID_OF[table], db });
 
@@ -75,9 +79,9 @@ function world({ drop = '', states = ['draft', 'ready', 'running', 'arrived'], f
     read: (/** @type {string} */ sql) => query(sql, { db }),
     gh: (/** @type {string[]} */ args) => {
       gh.push(args);
-      if (args[0] === 'api' && args[1] === `repos/${REPO}/issues/${TRAIN}/sub_issues`) return `${CARS.map((c) => c.car).join('\n')}\n`;
-      if (args[0] === 'issue' && args[1] === 'view' && args.at(-1) === 'comments') return JSON.stringify({ comments });
-      if (args[0] === 'issue' && args[1] === 'list') return JSON.stringify([{ number: 53, title: `Close-out: train #${TRAIN} (v${VERSION})`, state: drop === 'close-out' ? 'OPEN' : 'CLOSED' }, { number: 54, title: `Close-out: train #${TRAIN}0`, state: 'OPEN' }]);
+      if (args.some((a) => a.startsWith(`repos/${REPO}/issues/${TRAIN}/sub_issues`))) return restCarsSaid(CARS.map((c) => c.car));
+      if (ofComments(args)) return commentsSaid(comments.map((c, id) => ({ id, ...c })));
+      if (args[0] === 'issue' && args[1] === 'list') return JSON.stringify([{ number: 53, title: `Close-out: ${drop === 'capital' ? 'Train' : 'train'} #${TRAIN} (v${VERSION})`, state: drop === 'close-out' ? 'OPEN' : 'CLOSED' }, { number: 54, title: `Close-out: train #${TRAIN}0`, state: 'OPEN' }]);
       return assert.fail(`gh ${args.join(' ')}`);
     },
     git: (/** @type {string[]} */ args) => {
@@ -113,6 +117,7 @@ test('#208 an arrived cart reads every rung ✅ and prints its car_keys', () => 
   assert.match(r.text, /✅ release: VERSION and CHANGELOG\.md on origin\/main carry 0\.5\.3\.1/);
   assert.doesNotMatch(r.text, /example-project|example_dataset/);
   assert.match(r.out.at(-1) ?? '', /^every rung ✅$/);
+  assert.equal(ride(world({ drop: 'capital' })).code, 0, 'a close-out is known by its number, its title in any case');
   for (const drop of ['409', 'rejected-then-taken', 'landing:4ms']) {
     const later = ride(world({ drop }));
     assert.equal(later.code, 0, `${drop}: a 409, or a receipt after a rejection, is the receiver's acknowledgment\n${later.text}`);
@@ -171,8 +176,8 @@ test('#208 --wait 1 on a running train exits 1 after its deadline, naming the wa
   assert.equal(code, 1, out.join('\n'));
   assert.deepEqual(slept, [60_000]);
   assert.equal(out.at(-1), '❌ the deadline (1 min) passed, still waiting: states, telemetry');
-  assert.equal(w.gh.filter((a) => a[1] === 'view').length, 2);
-  assert.ok(w.gh.every((a) => !a.join(' ').includes('body')), 'no issue body is read: the cars are the sub-issues, the version the trains rows');
+  assert.equal(w.gh.filter(ofComments).length, 2);
+  assert.ok(w.gh.filter((a) => !ofComments(a)).every((a) => !a.join(' ').includes('body')), 'no issue body is read: the cars are the sub-issues, the version the trains rows');
   assert.equal(main(['--train', 'x'], { io: /** @type {any} */ (w.io), out: () => {} }), 64);
 
   const blip = world();

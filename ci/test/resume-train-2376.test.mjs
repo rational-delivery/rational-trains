@@ -27,9 +27,9 @@ const args = process.argv.slice(2);
 const input = name === 'notify' || (name === 'gh' && args[1] === 'comment') ? fs.readFileSync(0, 'utf8') : null;
 fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({ name, args, input, profile: process.env.CLAUDE_CONFIG_DIR ?? null }) + '\n');
 if (name === 'gh' && args[0] === 'issue' && args[1] === 'view') {
-  fs.writeSync(1, fs.readFileSync(path.join(dir, 'body'), 'utf8'));
+  fs.writeSync(1, JSON.stringify({ body: fs.readFileSync(path.join(dir, 'body'), 'utf8'), url: 'https://example.test/issues/${TRAIN}' }));
 } else if (name === 'gh' && args[0] === 'issue' && args[1] === 'comment') {
-  fs.writeSync(1, 'https://example.test/comment\n');
+  fs.writeSync(1, 'https://example.test/issues/${TRAIN}#issuecomment-1\n');
 } else if (name === 'tmux') {
   const up = path.join(dir, 'up');
   if (args[2] === 'has-session') process.exit(fs.existsSync(up) ? 0 : 1);

@@ -1546,6 +1546,11 @@ reviews. So:
 - **`entrypoint.sh`** refuses a run whose `REPO` is empty or not owner/name,
   before anything is cloned, rather than guess; the start line names the
   repository it clones (`"repo"`), and the clone and the PR comment use it.
+  `cloud-run.mjs` hands it the clone's and the comment's addresses in the
+  brief (`cloneUrl`, `commentUrl`, #2919). `lib/job-addresses.mjs` takes them
+  only where they are a registered host's own for that repository, since the
+  job's token goes to both: whoever may start the job may not read the token.
+  A brief with neither, by hand or from an older release, goes to GitHub.
 - **`deploy.sh`** from the first deployment's checkout puts that deployment's
   repository on the job, as before. From a named deployment it **keeps the
   job's own `REPO`** (read before the deploy, like `REVIEW_MODEL`; a failed

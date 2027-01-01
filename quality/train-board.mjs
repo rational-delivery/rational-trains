@@ -5,13 +5,17 @@
 import { parseArgs } from 'node:util';
 
 import { gcloudToken } from './journal.mjs';
-import { ghJson, ghText, sleepSync } from './gh.mjs';
+import { hostText } from './host.mjs';
 import { boardFields, ensureTrainOptionNamed, fieldOf, itemState, labelOf, readManual, readTrain, startFallback, trainStart, trainVersions, versionWarning } from './project-fields.mjs';
 import { boardOn } from './board.mjs';
 import { moveStatus } from './statuses.mjs';
 import { config } from '../lib/config.mjs';
-import { addField, itemsWhere, optionOf, valuesMutation, writeValues } from '../lib/code-host/github/board.mjs';
+import { boards, productRepo } from '../lib/code-host/hosts.mjs';
+import { wordsOf } from '../lib/code-host/words.mjs';
 import { isMain } from '../lib/main.mjs';
+import { sleepSync } from '../train/gh-bounded.mjs';
+
+const { addField, itemsWhere, optionOf, valuesMutation, writeValues } = boards;
 
 const PACE_MS = 1500;
 
@@ -31,12 +35,12 @@ export function linkGaps(planned, subIssues) {
 
 export function gapLines(train, { unlinked = [], unplanned = [] } = {}) {
   return [
-    ...unlinked.map((n) => `!! #${train}: #${n} has a row in the plan table but is not a sub-issue, so no tool of the train sees it: link it (gh api -X POST repos/{owner}/{repo}/issues/${train}/sub_issues -F sub_issue_id=<#${n}'s id>)`),
+    ...unlinked.map((n) => `!! #${train}: #${n} has a row in the plan table but is not a sub-issue, so no tool of the train sees it: link it (${wordsOf(productRepo()).linkCar(train, n)})`),
     ...unplanned.map((n) => `== #${train}: #${n} is a sub-issue with no row in the plan table (a manual tail, or a row missing): its Car # follows the plan's`),
   ];
 }
 
-/** @returns {import('../lib/code-host/github/board.mjs').Write[]} */
+/** @returns {import('./board.mjs').Write[]} */
 function boardWrites({ trainFieldId, trainOptionId = null, carFieldId, carNumber = null, statusFieldId = null, statusOptionId = null }) {
   return [
     ...(trainOptionId ? [{ key: 't', fieldId: trainFieldId, type: /** @type {const} */ ('select'), value: trainOptionId }] : []),
@@ -114,11 +118,11 @@ function writeItems(items, { projectId, trainFieldId, optionId, carFieldId, gh, 
 export const startLine = (train, start, move) => `== #${train}: the start of #${start}: ${move.to ?? 'not moved'}${move.error ? ` (${move.error})` : ''}`;
 
 // Never throws. The start's moves go first: the journal's start waits on no label (#2574). `trainLast`: the train issue's Train is the tick's "posted" mark, so it is written last.
-export async function trainBoard(train, { post = false, start = null, gh = ghText, json = ghJson, startImpl = trainStart, versionsImpl = trainVersions, tokenImpl = gcloudToken, manualImpl = readManual, pace = PACE_MS, sleep = sleepSync, moveImpl = moveStatus, now = new Date(), trainLast = false } = {}) {
+export async function trainBoard(train, { post = false, start = null, gh = hostText, json = gh, startImpl = trainStart, versionsImpl = trainVersions, tokenImpl = gcloudToken, manualImpl = readManual, pace = PACE_MS, sleep = sleepSync, moveImpl = moveStatus, now = new Date(), trainLast = false } = {}) {
   let move = null;
   try {
     if (post && start != null) move = await startMoves(train, start, { gh, moveImpl });
-    const issue = readTrain(Number(train), { gh: (args, input, opts) => JSON.stringify(json(args, input, opts)) });
+    const issue = readTrain(Number(train), { gh: json });
     const numbers = carNumbers(issue.planned, issue.cars);
     const gaps = linkGaps(issue.planned, issue.cars);
     if (!post) {

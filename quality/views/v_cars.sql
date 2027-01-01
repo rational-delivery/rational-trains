@@ -84,10 +84,10 @@ SELECT
   c.branch,
   c.merge_commit,
   c.url AS pr_url,
-  -- Links use the row's repo, so a second deployment's car never links into the first repository.
-  IF(c.car_issue IS NULL, NULL, CONCAT('https://github.com/', c.repo, '/issues/', CAST(c.car_issue AS STRING))) AS issue_url,
-  IF(c.train_issue IS NULL, NULL, CONCAT('https://github.com/', c.repo, '/issues/', CAST(c.train_issue AS STRING))) AS train_url,
-  IF(c.merge_commit IS NULL, NULL, CONCAT('https://github.com/', c.repo, '/commit/', c.merge_commit)) AS merge_url,
+  -- Each row's own host and repository write its links (quality/host-url-projections.mjs, #2924).
+  {{host_url:issue c.car_issue}} AS issue_url,
+  {{host_url:issue c.train_issue}} AS train_url,
+  {{host_url:commit c.merge_commit}} AS merge_url,
   c.opened_at,
   c.merged_at,
   c.developer_effort,

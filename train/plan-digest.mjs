@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { notOwner, ownersOf } from '../lib/code-host/github/owners.mjs';
+import { wordsHere } from '../lib/code-host/words.mjs';
 import { deploymentOf, dispatcherWorktree, stateDir } from '../lib/files.mjs';
 import { lockCommand } from '../lib/lock.mjs';
 import { loadSettings, primaryCheckout, PRODUCT_FILE, REPO_ROOT, SYSTEM_FILE, TEST_REAL_HOME } from '../lib/settings.mjs';
@@ -16,6 +16,7 @@ import { qualityOff } from '../quality/record.mjs';
 import { ofRepo, trainInputsSql, writeStore } from '../quality/journal.mjs';
 import { firstLine, runner } from '../lib/command-result.mjs';
 import { snapshotNow } from './status/snapshot-now.mjs';
+import { NO_HISTORY } from './go-history.mjs';
 import { trainInputs } from './lease.mjs';
 
 export const GO_EDIT = 'go_edit';
@@ -91,14 +92,14 @@ const fresh = (digest, folded = null) =>
     : `a fresh go is needed: the go approves a plan, not a train: tick \`Plan digest: ${digest}\` under "Before the start", one line; or untick one box and tick it again`;
 
 /** #1979: RT_OWNERS, read anew at each call; null where it is unset. @param {(key: string) => string | null} [get] */
-export const ownersNow = (get = (key) => loadSettings().get(key)) => ownersOf(get('owners'));
+export const ownersNow = (get = (key) => loadSettings().get(key)) => wordsHere().ownersOf(get('owners'));
 
 /** #1979, #923: said once per tick, and by the queue, while RT_OWNERS is unset, for one release. */
 export const OWNERS_UNSET = `RT_OWNERS is unset, so a go passes whoever ticked it, as before, for this release only (#1979): name the GitHub logins whose go a train accepts in ${PRODUCT_FILE}`;
 
 /** #1979: why RT_OWNERS refuses the go's author, the login its grant names; null where it may give the go. @param {string | null | undefined} by @param {string[] | null} owners */
 export function refusedAuthor(by, owners) {
-  const who = notOwner(by, owners);
+  const who = wordsHere().notOwner(by, owners);
   return who && `ticked by ${who}${who === 'unknown' ? ' (its author was not read)' : ''}, not one of RT_OWNERS (${owners?.join(', ')})`;
 }
 
@@ -140,6 +141,13 @@ export function wholesaleOf(approved, now) {
   return unread.length ? `${unread.join(', ')} could not be read` : null;
 }
 
+/** What a go's row says where it names no edit, and why that holds. */
+const NO_EDIT = new Map([
+  ['none', 'is withdrawn (a go box is unticked): ticking it again gives a fresh go'],
+  ['unread', "could not be read at the last ingestion (its edits, the train's issue or the configuration): run it again once GitHub answers"],
+  [NO_HISTORY.row, `cannot be checked: ${NO_HISTORY.unread}`],
+]);
+
 /**
  * The recorded go against the plan the rows say now: ok, or why not, in words for the signal's G and the queue. Under
  * RT_AUTOPILOT=full (#2193) a routine move since the go passes, named.
@@ -149,8 +157,8 @@ export function goVerdict(inputs, { train, owners = ownersNow(), autopilot = aut
   const now = planNow(inputs);
   const edit = inputs.get(GO_EDIT);
   if (edit == null) return { ok: false, text: `train #${train}'s go is not in the journal yet: the station's next tick records it` };
-  if (edit === 'none') return { ok: false, text: `train #${train}'s go is withdrawn (a go box is unticked): ticking it again gives a fresh go` };
-  if (edit === 'unread') return { ok: false, text: `train #${train}'s go could not be read at the last ingestion (its edits, the train's issue or the configuration): run it again once GitHub answers` };
+  const held = NO_EDIT.get(edit);
+  if (held) return { ok: false, text: `train #${train}'s go ${held}` };
   const grant = inputs.get(`${GRANT}${edit}`);
   if (grant == null) return { ok: false, text: `train #${train}'s go (edit ${edit}) has no grant row yet: the station's next tick records it` };
   const folded = foldedOf(inputs);

@@ -24,6 +24,7 @@ import { openDatabase } from '../../lib/sqlite.mjs';
 import { insertRows, readyJournal } from '../../quality/sqlite-journal.mjs';
 import { REPO } from '../../lib/test-names.mjs';
 import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
+import { COMMENTED, accountSaid, commentsSaid, issueGh, issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 // No board for every case here; an unset number falls back to the checkout's own file, so `none` says it outright.
 process.env.RT_BOARD_NUMBER = 'none';
@@ -77,34 +78,30 @@ function github(issues, { comments = {} } = {}) {
   const log = [];
   const byNumber = new Map([...cars, ...issues].map((i) => [i.number, { state: 'OPEN', cars: [], ...i }]));
   /** @param {any} i */
-  const node = (i) => ({ id: `I_${i.number}`, number: i.number, title: i.title, state: i.state, body: i.body, repository: { nameWithOwner: REPO }, milestone: { title: 'Phase 5' }, labels: { nodes: [{ name: 'P2' }, { name: 'rational-trains' }] }, subIssues: { nodes: i.cars.map((/** @type {number} */ n) => ({ number: n, state: byNumber.get(n)?.state ?? 'OPEN', body: '' })) } });
+  const alone = (i) => ({ id: `I_${i.number}`, number: i.number, title: i.title, state: i.state, body: i.body, repository: { nameWithOwner: REPO }, milestone: { title: 'Phase 5' }, labels: { nodes: [{ name: 'P2' }, { name: 'rational-trains' }] } });
+  /** @param {any} i */
+  const node = (i) => ({ ...alone(i), subIssues: { nodes: i.cars.map((/** @type {number} */ n) => alone(byNumber.get(n))) } });
   const titled = (/** @type {any} */ i, /** @type {string} */ state) => i.title.startsWith('Autopilot') && i.state === state;
   /** @param {string[]} args @param {string} [input] */
   const gh = (args, input) => {
     const line = args.join(' ');
     log.push(line);
     if (args[0] === 'project' || BOARD_WORDS.test(line)) throw scopes();
-    const q = String(args.find((a) => a.startsWith('query=')) ?? '').slice(6);
     // #2216: the trains, the title searches, the blockers and the sub-issues over REST.
     const all = [...byNumber.values()];
     const rest = restTrains({ open: all.filter((i) => titled(i, 'OPEN')).map(node), closed: all.filter((i) => titled(i, 'CLOSED')).map(node), issues: all.map(node) })(args);
     if (rest != null) return rest;
-    const one = q.match(/\{ issue\(number: (\d+)\) \{ (number title|subIssues)/);
-    if (one) return JSON.stringify({ data: { repository: { issue: byNumber.has(Number(one[1])) ? node(byNumber.get(Number(one[1]))) : null } } });
-    if (q.includes('issueOrPullRequest')) {
-      const repository = Object.fromEntries([...q.matchAll(/([ci]\d+): issueOrPullRequest\(number: (\d+)\)/g)].map(([, alias, n]) => [alias, byNumber.has(Number(n)) ? node(byNumber.get(Number(n))) : null]));
-      const t = q.match(/t: issue\(number: (\d+)\)/);
-      return JSON.stringify({ data: { repository: { ...repository, ...(t ? { t: { milestone: { title: 'Phase 5' } } } : {}) } } });
-    }
+    const said = issueGh(args, (n) => (byNumber.has(n) ? node(byNumber.get(n)) : null), { repo: REPO });
+    if (said != null) return said;
     if (args[0] === 'api' && args[1] === '--paginate' && args[2].endsWith('/comments?per_page=100')) {
-      if (String(args.at(-1)).includes('login')) return '';
-      return (comments[Number(args[2].match(/issues\/(\d+)\//)?.[1])] ?? []).join('\n');
+      return commentsSaid((comments[Number(args[2].match(/issues\/(\d+)\//)?.[1])] ?? []).map((body, at) => ({ id: at + 1, body })));
     }
     if (args[0] === 'issue' && args[1] === 'edit') return ((byNumber.get(Number(args[2])).body = input), '');
-    if (args[0] === 'issue' && args[1] === 'comment') return 'https://github.test/comment';
-    if (args[0] === 'api' && args[1] === 'user') return 'me';
+    if (args[0] === 'issue' && args[1] === 'comment') return COMMENTED;
+    if (args[0] === 'api' && args[1] === 'user') return accountSaid('me');
     if (args[0] === 'api' && String(args[1]).endsWith('/collaborators')) return 'me\n';
-    if (args[0] === 'pr' && args[1] === 'list') return '[]';
+    // As gh outside a checkout, where cron starts the tick: a list with no repository named is refused.
+    if (args[0] === 'pr' && args[1] === 'list' && args.includes('--repo')) return JSON.stringify([{ number: 77, title: 'one', headRefName: 'feat/9801-one', isDraft: false, isCrossRepository: true }]);
     throw new Error(`unexpected gh ${line.slice(0, 160)}`);
   };
   return { gh, log, byNumber };
@@ -327,7 +324,8 @@ test('#1990: with the board, the same refused journal write exits 1 and names th
   const gh = (args, input) => {
     const q = String(args.find((a) => a.startsWith('query=')) ?? '').slice(6);
     log.push(q.slice(0, 40));
-    if (q.includes('issue(number: 9800) { number title state body repository { nameWithOwner } id subIssues(first: 100)') || q.includes('issue(number: 9800) { projectItems(first: 10)')) return JSON.stringify({ data: { repository: { issue } } });
+    if (args[0] === 'issue' && args[1] === 'view') return issueSaid(issue.body, { number: 9800, title: issue.title });
+    if (q.includes('issue(number: 9800) { projectItems(first: 10)')) return JSON.stringify({ data: { repository: { issue } } });
     if (args[0] === 'issue' && args[1] === 'edit') return ((issue.body = String(input)), '');
     if (q.includes('addProjectV2ItemById')) return JSON.stringify({ data: { addProjectV2ItemById: { item: { id: 'item-9800' } } } });
     if (q.includes('updateProjectV2ItemFieldValue')) return '{}';
@@ -357,6 +355,7 @@ test('[2616-9e497a] with the board, --set-state writes the row before it asks th
     const order = [];
     const gh = (/** @type {string[]} */ args) => {
       const q = String(args.find((a) => a.startsWith('query=')) ?? '');
+      if (args[0] === 'issue' && args[1] === 'view') return issueSaid(issue.body, { number: 9800, title: issue.title });
       if (args[0] === 'issue') return (order.push('line'), '');
       if (!q.includes('mutation')) return JSON.stringify({ data: { repository: { issue } } });
       order.push('board');
@@ -397,6 +396,7 @@ test('#212: refused any board query, the signal, --set-state, --arrival and the 
   const f = makeUpOf(9800, { gh: w.gh, repo, read: j.read });
   assert.deepEqual([f.cars[9801].status, f.cars[9802].status, f.cars[9801].onBoard], ['In Progress', null, false]);
   assert.deepEqual(f.outside, { 9999: { open: true, status: 'Done' } });
+  assert.deepEqual(f.prs, [], "a fork's pull request named after a car is not the car's");
   assert.deepEqual(f.vehicles.map((v) => [v.number, v.state]), [[9707, 'arrived']]);
   const items = lintMakeUp(f).sections.flatMap((/** @type {any} */ s) => s.items.map((/** @type {any} */ i) => i.text)).join('\n');
   assert.doesNotMatch(items, /Roadmap board|board Status/);

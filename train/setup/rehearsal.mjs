@@ -24,7 +24,7 @@ import { ENV_FILE, isMainModule, localFilesOf, MACHINE_NAMES, machinePath, OLD_M
 import { SKILLS_HOST } from '../../lib/skills.mjs';
 import { copyPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { ledgerFile, readLedger } from '../../lib/update-migrations.mjs';
-import { ghText } from '../../quality/gh.mjs';
+import { ghText } from '../../lib/code-host/github/gh/run.mjs';
 import { outboxDir, tokenFile } from '../../quality/telemetry.mjs';
 import { MARK, notesFileOf, watchdogTimer } from '../deployment.mjs';
 import { manualStep } from '../manual-step.mjs';

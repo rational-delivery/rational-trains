@@ -10,7 +10,7 @@ import { sqliteProbe } from '../../lib/runtime.mjs';
 import { loadSettings } from '../../lib/settings.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
 import { NO_IDENTITY } from '../../train/setup/bootstrap.mjs';
-import { ghLogin } from '../../train/setup/board.mjs';
+import { ghLogin } from '../../lib/code-host/github/doctor.mjs';
 import { INSTALL, machineStep, suggestLanes } from '../../train/setup/steps/10-machine.mjs';
 import { main } from '../../train/setup/wizard.mjs';
 

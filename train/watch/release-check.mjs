@@ -7,12 +7,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { sourceRepo, webOf } from '../../lib/code-host/remotes.mjs';
+import { wordsOf } from '../../lib/code-host/words.mjs';
 import { isMain } from '../../lib/main.mjs';
 import { readJson } from '../../lib/files.mjs';
 import { sourceIn } from '../../lib/marketplace-source.mjs';
 import { PIN_FILE } from '../../lib/pin.mjs';
 import { checkoutRoot, systemRoot } from '../../lib/system-root.mjs';
-import { inRange, outsideLine, reinstallLine, supportedRange } from '../../lib/version.mjs';
+import { reinstallLine } from '../../lib/reinstall.mjs';
+import { inRange, outsideLine, supportedRange } from '../../lib/version.mjs';
 import { catalog } from '../../lib/plugin-settings.mjs';
 import { readyRelease } from '../fetched-release.mjs';
 import { compare, parse } from '../version-words.mjs';
@@ -83,7 +86,8 @@ const run = (cmd, args) =>
  */
 export function adapterOf(source) {
   const repo = source?.source === 'github' && typeof source.repo === 'string' ? source.repo : null;
-  const remote = repo ? `https://github.com/${repo}.git` : (source?.source === 'git' && source.url) || (source?.source === 'directory' && source.path) || null;
+  const at = repo ? sourceRepo(repo) : null;
+  const remote = at ? webOf(at).clone : (source?.source === 'git' && source.url) || (source?.source === 'directory' && source.path) || null;
   if (typeof remote !== 'string') return null;
   return {
     name: remote,
@@ -91,8 +95,8 @@ export function adapterOf(source) {
     pinned: typeof source.ref === 'string' && source.ref ? source.ref : null,
     tags: () => run('git', ['ls-remote', '--tags', remote]),
     changelog: async (version) => {
-      if (!repo) return null;
-      const res = await fetch(`https://raw.githubusercontent.com/${repo}/v${version}/CHANGELOG.md`, { signal: AbortSignal.timeout(READ_MS) });
+      if (!repo || !at) return null;
+      const res = await fetch(wordsOf(at).raw(repo, 'CHANGELOG.md', `v${version}`), { signal: AbortSignal.timeout(READ_MS) });
       return res.ok ? res.text() : null;
     },
   };
@@ -163,7 +167,7 @@ export function readingOf({ running, cache, adapter, cat, copy = true }) {
   if (!latest || !running || !parse(running)) return { state: 'unread', ...none, latest };
   if (compare(latest, running) <= 0) return { state: 'current', ...none, latest };
   const summary = cache.summary?.version === latest ? cache.summary.line : null;
-  const whatsNew = adapter.repo ? `https://github.com/${adapter.repo}/blob/v${latest}/CHANGELOG.md` : null;
+  const whatsNew = adapter.repo ? webOf(sourceRepo(adapter.repo)).file('CHANGELOG.md', `v${latest}`) : null;
   const outside = cache.range && !inRange(running, cache.range) ? `${outsideLine(running, latest, cache.range)}: ${reinstallLine({ to: latest, copy })}` : null;
   return { state: 'newer', running, latest, summary, whatsNew, update: adapter.pinned ? null : updateOf(cat), pinned: adapter.pinned, ...(outside ? { outside } : {}) };
 }

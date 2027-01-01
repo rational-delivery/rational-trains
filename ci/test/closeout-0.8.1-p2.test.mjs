@@ -21,6 +21,7 @@ import { install, lockOf, lockReason } from '../../train/dispatch-cron.mjs';
 import { beat, lanesFile } from '../../train/heartbeat.mjs';
 import { trainRelease } from '../../train/train-release.mjs';
 import { EXIT, main as waitMain } from '../../train/wait-for.mjs';
+import { restCarsSaid } from './fixtures/issue-gh.mjs';
 
 const ROOT = systemRoot();
 const REPO = config().repo;
@@ -189,7 +190,7 @@ test('[2191-30a7a0] with the board off, a lane\'s car the read copy calls Done k
   const lanesAfter = async (/** @type {(cars: number[]) => Promise<Record<string, string>>} */ fresh) => {
     const dir = tmp('beat');
     fs.writeFileSync(lanesFile(2098, dir), JSON.stringify({ 1: 2191, 2: 2192 }));
-    const s = await beat(2098, { dir, fresh, gh: () => JSON.stringify([2191, 2192]), readStatusImpl: (/** @type {number} */ n) => ({ status: n === 2191 ? 'Done' : 'In Progress' }), primeImpl: () => {}, statusImpl: async () => {}, leasesImpl: async () => [], account: null, systemName: () => null, clock: null, load: null });
+    const s = await beat(2098, { dir, fresh, gh: () => restCarsSaid([2191, 2192]), readStatusImpl: (/** @type {number} */ n) => ({ status: n === 2191 ? 'Done' : 'In Progress' }), primeImpl: () => {}, statusImpl: async () => {}, leasesImpl: async () => [], account: null, systemName: () => null, clock: null, load: null });
     return [JSON.parse(fs.readFileSync(lanesFile(2098, dir), 'utf8')), s.done, s.inProgress.map((/** @type {{ car: number }} */ p) => p.car)];
   };
   /** @type {number[][]} */

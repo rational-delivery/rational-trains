@@ -17,7 +17,8 @@ import { BIGQUERY_READS } from '../../quality/check-views/queries.mjs';
 import { FIELDS as CAR_FIELDS } from '../../quality/project-fields.mjs';
 import { dispatcherPushVerdict, pushChannelVerdict } from '../../train/push-verdict.mjs';
 import { analyserCommands } from '../../train/analysers.mjs';
-import { boardFieldsVerdict, BUILD_CONFIGS, checkDeployment, defaultIo, FIELD_TYPES, TOKEN_NO_ANSWER, TOKEN_UNSENDABLE, FIELDS_QUERY, KEYED_VIEWS, labelCommands, labelsFor, main, MARK, missingLabels, SYSTEM_ISSUES, TOTAL_VIEWS, watchdogTimer } from '../../train/deployment.mjs';
+import { FIELDS_QUERY } from '../../lib/code-host/github/board.mjs';
+import { boardFieldsVerdict, BUILD_CONFIGS, checkDeployment, defaultIo, FIELD_TYPES, TOKEN_NO_ANSWER, TOKEN_UNSENDABLE, KEYED_VIEWS, labelCommands, labelsFor, main, MARK, missingLabels, SYSTEM_ISSUES, TOTAL_VIEWS, watchdogTimer } from '../../train/deployment.mjs';
 import { nameVerdict, NO_BILLING_ROWS } from '../../lib/config.mjs';
 import { BILLING_VIEWS } from '../../quality/billing.mjs';
 import { installWatchdog, WATCHDOG_FILES, watchdogPlaces } from '../../train/machine.mjs';
@@ -107,8 +108,8 @@ function deploymentOf(o = {}) {
     /** @param {string[]} args */
     gh: (args) => {
       ghCalls.push(args);
-      if (args[0] === 'api' && args[1] === `repos/${REPO}`) return `${REPO}\n`;
-      if (args[0] === 'api' && args[1].startsWith(`repos/${REPO}/milestones?`)) return `${o.milestones ?? 1}\n`;
+      if (args[0] === 'api' && args[1] === `repos/${REPO}`) return JSON.stringify({ owner: { login: OWNER, type: 'User' }, name: REPO.split('/')[1], html_url: `https://github.com/${REPO}`, visibility: 'private' });
+      if (args[0] === 'api' && args[2]?.startsWith(`repos/${REPO}/milestones?`)) return '{"title":"Phase 1","dueOn":null}\n'.repeat(o.milestones ?? 1);
       if (args[0] === 'project' && args[1] === 'view') return `${o.boardId ?? BOARD}\n`;
       if (args[0] === 'api' && args[1] === 'graphql' && args.includes(`query=${FIELDS_QUERY}`)) return graphqlOf(o.fields ?? FULL_FIELDS);
       if (args[0] === 'label' && args[1] === 'list') return JSON.stringify((o.labels ?? labelsFor().map((l) => l.name)).map((name) => ({ name })));
@@ -690,7 +691,7 @@ test("the checker's lists are the tools' own", () => {
   assert.equal(watchdogTimer(D), `rt-train-watchdog@${D}.timer`);
   assert.ok(fs.existsSync(path.join(units, 'rt-train-watchdog@.timer')));
   for (const f of BUILD_CONFIGS) assert.ok(fs.existsSync(path.join(systemRoot(), 'ci', f)), f);
-  assert.deepEqual(missingLabels(JSON.stringify([{ name: 'p1' }])), names.filter((n) => n !== 'P1'), 'labels compare as GitHub does, without case');
+  assert.deepEqual(missingLabels([{ name: 'p1' }]), names.filter((n) => n !== 'P1'), 'labels compare as GitHub does, without case');
 
   const renamed = FULL_FIELDS.map((f) => (f.name === 'Status' ? { ...f, id: FIELD_IDS.Status, name: 'Status ⏳' } : f.name === 'Train state' ? { ...f, id: SIGNAL_FIELDS['Train state'], name: 'State 🚦' } : f));
   assert.equal(boardFieldsVerdict(renamed).ok, true);

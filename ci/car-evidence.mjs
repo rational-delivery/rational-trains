@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { isMain } from '../lib/main.mjs';
 import { loadSettings } from '../lib/settings.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
-import { ghJson } from '../quality/gh.mjs';
+import { productHost } from '../lib/code-host/hosts.mjs';
 import { cloudRunCache } from '../train/queue-skip.mjs';
 import { cacheRecord, ciChecks, patient, testSource } from './ci-status.mjs';
 
@@ -32,11 +32,11 @@ export function sourceSetting() {
   }
 }
 
-/** @param {string} branch @returns {OpenPr | null} */
-function openPr(branch) {
+/** @param {string} branch @param {Pick<import('../lib/code-host/hosts.mjs').Adapter, 'ownPr' | 'runner'>} [host] @returns {OpenPr | null} */
+export function openPr(branch, host = productHost()) {
   try {
-    const pr = ghJson(['pr', 'view', branch, '--json', 'number,headRefOid,state']);
-    return pr?.state === 'OPEN' ? { number: pr.number, head: pr.headRefOid } : null;
+    const { state, number, head } = host.ownPr(host.runner, branch);
+    return state === 'OPEN' ? { number, head } : null;
   } catch {
     return null;
   }

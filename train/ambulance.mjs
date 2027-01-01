@@ -5,9 +5,11 @@
 import crypto from 'node:crypto';
 import { parseArgs } from 'node:util';
 
-import { ghText, sleepSync } from '../quality/gh.mjs';
+import { filingTracker, hostText, issueThere } from '../quality/host.mjs';
 import { boardOn, setStatusOf } from '../quality/board.mjs';
 import { byVersion, isRetrospective, label, readAll, readTrain, trainOf } from './signal.mjs';
+import { sleepSync } from './gh-bounded.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
 import { config } from '../lib/config.mjs';
 import { isMain } from '../lib/main.mjs';
 import { utcMinute } from '../lib/time.mjs';
@@ -415,7 +417,7 @@ export function renderList({ train, sections, entries = new Map(), refs = new Ma
   if (kept.length) {
     chunks.push({ text: '#### Applied earlier, and closed at their source since', heading: true });
     for (const e of kept) {
-      const used = [...e.line.matchAll(/\]\[(c\d+)\]/g)].map((m) => m[1]).filter((id) => refs.has(id));
+      const used = [...e.line.matchAll(/\]\[(c[\w-]+)\]/g)].map((m) => m[1]).filter((id) => refs.has(id));
       const line = `${e.line.replace(APPLIED, '')} · **applied:** ${e.applied}`;
       chunks.push({ text: [line, ...boxLines(e.key.startsWith('B') ? BLOCKER_BOXES : BOXES, e)].join('\n'), refs: used.map((id) => [id, refs.get(id)]) });
     }
@@ -457,71 +459,74 @@ export function renderList({ train, sections, entries = new Map(), refs = new Ma
   });
 }
 
-export const parseRefs = (bodies) => new Map([...[bodies].flat().join('\n').matchAll(/^\[(c\d+)\]: (\S+)\r?$/gm)].map((m) => [m[1], m[2]]));
+export const parseRefs = (bodies) => new Map([...[bodies].flat().join('\n').matchAll(/^\[(c[\w-]+)\]: (\S+)\r?$/gm)].map((m) => [m[1], m[2]]));
 
 const isSectionKey = (key) => /^[KR]\d+$/.test(key);
 
 const sameList = (a, b) => String(a ?? '').replace(/\r\n/g, '\n').split('\n\n<sub>')[0] === String(b ?? '').replace(/\r\n/g, '\n').split('\n\n<sub>')[0];
 
-const json = (gh, args, input) => JSON.parse(gh(args, input) || 'null');
+const readBlockers = (tracker) => valueOf(tracker.issues({ state: 'open', labels: [BLOCKS], limit: 100 }, ['number', 'title', 'url', 'createdAt', 'labels']));
 
-function readBlockers({ gh = ghText } = {}) {
-  return json(gh, ['issue', 'list', '--repo', config().repo, '--state', 'open', '--label', BLOCKS, '--limit', '100', '--json', 'number,title,url,createdAt,labels']).map((i) => ({ ...i, labels: (i.labels ?? []).map((l) => l.name) }));
-}
+const readComments = (issue, tracker) => valueOf(tracker.comments(Number(issue))).map(({ id, url, createdAt, body, author }) => ({ id, url, created: createdAt, body, login: author }));
 
-function readComments(issue, { gh = ghText } = {}) {
-  return gh(['api', '--paginate', `repos/${config().repo}/issues/${Number(issue)}/comments?per_page=100`, '--jq', '.[] | {id, url: .html_url, created: .created_at, body, login: .user.login}'])
-    .split('\n')
-    .filter(Boolean)
-    .map((l) => JSON.parse(l));
-}
+export const readOpen = ({ gh = hostText, tracker = filingTracker(gh) } = {}) => valueOf(tracker.issues({ state: 'open', limit: 1000 }, ['number', 'title', 'url', 'createdAt', 'body', 'labels']));
 
-export const readOpen = ({ gh = ghText } = {}) => json(gh, ['issue', 'list', '--repo', config().repo, '--state', 'open', '--limit', '1000', '--json', 'number,title,url,createdAt,body,labels']);
-
-export function readKnown({ gh = ghText } = {}) {
-  const open = readOpen({ gh });
-  return open
+export function readKnown({ gh = hostText, tracker = filingTracker(gh) } = {}) {
+  return readOpen({ tracker })
     .filter((i) => isKnownIssues(i.title))
-    .map((i) => ({ ...i, body: json(gh, ['api', `repos/${config().repo}/issues/${i.number}`, '--jq', '{body}']).body ?? '', comments: readComments(i.number, { gh }) }));
+    .map((i) => ({ ...i, body: bodyOf(i.number, tracker), comments: readComments(i.number, tracker) }));
 }
 
-const me = (gh) => gh(['api', 'user', '--jq', '.login']).trim();
+const bodyOf = (n, tracker) => issueThere(n, tracker.issue(n, ['body'])).body ?? '';
 
-function readList(train, { gh = ghText, login = me(gh) } = {}) {
+/** The body or comment a known item was read from, as it is now. */
+function sourceBody({ issue, comment }, tracker) {
+  if (!comment) return bodyOf(issue, tracker);
+  const found = readComments(issue, tracker).find((c) => c.id === comment);
+  if (!found) throw new Error(`#${issue} has no comment ${comment} any more`);
+  return found.body;
+}
+
+const me = (tracker) => valueOf(tracker.account()).login;
+
+function readList(train, tracker, login = me(tracker)) {
   const part = (body) => Number(String(body).match(/^<!-- ambulance-decisions(?::(\d+))? -->/)?.[1] ?? 1);
-  return readComments(train, { gh })
+  return readComments(train, tracker)
     .filter((c) => c.login === login && isPart(c.body))
     .sort((a, b) => part(a.body) - part(b.body));
 }
 
-function gather(train, { gh = ghText } = {}) {
-  const target = trainOf(readTrain(train, { gh }));
+/** A comment's place on its issue's page, the one part of its address that a renamed repository keeps. */
+const anchorOf = (url) => String(url).replace(/^[^#]*/, '');
+
+/** With no `given` tracker the trains are read as signal.mjs reads them, over REST. */
+function gather(train, { gh, given, tracker, read }) {
+  const target = trainOf(readTrain(train, { gh, tracker: given }), { read });
   if (!COLLECTED_KINDS.includes(target.kind)) throw new Error(`#${train} is no Ambulance: its **Kind:** line says ${target.kindWord ?? 'nothing'} (a decision list is for \`ambulance\` or \`cart\`)`);
-  const { trains } = readAll({ gh, want: ambulanceWant(train) });
+  const { trains } = readAll({ gh, tracker: given, read, want: ambulanceWant(train) });
   const last = lastAmbulance(trains, train);
   const seen = new Set();
-  if (last) for (const c of readList(last.number, { gh })) for (const m of String(c.body).matchAll(/#issuecomment-(\d+)/g)) seen.add(Number(m[1]));
-  const retros = retroTrains(trains, train, last).map((t) => ({ train: t, comments: readComments(t.number, { gh }).filter((c) => isRetrospective(c.body) && !seen.has(Number(c.id))) }));
-  return { target, last, blockers: readBlockers({ gh }), known: readKnown({ gh }), retros };
+  if (last) for (const c of readList(last.number, tracker)) for (const [anchor] of String(c.body).matchAll(/#[\w-]+/g)) seen.add(anchor);
+  const retros = retroTrains(trains, train, last).map((t) => ({ train: t, comments: readComments(t.number, tracker).filter((c) => isRetrospective(c.body) && !seen.has(anchorOf(c.url))) }));
+  return { target, last, blockers: readBlockers(tracker), known: readKnown({ tracker }), retros };
 }
 
-export function collect(train, { post = false, gh = ghText, now = new Date(), ...given } = {}) {
-  const g = gather(train, { gh });
+export function collect(train, { post = false, gh = hostText, tracker: given = undefined, read = undefined, now = new Date(), ...density } = {}) {
+  const tracker = given ?? filingTracker(gh);
+  const g = gather(train, { gh, given, tracker, read });
   const { sections, warnings } = itemsOf(g);
-  const login = me(gh);
-  const existing = readList(train, { gh, login });
-  const bodies = renderList({ train, sections, entries: parseList(existing.map((c) => c.body)), refs: parseRefs(existing.map((c) => c.body)), last: g.last, warnings, density: densityOf(sections, given), now });
+  const existing = readList(train, tracker);
+  const bodies = renderList({ train, sections, entries: parseList(existing.map((c) => c.body)), refs: parseRefs(existing.map((c) => c.body)), last: g.last, warnings, density: densityOf(sections, density), now });
   const result = { train: Number(train), sections, warnings, bodies, last: g.last?.number ?? null, written: [] };
   if (!post) return result;
   bodies.forEach((body, i) => {
     const was = existing[i];
     if (was && sameList(was.body, body)) return result.written.push(`part ${i + 1} unchanged`);
-    if (was) json(gh, ['api', '-X', 'PATCH', `repos/${config().repo}/issues/comments/${was.id}`, '--input', '-'], JSON.stringify({ body }));
-    else json(gh, ['api', '-X', 'POST', `repos/${config().repo}/issues/${Number(train)}/comments`, '--input', '-'], JSON.stringify({ body }));
+    valueOf(was ? tracker.editComment(was.id, body) : tracker.comment(Number(train), body));
     result.written.push(`part ${i + 1} ${was ? 'edited' : 'posted'}`);
   });
   for (const extra of existing.slice(bodies.length)) {
-    gh(['api', '-X', 'DELETE', `repos/${config().repo}/issues/comments/${extra.id}`]);
+    valueOf(tracker.deleteComment(extra.id));
     result.written.push('a part no longer needed deleted');
   }
   return result;
@@ -587,7 +592,7 @@ const plainTitle = (text, max = 90) => {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
 const quoteOf = (text) => oneLine(text, 400);
-const directLink = (item) => (item.ref ? item.link.replace(/\]\[c\d+\]$/, `](${item.url})`) : item.link);
+const directLink = (item) => (item.ref ? item.link.replace(/\]\[c[\w-]+\]$/, `](${item.url})`) : item.link);
 
 function carBody(train, step) {
   return [
@@ -630,23 +635,17 @@ export function tickLines(text, ticks) {
   return { text: lines.join('\n'), done };
 }
 
-const issueNumber = (url) => Number(String(url).match(/\/issues\/(\d+)/)?.[1]);
-
 /** A new issue is added to the board by hand, its Status set. */
 const onBoard = (number, { gh }) => setStatusOf(number, 'Todo', { gh });
 
-function linkCar(train, number, { gh }) {
-  const id = gh(['api', `repos/${config().repo}/issues/${Number(number)}`, '--jq', '.id']).trim();
-  gh(['api', '-X', 'POST', `repos/${config().repo}/issues/${Number(train)}/sub_issues`, '-F', `sub_issue_id=${id}`, '-F', 'replace_parent=true']);
-}
-
 /** A re-run finds what a failed list write left, rather than making a second; another repository's heads carry full references. */
-export function madeBefore(train, { gh = ghText, repo = config().repo } = {}) {
+export function madeBefore(train, { gh = hostText, repo = config().repo, tracker = filingTracker(gh, repo === config().repo ? null : repo), login = me(tracker) } = {}) {
   const T = Number(train);
   const own = repo === config().repo;
   const heads = [`**A car of the Ambulance train #${T}**`, ...[LIST_NAME, OLD_LIST_NAME_496].map((list) => `**Back to the backlog**, from ${list} on the Ambulance train #${T} `)].map((h) => (own ? h : qualify(h, config().repo).text));
-  const search = own ? `"Ambulance train ${T}" in:body` : '"decision list on the Ambulance train" in:body';
-  return json(gh, ['issue', 'list', '--repo', repo, '--state', 'all', '--author', '@me', '--search', search, '--limit', '200', '--json', 'number,body'])
+  const text = own ? `Ambulance train #${T}` : 'decision list on the Ambulance train';
+  return valueOf(tracker.issues({ state: 'all', author: login, text, limit: 200 }, ['number', 'body']))
+    .sort((a, b) => a.number - b.number)
     .filter((i) => heads.some((h) => String(i.body ?? '').startsWith(h)))
     .map((i) => ({ number: Number(i.number), car: String(i.body).startsWith(heads[0]), body: String(i.body), ...(own ? {} : { repo }) }));
 }
@@ -663,12 +662,9 @@ function placeSteps(steps, { files, systemRepo }) {
   for (const s of making) s.place = s.action === 'car' ? carPlace(where.files) : itemPlace(s.items.map((i) => i.text), where);
 }
 
-function createIssue({ title, body, milestone, gh, place }) {
+function createIssue({ title, body, milestone, tracker, place }) {
   const away = place.repo != null;
-  const url = gh(['issue', 'create', '--repo', place.repo ?? config().repo, '--title', title, '--label', 'P3', '--label', place.label, ...(milestone && !away ? ['--milestone', milestone] : []), '--body-file', '-'], away ? qualify(body, config().repo).text : body).trim();
-  const number = issueNumber(url);
-  if (!number) throw new Error(`could not read the new issue's number from "${url}"`);
-  return number;
+  return valueOf(tracker.createIssue({ title, body: away ? qualify(body, config().repo).text : body, labels: ['P3', place.label], milestone: away ? null : milestone })).number;
 }
 
 export function describe(step, train) {
@@ -711,12 +707,13 @@ export function drained(known, steps) {
 }
 
 /** Each item is marked applied as soon as it is done, so a run cut short never repeats it. */
-export function apply(train, { dryRun = false, gh = ghText, now = new Date(), pace = PACE_MS, sleep = sleepSync, files = null, systemRepo = undefined } = {}) {
+export function apply(train, { dryRun = false, gh = hostText, tracker: given = undefined, systemTracker = undefined, read = undefined, now = new Date(), pace = PACE_MS, sleep = sleepSync, files = null, systemRepo = undefined } = {}) {
   const T = Number(train);
-  const g = gather(T, { gh });
+  const tracker = given ?? filingTracker(gh);
+  const g = gather(T, { gh, given, tracker, read });
   const { sections, warnings } = itemsOf(g);
-  const login = me(gh);
-  const list = readList(T, { gh, login });
+  const login = me(tracker);
+  const list = readList(T, tracker, login);
   if (!list.length) throw new Error(`#${T} has no decision list: run \`collect --train ${T} --post\` first`);
   const entries = parseList(list.map((c) => c.body));
   const refs = parseRefs(list.map((c) => c.body));
@@ -729,18 +726,18 @@ export function apply(train, { dryRun = false, gh = ghText, now = new Date(), pa
     report.closed = drained(g.known, plan.steps);
     return report;
   }
-  const milestone = json(gh, ['issue', 'view', String(T), '--repo', config().repo, '--json', 'milestone'])?.milestone?.title ?? null;
+  const milestone = issueThere(T, tracker.issue(T, ['milestone'])).milestone;
   // Written again whenever an item is marked: what was done is on it before the next step.
   const write = () => {
     const bodies = renderList({ train: T, sections, entries, refs, last: g.last, warnings, density: densityOf(sections), now });
     bodies.forEach((body, i) => {
       const was = list[i];
       if (was && sameList(was.body, body)) return;
-      const r = was ? json(gh, ['api', '-X', 'PATCH', `repos/${config().repo}/issues/comments/${was.id}`, '--input', '-'], JSON.stringify({ body })) : json(gh, ['api', '-X', 'POST', `repos/${config().repo}/issues/${T}/comments`, '--input', '-'], JSON.stringify({ body }));
-      list[i] = { id: was?.id ?? r?.id, body };
+      const said = valueOf(was ? tracker.editComment(was.id, body) : tracker.comment(T, body));
+      list[i] = { id: was?.id ?? said.id, body };
     });
     // A part no longer needed goes: left, it would repeat its items' old entries.
-    for (const extra of list.splice(bodies.length)) gh(['api', '-X', 'DELETE', `repos/${config().repo}/issues/comments/${extra.id}`]);
+    for (const extra of list.splice(bodies.length)) valueOf(tracker.deleteComment(extra.id));
   };
   const ticks = [];
   // No backtick: APPLIED reads it back.
@@ -757,7 +754,7 @@ export function apply(train, { dryRun = false, gh = ghText, now = new Date(), pa
   // Each stage recorded as it passes: the next run resumes there, never making the issue twice.
   const finish = ({ what, link, items }, number) => {
     if (link) {
-      linkCar(T, number, { gh });
+      valueOf(tracker.link(T, number));
       record(items, `${what} #${number}, not on the board yet`);
       write();
     }
@@ -765,7 +762,8 @@ export function apply(train, { dryRun = false, gh = ghText, now = new Date(), pa
     record(items, `${what} #${number}`);
   };
   let made = null;
-  const readAway = new Set();
+  /** The system's tracker by its repository, there only once what it holds of this train has been read. */
+  const away = new Map();
   for (const step of plan.steps) {
     const i = step.item;
     if (step.action === 'tick') {
@@ -775,15 +773,19 @@ export function apply(train, { dryRun = false, gh = ghText, now = new Date(), pa
     try {
       if (step.action === 'car' || step.action === 'backlog') {
         const car = step.action === 'car';
-        const away = step.place?.repo ?? null;
-        made ??= madeBefore(T, { gh });
-        if (away && !readAway.has(away) && readAway.add(away)) made.push(...madeBefore(T, { gh, repo: away }));
-        const number = madeFor(step, made) ?? createIssue({ title: car ? `${titleOf(step)} (Ambulance #${T})` : step.name ? `Backlog from Ambulance #${T}: ${titleOf(step, 80)}` : titleOf(step, 100), body: car ? carBody(T, step) : backlogBody(T, step), milestone, gh, place: step.place });
+        const repo = step.place?.repo ?? null;
+        made ??= madeBefore(T, { tracker, login });
+        if (repo && !away.has(repo)) {
+          const there = systemTracker ?? filingTracker(gh, repo);
+          made.push(...madeBefore(T, { tracker: there, login, repo }));
+          away.set(repo, there);
+        }
+        const number = madeFor(step, made) ?? createIssue({ title: car ? `${titleOf(step)} (Ambulance #${T})` : step.name ? `Backlog from Ambulance #${T}: ${titleOf(step, 80)}` : titleOf(step, 100), body: car ? carBody(T, step) : backlogBody(T, step), milestone, tracker: repo ? away.get(repo) : tracker, place: step.place });
         // Its source is ticked off only once the list says so: a line ticked with no mark strands the issue.
-        record(step.items, away ? `backlog ${away}#${number}` : `${step.action} #${number}, not ${car ? 'linked' : 'on the board'} yet`);
+        record(step.items, repo ? `backlog ${repo}#${number}` : `${step.action} #${number}, not ${car ? 'linked' : 'on the board'} yet`);
         write();
-        tickOff(step.items, `${step.action} ${away ?? ''}#${number}`);
-        if (!away) finish({ what: step.action, link: car, items: step.items }, number);
+        tickOff(step.items, `${step.action} ${repo ?? ''}#${number}`);
+        if (!repo) finish({ what: step.action, link: car, items: step.items }, number);
       } else if (step.action === 'resume') {
         finish(step, step.number);
       } else if (step.action === 'drop') {
@@ -791,19 +793,19 @@ export function apply(train, { dryRun = false, gh = ghText, now = new Date(), pa
         write();
         tickOff([i], `dropped: ${oneLine(step.text, 120)}`);
       } else if (step.action === 'blocker-fix') {
-        linkCar(T, i.number, { gh });
+        valueOf(tracker.link(T, i.number));
         record([i], `a car of #${T}`);
       } else if (step.action === 'blocker-drop') {
-        gh(['issue', 'close', String(i.number), '--repo', config().repo, '--reason', 'not planned', '--comment', `Dropped by the owner in the decision list of the Ambulance train #${T}: ${oneLine(step.text, 400)}`]);
+        valueOf(tracker.closeIssue(i.number, 'not planned', `Dropped by the owner in the decision list of the Ambulance train #${T}: ${oneLine(step.text, 400)}`));
         record([i], 'closed as not planned');
       } else if (step.action === 'blocker-backlog') {
         const off = [BLOCKS, ...i.labels.filter((l) => l === 'P1' || l === 'P2')];
-        gh(['issue', 'edit', String(i.number), '--repo', config().repo, '--remove-label', off.join(','), '--add-label', 'P3']);
+        valueOf(tracker.editIssue(i.number, { removeLabels: off, addLabels: ['P3'] }));
         record([i], 'backlog (a P3 now)');
         write();
-        gh(['issue', 'comment', String(i.number), '--repo', config().repo, '--body-file', '-'], `Back to the backlog as a P3, by ${LIST_NAME} on the Ambulance train #${T}: it no longer holds the line red.`);
+        valueOf(tracker.comment(i.number, `Back to the backlog as a P3, by ${LIST_NAME} on the Ambulance train #${T}: it no longer holds the line red.`));
       } else if (step.action === 'blocker-keep-red') {
-        gh(['issue', 'comment', String(i.number), '--repo', config().repo, '--body-file', '-'], `Kept red by the owner in the decision list of the Ambulance train #${T}: ${oneLine(step.text, 400)}`);
+        valueOf(tracker.comment(i.number, `Kept red by the owner in the decision list of the Ambulance train #${T}: ${oneLine(step.text, 400)}`));
         record([i], 'kept red');
       }
       write();
@@ -822,9 +824,8 @@ export function apply(train, { dryRun = false, gh = ghText, now = new Date(), pa
   }
   for (const s of bySource.values()) {
     try {
-      const path = s.comment ? `repos/${config().repo}/issues/comments/${s.comment}` : `repos/${config().repo}/issues/${s.issue}`;
-      const { text, done } = tickLines(json(gh, ['api', path, '--jq', '{body}'])?.body ?? '', s.ticks);
-      if (done.length) json(gh, ['api', '-X', 'PATCH', path, '--input', '-'], JSON.stringify({ body: text }));
+      const { text, done } = tickLines(sourceBody(s, tracker), s.ticks);
+      if (done.length) valueOf(s.comment ? tracker.editComment(s.comment, text) : tracker.editIssue(s.issue, { body: text }));
       report.done.push(`ticked off in #${s.issue}${s.comment ? ' (a comment)' : ''}: ${done.join(', ') || 'none found'}`);
       sleep(pace);
     } catch (error) {
@@ -833,9 +834,9 @@ export function apply(train, { dryRun = false, gh = ghText, now = new Date(), pa
   }
   const touched = new Set([...bySource.values()].map((s) => s.issue));
   if (touched.size) {
-    for (const k of readKnown({ gh }).filter((x) => touched.has(x.number) && !openLines(x).length)) {
+    for (const k of readKnown({ tracker }).filter((x) => touched.has(x.number) && !openLines(x).length)) {
       try {
-        gh(['issue', 'close', String(k.number), '--repo', config().repo, '--reason', 'completed', '--comment', `Every open line was decided in the decision list of the Ambulance train #${T}; each line says where it went.`]);
+        valueOf(tracker.closeIssue(k.number, 'completed', `Every open line was decided in the decision list of the Ambulance train #${T}; each line says where it went.`));
         report.closed.push(k.number);
       } catch (error) {
         report.failed.push(`closing #${k.number}: ${firstLine(error)}`);

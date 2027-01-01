@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { PR_HEAD_FIELDS } from '../../../train/release-queue.mjs';
 import { systemPrefix } from '../../../lib/system-root.mjs';
+import { trackerAnswer } from '../../../ci/test/fixtures/tracker-gh.mjs';
 
 export const CHANGELOG = (entries) => `# Changelog\n\n<!-- new entries go directly below this line -->\n${entries.map((e) => `\n${e}`).join('')}`;
 export const WHATSNEW = (entries) => `<!--\n  rules\n-->\n${entries.map((e) => `\n${e}`).join('')}`;
@@ -58,7 +59,8 @@ export function shIn(work, { testsFail = false, headRefName = 'car', headOf = ()
       if (args[1] === 'view' && args.includes('state')) return 'MERGED\n';
       if (args[1] === 'view' && args.includes('headRefName')) return 'car\n';
       if (args[1] === 'view' && args.includes('headRefOid')) return `${pushed}\n`;
-      if (args[0] === 'api' && /\/sub_issues/.test(args[1])) return '[]\n';
+      const tracked = trackerAnswer(args);
+      if (tracked !== null) return tracked;
       return '';
     }
     if (cmd === 'node' && (args[0] === `${systemPrefix()}quality/prod-verify.mjs` || args[0] === `${systemPrefix()}train/preview-verify.mjs`)) return '';

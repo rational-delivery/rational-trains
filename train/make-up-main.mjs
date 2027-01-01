@@ -8,9 +8,8 @@ import path from 'node:path';
 
 import { autopilotState } from './autopilot.mjs';
 import { settingsNamed } from './one-test-run.mjs';
-import { githubApprovals } from '../lib/code-host/github/owners.mjs';
 import { layWorktree } from '../lib/lay-worktree.mjs';
-import { checksHere, decidedSaid, heldSaid } from '../lib/seams/check-decisions.mjs';
+import { approvalsHere, checksHere, decidedSaid, heldSaid } from '../lib/seams/check-decisions.mjs';
 import { loadSettings, REPO_ROOT, SYSTEM_FILE } from '../lib/settings.mjs';
 import { manifestsIn } from '../lib/stack.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
@@ -78,7 +77,7 @@ function otherwise(main, here) {
  * @param {{ head: string, files: string[] }} main the commit judged against and its files @param {At} [at]
  * @returns {Promise<Reading & { settings: Settings, notOnMain: string | null }>}
  */
-export async function readAtMain({ head, files }, { root = REPO_ROOT, load = loadSettings, host = githubApprovals, has, now } = {}) {
+export async function readAtMain({ head, files }, { root = REPO_ROOT, load = loadSettings, host = approvalsHere, has, now } = {}) {
   const asked = askedOnce(host);
   /** @param {string} dir @param {Settings} settings @param {Where['stack']} [stack] @returns {Promise<Reading>} */
   const reading = async (dir, settings, stack) => ({ checksOff: await checksHere({ root: dir, settings, stack, host: asked, has, now }), autopilotState: autopilotState(settings) });

@@ -33,9 +33,8 @@ const stores = [journal.writeStore(), journal.readStore()];
 
 const STATUS = `
 import { updateTrainStatus } from './quality/train-status.mjs';
-const gh = (args) => args[0] === 'repo'
-  ? { owner: { login: 'example-owner' }, name: 'example-repo', url: ${JSON.stringify(REPO)} }
-  : { data: { repository: { issue: { subIssues: { nodes: [{ number: 81, title: 'Local wording', state: 'OPEN' }] } } } } };
+import { carsSaid } from './ci/test/fixtures/issue-gh.mjs';
+const gh = () => carsSaid([{ number: 81, title: 'Local wording', state: 'OPEN' }]);
 const queryImpl = async (sql) => {
   if (sql.includes('.cars_latest')) return [{ pr: 91, car_issue: 81, state: 'OPEN', branch: 'fix/81-words' }];
   if (sql.includes('.test_runs_latest')) return JSON.parse(process.env.RUNS);
@@ -48,8 +47,8 @@ console.log(JSON.stringify({ stores, ...result }));
 function run(mode, script, extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'local-wording-1638-'));
   try {
-    const comment = { id: 1, login: 'example-owner', body: `<!-- car-report -->\n<!-- car-report-data ${JSON.stringify(CAR)} -->` };
-    const env = { ...process.env, HOME: dir, [TEST_REAL_HOME]: dir, RT_GCP_PROJECT: mode === 'local' ? 'none' : 'example-project', RT_PRODUCT_ROOT: ROOT, RT_TEST_REAL_TOOLS: '', RT_TIME_ZONE: 'Europe/Berlin', RT_HISTORY_ISSUE: 'off', COMMENT: JSON.stringify(comment), PR_VIEW: JSON.stringify({ headRefOid: HEAD, baseRefName: 'main' }), ...extra };
+    const comment = { id: 1, author: 'example-owner', body: `<!-- car-report -->\n<!-- car-report-data ${JSON.stringify(CAR)} -->` };
+    const env = { ...process.env, HOME: dir, [TEST_REAL_HOME]: dir, RT_GCP_PROJECT: mode === 'local' ? 'none' : 'example-project', RT_PRODUCT_ROOT: ROOT, RT_TEST_REAL_TOOLS: '', RT_TIME_ZONE: 'Europe/Berlin', RT_HISTORY_ISSUE: 'off', COMMENT: JSON.stringify(comment), PR_VIEW: JSON.stringify({ headRefOid: HEAD, headRefName: 'fix/81-words', title: 'Local wording', baseRefName: 'main' }), ...extra };
     const out = fs.openSync(path.join(dir, 'stdout'), 'w');
     const err = fs.openSync(path.join(dir, 'stderr'), 'w');
     let child;
@@ -79,7 +78,7 @@ import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 childProcess.execFileSync = (command, a) => {
   if (command !== 'gh') throw new Error('unexpected command: ' + command);
-  if (a[0] === 'api' && a[1] === 'user') return 'example-owner';
+  if (a[0] === 'api' && a[1] === 'user') return JSON.stringify({ id: 1, login: 'example-owner' });
   if (a[0] === 'api' && a[1] === '--paginate') return process.env.COMMENT;
   if (a[0] === 'pr' && a[1] === 'view') return process.env.PR_VIEW;
   throw new Error('unexpected gh call: ' + a.join(' '));

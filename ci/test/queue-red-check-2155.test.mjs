@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { cacheRecord, github, normalise, patient } from '../ci-status.mjs';
-import { fakeHost } from '../../lib/code-host/fake.mjs';
-import { githubHost } from '../../lib/code-host/github/pr.mjs';
+import { fakeCi, fakeHost } from '../../lib/code-host/fake.mjs';
+import { githubCi } from '../../lib/code-host/github/ci.mjs';
 import { appliesTo, matches, triggersOf } from '../../lib/code-host/github/workflows.mjs';
 import { inventoryProblems, reader } from '../../lib/rules-inventory.mjs';
 import { productRoot, systemRoot } from '../../lib/system-root.mjs';
@@ -43,13 +43,13 @@ function clock(onSleep = () => {}) {
   return { slept, now: () => t, pollMs: 30_000, sleep: async (/** @type {number} */ ms) => (slept.push(ms), (t += ms), onSleep(slept.length)) };
 }
 
-/** The gate on a fake host's world for HEAD. @param {Record<string, any>} world @param {{ body?: string, minutes?: number, dryRun?: boolean, onSleep?: (w: any, n: number) => void }} [o] */
+/** The gate on a fake CI's world for HEAD. @param {Record<string, any>} world @param {{ body?: string, minutes?: number, dryRun?: boolean, onSleep?: (w: any, n: number) => void }} [o] */
 async function gate(world, { body = '', minutes = 1, dryRun = false, onSleep } = {}) {
-  const host = fakeHost({ prs: [openPr(HEAD)], ...world });
+  const ci = fakeCi({ prs: [openPr(HEAD)], ...world });
   const log = /** @type {string[]} */ ([]);
-  const c = clock((n) => onSleep?.(host.world, n));
-  const out = await checkRedChecks({ pr: PR, train: TRAIN, head: HEAD, host, readBody: () => body, log: (l) => log.push(l), dryRun, minutes, clock: c }).catch((/** @type {any} */ e) => e);
-  return { out, log, slept: c.slept, host };
+  const c = clock((n) => onSleep?.(ci.world, n));
+  const out = await checkRedChecks({ pr: PR, train: TRAIN, head: HEAD, ci, readBody: () => body, log: (l) => log.push(l), dryRun, minutes, clock: c }).catch((/** @type {any} */ e) => e);
+  return { out, log, slept: c.slept };
 }
 const holdOf = (/** @type {string} */ what) => `the checks on the merge candidate ${AT} hold its merge into main: ${what}. ${RULE}`;
 
@@ -69,11 +69,11 @@ function releaseRepo() {
   return { ...r, head: r.g('rev-parse', 'HEAD').trim() };
 }
 
-/** @param {{ work: string }} r @param {ReturnType<typeof fakeHost>} host @param {string} [body] */
-async function queue(r, host, body = '') {
+/** @param {{ work: string }} r @param {ReturnType<typeof fakeHost>} host @param {ReturnType<typeof fakeCi>} ci @param {string} [body] */
+async function queue(r, host, ci, body = '') {
   const { sh, calls } = shIn(r.work);
   const redChecks = (/** @type {any} */ o) => checkRedChecks({ ...o, readBody: () => body, minutes: 1, clock: clock() });
-  const out = await inDir(r.work, () => releaseCar({ pr: PR, target: 'main', train: TRAIN, releaseDate: () => '2026-10-08', sh, host, tag: () => null, headWaitMs: 0, recordImpl: async () => ({ ok: true }), log: () => {}, redChecks })).catch((/** @type {any} */ e) => e);
+  const out = await inDir(r.work, () => releaseCar({ pr: PR, target: 'main', train: TRAIN, releaseDate: () => '2026-10-08', sh, host, ci, tag: () => null, headWaitMs: 0, recordImpl: async () => ({ ok: true }), log: () => {}, redChecks })).catch((/** @type {any} */ e) => e);
   return { out, calls };
 }
 
@@ -81,16 +81,18 @@ async function queue(r, host, body = '') {
 test("[2155-4671b3] the queue holds a train's release PR into main on a failed check outside RT_TEST_SOURCE's list, beside a pending, a skipped and a green one; its green re-run merges", async () => {
   const r = releaseRepo();
   const lint = jobOf('lint', 'pending', { conclusion: 'queued', workflow: 'workflow:2', run: 8, job: 2 });
-  const host = fakeHost({ prs: [openPr(r.head, 'train/0.9.98')], checks: { [r.head]: [jobOf('macos (24)', 'failed'), lint, jobOf('docs', 'failed', { conclusion: 'skipped', job: 3 }), jobOf('sqlite (24)', 'passed', { job: 4 })] }, registrations: { [r.head]: registered([{ name: 'ci', run: 7, attempt: 1, done: true, conclusion: 'failure' }, { name: 'lint', run: 8, attempt: 1, done: false, conclusion: '' }]) } });
-  const held = await queue(r, host);
+  const prs = [openPr(r.head, 'train/0.9.98')];
+  const host = fakeHost({ prs });
+  const ci = fakeCi({ prs, checks: { [r.head]: [jobOf('macos (24)', 'failed'), lint, jobOf('docs', 'failed', { conclusion: 'skipped', job: 3 }), jobOf('sqlite (24)', 'passed', { job: 4 })] }, registrations: { [r.head]: registered([{ name: 'ci', run: 7, attempt: 1, done: true, conclusion: 'failure' }, { name: 'lint', run: 8, attempt: 1, done: false, conclusion: '' }]) } });
+  const held = await queue(r, host, ci);
   assert.equal(held.out.message, `the checks on the merge candidate ${r.head.slice(0, 12)} hold its merge into main: macos (24) failed: failure (${url(1)}); not settled yet: lint queued. ${RULE}`);
   assert.deepEqual([held.out.step, held.out.merged], ['start', false]);
   assert.ok(!host.calls.some((c) => c[0] === 'merge') && !held.calls.some((c) => /cloud-test\.sh$/.test(String(c[0])) || (c[0] === 'git' && c[1] === 'push')), 'neither tested, pushed nor merged');
   assert.equal(host.field(PR, 'state').value, 'OPEN');
 
-  host.world.checks = { [r.head]: [jobOf('macos (24)', 'failed'), jobOf('macos (24)', 'passed', { attempt: 2, job: 11 }), { ...lint, state: 'passed', conclusion: 'success' }, jobOf('docs', 'failed', { conclusion: 'skipped', job: 3 }), jobOf('sqlite (24)', 'passed', { job: 4 })] };
-  host.world.registrations = { [r.head]: registered([{ name: 'ci', run: 7, attempt: 1, done: true, conclusion: 'success' }, { name: 'lint', run: 8, attempt: 1, done: true, conclusion: 'success' }]) };
-  const merged = await queue(r, host);
+  ci.world.checks = { [r.head]: [jobOf('macos (24)', 'failed'), jobOf('macos (24)', 'passed', { attempt: 2, job: 11 }), { ...lint, state: 'passed', conclusion: 'success' }, jobOf('docs', 'failed', { conclusion: 'skipped', job: 3 }), jobOf('sqlite (24)', 'passed', { job: 4 })] };
+  ci.world.registrations = { [r.head]: registered([{ name: 'ci', run: 7, attempt: 1, done: true, conclusion: 'success' }, { name: 'lint', run: 8, attempt: 1, done: true, conclusion: 'success' }]) };
+  const merged = await queue(r, host, ci);
   assert.equal(merged.out instanceof Error ? merged.out.message : null, null);
   assert.deepEqual([merged.out.head, merged.out.letThrough, host.field(PR, 'state').value], [r.head, '', 'MERGED']);
   assert.ok(host.calls.some((c) => c[0] === 'merge' && c[2] === r.head));
@@ -128,9 +130,9 @@ test('[2155-4671b3] what stands is current(): a failed run replaced by a green a
   assert.deepEqual(await pass([jobOf('docs', 'failed', { conclusion: 'skipped' }), jobOf('lint', 'failed', { conclusion: 'neutral', job: 2 })]), []);
   const matrix = await pass([jobOf('macos (24)', 'passed'), jobOf('macos (26)', 'failed', { job: 2 }), jobOf('macos (26)', 'passed', { job: 3, run: 6 })]);
   assert.equal(matrix.message, holdOf(`macos (26) failed: failure (${url(2)})`));
-  const host = fakeHost({ prs: [openPr(HEAD)], registrations: { [HEAD]: registered() } });
-  const elsewhere = Object.freeze({ ...host, checks: () => ({ ok: true, value: [{ ...jobOf('lint', 'failed'), sha: 'f'.repeat(40), conclusion: 'failure' }] }) });
-  assert.deepEqual(await checkRedChecks({ pr: PR, train: TRAIN, head: HEAD, host: /** @type {any} */ (elsewhere), readBody: () => '', log: () => {}, minutes: 1, clock: clock() }), [], "another commit's check is no evidence");
+  const ci = fakeCi({ prs: [openPr(HEAD)], registrations: { [HEAD]: registered() } });
+  const elsewhere = Object.freeze({ ...ci, checks: () => ({ ok: true, value: [{ ...jobOf('lint', 'failed'), sha: 'f'.repeat(40), conclusion: 'failure' }] }) });
+  assert.deepEqual(await checkRedChecks({ pr: PR, train: TRAIN, head: HEAD, ci: /** @type {any} */ (elsewhere), readBody: () => '', log: () => {}, minutes: 1, clock: clock() }), [], "another commit's check is no evidence");
 });
 
 // protects: [2155-066c33] the owner's allowance letting another check through, matching a workflow's name, or going unsaid
@@ -156,7 +158,7 @@ test("[2155-066c33] an **Allowed red:** line lets its one check through, said wi
   assert.ok(absent.log.includes(`== Allowed red: macos (24) names no check on ${AT}: its line is ignored`));
 });
 
-/** A simulated gh for the GitHub host: the PR, its files, the commit's workflow files, their states, runs and checks. @param {Record<string, any>} [o] */
+/** A simulated gh for GitHub's CI: the PR, its files, the commit's workflow files, their states, runs and checks. @param {Record<string, any>} [o] */
 function simulated({ head = HEAD, base = 'main', branch = 'train/0.8.4', files = /** @type {string[]} */ ([]), workflows = /** @type {Record<string, string> | null} */ (WORKFLOWS), states = /** @type {Record<string, string>} */ ({}), runs = /** @type {any[]} */ ([]), checkRuns = /** @type {any[]} */ ([]), jobs = /** @type {Record<string, any>} */ ({}), owner = 'User', runners = /** @type {any[] | null} */ (null) } = {}) {
   const asked = /** @type {string[][]} */ ([]);
   const json = (/** @type {unknown} */ v) => JSON.stringify(v);
@@ -190,8 +192,8 @@ const run = (name, id, conclusion, suite = 50) => ({ id, name, head_sha: HEAD, s
 test("[2155-4671b3] on GitHub the commit's workflows are read against the PR's base and files: one it starts unregistered is incomplete, none applying is none, past GitHub's 300 files unknown", { skip: noWorkflows }, () => {
   const read = (/** @type {Record<string, any>} */ o) => {
     const s = simulated(o);
-    const host = githubHost({ sh: s.sh });
-    return { r: host.registration(PR, HEAD), host, asked: s.asked };
+    const ci = githubCi({ sh: s.sh });
+    return { r: ci.registration(PR, HEAD), ci, asked: s.asked };
   };
   const both = read({ files: ['lib/sqlite.mjs', 'CHANGELOG.md'] });
   assert.deepEqual(both.r.value, { state: 'incomplete', producers: [], reason: 'not registered yet: macos-smoke, sqlite-node' });
@@ -205,7 +207,7 @@ test("[2155-4671b3] on GitHub the commit's workflows are read against the PR's b
   assert.deepEqual([many.state, many.reason], ['unknown', "it cannot be told whether GitHub starts macos-smoke (GitHub reads the first 300 of the pull request's 301 files); sqlite-node (GitHub reads the first 300 of the pull request's 301 files)"]);
   const behind = read({ head: 'b'.repeat(40) }).r.value;
   assert.deepEqual([behind.state, behind.reason], ['incomplete', `PR #${PR}'s head reads bbbbbbbbbbbb, not ${AT} yet`]);
-  const again = both.host.registration(PR, HEAD);
+  const again = both.ci.registration(PR, HEAD);
   assert.equal(again.value.state, 'incomplete');
   assert.deepEqual(both.asked.map((a) => a[1]).filter((a) => a === 'graphql' || a === '--paginate'), ['--paginate', 'graphql'], 'the files and the workflows are read once per commit');
 });
@@ -235,13 +237,13 @@ test("[2155-066c33] #2149's two lines, matched against the GitHub adapter's own 
     "**Allowed red:** macos (26): the same answer, for the same workflow's matrix job on Node 26, with the same condition. (The check names are the jobs' names as the code host reports them, which #2155 matches exactly: its grill of 2026-12-07.)",
   ].join('\n');
   const s = simulated({ files: ['lib/sqlite.mjs'], runs: [flow('macos-smoke.yml', 50, 'completed', 'failure'), flow('sqlite-node.yml', 60)], checkRuns: [run('macos (24)', 1, 'failure'), run('macos (26)', 2, 'cancelled'), run('sqlite (24)', 3, 'success', 60), run('sqlite (26)', 4, 'success', 60)] });
-  const host = githubHost({ sh: s.sh });
-  assert.deepEqual(host.checks(HEAD).value.map((c) => [c.name, c.state]), [['macos (24)', 'failed'], ['macos (26)', 'not run'], ['sqlite (24)', 'passed'], ['sqlite (26)', 'passed']]);
+  const ci = githubCi({ sh: s.sh });
+  assert.deepEqual(ci.checks(HEAD).value.map((c) => [c.name, c.state]), [['macos (24)', 'failed'], ['macos (26)', 'not run'], ['sqlite (24)', 'passed'], ['sqlite (26)', 'passed']]);
   const log = /** @type {string[]} */ ([]);
-  const out = await checkRedChecks({ pr: PR, train: TRAIN, head: HEAD, host, readBody: () => body, log: (l) => log.push(l), minutes: 1, clock: clock() });
+  const out = await checkRedChecks({ pr: PR, train: TRAIN, head: HEAD, ci, readBody: () => body, log: (l) => log.push(l), minutes: 1, clock: clock() });
   assert.deepEqual(out, ['macos (24) red', 'macos (26) not run']);
   const sqliteRed = simulated({ files: ['lib/sqlite.mjs'], runs: [flow('macos-smoke.yml', 50, 'completed', 'failure'), flow('sqlite-node.yml', 60, 'completed', 'failure')], checkRuns: [run('macos (24)', 1, 'failure'), run('sqlite (24)', 3, 'failure', 60)] });
-  const held = await checkRedChecks({ pr: PR, train: TRAIN, head: HEAD, host: githubHost({ sh: sqliteRed.sh }), readBody: () => body, log: () => {}, minutes: 1, clock: clock() }).catch((/** @type {any} */ e) => e);
+  const held = await checkRedChecks({ pr: PR, train: TRAIN, head: HEAD, ci: githubCi({ sh: sqliteRed.sh }), readBody: () => body, log: () => {}, minutes: 1, clock: clock() }).catch((/** @type {any} */ e) => e);
   assert.equal(held.message, holdOf(`sqlite (24) failed: failure (${url(3)})`), 'the Linux SQLite job is no macOS job');
 });
 
@@ -266,7 +268,7 @@ test('[2155-da2361] a cancelled check, and a self-hosted job queued with no onli
   }
   const allowed = await gate({ registrations: { [HEAD]: registered() }, checks: { [HEAD]: [queued, jobOf('macos (26)', 'not run', { job: 2 })] }, runners: offline }, { body: '**Allowed red:** macos (24): runner away\n**Allowed red:** macos (26): runner away' });
   assert.deepEqual([allowed.out, allowed.slept], [['macos (24) not run', 'macos (26) not run'], []]);
-  const hold = releaseHoldOf({ today: true, branch: 'train/0.8.4', train: TRAIN, pr: PR, red: async () => ['macos (24) not run'], host: fakeHost(), log: () => {} });
+  const hold = releaseHoldOf({ today: true, branch: 'train/0.8.4', train: TRAIN, pr: PR, red: async () => ['macos (24) not run'], ci: fakeCi(), log: () => {} });
   await hold.candidate({ head: HEAD, carHead: HEAD, run: { carHead: HEAD, made: null, pushing: false }, dryRun: false, publish: () => assert.fail('the head is published') });
   assert.equal(hold.letThrough(), " The owner's **Allowed red:** lines let through macos (24) not run (#2155).");
 });
@@ -307,14 +309,14 @@ test('[2155-4671b3] a candidate the queue made is published before its checks ar
     if (!o.dryRun) throw new Error('macos (24) failed');
     return [];
   };
-  const hold = releaseHoldOf({ today: true, branch: 'train/0.8.4', train: TRAIN, pr: PR, red, host: fakeHost(), log: () => {} });
+  const hold = releaseHoldOf({ today: true, branch: 'train/0.8.4', train: TRAIN, pr: PR, red, ci: fakeCi(), log: () => {} });
   const runState = { carHead: 'c'.repeat(40), made: null, pushing: false };
   const err = await hold.candidate({ head: HEAD, carHead: 'c'.repeat(40), run: runState, dryRun: false, publish: () => (order.push('publish'), 'train/0.8.4') }).catch((/** @type {any} */ e) => e);
   assert.deepEqual([order, err.step, err.merged, runState.candidate], [['publish', 'read a dry=false'], 'start', false, { sha: HEAD, ref: 'train/0.8.4' }]);
   order.length = 0;
   await hold.candidate({ head: HEAD, carHead: 'c'.repeat(40), run: { carHead: 'c'.repeat(40), made: null, pushing: false }, dryRun: true, publish: () => assert.fail('a dry run pushes nothing') });
   assert.deepEqual(order, ['read a dry=true']);
-  const hotfix = releaseHoldOf({ today: true, branch: 'fix/2155-hotfix', train: null, pr: PR, red: () => assert.fail('a hotfix meets no gate'), host: fakeHost(), log: () => {} });
+  const hotfix = releaseHoldOf({ today: true, branch: 'fix/2155-hotfix', train: null, pr: PR, red: () => assert.fail('a hotfix meets no gate'), ci: fakeCi(), log: () => {} });
   await hotfix.candidate({ head: HEAD, carHead: HEAD, run: runState, dryRun: false, publish: () => '' });
   assert.equal(hotfix.letThrough(), '');
   assert.match(fs.readFileSync(path.join(ROOT, 'train/release-queue.mjs'), 'utf8'), /releaseCar\(\{[^\n]*redChecks: checkRedChecks,[^\n]*\}\)/, 'the CLI passes the real gate');
@@ -322,18 +324,18 @@ test('[2155-4671b3] a candidate the queue made is published before its checks ar
 
 // protects: [2155-4671b3] a pass decided on checks read before the registration that called their run done
 test('[2155-4671b3] the registration is read before the checks, so a run it reads as done has its late failure in the same reading', async () => {
-  const host = fakeHost({ prs: [openPr(HEAD)], checks: { [HEAD]: [jobOf('build', 'passed')] }, registrations: { [HEAD]: registered() } });
+  const ci = fakeCi({ prs: [openPr(HEAD)], checks: { [HEAD]: [jobOf('build', 'passed')] }, registrations: { [HEAD]: registered() } });
   const order = /** @type {string[]} */ ([]);
   const racing = Object.freeze({
-    ...host,
+    ...ci,
     registration: (/** @type {number} */ pr, /** @type {string} */ sha) => {
       order.push('registration');
-      host.world.checks = { [HEAD]: [jobOf('build', 'passed'), jobOf('lint', 'failed', { job: 2 })] };
-      return host.registration(pr, sha);
+      ci.world.checks = { [HEAD]: [jobOf('build', 'passed'), jobOf('lint', 'failed', { job: 2 })] };
+      return ci.registration(pr, sha);
     },
-    checks: (/** @type {string} */ sha) => (order.push('checks'), host.checks(sha)),
+    checks: (/** @type {string} */ sha) => (order.push('checks'), ci.checks(sha)),
   });
-  const held = await checkRedChecks({ pr: PR, train: TRAIN, head: HEAD, host: /** @type {any} */ (racing), readBody: () => '', log: () => {}, minutes: 1, clock: clock() }).catch((/** @type {any} */ e) => e);
+  const held = await checkRedChecks({ pr: PR, train: TRAIN, head: HEAD, ci: /** @type {any} */ (racing), readBody: () => '', log: () => {}, minutes: 1, clock: clock() }).catch((/** @type {any} */ e) => e);
   assert.deepEqual(order, ['registration', 'checks']);
   assert.equal(held.message, holdOf(`lint failed: failure (${url(2)})`));
 });

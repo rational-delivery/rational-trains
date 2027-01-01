@@ -10,7 +10,7 @@ import path from 'node:path';
 import { validateSnapshot } from '../../lib/status-schema.mjs';
 import { linksView, trainPane } from '../../hooks/train-pane.mjs';
 import { hubView } from '../../hooks/ui-kit.mjs';
-import { ghRun } from '../../quality/gh.mjs';
+import { ghRun } from '../../lib/code-host/github/gh/run.mjs';
 import { run as laneBlock } from '../../train/lane-block.mjs';
 import { limitStop, recordStop, standingStops, STOPS_DIR } from '../../lib/stops.mjs';
 import { decide } from '../../train/notify-decisions.mjs';

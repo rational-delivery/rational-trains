@@ -37,7 +37,7 @@ const dir = process.env.AGY_WIRE_GH;
 const args = process.argv.slice(2);
 fs.appendFileSync(dir + '/gh.log', JSON.stringify(args) + '\\n');
 if (args[0] === 'pr' && args[1] === 'view') process.stdout.write(fs.readFileSync(dir + '/view.json', 'utf8'));
-else if (args[0] === 'pr' && args[1] === 'comment') fs.appendFileSync(dir + '/comments.md', fs.readFileSync(0, 'utf8'));
+else if (args[0] === 'pr' && args[1] === 'comment') { fs.appendFileSync(dir + '/comments.md', fs.readFileSync(0, 'utf8')); process.stdout.write('https://example.test/pull/7#issuecomment-1'); }
 else if (args[0] === 'issue' && args[1] === 'view') process.stdout.write('{"body":""}');
 else { process.stderr.write('not answered here: ' + args.join(' ')); process.exit(1); }
 `;

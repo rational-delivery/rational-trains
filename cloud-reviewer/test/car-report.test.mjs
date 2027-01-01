@@ -11,6 +11,7 @@ import { carSizeOf } from '../../train/settings.mjs';
 import { loadSettings } from '../../lib/settings.mjs';
 import { idParts, reviewRunRows } from '../../quality/reviews.mjs';
 import { PRODUCT } from '../../ci/test/fixtures/product.mjs';
+import { issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const HEAD = 'abc1234def5678abc1234def5678abc1234def56';
 const codex = { merge: HEAD, gate: 'FAIL (1 critical finding)', kept: [{ severity: 'P1', title: 'service_role key passes the scan', where: 'rational-trains/ci/cloud-test.sh:62' }, { severity: 'P2', title: 'reports can collide', where: 'rational-trains/ci/cloud-test.sh:35' }], dropped: [], stray: [], changedRead: 3, readable: 3, seconds: 180, costUsd: 0.24 };
@@ -760,12 +761,12 @@ test('#1707 Kimi is a column of its own, K1 rows, round 1 only and never gating'
 
 test('#1729 carEstimate: the Size line of the issue the branch or the title names', () => {
   const asked = [];
-  const read = (body) => (issue) => carSizeOf(issue, { gh: (args) => (asked.push(args.join(' ')), { body }) });
+  const read = (body) => (issue) => carSizeOf(issue, { gh: (args) => (asked.push(args.slice(0, 3).join(' ')), issueSaid(body)) });
   assert.deepEqual(carEstimate({ headRefName: 'feat/1729-size-estimate', title: 'x (#1)' }, { sizeOf: read('**Size:** about 75 code lines\n') }), { issue: 1729, size: { lines: 75 } });
   assert.deepEqual(carEstimate({ headRefName: 'size-estimate', title: 'feat: estimate (#1728)' }, { sizeOf: read('**Size:** large\n\nThe reason: one move.\n') }), { issue: 1728, size: { large: true, reason: 'one move.' } });
   assert.deepEqual(carEstimate({ headRefName: 'fix/1730-x' }, { sizeOf: read('No size here.\n') }), { issue: 1730, size: null });
   assert.deepEqual(carEstimate({ headRefName: 'fix/1730-x' }, { sizeOf: read('**Size:** about two hundred\n') }), { issue: 1730, size: null });
-  assert.deepEqual(asked, ['issue view 1729 --json body', 'issue view 1728 --json body', 'issue view 1730 --json body', 'issue view 1730 --json body']);
+  assert.deepEqual(asked, ['issue view 1729', 'issue view 1728', 'issue view 1730', 'issue view 1730']);
   const failing = () => {
     throw new Error('GraphQL: Could not resolve to an issue\nmore');
   };

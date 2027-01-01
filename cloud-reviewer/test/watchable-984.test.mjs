@@ -8,12 +8,13 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { beatLoad, parseOrder, runOrder } from '../../train/beat-file.mjs';
-import { beat } from '../../train/heartbeat.mjs';
+import { beat, hostWords } from '../../train/heartbeat.mjs';
 import { briefLines, carsOf } from '../../train/watch/train-status-brief.mjs';
 import { relay, visible, width } from '../../train/watch/train-frame.mjs';
 import { updateTrainStatus } from '../../quality/train-status.mjs';
 import { stampTrainCars } from '../../quality/prod-verify.mjs';
 import { nowState } from '../../quality/summary.mjs';
+import { pushEnv } from '../../train/notify.mjs';
 import { notifyCommand, pushDeclined, SYSTEM_NAME } from '../../train/watchdog.mjs';
 import { notifyCmd, repoEnv } from '../../train/signal.mjs';
 import { sendPush } from '../../train/gate-row.mjs';
@@ -22,6 +23,7 @@ import { namesOf, parseEnvLines, SYSTEM_NAME as SETTINGS_NAME, TEST_CHECKOUT } f
 import { productRoot, systemRoot } from '../../lib/system-root.mjs';
 import { unnamedCopy } from '../../ci/test/fixtures/product.mjs';
 import { writeUi } from '../../train/watch/ui-settings.mjs';
+import { carsSaid, restCarsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const summaryNow = (cars, beat) => nowState(cars, { now: '2026-10-14T19:33:00.000Z', beat }).text;
 
@@ -63,7 +65,7 @@ process.exit(${curlExit});
   );
   fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   writeUi({ notifications: 'all' }, dir);
-  const env = { ...process.env, HOME: dir, PATH: `${bin}:${process.env.PATH}` };
+  const env = { ...pushEnv(process.env), HOME: dir, PATH: `${bin}:${process.env.PATH}` };
   delete env.NTFY_TOPIC;
   delete env.NTFY_SERVER;
   delete env.NTFY_TOKEN;
@@ -100,6 +102,7 @@ test('#984: notify.sh sends to the configured topic, and says when it could not'
     const bare = { ...b.env };
     delete bare.RT_REPO_OWNER;
     delete bare.RT_REPO_NAME;
+    delete bare.RT_ISSUE_URL;
     assert.equal(spawnSync('bash', [NOTIFY], { input: 'x #5', env: bare, encoding: 'utf8' }).status, 0);
     assert.ok(!b.sent()[3].args.some((x) => x.startsWith('Click:')), 'no link without a repository');
     assert.ok(b.sent()[3].args.includes('Title: trains'), 'no repository: a bare title (#596)');
@@ -187,7 +190,7 @@ test('#984: the watchdog fired on purpose reaches the push channel the unit name
     const b = box({ curlExit });
     try {
       const file = path.join(b.dir, '.rational-trains/heartbeat-984.json');
-      fs.writeFileSync(file, JSON.stringify({ train: 984, at: '2026-10-14T18:00:00.000Z', repo: 'beat-owner/beat-repo', inProgress: [{ car: 984, status: 'In Progress', lane: '1' }], line: '4 of 5 done; in progress: #984 (lane 1)', notifiedAt: null }));
+      fs.writeFileSync(file, JSON.stringify({ train: 984, at: '2026-10-14T18:00:00.000Z', repo: 'beat-owner/beat-repo', host: hostWords('beat-owner/beat-repo', 984), inProgress: [{ car: 984, status: 'In Progress', lane: '1' }], line: '4 of 5 done; in progress: #984 (lane 1)', notifiedAt: null }));
       // The unit's %h is the home directory; here, the stand-in one.
       const r = spawnSync(process.execPath, [WATCHDOG, '--stale-min', '30'], { env: { ...b.env, WATCHDOG_NOTIFY_CMD: cmd.replace('%h/.local/lib/rt-train', path.dirname(NOTIFY)) }, encoding: 'utf8', timeout: 60_000 });
       assert.equal(r.status, 0, r.stderr);
@@ -222,7 +225,7 @@ test("#726 C2 the installed watchdog honours its deployment's no: the issue comm
     const beats = path.join(b.dir, '.rational-trains/deployments/shop');
     fs.mkdirSync(beats, { recursive: true });
     const fire = (/** @type {number} */ train) => {
-      fs.writeFileSync(path.join(beats, `heartbeat-${train}.json`), JSON.stringify({ train, at: '2026-10-14T18:00:00.000Z', repo: 'acme/shop-app', inProgress: [{ car: train, status: 'In Progress', lane: '1' }], line: 'in progress', notifiedAt: null }));
+      fs.writeFileSync(path.join(beats, `heartbeat-${train}.json`), JSON.stringify({ train, at: '2026-10-14T18:00:00.000Z', repo: 'acme/shop-app', host: hostWords('acme/shop-app', train), inProgress: [{ car: train, status: 'In Progress', lane: '1' }], line: 'in progress', notifiedAt: null }));
       const r = spawnSync(path.join(lib, 'watchdog.sh'), ['--stale-min', '30'], { cwd: os.tmpdir(), env: { ...b.env, RT_DEPLOYMENT: 'shop', WATCHDOG_NOTIFY_CMD: path.join(lib, 'notify.sh') }, encoding: 'utf8', timeout: 60_000 });
       assert.equal(r.status, 0, r.stderr);
       return r;
@@ -282,7 +285,7 @@ test('#470: every sender carries the display name of the local settings file, th
 
     const dir = path.join(b.dir, '.rational-trains/deployments/shop');
     const statuses = { 611: 'In Progress' };
-    await beat(611, { gh: () => '[611]', readStatusImpl: (n) => ({ status: statuses[n] }), primeImpl: () => {}, statusImpl: async () => {}, leasesImpl: async () => [], account: null, clock: null, load: null, dir, named: { 1: 611 }, now: () => new Date('2026-11-07T00:00:00Z'), systemName: () => namesOf(cfg).name });
+    await beat(611, { gh: () => restCarsSaid([611]), readStatusImpl: (n) => ({ status: statuses[n] }), primeImpl: () => {}, statusImpl: async () => {}, leasesImpl: async () => [], account: null, clock: null, load: null, dir, named: { 1: 611 }, now: () => new Date('2026-11-07T00:00:00Z'), systemName: () => namesOf(cfg).name });
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'heartbeat-611.json'), 'utf8')).systemName, 'Acme Shop');
     const r = spawnSync(path.join(lib, 'watchdog.sh'), ['--stale-min', '30'], { cwd: os.tmpdir(), env: { ...env, RT_DEPLOYMENT: 'shop' }, encoding: 'utf8', timeout: 60_000 });
     assert.equal(r.status, 0, r.stderr);
@@ -311,7 +314,7 @@ const rows = (sql) => {
   ]);
   return [];
 };
-const ghOf = (issues) => (args) => (args[0] === 'repo' ? { owner: { login: 'example-owner' }, name: 'example-repo', url: REPO } : { data: { repository: { issue: { subIssues: { nodes: issues } } } } });
+const ghOf = (issues) => () => carsSaid(issues);
 const ghRaw = () => '';
 const status = (beat, issues = ISSUES) => updateTrainStatus(972, { gh: ghOf(issues), ghRaw, token: 't', queryImpl: async (sql) => rows(sql), now: NOW, beat });
 const BEAT = (at, extra = {}) => ({ train: 972, at, done: 3, total: 5, inProgress: [{ car: 984, status: 'In Progress', lane: '1', since: '2026-10-14T19:52:00.000Z' }], line: '3 of 5 done; in progress: #984 (lane 1)', load: { l1: 0.82, l5: 0.9, l15: 1.1, cores: 8, lanes: 1, workers: 4, overCoresMs: 0 }, order: [964, 971, 982, 984, 974], ...extra });
@@ -356,7 +359,7 @@ test('#984: the beat passes its summary and the run order to the status', async 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beat-984-'));
   try {
     const seen = [];
-    const ok = { gh: () => JSON.stringify([964, 984, 974]), readStatusImpl: (n) => ({ status: n === 964 ? 'Done' : n === 984 ? 'In Progress' : 'Todo' }), statusImpl: async (train, opts) => seen.push(opts.beat), dir, post: true, load: { avg: [0.82, 0.9, 1.1], cores: 8 } };
+    const ok = { gh: () => restCarsSaid([964, 984, 974]), readStatusImpl: (n) => ({ status: n === 964 ? 'Done' : n === 984 ? 'In Progress' : 'Todo' }), statusImpl: async (train, opts) => seen.push(opts.beat), dir, post: true, load: { avg: [0.82, 0.9, 1.1], cores: 8 } };
     await beat(972, { ...ok, named: { 1: 984 }, order: [964, 984, 974], now: new Date('2026-10-14T19:00:00Z') });
     await beat(972, { ...ok, now: new Date('2026-10-14T19:20:00Z') });
     assert.equal(seen.length, 2);

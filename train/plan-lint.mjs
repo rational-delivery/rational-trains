@@ -27,11 +27,12 @@ import { carMaxCodeLines, carSplitCodeLines } from '../quality/pr-size.mjs';
 import { carSide, heldAs, recordIn, SIDE_LABELS, sideOfLabel } from '../lib/boundary.mjs';
 import { REPO_ROOT } from '../lib/product.mjs';
 import { issueOfBranch, issueOfTitle } from '../lib/car-issue.mjs';
+import { issueHere, portsOf, productRepo } from '../lib/code-host/hosts.mjs';
+import { wordsHere } from '../lib/code-host/words.mjs';
 import { config } from '../lib/config.mjs';
 import { promptText } from '../lib/prompts.mjs';
 import { utcMinute } from '../lib/time.mjs';
 import { isMain } from '../lib/main.mjs';
-import { ghText } from '../quality/gh.mjs';
 import { gcloudToken, query, trainInputsSql } from '../quality/journal.mjs';
 import { DONE_INPUT, tokenOr } from './done-ids.mjs';
 import { boardOn } from '../quality/board.mjs';
@@ -501,7 +502,7 @@ function trainItems(f) {
     const problem = trainSideProblem(f.labels);
     const label = trainLabel();
     if (!problem) out.push(item('ok', `side label \`${label}\` (a train's record is the product's)`));
-    else out.push(item(RAN.includes(h.state) ? 'warn' : 'error', `the train issue: ${problem.replace(/[\w-]+(?:\.[\w-]+)*/g, (word) => (sideOfLabel(word) ? `\`${word}\`` : word))} (\`gh issue edit ${f.train} --add-label ${label}\`, and any other side label removed)`));
+    else out.push(item(RAN.includes(h.state) ? 'warn' : 'error', `the train issue: ${problem.replace(/[\w-]+(?:\.[\w-]+)*/g, (word) => (sideOfLabel(word) ? `\`${word}\`` : word))} (\`${wordsHere().labelIssue(f.train, label)}\`, and any other side label removed)`));
   }
   if (!f.whatsNew?.found) out.push(item('error', "no `## What's new` section: the template's, as written"));
   else out.push(f.whatsNew.text ? item('ok', "`## What's new` written") : item('warn', WHATS_NEW_PENDING));
@@ -627,8 +628,9 @@ function doneIdItems(f, open, level) {
   if (!Array.isArray(f.doneIds)) return [];
   const rows = new Map(f.doneIds.map((r) => [String(r.input), String(r.value)]));
   return open.filter((c) => f.cars?.[c]).map((c) => {
-    const edited = f.cars[c].updatedAt ?? null;
-    if (!edited || rows.get(`car:${c}:done_revision`) !== edited) return item('warn', `#${c}: its Done-when list not ingested since its last edit${edited ? ` (${edited})` : ''}: the station's next tick reads it`);
+    const edited = f.cars[c].bodyRevision ?? null;
+    if (!edited) return item('warn', `#${c}: its tracker gives no revision of its body, so whether its Done-when list was ingested since its last edit is not known`);
+    if (rows.get(`car:${c}:done_revision`) !== edited) return item('warn', `#${c}: its Done-when list not ingested since its last edit (${edited}): the station's next tick reads it`);
     const count = rows.get(`car:${c}:done_ids`) ?? 'none';
     if (/^\d+$/.test(count)) {
       const untested = [...rows].filter(([input, value]) => input.startsWith(`car:${c}:done:`) && value.startsWith('no test')).length;
@@ -762,9 +764,11 @@ export function freshMakeUp(n, { repo, read = makeUpOf } = {}) {
   return read(Number(n), { repo });
 }
 
-export function trainLabels(n, { gh = (args) => ghText(args) } = {}) {
-  return JSON.parse(gh(['issue', 'view', String(Number(n)), '--json', 'labels', '--jq', '[.labels[].name]']));
-}
+/** @param {import('../lib/code-host/hosts.mjs').Runner} [gh] */
+const trackerOf = (gh) => portsOf(productRepo(), { gh }).tracker;
+
+/** @param {number} n @param {{ gh?: Parameters<typeof trackerOf>[0], tracker?: ReturnType<typeof trackerOf> }} [o] */
+export const trainLabels = (n, { gh, tracker = trackerOf(gh) } = {}) => issueHere(tracker, n, ['labels']).labels;
 
 /**
  * The train's manual steps in this repository's journal, as plain rows; an unreadable journal is said, never an empty one.
@@ -873,7 +877,7 @@ if (isMain(import.meta.url)) {
     facts.rates ??= ratesRead(facts);
     facts.lockedArm ??= armRead();
     if (standIn == null) facts.labels = trainLabels(Number(a.train));
-    if (standIn == null) facts.grill = grillOf(ghText, config().repo, Number(a.train));
+    if (standIn == null) facts.grill = grillOf(trackerOf(), Number(a.train));
     if (standIn == null && !boardOn()) {
       primeStatuses(facts.plan.order);
       for (const c of facts.plan.order) if (facts.cars?.[c]) facts.cars[c].status = readStatus(c).status;

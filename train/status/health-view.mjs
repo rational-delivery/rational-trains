@@ -9,13 +9,14 @@ import { googleCloudOff, loadSettings, primaryCheckout } from '../../lib/setting
 import { productRoot, SYSTEM_FOLDER } from '../../lib/system-root.mjs';
 import { bqIso } from '../../lib/time.mjs';
 import { ofRepo, staleMs, syncedAt } from '../../quality/journal.mjs';
-import { limitRecords, limitWords, standing } from '../../quality/gh/limit.mjs';
+import { limitRecords, standingLimits } from '../../lib/code-host/hosts.mjs';
 import { journalFile } from '../../quality/sqlite-schema.mjs';
 import { onMac, taggedLines } from '../dispatch-cron.mjs';
 import { readSchedule } from '../../lib/schedule.mjs';
 import { activationStop } from '../ops/core/components.mjs';
 import { CLOSED_FILE, closeLapse, closuresIn, findingKey, MEMORY_FILE, memoryKeyed } from '../finding-closes.mjs';
 import { logOf, readRecord } from '../journal-pull-schedule.mjs';
+import { hostHere } from '../gh-bounded.mjs';
 import { MARK, REVISION as RIDE_REVISION, WAIT } from '../ride-rungs.mjs';
 import { silence } from '../watchdog.mjs';
 import { BUSY, catchUp, readVersions, waitsOf } from '../watch/rt-version.mjs';
@@ -133,7 +134,7 @@ function silent(beat, train, file, { now, clock }) {
   if (!s) return [];
   const mayLive = s.sleptMinutes > 0 && s.minutes - s.sleptMinutes < STALE_MIN;
   const repo = /^[\w.-]+\/[\w.-]+$/.test(String(beat.repo)) ? beat.repo : null;
-  return [{ id: `conductor:${train}:${beat.at}`, severity: mayLive ? 'amber' : 'red', what: s.message.replace(/^Watchdog: /, ''), since: String(beat.at), link: repo && `https://github.com/${repo}/issues/${train}`, source: file }];
+  return [{ id: `conductor:${train}:${beat.at}`, severity: mayLive ? 'amber' : 'red', what: s.message.replace(/^Watchdog: /, ''), since: String(beat.at), link: linkOf(repo, 'issue', train), source: file }];
 }
 
 /**
@@ -234,8 +235,12 @@ function journalSignal({ journal, lastGood }) {
 
 /** @param {unknown} at */
 const msOf = (at) => (at == null ? NaN : Date.parse(String(at)));
-/** @param {string | null} repo @param {'pull' | 'issues'} kind @param {unknown} n */
-const linkOf = (repo, kind, n) => (repo && n != null ? `https://github.com/${repo}/${kind}/${n}` : null);
+/** @param {string | null} repo @param {'pr' | 'issue'} kind @param {unknown} n */
+function linkOf(repo, kind, n) {
+  if (!repo || n == null) return null;
+  const web = hostHere().web(repo);
+  return kind === 'pr' ? web.pr(Number(n)) : web.issue(Number(n));
+}
 /** Rows newest first: the oldest of the unbroken run of `bad` rows that starts at `from`. @param {Row[]} rows @param {number} from @param {(r: Row) => boolean} bad */
 function streakStart(rows, from, bad) {
   let i = from;
@@ -267,7 +272,7 @@ function reviewerFailures({ reviewers, repo }) {
     if (failed.length < 2 || failed.length * 2 <= cars.length) return [];
     const first = streakStart(all, all.indexOf(failed[0]), (c) => Boolean(c.failed));
     const kinds = [...groupBy(failed, (c) => String(c.failed))].map(([kind, l]) => `${l.length} ${kind}`).join(', ');
-    return [{ id: `${S}:${who}:${first.pr}`, severity: /** @type {const} */ ('amber'), what: `${who} failed on ${failed.length} of its last ${cars.length} cars (${kinds}), since PR #${first.pr}`, since: first.landed_at, link: linkOf(repo, 'pull', failed[0].pr), source: reviewers.from }];
+    return [{ id: `${S}:${who}:${first.pr}`, severity: /** @type {const} */ ('amber'), what: `${who} failed on ${failed.length} of its last ${cars.length} cars (${kinds}), since PR #${first.pr}`, since: first.landed_at, link: linkOf(repo, 'pr', failed[0].pr), source: reviewers.from }];
   });
   return found.length ? broken(S, found) : quiet(S, reviewers.value.length ? `no reviewer failed on most of its last ${LAST_CARS} cars` : 'no car was reviewed in the last 30 days');
 }
@@ -699,10 +704,9 @@ function githubLimit({ limits, now }) {
   const S = 'github_limit';
   if (!limits) return unread(S, "GitHub's limits were not read");
   if (limits.why) return unread(S, limits.why);
-  /** @type {import('../../quality/gh/limit.mjs').LimitRecord[]} */
-  const stand = (limits.value ?? []).filter((/** @type {import('../../quality/gh/limit.mjs').LimitRecord} */ r) => standing(r, now.getTime()));
+  const stand = standingLimits(limits.value ?? [], now.getTime());
   if (!stand.length) return quiet(S, 'no GitHub limit stands');
-  return broken(S, stand.map((l) => ({ id: `${S}:${l.host}:${l.resource}:${l.since}`, severity: 'amber', what: `${l.host} limits ${l.resource}: ${limitWords({ ...l, left: null })}, met by ${l.tool}`, since: l.since, link: null, source: limits.from })));
+  return broken(S, stand.map((l) => ({ id: `${S}:${l.id}`, severity: 'amber', what: l.what, since: l.since, link: null, source: limits.from })));
 }
 
 /** @param {Finding} f */
@@ -968,7 +972,7 @@ export async function journalReads({ ask, ride, serving = vulnerabilityTools }) 
   const arrived = listed.filter((t) => t.state === 'arrived').slice(0, RIDES);
   const rides = await Promise.all(
     arrived.map(async (/** @type {Row} */ t) => {
-      const at = { train: t.train_issue, state_at: t.state_at, link: linkOf(repo, 'issues', t.train_issue) };
+      const at = { train: t.train_issue, state_at: t.state_at, link: linkOf(repo, 'issue', t.train_issue) };
       try {
         const r = await ride(t.train_issue);
         return { ...at, rungs: r.rungs, from: `ride_check (${[r.journal?.read ?? []].flat().join(', ')})` };

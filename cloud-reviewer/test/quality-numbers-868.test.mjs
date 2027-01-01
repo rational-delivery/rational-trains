@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { accountSaid, carsSaid, commentsSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 import {
   branchPrs,
@@ -25,7 +26,7 @@ import { checkTables, runTables } from '../../quality/migration-ledger.mjs';
 import { carCosts, rememberCostRows } from '../../quality/car-summary.mjs';
 import { recompute, supersededRows } from '../../quality/backfill-human.mjs';
 import { subIssues, updateTrainStatus } from '../../quality/train-status.mjs';
-import { allPages } from '../../quality/gh.mjs';
+import { allPages } from '../../lib/code-host/github/gh/pages.mjs';
 
 const TRAIN_FIELD = 'PVTSSF_lAHODiDm884BjIEozhku5XA';
 
@@ -145,8 +146,9 @@ test('K734-712c3b: a squash-merged train branch is main', () => {
   const tip = 'a'.repeat(40);
   const gh = (merged) => (args) => {
     if (/\/compare\/main\.\.\./.test(args[1])) return '7';
-    if (/\/branches\//.test(args[1])) return tip;
-    if (/\/pulls\?state=closed&base=main&head=example-owner:train\/0\.5\.5&/.test(args[1])) return JSON.stringify(merged);
+    const of = { name: 'x', email: 'x@example.com', date: '2026-10-09T00:00:00Z' };
+    if (/\/commits\/refs\/heads\//.test(args[1])) return JSON.stringify({ sha: tip, parents: [], author: null, commit: { message: '', author: of, committer: of } });
+    if (args[1] === 'list' && args.join(' ').includes('--head train/0.5.5 --base main --state merged')) return JSON.stringify(merged.map((headRefOid) => ({ headRefOid, isCrossRepository: false })));
     return assert.fail(args.join(' '));
   };
   assert.equal(truthRef(['train/0.5.5'], { gh: gh([tip]) }), 'main', 'squash-merged, nothing since');
@@ -156,7 +158,7 @@ test('K734-712c3b: a squash-merged train branch is main', () => {
 });
 
 test('K734-b4a146: every page of the sub-issues', () => {
-  const node = (n) => ({ number: n, title: `car ${n}`, state: 'OPEN' });
+  const node = (n) => ({ number: n, title: `car ${n}`, state: 'OPEN', repository: { nameWithOwner: 'example-owner/example-repo' } });
   const page = (from, to, next) => ({ nodes: Array.from({ length: to - from + 1 }, (_, i) => node(from + i)), pageInfo: { hasNextPage: Boolean(next), endCursor: next } });
   const pages = { null: page(1, 100, 'c1'), c1: page(101, 130, null) };
   const asked = [];
@@ -165,12 +167,12 @@ test('K734-b4a146: every page of the sub-issues', () => {
     const after = q.match(/after: "([^"]+)"/)?.[1] ?? null;
     asked.push(after);
     assert.match(q, /subIssues\(first: 100/);
-    return JSON.stringify({ data: { repository: { issue: { title: 'T', body: '', createdAt: '2026-10-16T00:00:00Z', subIssues: pages[after] } } } });
+    return JSON.stringify({ data: { repository: { issue: { repository: { nameWithOwner: 'example-owner/example-repo' }, title: 'T', body: '', createdAt: '2026-10-16T00:00:00Z', subIssues: pages[after] } } } });
   };
   const t = readTrain(884, { gh });
   assert.equal(t.cars.length, 130);
   assert.deepEqual(asked, [null, 'c1']);
-  const status = subIssues(884, { gh: (args) => (args[0] === 'repo' ? { owner: { login: 'o' }, name: 'r', url: 'u' } : JSON.parse(gh(args))) });
+  const status = subIssues(884, { gh });
   assert.equal(status.issues.length, 130);
   assert.throws(() => allPages(page(1, 2, 'c'), () => null), /could not be read/);
   assert.throws(() => readTrain(884, { gh: () => JSON.stringify({ data: { repository: { issue: { title: 'T', body: '' } } } }) }), /sub-issues could not be read/);
@@ -179,9 +181,10 @@ test('K734-b4a146: every page of the sub-issues', () => {
 test('K734-a095c0: a manual car written relabels its train', async () => {
   const b = optionsBoard([{ id: 'o1', name: '🚅 · 2026-10-09 · Watchlist · v0.5.1 · 🫵⛏️ ·', description: 'train #504', color: 'GRAY' }]);
   const gh = (args) => {
-    if (args[0] === 'issue' && args[1] === 'view') return JSON.stringify({ closedAt: '2026-10-16T10:00:00Z' });
+    if (args[0] === 'issue' && args[1] === 'view') return JSON.stringify({ closedAt: '2026-10-16T10:00:00Z', url: 'https://github.com/example-owner/example-repo/issues/505' });
     const q = String(args.find((a) => String(a).startsWith('query=')) ?? '');
-    if (q.includes('parent { number }')) return JSON.stringify({ data: { repository: { issue: { parent: { number: 504 } } } } });
+    const repository = { nameWithOwner: 'example-owner/example-repo' };
+    if (q.includes('parent { number')) return JSON.stringify({ data: { repository: { issue: { repository, parent: { number: 504, repository } } } } });
     if (q.includes('projectItems')) return JSON.stringify({ data: { repository: { issue: { url: 'u', projectItems: { nodes: [{ id: 'I', project: { number: 2 }, fieldValues: { nodes: [] } }] } } } } });
     if (q.includes('fieldValueByName')) return JSON.stringify({ data: { repository: { issue: { projectItems: { nodes: [] } } } } });
     return b.gh(args);
@@ -218,8 +221,8 @@ test("K734-0e97c9: `none` closes a Manual line only as the whole line", () => {
 test("K734-0e97c9: a train branch's PRs come from GitHub too", () => {
   const asked = [];
   const gh = (args) => {
-    asked.push(args[2]);
-    return args[2].includes('base=train%2F0.5.20') ? '1150\n1151\n' : '';
+    asked.push(args);
+    return JSON.stringify(args.includes('train/0.5.20') ? [{ number: 1150 }, { number: 1151 }] : []);
   };
   assert.deepEqual(branchPrs(['train/0.5.20', 'train/0.5.20', 'train/0.5.19'], { gh }), [1150, 1151]);
   assert.equal(asked.length, 2);
@@ -306,13 +309,13 @@ test('K573 §2: the summary counts the cost rows just written', () => {
 test('K573 §3: a superseded refresh writes nothing', async () => {
   const writes = [];
   const ghRaw = (args) => {
-    if (args[0] === 'api' && args[1] === 'user') return 'me';
-    if (args[0] === 'api' && args[1] === '--paginate') return JSON.stringify({ id: 1, body: '<!-- train-status -->\nold', login: 'me' });
+    if (args[0] === 'api' && args[1] === 'user') return accountSaid('me');
+    if (args[0] === 'api' && args[1] === '--paginate') return commentsSaid([{ id: 1, body: '<!-- train-status -->\nold', login: 'me' }]);
     if (args[0] === 'api' && args[1] === '-X') return (writes.push(args), '');
     if (args[0] === 'issue' && args[1] === 'comment') return (writes.push(args), '');
     return '';
   };
-  const gh = (args) => (args[0] === 'repo' ? { owner: { login: 'o' }, name: 'r', url: 'u' } : { data: { repository: { issue: { subIssues: { nodes: [{ number: 868, title: 'car', state: 'OPEN' }] } } } } });
+  const gh = () => carsSaid([{ number: 868, title: 'car', state: 'OPEN' }]);
   const queryImpl = async () => [];
   const r = await updateTrainStatus(884, { post: true, gh, ghRaw, token: 't', queryImpl, beat: null, latest: () => false });
   assert.deepEqual([r.ok, r.superseded, writes.length], [true, true, 0]);

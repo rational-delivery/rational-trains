@@ -78,11 +78,11 @@ test('#608 each switch reads the same under its old name alone and its new one a
       if (args[0] === 'cat-file') throw new Error('no registry');
       throw new Error(`unexpected git ${a}`);
     };
-    const gh = () => {
-      throw new Error('no gh');
+    const ask = () => {
+      throw new Error('no host');
     };
-    for (const env of both('FLAG_BASE', 'origin/main')) assert.deepEqual(flagContext({ env, git, gh, withApprovals: false }).base.from, 'RT_FLAG_BASE');
-    for (const env of both('TRAIN', '#999')) assert.equal(flagContext({ env, git, gh, withApprovals: false }).train.issue, 999);
+    for (const env of both('FLAG_BASE', 'origin/main')) assert.deepEqual(flagContext({ env, git, ask, withApprovals: false }).base.from, 'RT_FLAG_BASE');
+    for (const env of both('TRAIN', '#999')) assert.equal(flagContext({ env, git, ask, withApprovals: false }).train.issue, 999);
 
     const missing = path.join(home, 'no-rules-here');
     fs.writeFileSync(path.join(home, '.semgrep.yml'), 'run:\n  - javascript\ntargets:\n  - src\noff:\n');

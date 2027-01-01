@@ -48,7 +48,7 @@ test('#1108 two starts of one train review post one comment and record one run',
     const comments = [];
     const ghPost = (args, body) => {
       if (args[0] === 'api') return comments.map((c) => JSON.stringify(c)).join('\n');
-      comments.push({ url: `https://example.test/c/${comments.length + 1}`, body });
+      comments.push({ url: `https://example.test/c#issuecomment-${comments.length + 1}`, body });
       return comments.at(-1).url;
     };
     let records = 0;
@@ -62,7 +62,7 @@ test('#1108 two starts of one train review post one comment and record one run',
     assert.equal(records, 1);
     assert.ok(comments[0].body.startsWith('### Claude train review'), 'its head as the status brief reads it');
     assert.ok(comments[0].body.endsWith(postMark('claude', to)));
-    assert.equal(again.skipped, 'https://example.test/c/1');
+    assert.equal(again.skipped, 'https://example.test/c#issuecomment-1');
     assert.equal(postedBefore('9108', postMark('claude', 'd'.repeat(40)), { ghPost }), null, 'another end is another run');
   } finally {
     fs.rmSync(out, { recursive: true, force: true });

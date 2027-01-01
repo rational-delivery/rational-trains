@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ghRun, restFallback } from '../../quality/gh.mjs';
+import { ghRun } from '../../lib/code-host/github/gh/run.mjs';
+import { restFallback } from '../../lib/code-host/github/gh/twins.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const R = ['--repo', 'o/r'];

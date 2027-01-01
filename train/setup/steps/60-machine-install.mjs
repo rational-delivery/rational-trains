@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { claudeOn, conductorAccounts as launched, openOnce, trusts } from '../../conductor-worktree.mjs';
 import { recordIn as systemRecord } from '../../../lib/boundary.mjs';
+import { hostFor, portsAt, valueOf } from '../../../lib/code-host/hosts.mjs';
 import { conductorsDir, installOf, stateDir } from '../../../lib/files.mjs';
 import { PlatformError, platformOf, standIn, tilde } from '../../../lib/platform.mjs';
 import { compareVersions } from '../../../ci/copy-refresh.mjs';
@@ -73,12 +74,12 @@ function copyState(io) {
   if (!branch?.startsWith(`${SYSTEM_FOLDER}/install-v`) || !repo) return { copy: 'unmerged' };
   let pr;
   try {
-    pr = JSON.parse(io.gh(['pr', 'list', '--repo', repo, '--head', branch, '--base', 'main', '--state', 'all', '--limit', '1', '--json', 'number,state,mergeCommit']))[0];
+    [pr] = valueOf(portsAt(hostFor(io), repo, { gh: io.gh, env: io.env }).codeHost.prs({ state: 'all', branch, base: 'main', limit: 1 }, ['number', 'state', 'mergeCommit']));
   } catch {
     return { copy: 'unread' };
   }
   if (!pr) return { copy: 'unmerged', branch };
-  if (pr.state === 'MERGED') return { copy: 'merged', branch, mergedAs: String(pr.mergeCommit?.oid ?? '').slice(0, 7) };
+  if (pr.state === 'MERGED') return { copy: 'merged', branch, mergedAs: String(pr.mergeCommit ?? '').slice(0, 7) };
   return { copy: pr.state === 'OPEN' ? 'open' : pr.state === 'CLOSED' ? 'closed' : 'unread', branch, repo, number: Number(pr.number) };
 }
 
@@ -238,7 +239,7 @@ function throughBranch(io, root, { files, commit, ahead }) {
     ...commit,
     ...(ahead ? [mainBack(root, branch)] : []),
     { id: 'product-push', kind: 'yes', argv: ['git', '-C', root, 'push', '-u', 'origin', branch], why: repo ? 'then its pull request into main' : 'then open its pull request into main on GitHub' },
-    ...(repo ? [{ id: 'product-pr', kind: 'yes', argv: ['gh', 'pr', 'create', '--repo', repo, '--base', 'main', '--head', branch, '--title', "Rational Trains: the wizard's facts", '--body', body], why: `merge it on GitHub (any merge method), ${AGAIN}` }] : []),
+    ...(repo ? [{ id: 'product-pr', kind: 'yes', argv: hostFor(io).setup.commands.openPr({ repo, base: 'main', branch, title: "Rational Trains: the wizard's facts", body }), why: `merge it on GitHub (any merge method), ${AGAIN}` }] : []),
   ];
   const switched = tipOf(branch) == null ? ['switch', '-c', branch] : ['switch', branch];
   return [{ id: 'product-branch', kind: 'yes', argv: ['git', '-C', root, ...switched], why: `${GUARDED}: a branch of its own for the wizard's files, every other change of yours left as it is` }, ...after.map((c) => ({ ...c, chained: true }))];
@@ -571,11 +572,11 @@ export function machineInstallStep({ check = (root) => checkDeployment(defaultIo
       if (facts.refused) bad(facts.refused);
       else if (facts.copy === 'unmerged') bad(`${record} is not on origin/main yet: merge the install pull request, then git -C ${root} fetch origin, ${AGAIN}; ${until}`);
       else if (facts.copy === 'open') {
-        bad(`${record} is not on main yet, as the install pull request of ${facts.branch} is open: gh pr merge ${facts.number} (any merge method), or the command below on your yes, ${AGAIN}; ${until}`);
-        commands.push({ id: 'install-merge', kind: 'yes', argv: ['gh', 'pr', 'merge', String(facts.number), '--repo', facts.repo, '--merge'], why: 'the install pull request, merged into main with a merge commit: a repository that takes none refuses it, then merge it on GitHub by its own method', timeoutMs: 120_000 });
+        bad(`${record} is not on main yet, as the install pull request of ${facts.branch} is open: ${hostFor(io).setup.commands.mergeSaid(facts.number)} (any merge method), or the command below on your yes, ${AGAIN}; ${until}`);
+        commands.push({ id: 'install-merge', kind: 'yes', argv: hostFor(io).setup.commands.mergePr(facts.repo, facts.number), why: 'the install pull request, merged into main with a merge commit: a repository that takes none refuses it, then merge it on GitHub by its own method', timeoutMs: 120_000 });
         merging.add(facts);
       }
-      else if (facts.copy === 'closed') bad(`${record} is not on main, as the install pull request of ${facts.branch} was closed unmerged: gh pr reopen ${facts.number} && gh pr merge ${facts.number}, ${AGAIN}; ${until}`);
+      else if (facts.copy === 'closed') bad(`${record} is not on main, as the install pull request of ${facts.branch} was closed unmerged: ${hostFor(io).setup.commands.mergeSaid(facts.number, true)}, ${AGAIN}; ${until}`);
       else if (facts.copy === 'unread') bad(`whether ${record} is on origin/main could not be read: git -C ${root} fetch origin, ${AGAIN}; ${until}`);
       else if (facts.settings) bad(facts.settings);
       if (lines.length) return done();

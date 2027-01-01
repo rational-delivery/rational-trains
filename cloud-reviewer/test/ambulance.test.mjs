@@ -14,6 +14,7 @@ import { OLD_PRODUCT_LABEL } from '../../lib/product.mjs';
 import { productRoot } from '../../lib/system-root.mjs';
 import { notHeld, readProduct } from '../../ci/test/fixtures/product.mjs';
 import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
+import { accountSaid, issueGh } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -279,39 +280,39 @@ function world({ blockers = BLOCKERS } = {}) {
   let next = 990;
   let nextComment = 9000;
   const url = (n) => `${URL}/${n}`;
-  const node = (i) => ({ number: i.number, title: i.title, state: i.state, body: i.body, projectItems: { nodes: i.fields ? [{ id: `item-${i.number}`, project: { number: 2 }, fieldValues: { nodes: board(i.fields) } }] : [] }, subIssues: { nodes: i.subs.map((n) => ({ number: n, state: issues.get(n)?.state ?? 'OPEN' })) } });
+  const node = (i) => ({ number: i.number, title: i.title, state: i.state, body: i.body, milestone: { title: 'Phase 5' }, projectItems: { nodes: i.fields ? [{ id: `item-${i.number}`, project: { number: 2 }, fieldValues: { nodes: board(i.fields) } }] : [] }, subIssues: { nodes: i.subs.map((n) => ({ number: n, state: issues.get(n)?.state ?? 'OPEN' })) } });
   const comment = (id) => [...issues.values()].flatMap((i) => i.comments.map((c) => [i, c])).find(([, c]) => c.id === Number(id));
   const gh = (args, input) => {
     calls.push(args);
     const a = args.join(' ');
     const write = (what) => writes.push(what);
-    if (a === 'api user --jq .login') return 'example-owner';
+    if (a === 'api user') return accountSaid('example-owner');
     // #2216: readAll over REST.
     const rest = restTrains({ board: [...issues.values()].filter((i) => i.fields).map(node), issues: [...issues.values()].map(node), blockers: blockers.map((b) => ({ number: b.number })) })(args);
     if (rest != null) return rest;
+    const said = issueGh(args, (n) => (issues.has(n) ? node(issues.get(n)) : null));
+    if (said != null) return said;
     if (args[0] === 'api' && args[1] === 'graphql') {
       const q = args.find((x) => x.startsWith('query='));
-      const one = q.match(/issue\(number: (\d+)\) \{ (?:number title state body|projectItems\(first: 10\))/);
-      if (one) return JSON.stringify({ data: { repository: { issue: node(issues.get(Number(one[1]))) } } });
+      const one = q.match(/issue\(number: (\d+)\) \{ projectItems\(first: 10\)/);
+      if (one) return JSON.stringify({ data: { repository: { issue: { id: `I_${one[1]}`, ...node(issues.get(Number(one[1]))) } } } });
       if (q.startsWith('query=query($owner')) return JSON.stringify({ data: { repository: { issue: { url: url(Number(args.at(-1).slice(2))), projectItems: { nodes: [] } } } } });
       if (q.startsWith('query=mutation')) return write(['board', q.match(/singleSelectOptionId: "([^"]+)"/)?.[1]]), '{}';
       throw new Error(`unexpected query: ${q.slice(0, 80)}`);
     }
     if (args[0] === 'issue' && args[1] === 'list') {
       const open = [...issues.values()].filter((i) => i.state === 'OPEN' && (!a.includes('--label blocks-trains') || i.labels.includes('blocks-trains')));
-      return JSON.stringify(open.map((i) => ({ number: i.number, title: i.title, url: url(i.number), createdAt: i.createdAt, labels: i.labels.map((name) => ({ name })) })));
+      return JSON.stringify(open.map((i) => ({ number: i.number, title: i.title, url: url(i.number), createdAt: i.createdAt, body: i.body, labels: i.labels.map((name) => ({ name })) })));
     }
     let m;
     if ((m = a.match(/^api --paginate repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments\?per_page=100 --jq /))) return issues.get(Number(m[1])).comments.map((c) => JSON.stringify({ id: c.id, url: `${url(Number(m[1]))}#issuecomment-${c.id}`, created: c.created, body: c.body, login: c.login })).join('\n');
-    if ((m = a.match(/^api repos\/[^/]+\/[^/]+\/issues\/comments\/(\d+) --jq \{body\}$/))) return JSON.stringify({ body: comment(m[1])[1].body });
-    if ((m = a.match(/^api repos\/[^/]+\/[^/]+\/issues\/(\d+) --jq \{body\}$/))) return JSON.stringify({ body: issues.get(Number(m[1])).body });
     if ((m = a.match(/^api repos\/[^/]+\/[^/]+\/issues\/(\d+) --jq \.id$/))) return String(100_000 + Number(m[1]));
     if ((m = a.match(/^api -X PATCH repos\/[^/]+\/[^/]+\/issues\/comments\/(\d+) --input -$/))) return write(['edit comment', Number(m[1])]), (comment(m[1])[1].body = JSON.parse(input).body), '{}';
-    if ((m = a.match(/^api -X PATCH repos\/[^/]+\/[^/]+\/issues\/(\d+) --input -$/))) return write(['edit body', Number(m[1])]), (issues.get(Number(m[1])).body = JSON.parse(input).body), '{}';
-    if ((m = a.match(/^api -X POST repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments --input -$/))) {
+    if ((m = a.match(/^issue edit (\d+) --repo \S+ --body-file -$/))) return write(['edit body', Number(m[1])]), (issues.get(Number(m[1])).body = input), '';
+    if ((m = a.match(/^issue comment (\d+) --repo \S+ --body-file -$/))) {
       const id = nextComment++;
-      issues.get(Number(m[1])).comments.push({ id, created: NOW.toISOString(), body: JSON.parse(input).body, login: 'example-owner' });
-      return write(['comment', Number(m[1])]), JSON.stringify({ id });
+      issues.get(Number(m[1])).comments.push({ id, created: NOW.toISOString(), body: input, login: 'example-owner' });
+      return write(['comment', Number(m[1])]), `${url(m[1])}#issuecomment-${id}\n`;
     }
     if ((m = a.match(/^api -X DELETE repos\/[^/]+\/[^/]+\/issues\/comments\/(\d+)$/))) {
       const [i] = comment(m[1]);
@@ -319,7 +320,6 @@ function world({ blockers = BLOCKERS } = {}) {
       return write(['delete comment', Number(m[1])]), '';
     }
     if ((m = a.match(/^api -X POST repos\/[^/]+\/[^/]+\/issues\/(\d+)\/sub_issues -F sub_issue_id=(\d+) -F replace_parent=true$/))) return write(['sub-issue', Number(m[1]), Number(m[2]) - 100_000]), issues.get(Number(m[1])).subs.push(Number(m[2]) - 100_000), '{}';
-    if (a === 'issue view 960 --repo example-owner/example-repo --json milestone') return JSON.stringify({ milestone: { title: 'Phase 5' } });
     if (args[0] === 'issue' && args[1] === 'create') {
       const n = next++;
       const title = args[args.indexOf('--title') + 1];
@@ -330,7 +330,7 @@ function world({ blockers = BLOCKERS } = {}) {
     if (a === 'project view 2 --owner example-owner --format json --jq .id') return 'PVT_x';
     if (a.startsWith('project field-list 2 ')) return JSON.stringify({ fields: [{ id: 'FS', name: 'Status', options: [{ id: 'todo', name: 'Todo' }] }] });
     if (a.startsWith('project item-add 2 ')) return 'ITEM_new';
-    if (args[0] === 'issue' && ['close', 'edit', 'comment'].includes(args[1])) {
+    if (args[0] === 'issue' && ['close', 'edit'].includes(args[1])) {
       const n = Number(args[2]);
       if (args[1] === 'close') issues.get(n).state = 'CLOSED';
       if (args[1] === 'edit') issues.get(n).labels = [...issues.get(n).labels.filter((l) => !args[args.indexOf('--remove-label') + 1].split(',').includes(l)), 'P3'];
@@ -460,7 +460,7 @@ test('#471 madeBefore reads back both wordings of the decision list', () => {
     "**Back to the backlog**, from Bob's decision list on the Ambulance train #960 (`x`): a P3.",
     "**Back to the backlog**, from the owner's decision list on the Ambulance train #9601 (`x`): a P3.",
   ];
-  const gh = () => JSON.stringify(bodies.map((body, i) => ({ number: 1 + i, body })));
+  const gh = (args) => (args[1] === 'user' ? accountSaid('example-owner') : JSON.stringify(bodies.map((body, i) => ({ number: 1 + i, title: '', body }))));
   assert.deepEqual(madeBefore(960, { gh }).map((m) => [m.number, m.car]), [[1, false], [2, false], [3, true]]);
 });
 

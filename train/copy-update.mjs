@@ -5,6 +5,8 @@ import path from 'node:path';
 import { parseRecord } from '../ci/copy-integrity.mjs';
 import { compareVersions } from '../ci/copy-refresh.mjs';
 import { BASELINE_DIR } from '../ci/static/ratchet.mjs';
+import { hostFor } from '../lib/code-host/hosts.mjs';
+import { wordsOf } from '../lib/code-host/words.mjs';
 import { DIRECTION_SINCE, DIRECTION_STRENGTHS_SINCE, directionFiles, layOutFiles, layRuleFiles, placesOf, SESSIONS_RULE_SINCE, sessionsOutFiles, sessionsRuleFiles, strengthsFiles, TODO_RULE_SINCE, todoRuleFiles } from '../lib/instructions.mjs';
 import { IGNORE_LINE, PIN_FILE } from '../lib/pin.mjs';
 import { NONE, PRODUCT_FILE, REPO_ROOT } from '../lib/product.mjs';
@@ -35,7 +37,7 @@ export function copyPath(file, { prefix = copyPrefix(), baselines = BASELINE_DIR
 }
 
 /** The merge commit as a shell reads it, for a hand-finish when the queue could not. @param {number | string} pr */
-export const mergeCommitOf = (pr) => `"$(gh pr view ${pr} --json mergeCommit --jq .mergeCommit.oid)"`;
+export const mergeCommitOf = (pr) => wordsOf(hostFor({ settings: () => loadSettings() })).mergeCommit(pr);
 
 /** @param {{ version: string, sha?: string | null, pr: number | string, prefix?: string }} o */
 export const copyVerifyCommand = ({ version, sha, pr, prefix = systemPrefix() }) => `node ${prefix}quality/prod-verify.mjs --copy-update ${version} --sha ${sha ?? mergeCommitOf(pr)} --pr ${pr}`;

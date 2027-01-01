@@ -1,3 +1,4 @@
+import { NAMES_ENV } from '../../lib/test-names.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -71,7 +72,7 @@ const sh = (command, args, extra = {}) => {
   calls.push([command, ...args]);
   if (command === 'gh') {
     if (args[0] !== 'pr' || !['list', 'create', 'edit'].includes(args[1])) throw new Error('unexpected forge call: ' + args.join(' '));
-    return args[1] === 'list' ? '' : 'https://github.com/fixture/product/pull/28\n';
+    return args[1] === 'list' ? '[]' : 'https://github.com/fixture/product/pull/28\n';
   }
   return execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...extra });
 };
@@ -111,7 +112,7 @@ function fixture(t, command = `${COMMAND} success`) {
   fs.mkdirSync(work);
   fs.mkdirSync(home);
   const env = {
-    PATH: process.env.PATH, HOME: home, TEST_REAL_HOME: home,
+    ...NAMES_ENV, PATH: process.env.PATH, HOME: home, TEST_REAL_HOME: home,
     RT_QUALITY_OFF: '1', RT_LEASES_OFF: '1', RT_LEDGER_OFF: '1',
     RT_PRODUCT_ROOT: work, RT_STEP_CEILING_MIN: '1',
     GH_TOKEN: 'synthetic-record-test-gh', OPENAI_API_KEY: 'synthetic-record-test-openai', ANTHROPIC_API_KEY: 'synthetic-record-test-anthropic',

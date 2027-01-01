@@ -6,14 +6,15 @@ import path from 'node:path';
 
 import { agentFile, labelOf, renderAgent } from '../../lib/launchd.mjs';
 import { jobEnv } from '../../lib/platform.mjs';
-import { checkDeployment, JOB_COMMANDS, MARK } from '../../train/deployment.mjs';
+import { HOSTS } from '../../lib/code-host/remotes.mjs';
+import { checkDeployment, jobCommands, MARK } from '../../train/deployment.mjs';
 import { unitAgent, WATCHDOG_FILES, watchdogPlaces } from '../../train/machine.mjs';
 import { settingsStep } from '../../train/update-trial.mjs';
 import { systemPrefix, systemRoot } from '../../lib/system-root.mjs';
 
 const BLANK_PRODUCT = fs.readFileSync(path.join(systemRoot(), 'ci/test/fixtures/blank-product/rational-trains.product.conf'), 'utf8');
 const DOMAIN = `gui/${process.getuid?.()}`;
-const COMMANDS = `the commands the scheduled jobs find (${JOB_COMMANDS.join(', ')})`;
+const COMMANDS = `the commands the scheduled jobs find (${jobCommands(HOSTS.github.needs).join(', ')})`;
 const LOGIN_ITEMS = 'switched off in System Settings → General → Login Items ("Allow in the Background"): switch it on';
 const PMSET = (ac) => `Battery Power:\n lidwake              1\n sleep                1\n displaysleep         2\nAC Power:\n Sleep On Power Button 1\n displaysleep         10\n sleep                ${ac}\n standby              0\n`;
 

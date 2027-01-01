@@ -5,11 +5,11 @@
 import { parseArgs } from 'node:util';
 
 import { isMainModule } from '../../lib/settings.mjs';
-import { ghText } from '../../quality/gh.mjs';
-import { boardSettings, copyBoard, ownersBoard, writeOptions } from '../../lib/code-host/github/board.mjs';
+import { boards, chosenHost } from '../../lib/code-host/hosts.mjs';
 import { boardFieldsVerdict } from '../deployment.mjs';
 import { BoardError, boardsOf, ghResult, madeOf, mustBoard, PLACEHOLDER, resultOf, TEMPLATE_TITLE, textOf, TRAIN_STATE_SAID } from './board.mjs';
 
+const { boardSettings, copyBoard, ownersBoard, writeOptions } = boards;
 const README = "Rational Trains' board, copied by the setup wizard into each new installation's GitHub Projects: its fields and the Train Guard view, grouped by Train and sorted by Car #. It holds no items.";
 const USAGE = 'usage: node rational-trains/train/setup/board-template.mjs --owner <login> --from <board number> [--dry-run]';
 
@@ -87,7 +87,7 @@ export function makeTemplate({ gh, owner, from, dryRun, say }) {
 }
 
 /** @param {string[]} argv @param {{ gh?: Gh, say?: (line: string) => void }} [o] @returns {number} */
-export function main(argv, { gh = ghResult((args, input, opts) => ghText(args, input, { ...opts, timeout: 120_000 })), say = console.log } = {}) {
+export function main(argv, { gh = ghResult((args, input, opts) => chosenHost().runner(args, input, { ...opts, timeout: 120_000 })), say = console.log } = {}) {
   const { values } = parseArgs({ args: argv, options: { owner: { type: 'string' }, from: { type: 'string' }, 'dry-run': { type: 'boolean' } } });
   if (!values.owner || !/^[1-9]\d*$/.test(values.from ?? '')) return (say(USAGE), 64);
   try {

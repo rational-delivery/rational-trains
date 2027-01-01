@@ -66,7 +66,7 @@ test('#1144 a PR review checkout with a link out of it is refused, naming the li
     git(dir, 'push', '-q', 'origin', `${base}:refs/heads/main`);
     const bin = path.join(top, 'bin');
     fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(top, 'pr.json'), JSON.stringify({ number: 7, title: 'a change', headRefOid: head, baseRefName: 'main', state: 'OPEN' }));
+    fs.writeFileSync(path.join(top, 'pr.json'), JSON.stringify({ number: 7, title: 'a change', headRefOid: head, headRefName: 'a-branch', baseRefName: 'main', state: 'OPEN' }));
     fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\ncat '${path.join(top, 'pr.json')}'\n`, { mode: 0o755 });
     process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
     process.env.XDG_CACHE_HOME = path.join(top, 'cache');

@@ -13,6 +13,7 @@ import { boardOf, FIELDS, readAll, readFields, readIssues, setOption, setState, 
 import { config as dispatchConfig, conductorCommand, pause, runTick } from '../../train/dispatch.mjs';
 import { productRoot, systemRoot } from '../../lib/system-root.mjs';
 import { restTrains } from '../../ci/test/fixtures/rest-trains.mjs';
+import { issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const root = productRoot();
 const SIGNAL = path.join(systemRoot(), 'train/signal.mjs');
@@ -101,6 +102,7 @@ test('#1669: two boards: the vehicles, --set-state and its field go to the named
   const listed = [];
   const gh = (args, input) => {
     if (args[0] === 'issue' && args[1] === 'edit') return (text = String(input)), '';
+    if (args[0] === 'issue' && args[1] === 'view') return issueSaid(text, { number: 53, title: 'Autopilot train: 🛒 Dark Theme' });
     const listing = String(args.find((a) => a.startsWith('query=')) ?? '');
     if (listing.includes('... on ProjectV2 { items(')) listed.push(listing);
     const answer = rest(args);
@@ -143,6 +145,7 @@ const q = String(args.find((a) => a.startsWith('query=')) || '');
 const out = (s) => process.stdout.write(s);
 if (args[0] === 'project' && args[1] === 'view') out(${JSON.stringify(OWN_BOARD)} + '\\n');
 else if (args[0] === 'issue' && args[1] === 'edit') fs.readFileSync(0);
+else if (args[0] === 'issue' && args[1] === 'view') out(JSON.stringify({ ...${JSON.stringify(issue)}, url: 'https://github.com/o/r/issues/53' }));
 else if (q.includes('issue(number:')) out(JSON.stringify({ data: { repository: { issue: ${JSON.stringify(issue)} } } }));
 else if (q.includes('addProjectV2ItemById')) out(JSON.stringify({ data: { addProjectV2ItemById: { item: { id: 'item-53' } } } }));
 else if (q.includes('fields(first: 100)')) out(JSON.stringify({ data: { node: { fields: { nodes: ${JSON.stringify(fields)} } } } }));

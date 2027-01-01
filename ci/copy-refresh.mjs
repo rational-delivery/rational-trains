@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @ts-check
 //   node rational-trains/ci/copy-refresh.mjs --to v<version> [--root DIR] [--source <owner/repo>] [--from <url|path>]
-// Lays the system's files of a release, from its artifact on GitHub once checked, into the product's rational-trains/,
+// Lays the system's files of a release, from its artifact on the source's host once checked, into the product's rational-trains/,
 // writes rational-trains.copy and prints the changes between the two versions, breaking first. --from fetches the tag
 // through git instead. 0 refreshed, 1 a step failed, 2 usage or refused.
 import { createHash } from 'node:crypto';
@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { sourceCode, sourceWords } from '../lib/code-host/source.mjs';
 import { isMain } from '../lib/main.mjs';
 import { PIN_FILE } from '../lib/pin.mjs';
 import { systemRepo } from '../lib/product.mjs';
@@ -19,7 +20,6 @@ import { runtimeVerdict } from '../lib/runtime.mjs';
 import { loadSettings, REPO_ROOT } from '../lib/settings.mjs';
 import { limitedSync } from '../lib/supervise.mjs';
 import { SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
-import { ghRun } from '../quality/gh.mjs';
 import { check, COPY_FILE, ignoredFiles, integrityLines, LICENCE, parseRecord, SYSTEM_DIR } from './copy-integrity.mjs';
 
 const USAGE = 'node rational-trains/ci/copy-refresh.mjs --to v<version> [--root DIR] [--source <owner/repo>] [--from <url|path>]';
@@ -29,8 +29,6 @@ export const SOURCE = /^[\w.-]+\/[\w.-]+$/;
 export const FLOOR = '0.0.0';
 /** The first release with an artifact, as train/queue-artifacts.mjs publishes them (#943): only an older one has none. */
 export const FIRST_ARTIFACT = '0.7.23';
-/** gh's words where GitHub, or gh itself, says no; anything else is a failure to try again (#944). */
-const DENIED = /HTTP 4(?!29)\d\d\b|not found|gh auth login|bad credentials|saml/i;
 
 export class Refused extends Error {}
 
@@ -89,45 +87,26 @@ export function fetchTag({ from, tag, dir, timeout = RUN_TIMEOUT_MS }) {
   return { tree, commit };
 }
 
-/** @typedef {(args: string[]) => string} Gh gh's output; a failure throws, gh's stderr on it */
-
-/** Through the wrapper, which waits out a rate limit (#1736). @type {Gh} */
-const ghCall = (args) => ghRun(args, { timeout: 600_000, killSignal: 'SIGKILL' });
+/** @typedef {import('../lib/code-host/source.mjs').Gh} Gh */
 
 /** @param {Buffer | string} bytes */
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-/** A refusal where GitHub or gh says no, which no git fallback may answer; else a failure to try again. @param {unknown} error @param {string} what */
-function ghFailure(error, what) {
-  const e = /** @type {{ code?: string, stderr?: string, message?: string }} */ (error);
-  const line = String(e?.stderr || e?.message || error).trim().split('\n')[0];
-  if (e?.code === 'ENOENT') return new Refused(`gh, which reads ${what}, is not installed: install the GitHub CLI, then gh auth login; nothing is copied`);
-  if (DENIED.test(line) && !/rate limit/i.test(line)) return new Refused(`GitHub refused ${what} to gh (${line}): gh auth login as an account that reads it (gh auth status names the one now), then refresh again; nothing is copied`);
-  return new Error(`gh could not read ${what} (${line}): nothing is copied; refresh again once GitHub answers`);
+/**
+ * A port's answer; a refusal where the source's host says no, which no git fallback may answer, else a failure to try again.
+ * @template T @param {import('../lib/code-host/port.mjs').Result<T>} r @param {string} what @param {string} [source] the repository, for a read of what it may lack @returns {T}
+ */
+function answered(r, what, source) {
+  if (r.ok) return r.value;
+  const { refused, why } = sourceWords.unread(/** @type {import('../lib/code-host/port.mjs').Refusal} */ (r).cause, what, source);
+  throw refused ? new Refused(why) : new Error(why);
 }
 
-/** @template T @param {() => T} call @param {string} what @returns {T} */
-function viaGh(call, what) {
-  try {
-    return call();
-  } catch (error) {
-    throw ghFailure(error, what);
-  }
-}
-
-/** The release's asset names; null where the repository reads and the tag has no release, never where it does not read. @param {Gh} gh @param {string} source @param {string} tag @returns {string[] | null} */
-function releaseAssets(gh, source, tag) {
-  /** @type {{ isDraft?: boolean, assets?: { name: string }[] }} */
-  let release;
-  try {
-    release = JSON.parse(gh(['release', 'view', tag, '--repo', source, '--json', 'isDraft,assets']));
-  } catch (error) {
-    if (!/release not found/i.test(String(/** @type {{ stderr?: string }} */ (error)?.stderr ?? ''))) throw ghFailure(error, `${source}'s release ${tag}`);
-    viaGh(() => gh(['api', `repos/${source}`, '--jq', '.full_name']), `the repository ${source}`);
-    return null;
-  }
-  if (release.isDraft) throw new Refused(`${tag} of ${source} is a draft release, which a copy never installs from: nothing is copied`);
-  return (release.assets ?? []).map((a) => a.name);
+/** The release's asset names; null where the repository reads and the tag has no release, never where it does not read. @param {import('../lib/code-host/port.mjs').CodeHost} host @param {string} source @param {string} tag @returns {string[] | null} */
+function releaseAssets(host, source, tag) {
+  const release = answered(host.release(tag), `${source}'s release ${tag}`, source);
+  if (release?.draft) throw new Refused(`${tag} of ${source} is a draft release, which a copy never installs from: nothing is copied`);
+  return release && release.assets;
 }
 
 /**
@@ -182,17 +161,18 @@ function unpacked(file, root, files, what) {
 }
 
 /**
- * The release's tree under `dir`, as fetchTag lays it: from its artifact on GitHub once that checks, or through git for a
+ * The release's tree under `dir`, as fetchTag lays it: from its artifact on the source's host once that checks, or through git for a
  * release older than FIRST_ARTIFACT that has none, saying so. `from` is the git seam alone, for tests and local sources.
  * @param {{ source: string, tag: string, dir: string, from?: string, gh?: Gh, log?: (line: string) => void }} o
  * @returns {{ tree: string, commit: string, digest: string | null }}
  */
-export function fetchRelease({ source, tag, dir, from, gh = ghCall, log = () => {} }) {
+export function fetchRelease({ source, tag, dir, from, gh, log = () => {} }) {
   if (from) return { ...fetchTag({ from, tag, dir }), digest: null };
   const version = TAG.exec(tag)?.[1];
   if (!version) throw new Refused(`a release of the system is a tag v<major>.<minor>.<patch>: ${JSON.stringify(tag)}`);
   const names = artifactFiles(version);
-  const assets = releaseAssets(gh, source, tag);
+  const host = sourceCode(source, gh);
+  const assets = releaseAssets(host, source, tag);
   const missing = names.filter((name) => !assets?.includes(name));
   if (missing.length === names.length && compareVersions(version, FIRST_ARTIFACT) < 0) {
     log(`${tag} of ${source} has no artifact (${assets ? 'its release holds none' : 'no release'}), as no release older than v${FIRST_ARTIFACT} has: its tag is fetched through git, with no checksum`);
@@ -202,8 +182,9 @@ export function fetchRelease({ source, tag, dir, from, gh = ghCall, log = () => 
   const what = `the release ${tag} of ${source}`;
   const got = path.join(dir, 'artifact');
   fs.mkdirSync(got);
-  viaGh(() => gh(['release', 'download', tag, '--repo', source, '--dir', got, ...names.flatMap((name) => ['--pattern', name])]), what);
-  const commit = viaGh(() => gh(['api', `repos/${source}/commits/refs/tags/${tag}`, '--jq', '.sha']), `the commit of ${source}'s tag ${tag}`).trim();
+  answered(host.download(tag, got, names), what);
+  const commit = answered(host.commit(`refs/tags/${tag}`), `the commit of ${source}'s tag ${tag}`, source)?.sha;
+  if (!commit) throw new Refused(`${source} has no tag ${tag}, whose commit its release must name: nothing is copied`);
   const { files, digest } = checkedArtifact(got, version, { version, tag, commit }, what);
   return { tree: unpacked(path.join(got, names[0]), path.join(dir, 'unpacked'), files, what), commit, digest };
 }

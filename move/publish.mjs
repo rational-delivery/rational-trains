@@ -18,11 +18,12 @@ import { compareVersions, Refused } from '../ci/copy-refresh.mjs';
 import { releaseRepo } from '../lib/release-names.mjs';
 import { CONFIG_FILE, scanFolder, UNREASONED, unreasonedAllowlists } from '../ci/static/gitleaks.mjs';
 import { globRe } from '../lib/glob.mjs';
+import { ghOnce } from '../lib/code-host/github/gh/once.mjs';
 import { isRelease, RELEASE_WORDS } from '../lib/release.mjs';
 import { isMainModule } from '../lib/settings.mjs';
 import { productRoot, PUBLIC_SOURCE, systemRoot } from '../lib/system-root.mjs';
 import { isBinary, parseTaboo, scanned } from '../lib/taboo.mjs';
-import { buildArtifact, ghOnce, publishArtifact } from '../train/release-artifact.mjs';
+import { buildArtifact, publishArtifact } from '../train/release-artifact.mjs';
 import { exportPaths, INSTALL_FILES, keptBy, rootLayout } from './paths.mjs';
 
 const USAGE = [

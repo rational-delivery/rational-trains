@@ -5,10 +5,10 @@ import path from 'node:path';
 
 import { TRAIN_STATES } from '../../quality/journal.mjs';
 import { STATUS_ORDER } from '../../lib/board-names.mjs';
-import { boardRead, boardSettings, boardsNamed, copyBoard, createField, linkBoard, makeBoard, writeOptions } from '../../lib/code-host/github/board.mjs';
+import { boards } from '../../lib/code-host/hosts.mjs';
 import { boardFieldsVerdict, FIELD_TYPES } from '../deployment.mjs';
 
-export { ghLogin } from '../../lib/code-host/github/doctor.mjs';
+const { boardHome, boardRead, boardSettings, boardsNamed, copyBoard, createField, linkBoard, makeBoard, writeOptions } = boards;
 
 /**
  * @typedef {(args: string[], input?: string, opts?: object) => { status: number | null, stdout: string, stderr: string }} Gh
@@ -31,20 +31,13 @@ export const TRAIN_STATE_SAID = Object.freeze({
 });
 /** @type {Record<string, readonly string[]>} */
 const OPTIONS = Object.freeze({ Status: STATUS_ORDER, 'Train state': TRAIN_STATES });
-const str = JSON.stringify;
 
 export class BoardError extends Error {}
 
 /** @param {string} name */
 export const boardTitle = (name) => `Train Guard: ${name}`;
 
-/**
- * lost: no answer GitHub wrote (a timeout, a dropped connection), so a write may or may not have happened.
- * @param {Gh} gh @param {string} query @returns {{ data: any, refused: string | null, lost: boolean }}
- */
-export const graphql = (gh, query) => resultOf(gh(['api', 'graphql', '-f', `query=${query}`]));
-
-/** @param {ReturnType<Gh>} r @returns {{ data: any, refused: string | null, lost: boolean }} */
+/** lost: no answer GitHub wrote (a timeout, a dropped connection), so a write may or may not have happened. @param {ReturnType<Gh>} r @returns {{ data: any, refused: string | null, lost: boolean }} */
 export function resultOf(r) {
   const body = bodyOf(r.stdout);
   const refused = body?.errors?.[0]?.message ?? (r.status === 0 ? null : (body?.message ?? `gh exit ${r.status}`));
@@ -61,7 +54,7 @@ function bodyOf(text) {
   }
 }
 
-/** quality/gh.mjs's throwing ghText as a Gh: its answer and exit, never an exception. @param {(args: string[], input?: string, opts?: object) => string} text @returns {Gh} */
+/** A runner that throws as a Gh: its answer and exit, never an exception. @param {(args: string[], input?: string, opts?: object) => string} text @returns {Gh} */
 export const ghResult = (text) => (args, input, opts) => {
   try {
     return { status: 0, stdout: text(args, input, opts), stderr: '' };
@@ -71,7 +64,7 @@ export const ghResult = (text) => (args, input, opts) => {
   }
 };
 
-/** @param {ReturnType<typeof graphql>} a @param {string} what */
+/** @param {ReturnType<typeof resultOf>} a @param {string} what */
 function must(a, what) {
   if (a.refused == null && a.data) return a.data;
   throw new BoardError(`GitHub ${a.lost ? 'gave no answer' : `refused it (${a.refused})`} for ${what}`);
@@ -208,7 +201,7 @@ export function createBoard({ gh, dir, owner, name, template }) {
 
 /** @param {Gh} gh @param {string} owner @param {string} name @returns {{ ownerId: string, repoId: string }} */
 function nodesOf(gh, owner, name) {
-  const d = must(graphql(gh, `query { repositoryOwner(login: ${str(owner)}) { id } repository(owner: ${str(owner)}, name: ${str(name)}) { id } }`), `${owner}/${name}`);
+  const d = must(resultOf(boardHome(gh, owner, name)), `${owner}/${name}`);
   if (!d.repositoryOwner?.id || !d.repository?.id) throw new BoardError(`GitHub found no ${d.repositoryOwner?.id ? 'repository' : 'owner'} for ${owner}/${name}`);
   return { ownerId: d.repositoryOwner.id, repoId: d.repository.id };
 }

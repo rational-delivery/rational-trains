@@ -7,6 +7,7 @@ import path from 'node:path';
 
 import { config, filesOf, HAND } from '../../train/dispatch.mjs';
 import { MAKE_UP } from '../../train/plan-check.mjs';
+import { COMMENTED, issueSaid } from './fixtures/issue-gh.mjs';
 
 const TRAIN = 1942;
 const NOW = new Date('2026-12-05T09:00:00.000Z');
@@ -31,9 +32,9 @@ function resume(t, ownerStops) {
   const run = (cmd, args) => {
     if (cmd === 'GH' && args[1] === 'view') {
       reads.push(state);
-      return result(0, `**Short name:** Journal\n**State:** ${state}\n`);
+      return result(0, issueSaid(`**Short name:** Journal\n**State:** ${state}\n`));
     }
-    if (cmd === 'GH' && args[1] === 'comment') return result(0);
+    if (cmd === 'GH' && args[1] === 'comment') return result(0, COMMENTED);
     if (cmd === 'SIGNAL' && args[0] === '--set-state') {
       moves.push(args.slice());
       state = args[2];

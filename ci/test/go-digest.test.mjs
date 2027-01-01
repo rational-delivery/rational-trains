@@ -14,6 +14,7 @@ import { checkGo, coveredOf, digestOf, freshGo, FRESH_WAIT_S, goSentence, goVerd
 import { bodiesAt, moveAnswer, signal } from '../../train/signal.mjs';
 import { releaseCar } from '../../train/release-queue.mjs';
 import { restTrains } from './fixtures/rest-trains.mjs';
+import { carsAsked, carsSaid } from './fixtures/issue-gh.mjs';
 
 const TRAIN = 9592;
 const CAR = 9593;
@@ -43,7 +44,7 @@ function github(edits) {
       const nodes = edits.slice(from, from + first).map((e) => ({ id: e.id, editedAt: e.at, editor: { login: e.by }, diff: e.body }));
       return repository({ issue: { createdAt: edits.at(-1)?.at, author: { login: 'owner' }, body, userContentEdits: { pageInfo: { hasNextPage: from + first < edits.length, endCursor: String(from + first) }, nodes } } });
     }
-    if (/issue\(number: \d+\) \{ subIssues/.test(q)) return repository({ issue: { subIssues: { nodes: [{ number: CAR, state: 'OPEN', body: '**Developer effort:** xhigh' }] } } });
+    if (carsAsked(q)) return carsSaid([{ number: CAR, state: 'OPEN', body: '**Developer effort:** xhigh' }]);
     // #2216: readAll over REST.
     return restTrains({ board: [{ number: TRAIN, title: `Autopilot train: #${TRAIN}`, body, state: 'OPEN', projectItems: { nodes: [] }, subIssues: { nodes: [] } }] })(args) ?? '{}';
   };

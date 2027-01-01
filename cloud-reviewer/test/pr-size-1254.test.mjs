@@ -138,7 +138,7 @@ test('#1254 the car report shows the size line, with the files each reviewer rea
   assert.ok(!renderCar({ pr: 9, head: HEAD, tests: null, sonnet, rows: [], version: null }).includes('**Size:**'));
   assert.match(renderCar({ pr: 9, head: HEAD, tests: null, sonnet, rows: [], version: null, size: null }), /^\*\*Size:\*\* not read/m);
   const asked = [];
-  const pages = [[{ filename: 'src/a.js', additions: 1, deletions: 0 }], [{ filename: 'docs/a.md', additions: 2, deletions: 0 }]];
+  const pages = [[{ filename: 'src/a.js', status: 'added', additions: 1, deletions: 0 }], [{ filename: 'docs/a.md', status: 'added', additions: 2, deletions: 0 }]];
   assert.deepEqual(readPrSize(9, { repo: 'o/r', gh: (args) => (asked.push(args.join(' ')), pages) }).total, 3);
   assert.deepEqual(asked, ['api --paginate --slurp repos/o/r/pulls/9/files?per_page=100']);
   assert.throws(() => readPrSize(9, { repo: 'o/r', gh: () => ({ message: 'Not Found' }) }), /not a list/);
@@ -226,12 +226,12 @@ test('#1729 the size status: success always, under 140 characters, a failed writ
     return { calls, gh };
   };
   for (const [bare, est] of [[168, { issue: 1729, size: { lines: 120 } }], [312, { issue: 1729, size: null }]]) {
-    const s = stand([{ context: 'other', description: sizeStatusText(sized(bare), est) }]);
+    const s = stand([{ context: 'other', state: 'success', description: sizeStatusText(sized(bare), est) }]);
     assert.equal(postSizeStatus('h'.repeat(40), sized(bare), est, { gh: s.gh, repo: 'o/r' }), 'set');
     assert.deepEqual(s.calls.at(-1), ['api', '-X', 'POST', `repos/o/r/statuses/${'h'.repeat(40)}`, '-f', 'state=success', '-f', 'context=rational-trains/size', '-f', `description=${sizeStatusText(sized(bare), est)}`]);
   }
   const est = { issue: 1729, size: { lines: 120 } };
-  const same = stand([{ context: SIZE_CONTEXT, description: sizeStatusText(sized(168), est) }]);
+  const same = stand([{ context: SIZE_CONTEXT, state: 'success', description: sizeStatusText(sized(168), est) }]);
   assert.equal(postSizeStatus('h', sized(168), est, { gh: same.gh, repo: 'o/r' }), 'kept');
   assert.deepEqual(same.calls, [['api', 'repos/o/r/commits/h/statuses?per_page=100']]);
   for (const fail of ['POST', 'repos/o/r/commits/h/statuses?per_page=100']) {

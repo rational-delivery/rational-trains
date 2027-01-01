@@ -6,13 +6,15 @@
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 
-import { ghJson, sleepSync } from './gh.mjs';
+import { portsOn } from './host.mjs';
 import { gcloudToken, metadataToken, query, repoStamp, tableRows } from './journal.mjs';
 import { MAIN_LOG_ARGS, mainRows, parseMainLog, recordRailgun } from './railgun.mjs';
 import { record } from './record.mjs';
 import { CHECKPOINT } from './check-views/freshness.mjs';
+import { valueOf } from '../lib/code-host/hosts.mjs';
 import { config } from '../lib/config.mjs';
 import { isMain } from '../lib/main.mjs';
+import { sleepSync } from '../train/gh-bounded.mjs';
 
 // Under this many REST calls left in the hour, the load waits for GitHub's reset.
 export const FLOOR = 300;
@@ -34,10 +36,16 @@ export function planPrs(rows, only = [], since = null) {
     .sort((a, b) => a.number - b.number);
 }
 
-/** @param {{ remaining: number, reset: number }} core `rate_limit`'s resources.core @param {number} [now] ms */
+/** @param {{ remaining: number, reset: number } | null | undefined} core the host's `budget`; none: no wait @param {number} [now] ms */
 export function waitFor(core, now = Date.now()) {
   if (!core || Number(core.remaining) >= FLOOR) return 0;
   return Math.max(0, Number(core.reset) * 1000 - now) + 5_000;
+}
+
+/** A host that names no budget has none to wait for. @param {import('../lib/code-host/port.mjs').CodeHost} codeHost */
+export function budgetOf(codeHost) {
+  const said = codeHost.budget();
+  return said.ok === false && said.reason === 'unsupported' ? null : valueOf(said);
 }
 
 /** @param {ReturnType<typeof parseMainLog>} parsed @param {Iterable<string>} seen */
@@ -57,7 +65,8 @@ export function seenShas(rows, { stamp = repoStamp(), first = !config().deployme
 /** @param {string} cwd @param {string[]} args */
 const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 120_000 });
 
-async function loadCars({ only, dryRun, again = false, since = null, gh = ghJson }) {
+async function loadCars({ only, dryRun, again = false, since = null }) {
+  const { codeHost } = portsOn();
   const token = gcloudToken();
   const rows = await query('SELECT pr, car_issue, head, merged_at FROM `{{project}}.{{dataset}}.cars_latest`', { token });
   const todo = planPrs(rows, only, since);
@@ -65,13 +74,13 @@ async function loadCars({ only, dryRun, again = false, since = null, gh = ghJson
   if (dryRun) return;
   const tally = { written: 0, seen: 0, empty: 0, failed: [] };
   for (const node of todo) {
-    const wait = waitFor(gh(['api', 'rate_limit'])?.resources?.core);
+    const wait = waitFor(budgetOf(codeHost));
     if (wait) {
       console.log(`  GitHub's REST budget is low: waiting ${Math.round(wait / 60_000)} min for its reset`);
       sleepSync(wait);
     }
-    if (!node.headRefOid) node.headRefOid = gh(['api', `repos/${config().repo}/pulls/${node.number}`])?.head?.sha ?? null;
-    const r = await recordRailgun(node, { carIssue: node.carIssue, gh, source: 'backfill', again });
+    if (!node.headRefOid) node.headRefOid = valueOf(codeHost.pr(node.number, ['head']))?.head ?? null;
+    const r = await recordRailgun(node, { carIssue: node.carIssue, source: 'backfill', again });
     if (!r.ok) tally.failed.push(node.number);
     else if (r.skipped === 'seen') tally.seen += 1;
     else if (r.skipped) tally.empty += 1;

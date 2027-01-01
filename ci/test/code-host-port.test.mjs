@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { github } from '../ci-status.mjs';
-import { fakeHost } from '../../lib/code-host/fake.mjs';
+import { fakeCi, fakeHost } from '../../lib/code-host/fake.mjs';
+import { githubCi } from '../../lib/code-host/github/ci.mjs';
 import { githubHost } from '../../lib/code-host/github/pr.mjs';
 import { FIELDS, OPS } from '../../lib/code-host/port.mjs';
 import { issueOfTitle } from '../../lib/car-issue.mjs';
@@ -87,8 +88,8 @@ function simulated(w) {
 }
 
 const HOSTS = [
-  ['GitHub', (w) => githubHost(simulated(w))],
-  ['the fake host', (w) => fakeHost(w)],
+  ['GitHub', (w) => githubHost(simulated(w)), (w) => githubCi(simulated(w))],
+  ['the fake host', (w) => fakeHost(w), (w) => fakeCi(w)],
 ];
 
 const value = (result) => {
@@ -96,7 +97,7 @@ const value = (result) => {
   return result.value;
 };
 
-for (const [label, make] of HOSTS) {
+for (const [label, make, makeCi] of HOSTS) {
   test(`[1997-8a525d] ${label}: every operation of the port is there, and a pull request reads field by field and in one view`, () => {
     const host = make(world());
     assert.deepEqual(OPS.filter((op) => typeof host[op] !== 'function'), []);
@@ -157,10 +158,10 @@ for (const [label, make] of HOSTS) {
   });
 
   test(`[1997-8a525d] ${label}: the checks at a commit, and the releases with draft apart from published`, () => {
-    const host = make(world());
-    assert.deepEqual(value(host.checks(A)).map((c) => [c.name, c.sha, c.state]), [['test', A, 'passed'], ['lint', A, 'failed']]);
-    assert.deepEqual(value(host.checks(B)), []);
-    assert.deepEqual(value(host.releases('example-owner/example-repo')), [{ tag: 'v0.7.1', draft: false }, { tag: 'v0.7.2', draft: true }]);
+    const ci = makeCi(world());
+    assert.deepEqual(value(ci.checks(A)).map((c) => [c.name, c.sha, c.state]), [['test', A, 'passed'], ['lint', A, 'failed']]);
+    assert.deepEqual(value(ci.checks(B)), []);
+    assert.deepEqual(value(make(world()).releases('example-owner/example-repo')), [{ tag: 'v0.7.1', draft: false }, { tag: 'v0.7.2', draft: true }]);
     const down = make(world({ releases: 'error' })).releases('example-owner/example-repo');
     assert.deepEqual([down.ok, down.op], [false, 'releases']);
   });
@@ -197,7 +198,7 @@ test("[1997-ada2f1] each operation's gh argv is the call the queue makes today, 
     view('baseRefName', '.baseRefName'),
     view('mergeCommit', '.mergeCommit.oid'),
     ['gh', ['pr', 'view', '631', '--json', PR_HEAD_FIELDS]],
-    ['gh', ['pr', 'list', '--state', 'open', '--limit', '200', '--json', 'number,title,headRefName']],
+    ['gh', ['pr', 'list', '--state', 'open', '--limit', '200', '--json', 'number,title,headRefName,isCrossRepository']],
     ['gh', ['api', '--paginate', `repos/${REPO}/pulls/631/files?per_page=100`, '--jq', FILES_JQ]],
     ['gh', ['pr', 'edit', '631', '--title', 'v0.8.0: a car (#631)']],
     ['gh', ['pr', 'merge', '631', '--merge', '--match-head-commit', A]],
@@ -210,7 +211,7 @@ test('[1997-ada2f1] the checks at a commit are the calls ci-status.mjs makes for
   const today = [];
   github(A, { gh: (args) => (today.push(['gh', args]), answer(args)), repo: REPO });
   const argv = [];
-  value(githubHost({ sh: (...call) => (argv.push(call), JSON.stringify(answer(call[1]))) }).checks(A));
+  value(githubCi({ sh: (...call) => (argv.push(call), JSON.stringify(answer(call[1]))) }).checks(A));
   assert.deepEqual(argv, today);
   assert.deepEqual(argv.map((c) => c[1][1]), [`repos/${REPO}/commits/${A}/status?per_page=100&page=1`, `repos/${REPO}/actions/runs?head_sha=${A}&per_page=100&page=1`, `repos/${REPO}/commits/${A}/check-runs?filter=all&per_page=100&page=1`]);
 });

@@ -5,10 +5,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { isMain } from '../../lib/main.mjs';
-import { config } from '../../lib/config.mjs';
-import { copyPrefix, inCopy } from '../../lib/system-root.mjs';
+import { hostFor } from '../../lib/code-host/hosts.mjs';
+import { errorCode } from '../../lib/files.mjs';
+import { loadSettings } from '../../lib/settings.mjs';
 import { managerOf } from '../runner-tag.mjs';
 import { LOCKFILES } from './osv.mjs';
+
+const { alerts: HOST_ALERTS } = hostFor({ settings: loadSettings });
+export const { API, nextPage, urgentAdvisories } = HOST_ALERTS ?? {};
 
 /** A product with no lockfile has no packages to count: not applicable. */
 export const FROM_ROOT = [Object.values(LOCKFILES)];
@@ -22,9 +26,6 @@ export const NOT_LOCAL = 'it asks GitHub and the package registry over the netwo
 const SEVERITIES = Object.freeze(['critical', 'high', 'medium', 'low']);
 const UNRATED = 'dependabot-unrated';
 const LAGS = Object.freeze(['major', 'minor', 'patch']);
-export const API = 'https://api.github.com';
-/** 100 alerts a page: more pages than this is a list that cannot be the repository's, and is not counted. */
-const MAX_PAGES = 50;
 /** The Dependabot half run-tests.sh reads before the tests, in the run's report folder: the stage never holds the token. */
 export const BEFORE_TESTS = 'dependabot.json';
 const BEFORE_TESTS_MS = 60_000;
@@ -33,90 +34,21 @@ export const BEFORE_TESTS_MAX_AGE_MS = 60 * 60_000;
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)/;
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-/** A network error's code (ENOTFOUND, ECONNREFUSED), never its message: a message can carry a URL or a header. */
-const codeOf = (error) => [error?.cause?.code, error?.code].find((c) => typeof c === 'string' && /^[A-Z_]{3,40}$/.test(c)) ?? 'no code';
-
-/** @param {{ exec: Function }} ctx @param {Record<string, string | undefined>} env @returns {Promise<string | null>} */
-async function tokenOf(ctx, env) {
-  const set = env.RT_GITHUB_ALERTS_TOKEN?.trim();
-  if (set) return set;
-  try {
-    const said = await ctx.exec('gh', ['auth', 'token']);
-    return said.code === 0 && said.stdout.trim() ? said.stdout.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The Link header's next page, only on GitHub's API: the token is never sent to another host. */
-export function nextPage(link) {
-  const next = /<([^>]+)>;\s*rel="next"/.exec(String(link ?? ''))?.[1];
-  if (!next) return null;
-  return new URL(next).origin === API ? next : null;
-}
-
-/**
- * Dependabot's open alerts over every page, the system's copy left out, or why they were not read.
- * @returns {Promise<{ alerts?: Record<string, any>[], skipped?: string }>}
- */
-async function openAlerts(ctx, { env = process.env, fetch = globalThis.fetch, repo = `${config().repoOwner}/${config().repoName}`, copy = copyPrefix() } = {}) {
-  const token = await tokenOf(ctx, env);
-  if (!token) return { skipped: 'not applicable: no token (RT_GITHUB_ALERTS_TOKEN, or `gh auth token` on a developer machine)' };
-  const alerts = [];
-  let url = `${API}/repos/${repo}/dependabot/alerts?state=open&per_page=100`;
-  for (let page = 0; url; page += 1) {
-    if (page === MAX_PAGES) return { skipped: `did not run: more than ${MAX_PAGES} pages of alerts` };
-    let res;
-    try {
-      res = await fetch(url, { headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' } });
-    } catch (error) {
-      return { skipped: `did not run: GitHub could not be reached (${codeOf(error)})` };
-    }
-    if ([401, 403, 404].includes(res.status)) return { skipped: `not applicable: GitHub answered ${res.status} (the token cannot read Dependabot alerts, or they are off)` };
-    if (!res.ok) return { skipped: `did not run: GitHub answered ${res.status}` };
-    const list = await res.json().catch(() => null);
-    if (!Array.isArray(list)) return { skipped: 'did not run: GitHub answered with no list of alerts' };
-    alerts.push(...list.filter((alert) => !inCopy(String(alert?.dependency?.manifest_path ?? ''), copy)));
-    url = nextPage(res.headers.get('link'));
-  }
-  return { alerts };
-}
-
-const severityOf = (alert) => String(alert?.security_advisory?.severity ?? '').toLowerCase();
-const text = (value) => (typeof value === 'string' && value ? value : null);
 
 /**
  * Dependabot's open alerts as findings, one per alert (its package as the place) and a 0 for each severity and unrated.
  * @returns {Promise<{ findings?: object[], skipped?: string }>}
  */
 export async function dependabot(ctx, options = {}) {
-  const { alerts, skipped } = await openAlerts(ctx, options);
+  if (!HOST_ALERTS) return { skipped: 'not applicable: the code host keeps no alerts on dependencies' };
+  const { alerts, skipped } = await HOST_ALERTS.openAlerts(ctx, options);
   if (!alerts) return { skipped };
   /** @type {object[]} */
   const found = alerts.map((alert) => {
-    const [severity, name] = [severityOf(alert), text(alert?.dependency?.package?.name)];
+    const [severity, name] = [HOST_ALERTS.severityOf(alert), HOST_ALERTS.packageOf(alert)];
     return { rule: SEVERITIES.includes(severity) ? `dependabot-${severity}` : UNRATED, severity: severity || null, ...(name ? { file: name } : {}) };
   });
   return { findings: [...SEVERITIES.map((s) => ({ rule: `dependabot-${s}`, severity: s, count: 0 })), { rule: UNRATED, count: 0 }, ...found] };
-}
-
-/**
- * The open critical and high alerts, each package and advisory once: its vulnerable range and first patched version, null
- * where GitHub names none (#2608).
- * @returns {Promise<{ advisories?: { package: string, severity: string, id: string, range: string | null, fixed: string | null }[], skipped?: string }>}
- */
-export async function urgentAdvisories(ctx, options = {}) {
-  const { alerts, skipped } = await openAlerts(ctx, options);
-  if (!alerts) return { skipped };
-  const urgent = alerts.filter((alert) => ['critical', 'high'].includes(severityOf(alert)));
-  const advisories = urgent.map((alert) => ({
-    package: text(alert.dependency?.package?.name) ?? 'a package GitHub does not name',
-    severity: severityOf(alert),
-    id: text(alert.security_advisory?.ghsa_id) ?? 'no advisory id',
-    range: text(alert.security_vulnerability?.vulnerable_version_range),
-    fixed: text(alert.security_vulnerability?.first_patched_version?.identifier),
-  }));
-  return { advisories: [...new Map(advisories.map((a) => [`${a.package}\n${a.id}\n${a.range}`, a])).values()] };
 }
 
 /**
@@ -129,7 +61,7 @@ export async function beforeTests(out, { env = process.env, fetch = globalThis.f
   const late = new Promise((resolve) => {
     timer = setTimeout(() => resolve({ skipped: `did not run: GitHub did not answer within ${ms / 1000} s` }), ms);
   });
-  const half = await Promise.race([dependabot(noGh, { env, fetch }).catch((error) => ({ skipped: `did not run: the read before the tests failed (${codeOf(error)})` })), late]);
+  const half = await Promise.race([dependabot(noGh, { env, fetch }).catch((error) => ({ skipped: `did not run: the read before the tests failed (${errorCode(error)})` })), late]);
   clearTimeout(timer);
   fs.writeFileSync(out, `${JSON.stringify(half)}\n`);
   return half;
@@ -144,7 +76,7 @@ function readBefore(reportDir) {
     if (Date.now() - fs.statSync(file).mtimeMs > BEFORE_TESTS_MAX_AGE_MS) return null;
     half = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (error) {
-    return error?.code === 'ENOENT' ? null : { skipped: `did not run: ${BEFORE_TESTS} cannot be read (${error instanceof SyntaxError ? 'not JSON' : codeOf(error)})` };
+    return error?.code === 'ENOENT' ? null : { skipped: `did not run: ${BEFORE_TESTS} cannot be read (${error instanceof SyntaxError ? 'not JSON' : errorCode(error)})` };
   }
   return Array.isArray(half?.findings) || typeof half?.skipped === 'string' ? half : { skipped: `did not run: ${BEFORE_TESTS} holds no half` };
 }

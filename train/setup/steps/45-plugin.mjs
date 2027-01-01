@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { SYSTEM_DIR } from '../../../ci/copy-integrity.mjs';
+import { sourceHost } from '../../../lib/code-host/hosts.mjs';
 import { activationLock, holdActivation } from '../../../lib/files.mjs';
 import { accountEntries, accountPlan, stillOurs, writeAccount } from '../../../lib/plugin-accounts.mjs';
 import { copyVersion, POINTER_READERS_SINCE } from '../../../lib/plugin-version.mjs';
@@ -81,7 +82,7 @@ const notOffered = (behind, until = 'project stays the default') => `user is not
 
 const again = () => `\`node ${systemPrefix()}train/setup/wizard.mjs --only plugin\``;
 /** #871 F2, F3: what a teammate needs besides the folder's trust. @param {string} repo */
-const access = (repo) => `read access to ${repo} on GitHub and git signed in to it (\`gh auth setup-git\`, or any credential helper)`;
+const access = (repo) => `read access to ${repo} on GitHub and git signed in to it (\`${sourceHost.setup.commands.gitSignIn}\`, or any credential helper)`;
 
 /** #2900: Claude Code refuses a marketplace held at another release, and installs that release's plugin. @param {Catalog} cat */
 const heldAlready = (cat) => `an account that already has the marketplace ${cat.marketplace} (\`claude plugin marketplace list\` names it) leaves the first command out, which Claude Code refuses at another release, and runs the second alone; where the plugin it then gets is older than ${POINTER_READERS_SINCE}, \`node ${systemPrefix()}lib/plugin-refresh.mjs --refresh\` follows`;

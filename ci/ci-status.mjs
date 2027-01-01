@@ -10,34 +10,26 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
 import { isMain } from '../lib/main.mjs';
-import { config } from '../lib/config.mjs';
+import { ciOf, github } from '../lib/code-host/ci-hosts.mjs';
+import { current } from '../lib/code-host/port.mjs';
 import { readJson } from '../lib/files.mjs';
 import { ConfigError, loadSettings, REPO_ROOT } from '../lib/settings.mjs';
 import { tableProblems } from '../lib/seams/validate.mjs';
-import { refusalOf } from './needs-preflight.mjs';
-import { ghJson } from '../quality/gh.mjs';
+
+export { current, github };
 
 const CI = 'ci:';
 export const MINUTES = 30;
 const POLL_MS = 30_000;
-const PAGES = 10;
 const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 // The worst first: a failed required check fails, then one never run holds, then one still running waits, then one never reported.
 const WORST = Object.freeze(['failed', 'not run', 'pending', 'missing', 'passed']);
 const VERDICTS = Object.freeze({ passed: ['PASSED', 0], failed: ['FAILED', 1], 'not run': ['NOT RUN', null], pending: ['PENDING', null], missing: ['MISSING', null] });
-const STATUS = Object.freeze({ success: 'passed', pending: 'pending' });
 const UNREAD = Object.freeze({});
 const USAGE = 'usage: node rational-trains/ci/ci-status.mjs --sha <full commit id> [--wait] [--branch <name>]';
-const SELF_HOSTED = 'self-hosted';
 
-/** @typedef {'passed' | 'failed' | 'pending' | 'not run'} Seen */
-/**
- * `workflow` its producer, `run` its check suite, `attempt` its workflow run's attempt (Actions alone), `job` its check run (#1823);
- * `noRunner`, on a queued job, why the host proved no online runner can take it (#2155); `refused`, the needs its job's
- * preflight refused on this commit, run and attempt, which make it not run, never red (#2169).
- * @typedef {{ name: string, sha: string, state: Seen, conclusion: string, url: string, workflow?: string, run?: number, attempt?: number | null, job?: number, noRunner?: string, refused?: string[] }} HostCheck
- */
-/** @typedef {{ name: string, online: boolean, labels: string[] }} Runner */
+/** @typedef {import('../lib/code-host/port.mjs').Seen} Seen */
+/** @typedef {import('../lib/code-host/port.mjs').HostCheck} HostCheck */
 /** @typedef {{ name: string, required: boolean, state: Seen | 'missing', conclusion: string, url: string, noRunner?: string }} Check */
 /** @typedef {{ source: 'ci', sha: string, state: Seen | 'missing', reason: string, checks: Check[] }} CiResult */
 /** @typedef {{ kind: 'ci', checks: readonly string[], timeoutMinutes: number, host: string }} CiSource */
@@ -63,134 +55,12 @@ export function testSource(value, root = REPO_ROOT) {
   return Object.freeze({ kind: 'ci', checks: Object.freeze([...checks]), timeoutMinutes: doc.timeoutMinutes ?? MINUTES, host: doc.host ?? 'github' });
 }
 
-/** Every page of one list the host pages by 100, at most PAGES. @param {(args: string[]) => any} gh @param {string} url @param {string} key @returns {any[]} */
-export function pagesOf(gh, url, key) {
-  const pages = [];
-  for (let page = 1; page <= PAGES; page += 1) {
-    const body = gh(['api', `${url}${url.includes('?') ? '&' : '?'}per_page=100&page=${page}`]);
-    pages.push(body);
-    const seen = pages.reduce((n, p) => n + (p?.[key]?.length ?? 0), 0);
-    if (!body?.[key]?.length || seen >= Number(body.total_count)) break;
-  }
-  return pages;
-}
-
-/** A cancelled run was not run, never a red test (#2155). @param {{ status?: string, conclusion?: string | null }} run @returns {Seen} */
-const runState = (run) => (run.status !== 'completed' ? 'pending' : run.conclusion === 'success' ? 'passed' : run.conclusion === 'cancelled' ? 'not run' : 'failed');
-
-/**
- * Why no runner can take a queued job, or null where one may: only a job that asks for a self-hosted pool, read against
- * the whole of the runners it could take (`inventory` null where that whole is not known), proves it (#2155).
- * @param {string[]} labels @param {Runner[] | null} inventory @returns {string | null}
- */
-export function noRunnerOf(labels, inventory) {
-  const wanted = labels.map((l) => l.toLowerCase());
-  if (!inventory || !wanted.includes(SELF_HOSTED)) return null;
-  const carries = (/** @type {Runner} */ r) => wanted.every((l) => r.labels.some((x) => x.toLowerCase() === l));
-  if (inventory.some((r) => r.online && carries(r))) return null;
-  const listed = inventory.map((r) => `${r.name} ${r.online ? 'online' : 'offline'} (${r.labels.join(', ')})`).join('; ');
-  return `queued, and no online runner carries ${labels.join(', ')}; the runners: ${listed || 'none'}`;
-}
-
-/**
- * The repository's self-hosted runners when they are every runner its jobs could take: an owner that is a user has no
- * organisation's or enterprise's runners, and every page is read; else null.
- * @param {(args: string[]) => any} gh @param {string} repo @returns {Runner[] | null}
- */
-function inventoryOf(gh, repo) {
-  try {
-    if (gh(['api', `repos/${repo}`])?.owner?.type !== 'User') return null;
-    const pages = pagesOf(gh, `repos/${repo}/actions/runners`, 'runners');
-    const runners = pages.flatMap((p) => p?.runners ?? []);
-    if (!(runners.length >= Number(pages[0]?.total_count))) return null;
-    return runners.map((r) => ({ name: String(r.name), online: r.status === 'online', labels: (r.labels ?? []).map((/** @type {{ name: unknown }} */ l) => String(l.name)) }));
-  } catch {
-    return null;
-  }
-}
-
-/** The labels a job asks for; none where they cannot be read. @param {(args: string[]) => any} gh @param {string} repo @param {number | undefined} job @returns {string[]} */
-function labelsOf(gh, repo, job) {
-  try {
-    return (gh(['api', `repos/${repo}/actions/jobs/${job}`])?.labels ?? []).map(String);
-  } catch {
-    return [];
-  }
-}
-
-/** Each queued Actions job of a self-hosted pool that no online runner can take says so; the inventory is read once, and only then. @param {HostCheck[]} runs @param {(args: string[]) => any} gh @param {string} repo */
-function markRunnerless(runs, gh, repo) {
-  /** @type {Runner[] | null | undefined} */
-  let inventory;
-  for (const c of runs.filter((r) => r.state === 'pending' && r.conclusion === 'queued' && r.workflow?.startsWith('workflow:'))) {
-    const labels = labelsOf(gh, repo, c.job);
-    if (!labels.some((l) => l.toLowerCase() === SELF_HOSTED)) continue;
-    if (inventory === undefined) inventory = inventoryOf(gh, repo);
-    const why = noRunnerOf(labels, inventory);
-    if (why) c.noRunner = why;
-  }
-  return runs;
-}
-
-/**
- * A failed job whose own preflight refused a need on this very commit, workflow run and attempt was not run (#2169): the
- * marker is read from the job's check run alone, so another job's or an earlier attempt's refusal never classifies it, and
- * annotations that cannot be read leave it red.
- * @param {HostCheck} c @param {{ id: number }} flow @param {(args: string[]) => any} gh @param {string} repo @returns {HostCheck}
- */
-function refusedOrRed(c, flow, gh, repo) {
-  try {
-    const found = (gh(['api', `repos/${repo}/check-runs/${c.job}/annotations?per_page=100`]) ?? []).map(refusalOf);
-    const r = found.find((x) => x && x.sha === c.sha && x.run === Number(flow.id) && x.attempt === c.attempt);
-    return r ? { ...c, state: 'not run', conclusion: r.why, refused: r.needs } : c;
-  } catch {
-    return c;
-  }
-}
-
-/**
- * GitHub's combined status and every check run of one commit, each with its run, attempt and job, through gh's own login:
- * the one host function, so another host's commit-status API is one more of these.
- * @param {string} sha @param {{ gh?: (args: string[]) => any, repo?: string }} [o] @returns {HostCheck[]}
- */
-export function github(sha, { gh = ghJson, repo = config().repo } = {}) {
-  const at = `repos/${repo}/commits/${sha}`;
-  const statuses = pagesOf(gh, `${at}/status`, 'statuses').flatMap((p) => (p?.statuses ?? []).map((s) => ({ name: s.context, sha: p.sha, state: STATUS[s.state] ?? 'failed', conclusion: s.state, url: s.target_url ?? '', workflow: 'status' })));
-  const flows = new Map(pagesOf(gh, `repos/${repo}/actions/runs?head_sha=${sha}`, 'workflow_runs').flatMap((p) => p?.workflow_runs ?? []).map((w) => [w.check_suite_id, w]));
-  const rerun = [...flows.values()].filter((w) => w.run_attempt > 1);
-  const attempts = new Map(rerun.flatMap((w) => pagesOf(gh, `repos/${repo}/actions/runs/${w.id}/jobs?filter=all`, 'jobs').flatMap((p) => p?.jobs ?? [])).map((j) => [j.id, j.run_attempt]));
-  const runs = pagesOf(gh, `${at}/check-runs?filter=all`, 'check_runs').flatMap((p) => (p?.check_runs ?? []).map((r) => {
-    const flow = flows.get(r.check_suite?.id);
-    const attempt = !flow ? null : flow.run_attempt > 1 ? (attempts.get(r.id) ?? 0) : 1;
-    /** @type {HostCheck} */
-    const c = { name: r.name, sha: r.head_sha, state: runState(r), conclusion: r.conclusion ?? r.status, url: r.html_url ?? r.details_url ?? '', workflow: flow ? `workflow:${flow.workflow_id}` : `app:${r.app?.slug ?? ''}`, run: Number(r.check_suite?.id) || 0, attempt, job: Number(r.id) || 0 };
-    return flow && r.conclusion === 'failure' && r.output?.annotations_count > 0 ? refusedOrRed(c, flow, gh, repo) : c;
-  }));
-  return [...statuses, ...markRunnerless(runs, gh, repo)];
-}
-
-/** A run, then its attempt; a check run of no workflow by itself, since a re-requested one is a new check run. @param {HostCheck} c */
-const rankOf = (c) => [c.run ?? 0, c.attempt ?? c.job ?? 0];
-
-/**
- * The executions that stand: a newer run of a workflow, or a later attempt of that run, supersedes the earlier executions
- * of a name, and same-named jobs of one attempt (matrix entries) each stand (#1823).
- * @param {HostCheck[]} found @returns {HostCheck[]}
- */
-export function current(found) {
-  const keyOf = (/** @type {HostCheck} */ c) => `${c.workflow ?? ''}\u0000${c.name}`;
-  const later = (/** @type {number[]} */ a, /** @type {number[]} */ b) => a[0] - b[0] || a[1] - b[1];
-  /** @type {Map<string, number[]>} */
-  const top = new Map();
-  for (const c of found) {
-    const seen = top.get(keyOf(c));
-    if (!seen || later(rankOf(c), seen) > 0) top.set(keyOf(c), rankOf(c));
-  }
-  return found.filter((c) => later(rankOf(c), /** @type {number[]} */ (top.get(keyOf(c)))) === 0);
-}
-
-/** @type {Readonly<Record<string, Host>>} */
-const HOSTS = Object.freeze({ github: (sha) => github(sha) });
+/** The declared host's checks through its CI port; a refusal throws what its runner threw. @param {string} name @returns {Host} */
+const hostOf = (name) => (sha) => {
+  const read = ciOf(name).checks(sha);
+  if (read.ok) return read.value;
+  throw /** @type {import('../lib/code-host/port.mjs').Refusal} */ (read).cause;
+};
 
 /** The worst of a name's states; none reported is missing. @param {string[]} states @returns {Check['state']} */
 const worst = (states) => /** @type {Check['state']} */ (WORST.find((s) => states.includes(s)) ?? 'missing');
@@ -219,7 +89,7 @@ export function normalise(found, sha, required) {
  * One read of the host for one commit, given whole; a host that cannot be read is missing, never passed.
  * @param {CiSource} source @param {Host} [host] @returns {Readonly<Reader>}
  */
-export function ciChecks(source, host = HOSTS[source.host]) {
+export function ciChecks(source, host = hostOf(source.host)) {
   return Object.freeze({
     read: async (/** @type {string} */ sha) => {
       if (!FULL_SHA.test(sha)) throw new ConfigError(`${sha} is not a full commit id: the evidence is one commit's, never a branch's or a short id's`);

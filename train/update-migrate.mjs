@@ -20,14 +20,16 @@ import { parseArgs } from 'node:util';
 import { ignoredFiles } from '../ci/copy-integrity.mjs';
 import { compareVersions } from '../ci/copy-refresh.mjs';
 import { isMain } from '../lib/main.mjs';
-import { identity, userOwner } from '../lib/code-host/github/owners.mjs';
+import { chosenHost, portsAt } from '../lib/code-host/hosts.mjs';
+import { wordsOf } from '../lib/code-host/words.mjs';
 import { activationFile, activationHolder, activationLock, heldBy, holdActivation, installId, journalRepo, readJson, stateDir } from '../lib/files.mjs';
 import { DIRECTION_SINCE, DIRECTION_STRENGTHS_SINCE, directionFilesAt, placesAt, SESSIONS_RULE_SINCE, sessionsRuleFilesAt, strengthsFilesAt, TODO_RULE_SINCE, todoRuleFilesAt, uncarried } from '../lib/instructions.mjs';
 import { OLD_WORKTREE_PREFIX } from '../lib/product.mjs';
 import { isRelease, RELEASE_HEAD } from '../lib/release.mjs';
 import { ENV_FILE, isDeployment, isValid, localFilesOf, MACHINE_DIR, machinePath, NONE, OLD_MACHINE_NAMES, ownVersion, parseEnvFile, parseRemote, primaryCheckout, PRODUCT_FILE, readIfThere, REGISTRY } from '../lib/settings.mjs';
 import { installationOf, productRoot, sourceOf, SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
-import { inRange, order, outsideLine, reinstallLine, supportedRange } from '../lib/version.mjs';
+import { reinstallLine } from '../lib/reinstall.mjs';
+import { inRange, order, outsideLine, supportedRange } from '../lib/version.mjs';
 import { due, inversesOf, keepLeft, keepMigrated, keepUpdate, LABEL_BRIDGE, labelOf, LEDGER, ledgerFile, ledgerRefused, machineLines, MIGRATIONS, migrateText, movedValues, moveSources, pinPlugin, projectNames, readLedger, readLeft, redactHistory, reopened, restoreOwned, sameLabel, SHARED_FILE, sourceMoves, UPDATE_ID, updateId, writeLedger } from '../lib/update-migrations.mjs';
 import { quote } from '../lib/command-result.mjs';
 import { lockDispatcher, lockOf, moveTickMinute, placesOf, taggedLines } from './dispatch-cron.mjs';
@@ -366,6 +368,17 @@ function billingOf(journal) {
   }
 }
 
+/** The account a product's repository is; null for an organisation, an answer not read, or a login of no shape: never a guess. @param {string} repo owner/name @param {NonNullable<Readers['run']>} run */
+function personOwning(repo, run) {
+  const sh = (/** @type {string} */ cmd, /** @type {string[]} */ args) => {
+    const r = run(cmd, args);
+    if (r.status !== 0) throw new Error(`${cmd} exited ${r.status}`);
+    return String(r.stdout);
+  };
+  const read = portsAt(chosenHost(), repo, { sh }).codeHost.repository();
+  return read.ok && read.value.ownedBy === 'person' ? wordsOf(chosenHost()).identity(read.value.owner) : null;
+}
+
 /**
  * The authors of the installation's recorded goes, its journal identity exact (a NULL row the unnamed deployment's alone), else the
  * repository's owner where the code host says it is a person; null where neither is read.
@@ -381,8 +394,8 @@ function ownersOf({ journal, run, repo, env, home, deployment }) {
   }
   const own = rows.filter((r) => (r.repo == null ? deployment == null : r.repo === journalRepo(repo, install)));
   const authors = own.map((r) => GRANT_BY.exec(String(r.value ?? ''))?.[1]).filter((by) => by != null && by !== 'unknown');
-  const logins = [...new Set(authors.map(identity).filter((a) => a != null))].sort();
-  return fits('RT_OWNERS', logins.length ? logins.join(',') : userOwner(repo, run));
+  const logins = [...new Set(authors.map(wordsOf(chosenHost()).identity).filter((a) => a != null))].sort();
+  return fits('RT_OWNERS', logins.length ? logins.join(',') : personOwning(repo, run));
 }
 
 /**

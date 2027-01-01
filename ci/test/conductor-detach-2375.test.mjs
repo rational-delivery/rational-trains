@@ -9,6 +9,7 @@ import { config, HAND, tick } from '../../train/dispatch.mjs';
 import { CORE } from '../../train/doctor/core.mjs';
 import { heartbeatFile } from '../../train/beat-file.mjs';
 import { socketOf } from '../../lib/files.mjs';
+import { COMMENTED, issueSaid } from './fixtures/issue-gh.mjs';
 
 const STARTED = new Date('2026-12-11T02:00:00Z');
 const BACK = new Date('2026-12-11T03:00:00Z');
@@ -31,7 +32,7 @@ function machine({ platform = 'linux', bus = true, linger = true, launchctl = tr
     'capture-pane': () => r(0, ''),
   };
   const signal = { '--set-state': (args) => ((w.state = args[2]), r(0)), '--weekly-window': () => r(0, 'default\n') };
-  const gh = { view: () => r(0, `**Short name:** T\n**State:** ${w.state}\n`), comment: () => r(0) };
+  const gh = { view: () => r(0, issueSaid(`**Short name:** T\n**State:** ${w.state}\n`)), comment: () => r(0, COMMENTED) };
   const stood = {
     SIGNAL: (args) => signal[args[0]]?.(args) ?? r(4, '#698 🔴 red: 1. #708 (Cart 0.5.3) is running\n'),
     GH: (args) => gh[args[1]]?.(),

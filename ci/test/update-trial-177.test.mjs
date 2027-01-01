@@ -19,6 +19,7 @@ import { installVerdict, pluginVersionsVerdict, SYSTEM_ISSUES } from '../../trai
 import { catalog, VERSIONS_ITEM } from '../../lib/plugin-settings.mjs';
 import { MANIFEST, skewLine } from '../../lib/plugin-version.mjs';
 import { copySystem } from './fixtures/product.mjs';
+import { commitAnswer } from './fixtures/gh-answers.mjs';
 
 const BLANK = fileURLToPath(new URL('fixtures/blank-product', import.meta.url));
 const SOURCE = 'example-owner/example-system';
@@ -380,7 +381,7 @@ test("#944 the update's runtime check and its trial install the release's artifa
   const store = path.join(dir, 'releases-944');
   const built = buildArtifact({ tag: 'v0.2.0', out: path.join(store, 'v0.2.0'), from: SYSTEM });
   const gh = (args) => {
-    if (args[0] === 'api') return git(SYSTEM, 'rev-parse', 'v0.2.0^{commit}');
+    if (args[0] === 'api') return commitAnswer(git(SYSTEM, 'rev-parse', 'v0.2.0^{commit}'));
     const at = path.join(store, args[2]);
     if (args[1] === 'view') return JSON.stringify({ isDraft: false, assets: fs.readdirSync(at).map((name) => ({ name })) });
     for (const name of artifactFiles('0.2.0')) fs.copyFileSync(path.join(at, name), path.join(args[args.indexOf('--dir') + 1], name));

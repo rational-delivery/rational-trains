@@ -38,8 +38,8 @@ function proofCar(root) {
   const gh = (args, input) => {
     const line = args.join(' ');
     if (line.startsWith('issue list')) return '[]';
-    if (line.startsWith('api user')) return 'octocat\n';
-    if (line.includes('/milestones?')) return 'Phase 1\n';
+    if (line.startsWith('api user')) return JSON.stringify({ id: 7, login: 'octocat' });
+    if (line.includes('/milestones?')) return '{"title":"Phase 1","dueOn":null}\n';
     if (args[1] === 'create') return (bodies.set(args[args.indexOf('--title') + 1], input), `https://github.com/example-owner/example-repo/issues/${bodies.size}\n`);
     return '1\n';
   };

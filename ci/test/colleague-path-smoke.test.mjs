@@ -16,6 +16,7 @@ import { update } from '../../train/update.mjs';
 import { compare } from '../../train/versions.mjs';
 import { copySystem } from './fixtures/product.mjs';
 import { git, localInstall, stubCalls } from './lib/local-install.mjs';
+import { branchPr, OWN_PR } from './fixtures/gh-answers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE = 'example-owner/example-system';
@@ -143,6 +144,7 @@ const hub = () => {
       g.head = args[args.indexOf('--head') + 1];
       return `https://github.com/${REPO}/pull/7\n`;
     }
+    if (args[0] === 'pr' && args.includes(OWN_PR)) return branchPr(g);
     if (args[0] === 'pr' && args[1] === 'view') return g.merged ? 'MERGED\n' : 'OPEN\n';
     if (args[0] === 'pr' && args[1] === 'merge') return (merge(), '');
     throw new Error(`gh: no stand-in answer for ${args.join(' ')}`);

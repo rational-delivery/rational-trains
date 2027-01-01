@@ -17,6 +17,7 @@ import { main as wizard } from '../../train/setup/wizard.mjs';
 import { ENV_FILE, loadSettings, OLD_MACHINE_NAMES, TEST_REAL_HOME } from '../../lib/settings.mjs';
 import { fakeUsage, gateEnv, gateHome, LIMITED } from './fake-usage-endpoint.mjs';
 import { systemRoot } from '../../lib/system-root.mjs';
+import { issueSaid } from '../../ci/test/fixtures/issue-gh.mjs';
 
 const KEY = ['stand', 'in', 'anthropic', 'key', '206'].join('-');
 const OTHER = ['another', 'stand', 'in', 'key'].join('-');
@@ -156,7 +157,7 @@ test('#206 api-key: no Claude account is chosen, and the start names the access,
     const calls = [];
     const run = (cmd, args) => {
       calls.push([cmd, ...args].join(' '));
-      if (cmd === 'GH') return { status: 0, stdout: '**State:** ready\n**Claude account:** family\n', stderr: '' };
+      if (cmd === 'GH') return { status: 0, stdout: issueSaid('**State:** ready\n**Claude account:** family\n'), stderr: '' };
       if (cmd === 'TMUX') return { status: 1, stdout: '', stderr: 'no server running\n' };
       throw new Error(`unexpected call: ${cmd} ${args.join(' ')}`);
     };
