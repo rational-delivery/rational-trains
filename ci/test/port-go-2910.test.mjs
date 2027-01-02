@@ -123,9 +123,9 @@ test('[2910-0b0f85] the go, a changed plan, a fresh go and Authority give the sa
   assert.match(String(folded.get('go_folded')), /^the go's edit E4 now reads 2026-12-30T10:00:00Z/);
 });
 
-test('[2910-0b0f85] GitHub is asked the two questions of v0.8.14, word for word, and no more', () => {
+test('[2910-0b0f85] GitHub is asked these two questions, word for word, and no more', () => {
   const [owner, name] = REPO.split('/');
-  const page = (arguments_) => ['api', 'graphql', '-f', `query=query { repository(owner: "${owner}", name: "${name}") { issue(number: 7) { createdAt author { login } body userContentEdits(${arguments_}) { pageInfo { hasNextPage endCursor } nodes { id editedAt updatedAt editor { login } diff } } } } }`];
+  const page = (arguments_) => ['api', 'graphql', '-f', `query=query { repository(owner: "${owner}", name: "${name}") { issue(number: 7) { createdAt author { __typename login } body userContentEdits(${arguments_}) { pageInfo { hasNextPage endCursor } nodes { id editedAt updatedAt editor { __typename login } diff } } } } }`];
   const sent = [];
   const gh = github(world([MOVED, MOVED, MOVED, GIVEN, OPENED]), sent);
   assert.equal(goEdit(TRAIN, { gh, known: 'E1' }).edit.id, 'E1');

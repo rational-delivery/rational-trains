@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import { inlineCode } from './lib/comment.mjs';
 import { scrubPosted } from './codex-train.mjs';
 import { productPorts, valueOf } from '../lib/code-host/hosts.mjs';
-import { viewOf } from './lib/pr-checkout.mjs';
+import { fetchEnv, viewOf } from './lib/pr-checkout.mjs';
 import { MARK, myReport, postReport } from './lib/report-comment.mjs';
 import { byProducer, record, recordEach } from '../quality/record.mjs';
 import { eventRow, findingRows, reviewRunRows, versionOf } from '../quality/reviews.mjs';
@@ -50,7 +50,7 @@ import { carEvidence, withEvidence } from './lib/report-evidence.mjs';
 import { decide, decideSaved, readGate, readShare, thinLines, thinText } from './lib/read-gate.mjs';
 import { money, staticNotMeasured, testsLine } from './lib/report-tests.mjs';
 export { staticTimes } from './lib/report-tests.mjs';
-import { freshThroughMerges } from './lib/fresh-merges.mjs';
+import { freshThroughMerges, gitIn } from './lib/fresh-merges.mjs';
 export { freshThroughMerges };
 export { applyVerdicts, authorOverwrite, changedReadOf, findingsOf, knownOf, modelStats, paidOf, parseVerdict, REVIEWERS, totalsOf } from './lib/report-findings.mjs';
 export { earlierHeads, fillRounds, inCommitOrder, pendingEarlier, refreshRounds, relinkRound, roundPlaces } from './lib/report-rounds.mjs';
@@ -776,7 +776,7 @@ async function main() {
       .filter((car) => {
         const view = views.get(car.pr);
         if (car.head === view.headRefOid) return false;
-        const fresh = freshThroughMerges({ reportHead: car.head, prHead: view.headRefOid, base: view.baseRefName, pr: car.pr });
+        const fresh = freshThroughMerges({ reportHead: car.head, prHead: view.headRefOid, base: view.baseRefName, pr: car.pr, git: gitIn(fetchEnv(process.cwd())) });
         if (fresh) process.stderr.write(`== #${car.pr}: its report is of ${String(car.head).slice(0, 7)}; the PR's head ${view.headRefOid.slice(0, 7)} only brought ${view.baseRefName} in, so it still counts (#704)\n`);
         return !fresh;
       })

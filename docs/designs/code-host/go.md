@@ -2,7 +2,7 @@
 
 > **Status:** approved · **Issue:** #1582
 >
-> **Built so far:** the evidence from a body's edits on GitHub, and the hold where a tracker keeps none (#2910). The second form, the owner's comment, is a contract: the Forgejo adapter builds it (#1968).
+> **Built so far:** the evidence from a body's edits on GitHub, and the hold where a tracker keeps none (#2910); whose word counts once the factory has an account of its own (#2963, #2987). The second form, the owner's comment, is a contract: the Forgejo adapter builds it (#1968).
 
 A train starts on the owner's go and its cars merge on their Authority, both
 ticked in the body of the train's issue
@@ -30,8 +30,9 @@ are read from the history of the body's edits. This page is what
   learns whether the tracker keeps a history without a request.
 
 The adapter decides nothing. Which edit gave the go (`goEdit` and `authorityEdit`
-in `train/signal.mjs`), whose go counts (`RT_OWNERS`) and the plan's digest
-(`train/plan-digest.mjs`) are the system's, the same on every host. The signal
+in `train/signal.mjs`), whose go counts (`RT_OWNERS`,
+[below](#whose-word-counts)) and the plan's digest (`train/plan-digest.mjs`) are
+the system's, the same on every host. The signal
 takes the tracker from [the chooser](../code-host-port.md#the-chooser-2906), with
 its own `gh`.
 
@@ -39,7 +40,8 @@ its own `gh`.
 
 `githubRevisions` in `lib/code-host/github/revisions.mjs`, part of
 `githubTracker`; the two queries are those the signal sent before it (#1592),
-word for word.
+with the type of each account asked beside its login (#2963): an App reads
+`name[bot]`, which no person's login is, so it is never the person of its name.
 
 | operation | the call | what the adapter does besides |
 |---|---|---|
@@ -65,12 +67,61 @@ With the journal off (`RT_QUALITY_OFF=1`) no row is written and the boxes alone
 decide, as they always have. On a tracker with no history they do not: the
 signal is red, and the queue stops before the merge, for the same reason.
 
+## Whose word counts
+
+Without an account of its own the factory writes by a person's login, so the
+record cannot tell the owner from a session, and the rules are those of
+[`RT_OWNERS`](../train-dispatcher.md#the-go-as-a-grant-checked-twice-1592) as
+they were. Once it has one (on GitHub an App, [the page](github-app.md); on
+another host a bot's account), the record can, and these hold (#2963). The code
+asks the host for that account (`ownLogin` in `lib/code-host/words.mjs`) and never
+whether there is an App.
+
+| what | with an account of the factory's own | without |
+|---|---|---|
+| a go or Authority box the factory's account ticked | no go, no Authority, listed in `RT_OWNERS` or not | there is no such account |
+| `RT_OWNERS` unset, or naming that account alone | **nobody's go or Authority counts**, and the reason says to set it in the product file | any person's does, with a notice, for one release (#923) |
+| a go given in chat (#2302) | counts in the owner's name when its recorder, the account that made the edit, is an owner or the factory's own; the `go_chat:` and `authority_chat:` rows name the recorder | counts whoever recorded it |
+| an `**Allowed red:**` line on the train (#2155) | counts when the edit that wrote it was an owner's, whoever edits the body later; any other is said and ignored | counts as it stands |
+| a ticked box with no edit read: the journal off, or a row older than the grants | no Authority | the box decides |
+| an issue or a comment the factory's account wrote | a writer's, for the issue guard, a finding's verifier and the make-up's check of names | the person's |
+
+- **Another App is a stranger in both columns**: what it ticks is no go, and what it
+  writes is untrusted text.
+- **The edit that wrote a line** is found as the go's is: the oldest of the
+  unbroken run of edits that hold the same check and the same reason, with the
+  body before it read and lacking them. A line taken out and written again, or
+  given another reason, is a new one. Where that edit is not found (a revision
+  was deleted, or 50 newer ones stand over it) the line is ignored, and the
+  queue says why.
+- **A go or Authority recorded before the types were asked** is read once more, on
+  the first tick after the update. Where an App gave it, any App, a second grant beside the
+  old row names the App, and holds.
+- **Where that reading does not find the edit** (more than 50 newer ones cover it, a
+  revision was deleted), the go or Authority reads `unread` and allows nothing, and each
+  tick asks again until both authors are read (#2987). If the edit stays out of reach, a
+  fresh go is the way on. Without an account of the factory's own the grant stays as
+  recorded meanwhile.
+- **A go in chat names its owner and stays.** Its record is kept beside the grant on every
+  tick. Where a state file lost it, the edit itself proves it: the line it wrote, the
+  time of it and a recorder that may record one. The record is then written again. The
+  recorder's name alone proves nothing (#2987).
+- **An account that cannot be read is one too**: a broken key file makes the rules
+  no looser.
+
 ## What the evidence proves
 
 **The account, never the person.** On the trial's Forgejo a session ticked the go
 under the owner's account, and it was recorded as the owner's. The same holds on
 GitHub: a go that a session ticks on the owner's word in its chat is that
 account's edit, and the words beside it are the session's record of them (#2302).
+
+An account of the factory's own narrows this and does not end it:
+
+- a session that writes with the owner's login, which stays on the machine after
+  an App is connected, is not told from the owner;
+- a go in chat that the factory's account recorded shows that one of the factory's
+  sessions wrote those words, never that the owner said them.
 
 ## The second form: the owner's comment
 

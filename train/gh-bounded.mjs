@@ -41,7 +41,7 @@ const isHostTool = (cmd) => Object.values(HOSTS).some((h) => h.needs.tools.inclu
 export const queueExec = (exec, sleep) => (cmd, args, opts) => {
   if (!isHostTool(cmd)) return exec(cmd, args, opts);
   try {
-    return hostRunner(args, opts.input, { timeout: opts.timeout, killSignal: opts.killSignal, waits: opts.waits, twinOf: opts.twinOf, trim: opts.trim, run: exec, sleep });
+    return hostRunner(args, opts.input, { timeout: opts.timeout, killSignal: opts.killSignal, waits: opts.waits, twinOf: opts.twinOf, trim: opts.trim, env: opts.env, run: exec, sleep });
   } catch (error) {
     if (error.limited) error.final = true;
     throw error;

@@ -34,6 +34,7 @@ import { systemPrefix } from '../lib/system-root.mjs';
 import { whatsNewRead } from './head-lines.mjs';
 import { coAuthorOf } from './settings.mjs';
 import { valueOf } from '../lib/code-host/hosts.mjs';
+import { takeOwnGit } from '../lib/code-host/own-git.mjs';
 import { loadSettings, PRODUCT_FILE } from '../lib/settings.mjs';
 import { stateDir } from '../lib/files.mjs';
 import { grantedEnv } from '../lib/seams/validate.mjs';
@@ -735,6 +736,7 @@ if (isMain(import.meta.url)) {
       writeSystemRelease({ dryRun: a['dry-run'], bump: a['system-bump'] });
       process.exit(0);
     }
+    takeOwnGit();
     const textCheck = await loadReleaseTextCheck();
     const r = trainRelease({ train: Number(a.train), phase: a.phase ?? null, manual: a.manual, dryRun: a['dry-run'], systemBump: a['system-bump'], sh: realSh, textCheck });
     if (a['dry-run']) {

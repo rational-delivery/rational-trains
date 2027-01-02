@@ -24,6 +24,8 @@ import { movedWords, obsoleteOf } from '../lib/deployment-obsolete.mjs';
 import { holdLock, readJson, refuseRealHome, stateDir, tailOf, trainLock, upgradeLock, whatRuns } from '../lib/files.mjs';
 import { letGo, markHeld, noteOf } from '../lib/lock.mjs';
 import { compareReleases, isRelease } from '../lib/release.mjs';
+import { ownGitEnv } from '../lib/code-host/own-git.mjs';
+import { repoSettings } from '../lib/primary.mjs';
 import { primaryCheckout, stateFolder } from '../lib/settings.mjs';
 import { installedRelease, releasesDir, SYSTEM_FOLDER, systemRoot } from '../lib/system-root.mjs';
 import { rtVersion } from '../lib/version.mjs';
@@ -78,6 +80,8 @@ const say = (/** @type {string} */ line) => console.log(line);
 const resume = (id, move = null) => (move ? moveCommand(move, id) : `rt upgrade --deployment ${id}`);
 /** @param {{ root: string }} d @returns {import('./update-move.mjs').Git} */
 const gitIn = ({ root }) => (args) => runner('git', ['-C', root, ...args]);
+/** The same as the factory's own account where the deployment has one, for what asks origin (#2967); settings of another release's that do not read here leave git as it was. @param {{ root: string }} d @param {NodeJS.ProcessEnv} env @returns {import('./update-move.mjs').Git} */
+const asFactoryIn = ({ root }, env) => (args) => runner('git', ['-C', root, ...args], { env: /** @type {Record<string, string>} */ (ownGitEnv({ env, settings: () => repoSettings(root, env), cwd: root, unread: true })) });
 /** @param {string} dir */
 const real = (dir) => (fs.existsSync(dir) ? fs.realpathSync(dir) : path.resolve(dir));
 /** @param {{ home: string, to: string }} u @param {string[]} rel */
@@ -698,11 +702,11 @@ function moverOf(home) {
 }
 const noMover = (/** @type {string | null} */ runs) => (runs ? `the newest installed here is ${runs}` : 'none is installed here');
 
-/** The release a move stays at, by origin/main, and the system that runs it. @param {string} home @param {Deployment} d @param {Move} move */
-function moveOf(home, d, move) {
+/** The release a move stays at, by origin/main, and the system that runs it. @param {{ home: string, env: NodeJS.ProcessEnv }} u @param {Deployment} d @param {Move} move */
+function moveOf({ home, env }, d, move) {
   if (d.why) throw new Error(`${d.id}: ${d.why}`);
   const runs = moverOf(home);
-  return { to: mainNow(gitIn(d)).release, move, code: installedRelease() ? systemRoot() : inRelease({ home, to: runs }) };
+  return { to: mainNow(asFactoryIn(d, env)).release, move, code: installedRelease() ? systemRoot() : inRelease({ home, to: runs }) };
 }
 
 /** @param {{ home: string, env: NodeJS.ProcessEnv }} u @param {string | undefined} asked */
@@ -759,7 +763,7 @@ async function start(a, { picks, live }) {
   const move = moveAsked(a);
   const busy = dry && !move ? null : liveRun(home);
   if (busy) return (console.error(`rt upgrade: ${busy}`), 3);
-  const u = { home, env, session, ...(move ? moveOf(home, picks[0], move) : await updateOf({ home, env }, a.to)) };
+  const u = { home, env, session, ...(move ? moveOf({ home, env }, picks[0], move) : await updateOf({ home, env }, a.to)) };
   const before = readUpgrade(home)?.deployments ?? {};
   const idle = u.move !== null || picks.every((d) => 'done' in planOf(d, before[d.id], u.to) || moveLeft(d, before[d.id]));
   if (!idle) await lay(u, dry);

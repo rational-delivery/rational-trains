@@ -1,5 +1,7 @@
-// One train walked from its forming to its arrival (#2922) by the system's own modules, over the world's ports and this
-// machine's journal. Each stage keeps what was said and what stood then; the tests judge it.
+// One train walked from its forming to its arrival (#2922) by the system's own modules, over a world's ports and this
+// machine's journal: world.mjs's fakes, or GitHub as the App (as-app.mjs, #2968). Each stage keeps what was said and what stood
+// then; the tests judge it. What is a world's own: who gives the go, who pushes and opens the car's pull request, and whether
+// what stops a train is walked too (`stops`).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -34,12 +36,8 @@ import { table, trackerIo } from '../../../train/settings.mjs';
 import { EXIT, headOf, run as signalRun, setState, tick as signalTick } from '../../../train/signal.mjs';
 import { trainRelease } from '../../../train/train-release.mjs';
 import { checkTripwire } from '../../../train/tripwire.mjs';
-import { BRANCH, CAR, FLOW, TRAIN, TRUNK, VIEW, work, world } from './world.mjs';
+import { BRANCH, CAR, TRAIN, TRUNK, VIEW, work, world } from './world.mjs';
 
-/** The runner of the product's host, for whatever a module would still ask past the ports. */
-const gh = (args) => {
-  throw new Error(`the walk has no gh: ${args.join(' ')}`);
-};
 const read = (sql) => query(sql);
 const settled = (promise) => promise.then(() => null, (error) => error.message);
 const said = (status, stdout = '') => ({ status, stdout, stderr: '', error: null });
@@ -50,12 +48,12 @@ const SINCE = '2025-12-31T00:00:00Z';
 /** One day for the whole walk: the queue dates the notes anew on another, and pushes a head whose checks nobody has said. */
 const DAY = '2026-12-02';
 
-const TRAIN_BODY = [
+const trainBody = (flow) => [
   '**Kind:** standard', '**Short name:** Ports', '**Version:** 0.9.1', '**State:** draft', '**Manual:** none', '',
   "## What's new", '', 'A train on any host.', '',
   "## Before the start: the owner's go", '', '- [ ] **Go**', '- [ ] **Authority**', '- [x] **Lanes: 1**', '',
   '| # | car | depends on | touches | developer effort | status |', '|---|---|---|---|---|---|',
-  `| 1 | #${CAR}: A car | — | \`src/car.mjs\`, \`test/car.test.mjs\`, \`${VIEW}\`, \`${FLOW}\` | | |`,
+  `| 1 | #${CAR}: A car | — | \`src/car.mjs\`, \`test/car.test.mjs\`, \`${VIEW}\`, \`${flow}\` | | |`,
 ].join('\n');
 const CAR_BODY = `**Developer effort:** high\n**Size:** about 20 code lines\n\nA car.\n\n### Done when\n\n- [ ] [${CAR}-a3f9c2] it works`;
 
@@ -72,9 +70,9 @@ async function without({ world: w }, ops, fn) {
 
 /** The train's issue and its car's, the plan table and the make-up. */
 function formed({ w, main }) {
-  const { tracker } = w;
+  const { tracker, gh } = w;
   for (let n = 1; n < TRAIN; n += 1) w.file({ title: `Issue ${n}`, body: 'older' });
-  w.file({ title: 'Autopilot train: Ports 0.9.1', body: TRAIN_BODY, labels: ['P1', 'rational-trains'] });
+  w.file({ title: 'Autopilot train: Ports 0.9.1', body: trainBody(w.flow), labels: ['P1', 'rational-trains'] });
   w.file({ title: 'Issue 8', body: 'between' });
   w.file({ title: 'A car', body: CAR_BODY, labels: ['P2', 'rational-trains'], milestone: '0.9' });
   tracker.link(TRAIN, CAR);
@@ -86,7 +84,7 @@ function formed({ w, main }) {
 
 /** The signal's tick over the ports, and the dispatcher's over it, its tmux a stand-in. */
 function dispatcher({ w, main, station }) {
-  const { tracker } = w;
+  const { tracker, gh } = w;
   const signal = { post: true, gh, ports: w.ports, read, dir: station, gate: () => ({ go: true, text: 'GO' }), account: () => null, ledger: () => ({ ok: true, off: true }), notify: () => true, conductor: () => ({ alive: false, said: 'no session' }), pause: () => {} };
   const [sessions, moves] = [new Set(), []];
   const answers = {
@@ -133,20 +131,24 @@ function queueOf({ w, ingest, log }) {
 async function carried({ w, dir, queue, sync }) {
   const { codeHost, ci } = w;
   await moveStatus(CAR, 'In Progress', { read, source: 'walk', car: true });
-  const push = (jobs, message) => (w.put(work(jobs), message), w.sh('git', ['push', '-q', 'origin', BRANCH]));
+  const push = (jobs, message) => (w.put(work(jobs, w.flow), message), w.push());
   w.git('checkout', '-q', '-b', BRANCH, `origin/${TRUNK}`);
-  push(['test'], 'a car, a job lost');
-  const pr = prOf({ codeHost, branch: BRANCH, target: TRUNK, title: 'A car', car: CAR, summary: 'It works.' });
+  push(w.stops ? ['test'] : ['test', 'lint'], 'a car');
+  const pr = (w.open ?? ((of) => prOf({ codeHost, ...of })))({ branch: BRANCH, target: TRUNK, title: 'A car', car: CAR, summary: 'It works.' });
   const handBack = () => record(carResult({ car: CAR, pr, head: w.tip(BRANCH), branch: BRANCH, status: 'ready', repo: REPO }).rows);
 
-  ci.world.risks = { [FLOW]: [{ kind: 'job', path: FLOW, detail: 'job lint' }] };
-  await handBack();
-  const jobLost = { why: await settled(queue.car(pr)), state: w.prOf(pr).state };
-  ci.world.risks = { [FLOW]: [] };
-  push(['test', 'lint'], 'the job is back');
+  let jobLost = null;
+  if (w.stops) {
+    ci.world.risks = { [w.flow]: [{ kind: 'job', path: w.flow, detail: 'job lint' }] };
+    await handBack();
+    jobLost = { why: await settled(queue.car(pr)), state: w.prOf(pr).state };
+    ci.world.risks = { [w.flow]: [] };
+    push(['test', 'lint'], 'the job is back');
+  }
 
   const model = async ({ checkout, car, view }) => ({ car, head: view.headRefOid, read: fs.readFileSync(path.join(checkout, 'src/car.mjs'), 'utf8') });
   const review = await withPrCheckout({ pr, name: 'stand-in', out: path.join(dir, 'reviews'), ports: w.ports }, model);
+  w.refuseNext('pr comment');
   postReport(pr, `${MARK}\n\nThe stand-in read \`src/car.mjs\` at ${review.head}: PASS.`, codeHost);
   await handBack();
   await moveStatus(CAR, 'Ready for Deployment', { read, source: 'walk', car: true });
@@ -158,7 +160,7 @@ async function carried({ w, dir, queue, sync }) {
 
 /** The release: its pull request by its own tool, each hold, and the merge. */
 async function released({ w, queue, sync, log }) {
-  const { tracker, codeHost, ci } = w;
+  const { tracker, codeHost, ci, gh } = w;
   w.git('checkout', '-q', '-B', TRUNK, `origin/${TRUNK}`);
   w.git('pull', '-q', 'origin', TRUNK);
   const nothingLowered = () => ({ run: 'stand-in', lowered: [], files: [], didNotRun: [], above: [], invalid: [] });
@@ -170,13 +172,14 @@ async function released({ w, queue, sync, log }) {
     w.say(w.prOf(pr).head, states);
     return { why: await settled(queue.release(pr)), state: w.prOf(pr).state, moved: w.tip('main') !== main };
   };
-  const holds = {
+  const holds = w.stops && {
     red: await held({ ...GREEN, test: 'failed' }),
     pending: await held({ ...GREEN, lint: 'pending' }),
     absent: await held({ test: 'passed' }),
     unknown: await without(ci, ['registration'], () => held(GREEN)),
     noGo: await without(tracker, EVIDENCE, () => held(GREEN)),
   };
+  w.say(w.prOf(pr).head, GREEN);
   // Kept, never thrown: a hold that let the release through is then named by its own test.
   const merged = await queue.release(pr).catch((error) => error);
   await sync(pr);
@@ -190,7 +193,7 @@ async function released({ w, queue, sync, log }) {
 
 /** @param {string} dir @param {ReturnType<typeof world>} w */
 async function ride(dir, w) {
-  const { tracker, codeHost, ports } = w;
+  const { tracker, codeHost, ports, gh } = w;
   const station = path.join(dir, 'station');
   const configFile = path.join(station, 'go-config.json');
   fs.mkdirSync(station);
@@ -207,12 +210,15 @@ async function ride(dir, w) {
 
   const plan = formed({ w, main });
   await setState(TRAIN, 'ready', { gh, tracker, read }).journal;
-  recordGo({ train: TRAIN, owner: 'ada', words: 'go, with the merges', at: w.issueOf(TRAIN).updatedAt, authority: true, gh, tracker });
+  const inChat = () => recordGo({ train: TRAIN, owner: 'ada', words: 'go, with the merges', at: w.issueOf(TRAIN).updatedAt, authority: true, gh, tracker });
+  const given = await (w.give ?? inChat)(ingest);
   await ingest();
-  const blind = await without(tracker, EVIDENCE, async () => (await ingest(), dispatch()));
-  await ingest();
+  const blind = w.stops && (await without(tracker, EVIDENCE, async () => (await ingest(), dispatch())));
+  if (w.stops) await ingest();
   const started = await dispatch();
+  w.later();
   const car = await carried({ w, dir, queue, sync });
+  w.later();
   const release = await released({ w, queue, sync, log });
 
   await moveStatus(TRAIN, 'Done', { read, source: 'walk', key: 'release:0.9.1' });
@@ -224,12 +230,12 @@ async function ride(dir, w) {
     cars: query('SELECT pr, car_issue, train_issue, url FROM `{{project}}.{{dataset}}.cars_latest` ORDER BY pr'),
     links: query("SELECT stage, pr, link FROM `{{project}}.{{dataset}}.car_events_latest` WHERE stage IN ('merged', 'live') ORDER BY stage, pr"),
   };
-  return { plan, blind, started, car, release, waiting, arrived, rows, lines };
+  return { plan, given, blind, started, car, release, waiting, arrived, rows, lines };
 }
 
-/** @param {string} dir a folder of the test's own */
-export async function walk(dir) {
-  const [w, cwd] = [world(dir), process.cwd()];
+/** @param {string} dir a folder of the test's own @param {ReturnType<typeof world>} [w] */
+export async function walk(dir, w = world(dir)) {
+  const cwd = process.cwd();
   process.chdir(w.repo);
   try {
     return { w, ...(await ride(dir, w)) };

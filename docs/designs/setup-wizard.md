@@ -561,6 +561,7 @@ shown, since it may quote a value. A `--yes` id no step returned is ❌ too.
 | `20-keys.mjs` | keys | each model's key in `rational-trains.env` or a login, found or missing, never a value; the env file's mode and ignore | a test call per model found, default no | nothing | `yes`: one test call per key | #197 |
 | `25-claude-access.mjs` | claude-access | the keys step's Claude (the subscription, the API key or none), `RT_CLAUDE_ACCESS`, and whether `ANTHROPIC_API_KEY` is in `rational-trains.env` | nothing | `RT_CLAUDE_ACCESS=api-key` where the keys step found the key in that file and no subscription | none | #206 |
 | `30-deployment.mjs` | deployment | the origin, the Google Cloud project, the Gemini job | the deployment's name, its trains' display name (#470), cloud or local journal, the board (or a new one, #1104), the reviewers the keys allow | `rational-trains.env`, the product file's display name (#1415) and reviewer lines | none | #200 |
+| `35-github-app.mjs` | github-app | the host, the App in use, the Apps of the same account this machine holds, whether owners are named | on GitHub only: reuse, kept, connect, make or skip, default skip; to connect, a client ID, a key file's path and a yes to replace a key; who gives a go, where nobody is named | the key's file in `~/.config/rt-train/github-apps/`, then, once every check passes, `RT_OWNERS` and `RT_GITHUB_APP_FILE` ([the App](code-host/github-app.md#the-setups-step)) | none; a new App is made only on a terminal | #2966 |
 | `40-product.mjs` | product | the product's tree: its package, scripts, version, changelog, migrations | the version line, where a release is served, the test script | `rational-trains.product.conf`, every project key a value or `none` | none | #199 |
 | `45-plugin.mjs` | plugin | `.claude/settings.json` (a file that does not parse is ❌, never written over), whether it enables `rational-trains@rational-delivery` with the rule's overrides, the source the pin names, else the copy's record (#2827); each Claude account's own settings, and the release of every deployment here (#2869) | who gets the plugin, `project` (the default), `user` or `skip` (#2869), a quick start asks it; asked again only under `--only plugin` once registered; it names a teammate's commands and the access they need (#871) | `.claude/settings.json`, merged: the marketplace, the plugin, the skill-loading rule's overrides, every other key kept, in Claude Code's order (`enabledPlugins`, then `extraKnownMarketplaces`, last); a new file is marked for git (`add --intent-to-add`); or, for `user`, each account's own `settings.json` and the record of it (#2869) | none; the teammates' commands, or the person's own, as Next steps items | #763, #2869 |
 | `50-cloud.mjs` | cloud | the project, billing, APIs, the dataset, its tables and views, the three buckets, the runner's Docker repository (`RT_RUNNER_REPOSITORY`, `rt-tools` for a new install, #609), the two service accounts and their roles (cloud mode only) | nothing | nothing | `terminal`: the APIs, the creates and `setup.sh`; `person`: the project, billing, the dataset (unless gcloud's account may make it, #591), the image repository (the same, #675), the accounts and a key, every grant | #201 |
@@ -568,6 +569,22 @@ shown, since it may quote a value. A `--yes` id no step returned is ❌ too.
 | `70-telemetry.mjs` | telemetry | `RT_TELEMETRY` in the local files, whether this machine's token file is there (registered), cloud or local | anonymous run data to Omicron, default yes, with an example; asked again only under `--only telemetry` once set | `RT_TELEMETRY`; on a yes, registers this machine with the receiver (`RT_TELEMETRY_URL`), its token in `~/.config/rt-train/`, unless the environment's `RT_TELEMETRY` says otherwise | none | #205 |
 | `90-check.mjs` | check | nothing | nothing | nothing | none | #194 |
 | `95-proof.mjs` | proof | nothing (`apply` reads the check's verdict, then the proof train in the journal, and while it is `draft` the train issue's go boxes through `gh`, ahead of the dispatcher's next tick; #400) | one small real car, default yes | nothing | `yes`: the car's and the train's issues (`proof.file`), the car's facts naming where the system's version is held, never its number (#2827), with `plan-lint.mjs --train <N> --json`'s verdict and each ⚠️ under it, each saying whether a proof train expects it ("What's new" is the conductor's; no ⚠️ holds the go, and a proof train is never "not grilled yet", #595); before the go is asked, there and at each reading of a go not given yet, the schedule's tick run and waited for (`dispatch.sh --kick --wait`), so the go binds to the configuration as it stands, its failure a ⚠️ with the next tick's time (#1855); then `signal.mjs --set-state <train> ready` once its go is ticked, which reads the go into the journal first, and on the train read `ready` the go the journal holds, ✅ or ⚠️ with what to do (#1855) (`proof.ready`; ticking the go's **Authority** box hands the car's merge and the train's release to the conductor, which asks no further yes, #601, and a person who keeps the merges leaves it unticked and leads the train by hand), with the question "start it now, or let the schedule pick it up?": the dispatcher's checks an hour, the time now and its next tick (`SCHEDULE`, the same for cron and the LaunchAgent), asked again while the train reads `ready` (#1183); `person`: `dispatch.sh --kick`, a tick now, the answer "now", which starts a train on a green signal where `--start` refuses it (#1105); the filing and every reading before the arrival end with how to watch it (#1181): `tw`, the train issue's link, and Train Guard's board's link, read from GitHub (`gh project view`, its `--web` command when unread), only when `RT_BOARD_NUMBER` names a board; the arrival ends the install with the finale (#1187): the train and its version from the journal, what now runs (the schedule, the watchdog, `tw`), the code analysers as the next step, the checks that are off, those the owner decided on a line of their own (`checksHere`, `lib/seams/check-decisions.mjs`, [the checks off](doctor.md#the-deployment-checks-checks-off-2602)), with the break-in car the first train puts first and what lifts the hold on the others (#2104, #2602), the phrases to say (`train-groom`, `train-polish`), the [glossary](../glossary.md) (#1573), a new session for the trains' chat tools, the page, the update and the removal, the switches still off (board, reviewers beyond Sonnet), the pushes-off line (`pushesOff`, `train/push-verdict.mjs`, #2104), and "Enjoy building!"; a no to the proof car ends the install with the same finale once the check is green, "installed and checked", with no train or version (#2104) | #207 |
+
+### A question that waits for another answer (#2966)
+
+A question's `when: { question, is }` names another question of its step and the
+answers it is asked after. The plan lists it with its `when` while that other
+question is open. A conversation leaves it out, and out of its count, until the
+answer calls for it. A quick start neither asks nor lists one whose condition
+does not hold.
+
+### A step that changes what others read (#2966)
+
+A step's `apply` may return `reread`, the ids of steps whose facts it changed.
+The runner detects each again. One still to run gets the new facts. One that ran
+is applied again, and its part of the report, the tally and the next steps
+replaces the old one; every other step's stays. So a step named there may only
+read where it runs before.
 
 Each step's file comes with its car; until then the wizard runs the steps it
 finds. The settings writer every writing step goes through is
@@ -585,7 +602,8 @@ or changes. It is a library: the steps call it.
 
 - **`planFile({ file, level, entries, registry, example })`** plans the edit
   of `rational-trains.env` (`level: 'local'`) or the product file
-  (`'project'`) and writes nothing; `entries` is `[{ variable, value }]`. At
+  (`'project'`) and writes nothing; `entries` is `[{ variable, value }]`, and a
+  `value` of `null` takes the setting's lines out (#2966). At
   the local level it also takes the dispatcher's own file,
   `~/.config/rt-train/dispatch.env` or `dispatch-<deployment>.env` (#202):
   a new name goes at its end, under the wizard's one-line header, and the
@@ -1679,6 +1697,10 @@ state (`rehearsal.json`), the clones and the report. Exit 0 done, 1 a rung ❌,
 It runs from the system's own checkout or from any installed copy (#957): the
 fixture product ships as one file, `train/setup/rehearsal-product.json`, at a
 path the copy and its artifact keep.
+
+**Every call is the person's**, whatever GitHub App the factory has (#2967):
+with one set and no `gh` login that works, each mode refuses before its first
+call (exit 2), and what it starts is given no App.
 
 **Every `gh repo create` and `gh repo delete`** goes through one guard, which
 refuses a name that is not `rt-rehearsal-<date>-<n>` before `gh` runs (#957).

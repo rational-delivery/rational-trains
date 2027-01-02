@@ -53,9 +53,10 @@ async function wizard(root, { machine = NO_GCLOUD, keys = SUBSCRIPTION, answers 
       }
       return { status: 0, stdout: file === 'gcloud' && job ? `${GEMINI_JOB}\n` : '', stderr: '' };
     },
-    gh: (args) => {
+    gh: (args, _input, opts) => {
       ran.push(['gh', ...args]);
-      if (args.join(' ') !== 'api user') return assert.fail(`gh was asked ${args.join(' ')}`);
+      // The factory's own account (#2960) is not who runs the wizard.
+      if (args.join(' ') !== 'api user' || opts?.as !== 'person') return assert.fail(`gh was asked ${args.join(' ')} as ${opts?.as}`);
       if (!login) throw new Error('gh names no one');
       return JSON.stringify({ id: 7, login });
     },

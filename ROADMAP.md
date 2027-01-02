@@ -12,11 +12,11 @@ and [its principles](docs/principles.md); what exists today is in the
 Today the release queue reads a pull request, its checks and its merge through
 one interface, [the code-host port](docs/designs/code-host-port.md), with
 GitHub behind it. The direction: the tracker and CI behind ports of their own
-too, so that nothing in the trains knows which host it talks to. Then, on the
-same port, a GitHub App: the factory acting under an identity of its own, with
-short-lived tokens for one repository, instead of the person's own sign-in,
-which stays a way to run it. After that, GitLab and Forgejo, each as one more
-implementation of the same port rather than a rewrite.
+too, so that nothing in the trains knows which host it talks to. On GitHub the
+trains can already act as [a GitHub App](docs/github-app.md), an account of their
+own with short-lived tokens for one repository; the person's own sign-in stays a
+way to run them. After that, GitLab and Forgejo, each as one more implementation
+of the same port rather than a rewrite.
 
 ## A second executor beyond the developer
 

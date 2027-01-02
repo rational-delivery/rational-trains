@@ -44,7 +44,8 @@ the tab says how to turn the list on later (the
 `readPlace` in `train/todo-list.mjs` reads the list where the setting names
 it, read-only: a `git` place fetched now (the writer's own read, its ref
 under `refs/rt-todo/`, `GIT_TERMINAL_PROMPT=0`, 30 s at most per network
-call), a Discussion through `gh` (`train/ops/node/todo-source.mjs`). Its
+call), a Discussion through the host's runner, in a process of its own
+(`train/ops/node/todo-source.mjs`). Its
 sections come from the one parser (`parseSections` in
 `train/ops/core/todo.mjs`), each item with its rev, the archive's apart.
 `--show` prints it; the status MCP's `todo` tool answers it as it is, and the

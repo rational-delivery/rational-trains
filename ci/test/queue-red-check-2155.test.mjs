@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { cacheRecord, github, normalise, patient } from '../ci-status.mjs';
-import { fakeCi, fakeHost } from '../../lib/code-host/fake.mjs';
+import { fakeCi, fakeHost, fakeTracker } from '../../lib/code-host/fake.mjs';
 import { githubCi } from '../../lib/code-host/github/ci.mjs';
 import { appliesTo, matches, triggersOf } from '../../lib/code-host/github/workflows.mjs';
 import { inventoryProblems, reader } from '../../lib/rules-inventory.mjs';
@@ -69,11 +69,11 @@ function releaseRepo() {
   return { ...r, head: r.g('rev-parse', 'HEAD').trim() };
 }
 
-/** @param {{ work: string }} r @param {ReturnType<typeof fakeHost>} host @param {ReturnType<typeof fakeCi>} ci @param {string} [body] */
-async function queue(r, host, ci, body = '') {
+/** @param {{ work: string }} r @param {ReturnType<typeof fakeHost>} host @param {ReturnType<typeof fakeCi>} ci @param {ReturnType<typeof fakeTracker>} [tracker] the train's, its lines judged for who wrote them */
+async function queue(r, host, ci, tracker = undefined) {
   const { sh, calls } = shIn(r.work);
-  const redChecks = (/** @type {any} */ o) => checkRedChecks({ ...o, readBody: () => body, minutes: 1, clock: clock() });
-  const out = await inDir(r.work, () => releaseCar({ pr: PR, target: 'main', train: TRAIN, releaseDate: () => '2026-10-08', sh, host, ci, tag: () => null, headWaitMs: 0, recordImpl: async () => ({ ok: true }), log: () => {}, redChecks })).catch((/** @type {any} */ e) => e);
+  const redChecks = (/** @type {any} */ o) => checkRedChecks({ ...o, ...(tracker ? { own: BOT, owners: ['ada'] } : { readBody: () => '' }), minutes: 1, clock: clock() });
+  const out = await inDir(r.work, () => releaseCar({ pr: PR, target: 'main', train: TRAIN, releaseDate: () => '2026-10-08', sh, host, ci, ...(tracker && { tracker }), tag: () => null, headWaitMs: 0, recordImpl: async () => ({ ok: true }), log: () => {}, redChecks })).catch((/** @type {any} */ e) => e);
   return { out, calls };
 }
 
@@ -156,6 +156,62 @@ test("[2155-066c33] an **Allowed red:** line lets its one check through, said wi
   assert.equal(workflow.out.message, holdOf(`macos (24) failed: failure (${url(1)})`), "a workflow's name is no job's");
   const absent = await gate({ registrations: { [HEAD]: registered() } }, { body: '**Allowed red:** macos (24): not here' });
   assert.ok(absent.log.includes(`== Allowed red: macos (24) names no check on ${AT}: its line is ignored`));
+});
+
+/** The train's issue on a tracker, its body's edits given newest first as [who, the lines]. @param {[string | null, string | null][]} edits */
+function written(edits) {
+  const at = (/** @type {number} */ i) => `2027-01-01T09:${String(59 - i).padStart(2, '0')}:00Z`;
+  const history = edits.map(([author, body], i) => ({ id: `E${edits.length - i}`, at: at(i), writtenAt: at(i), author, body }));
+  return fakeTracker({ issues: [{ number: TRAIN, url: '', state: 'OPEN', body: String(edits[0][1]), author: 'ada', createdAt: at(edits.length - 1), ...(edits.length > 1 ? { history } : {}) }] });
+}
+const LINE = '**Allowed red:** macos (24): the runner is away';
+const BOT = 'trains[bot]';
+
+// protects: [2963-6c8dd6] a release let out over a failed check by a line the factory's own account wrote, or held against an owner's own
+test("[2963-6c8dd6] with an account of the factory's own, an **Allowed red:** line counts while the edit that wrote it was an owner's, whoever edits the train later; any other is said, and holds", async () => {
+  const red = { registrations: { [HEAD]: registered() }, checks: { [HEAD]: [jobOf('macos (24)', 'failed')] } };
+  const ask = async (/** @type {[string | null, string | null][]} */ edits, /** @type {Record<string, any>} */ who = { own: BOT, owners: ['ada'] }) => {
+    const tracker = written(edits);
+    const log = /** @type {string[]} */ ([]);
+    const gate = releaseHoldOf({ today: true, branch: 'train/0.8.4', train: TRAIN, pr: PR, red: (o) => checkRedChecks({ ...o, ...who, minutes: 1 }), body: () => String(edits[0][1]), tracker, ci: fakeCi({ prs: [openPr(HEAD)], ...red }), clock: clock(), log: (l) => log.push(l) });
+    const error = await gate.candidate({ head: HEAD, carHead: HEAD, run: { carHead: HEAD, made: null, pushing: false }, dryRun: false, publish: () => '' }).then(() => null, (/** @type {any} */ e) => e.message);
+    return { error, log, tracker };
+  };
+  const ignored = (/** @type {string} */ why) => `The line for macos (24) is ignored, ${why}. `;
+  const heldFor = (/** @type {string} */ why) => holdOf(`macos (24) failed: failure (${url(1)})`).replace('Only the owner', `${ignored(why)}Only the owner`);
+
+  const notOwner = (/** @type {string} */ who) => `written by ${who}, not one of RT_OWNERS (ada)`;
+  const lost = 'the edit that wrote it was not found';
+  for (const [edits, why] of /** @type {[[string | null, string | null][], string][]} */ ([
+    [[[BOT, LINE], ['ada', 'the plan']], notOwner(`@${BOT}`)],
+    [[['ada', `${LINE}\nmore`], [BOT, LINE], ['ada', 'the plan']], notOwner(`@${BOT}`)],
+    [[[BOT, LINE], [BOT, 'taken out'], ['ada', LINE]], notOwner(`@${BOT}`)],
+    [[[BOT, `${LINE} still`], ['ada', LINE], ['ada', 'the plan']], notOwner(`@${BOT}`)],
+    [[[null, LINE], ['ada', 'the plan']], notOwner('unknown (its author was not read)')],
+    [[['ada', LINE], [BOT, null], ['ada', 'the plan']], lost],
+    [[...Array(51).fill(['ada', LINE]), ['ada', 'the plan']], `${lost} (the edit that wrote it is older than #${TRAIN}'s last 50 revisions)`],
+  ])) {
+    const { error, log } = await ask(edits);
+    assert.equal(error, heldFor(why));
+    assert.equal(log[0], `== Allowed red: the line for macos (24) is ignored, ${why}`);
+  }
+
+  for (const edits of /** @type {[string, string][][]} */ ([[[BOT, `${LINE}\n**State:** running`], [BOT, `x\n${LINE}`], ['Ada', LINE], [BOT, 'the plan']], [[BOT, `${LINE}\nmore`], ['ada', LINE]], [['ada', LINE]]])) assert.equal((await ask(edits)).error, null);
+  const unread = written([['ada', LINE]]);
+  unread.world.fail = { revisions: 'HTTP 502' };
+  await assert.rejects(checkRedChecks({ pr: PR, train: TRAIN, head: HEAD, ci: fakeCi(red), readBody: () => LINE, tracker: unread, own: BOT, owners: ['ada'], log: () => {} }), /lines could not be read \(HTTP 502\); nothing was released/);
+
+  const r = releaseRepo();
+  const prs = [openPr(r.head, 'train/0.9.98')];
+  const host = fakeHost({ prs });
+  const ci = fakeCi({ prs, registrations: { [r.head]: registered() }, checks: { [r.head]: [jobOf('macos (24)', 'failed')] } });
+  assert.match((await queue(r, host, ci, written([[BOT, LINE], ['ada', 'the plan']]))).out.message, /The line for macos \(24\) is ignored, written by @trains\[bot\]/);
+  assert.equal(host.field(PR, 'state').value, 'OPEN');
+  assert.match((await queue(r, host, ci, written([[BOT, `${LINE}\nmore`], ['ada', LINE], [BOT, 'the plan']]))).out.letThrough, /let through macos \(24\) red/);
+  assert.equal(host.field(PR, 'state').value, 'MERGED');
+
+  const none = await ask([['mallory', LINE], ['ada', 'the plan']], { own: null, owners: ['ada'] });
+  assert.deepEqual([none.error, none.tracker.calls.filter(([op]) => op === 'revisions')], [null, []], 'with no such account the line is read as before, and nobody is asked who wrote it');
 });
 
 /** A simulated gh for GitHub's CI: the PR, its files, the commit's workflow files, their states, runs and checks. @param {Record<string, any>} [o] */

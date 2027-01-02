@@ -105,13 +105,14 @@ test('[2001-11255b] an update of a deployment whose views read the billing expor
   }
 });
 
-// protects: RT_OWNERS written from another installation's or another repository's goes, from a guess, or from an organisation
+// protects: RT_OWNERS written from another installation's or another repository's goes, from a guess, from an App (#2963) or from an organisation
 test('[2001-4f54e9] an update writes RT_OWNERS from the recorded go authors of its own installation, else a user owner of the repository, else leaves it unset', () => {
   const rows = [
     grant(`${REPO}@aaaa1111`, 'Alice'),
     grant(`${REPO}@aaaa1111`, 'alice'),
     grant(`${REPO}@aaaa1111`, 'bob-two'),
     grant(`${REPO}@aaaa1111`, 'unknown'),
+    grant(`${REPO}@aaaa1111`, 'example-trains[bot]'),
     { repo: `${REPO}@aaaa1111`, value: 'unestablished at 2026-11-02T09:00:00Z by mallory: the plan could not be read' },
     grant(`${REPO}@bbbb2222`, 'carol'),
     grant(`${REPO}@cccc3333`, 'eve'),

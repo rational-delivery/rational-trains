@@ -1,24 +1,34 @@
 #!/usr/bin/env node
 // @ts-check
 // node rational-trains/train/car-identity.mjs status | check [--worktree <wt>] | run [--worktree <wt>] -- <command> [args...]
-// Unset RT_CAR_TOKEN_FILE is today's behaviour exactly; set, a command started through `run` sees only the car's
-// repository-scoped token. Never prints the token.
+// On where RT_CAR_TOKEN_FILE names a token, else where the factory has an account of its own on the code host (#2964): a command
+// started through `run` then sees only the car's token, for its one repository. Off, it runs as it was. Never prints the token.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { HOSTS, remoteOf, slugOf } from '../lib/code-host/remotes.mjs';
+import { issueOfBranch } from '../lib/car-issue.mjs';
+import { chosenHost, factoryAccount, productHost, productPorts, valueOf } from '../lib/code-host/hosts.mjs';
+import { addressShown, HOSTS, repoOf } from '../lib/code-host/remotes.mjs';
 import { config as deployment } from '../lib/config.mjs';
+import { carriesPassword, configuredIn, passwordUrls, redacted } from '../lib/git-credentials.mjs';
 import { loadFacts } from '../lib/product.mjs';
-import { ConfigError, isMainModule, REGISTRY } from '../lib/settings.mjs';
+import { ConfigError, isMainModule, loadSettings, REGISTRY } from '../lib/settings.mjs';
 import { gitFacts, refusals } from './push-guard.mjs';
+
+export { ghRefusal, ghRepos, hostRefusal } from '../lib/code-host/hosts.mjs';
 
 export const SELF = fileURLToPath(import.meta.url);
 
-/** The one host the identity serves. */
-const { host: HOST, origin: ORIGIN, ssh: SSH } = HOSTS.github;
+/** @typedef {import('../lib/code-host/hosts.mjs').Adapter} Adapter */
+/** @typedef {import('../lib/code-host/hosts.mjs').Rights} Rights */
+/** One of `file`, the token a person wrote there, and `account`, the factory's own, which gives the car a token. @typedef {{ repo: string, host: Adapter, file?: string, account?: import('../lib/code-host/hosts.mjs').Own }} Identity */
+/** What signs a car in for one command: `words` have git's helper find the same. @typedef {{ token: string, words: string, said: string[] }} Pass */
+
+/** What a car may do on its one repository, and nothing else; `workflows` beside it where its plan names one. @type {Rights} */
+const CAR_RIGHTS = Object.freeze({ code: 'write', prs: 'write', issues: 'write', checks: 'read', runs: 'read' });
 
 /** Nothing that authenticates: an allowlist, never a denylist. */
 const KEPT = Object.freeze(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LANGUAGE', 'TERM', 'TZ', 'TMPDIR', 'COLUMNS', 'NO_COLOR', 'FORCE_COLOR']);
@@ -47,83 +57,34 @@ export const KNOWN_SECRETS = Object.freeze([
   'SSH_ASKPASS',
 ].filter((name, i, all) => all.indexOf(name) === i));
 const SECRET_SHAPE = /TOKEN|SECRET|PASSW|PRIVATE|API_KEY|_KEY$|CREDENTIAL|ASKPASS|AUTH_SOCK/i;
-const OWN = Object.freeze(['GH_TOKEN']);
 
 /** Main is the release's, a train branch is the queue's. */
 const PROTECTED = /^refs\/heads\/(?:main|master|train\/.+)$/;
 const ZERO = /^0+$/;
-const TOKEN_SHAPE = /^[A-Za-z0-9_]{20,255}$/;
+/** Its length and its characters are the host's to change. */
+const TOKEN_SHAPE = /^[!-~]+$/;
 
-/** @param {Iterable<string>} names */
-export const secretNames = (names) => [...names].filter((n) => !OWN.includes(n) && (KNOWN_SECRETS.includes(n) || SECRET_SHAPE.test(n))).sort();
-
-/** @param {string} text */
-export function repoOf(text) {
-  const t = String(text ?? '').trim();
-  const remote = remoteOf(t);
-  if (remote) return remote.host === HOST ? slugOf(remote).toLowerCase() : null;
-  const m = /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?$/.exec(t.startsWith(`${HOST}/`) ? t.slice(HOST.length + 1) : t);
-  return m ? `${m[1]}/${m[2]}`.toLowerCase() : null;
-}
-
-const AUTHORITY = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/?#\s]*)/g;
-
-/** git takes such a URL's own password and asks no helper; a user alone is not one. @param {string} text */
-function carriesPassword(text) {
-  for (const m of String(text ?? '').matchAll(AUTHORITY)) {
-    const at = m[2].lastIndexOf('@');
-    if (at > 0 && m[2].slice(0, at).includes(':')) return true;
-  }
-  return false;
-}
-
-/** The whole user part: a token is just as often the user. @param {string} text */
-const redacted = (text) =>
-  String(text ?? '').replace(AUTHORITY, (all, scheme, authority) => {
-    const at = authority.lastIndexOf('@');
-    return at > 0 ? `${scheme}<redacted>${authority.slice(at)}` : all;
-  });
-
-/** An address a refusal names: without its user's part, its query and its fragment, each of which may be a secret. @param {string} text */
-export function addressShown(text) {
-  const t = text.trim();
-  if (!/^(?:https?:|[a-z][a-z0-9+.-]*:\/\/)/i.test(t)) return t.replace(/[?#].*$/s, '').replace(/^[^/]*@/, '').slice(0, 80);
-  if (!URL.canParse(t)) return 'an address that does not read';
-  const { protocol, host, pathname } = new URL(t);
-  return `${protocol}//${host}${pathname}`.slice(0, 80);
-}
-
-/** One line each, never the secret. @param {string} listing @returns {string[]} */
-export function passwordUrls(listing) {
-  const out = [];
-  for (const entry of String(listing ?? '').split('\0')) {
-    if (!entry) continue;
-    const nl = entry.indexOf('\n');
-    const key = nl < 0 ? entry : entry.slice(0, nl);
-    const value = nl < 0 ? '' : entry.slice(nl + 1);
-    const rewrite = /^url\.(.+)\.(insteadof|pushinsteadof)$/i.exec(key);
-    if (/^remote\..+\.(?:url|pushurl)$/i.test(key) && carriesPassword(value)) out.push(`${key} carries a password (${redacted(value)})`);
-    else if (rewrite && carriesPassword(rewrite[1])) out.push(`url.${redacted(rewrite[1])}.${rewrite[2]} rewrites a URL to one that carries a password`);
-    else if (/^http\.(?:.+\.)?extraheader$/i.test(key) && /^\s*authorization\s*:/i.test(value)) out.push(`${redacted(key)} sends an Authorization header`);
-  }
-  return out;
-}
+/** @param {Iterable<string>} names @param {readonly string[]} [own] the identity's */
+export const secretNames = (names, own = chosenHost().car.secrets) => [...names].filter((n) => !own.includes(n) && (KNOWN_SECRETS.includes(n) || SECRET_SHAPE.test(n))).sort();
 
 /** @param {string} value @param {Record<string, string | undefined>} env */
 const expand = (value, env) => (value.startsWith('~/') ? path.join(env.HOME || os.homedir(), value.slice(2)) : value);
 
 /**
- * Null when off (RT_CAR_TOKEN_FILE unset, or RT_PRODUCT_FACTS=off).
+ * Null when off: no RT_CAR_TOKEN_FILE (or RT_PRODUCT_FACTS=off), and no account of the factory's own. The file wins.
  * @param {{ env?: Record<string, string | undefined>, facts?: { get: (key: string) => string | null }, repo?: () => string }} [options]
- * @returns {{ file: string, repo: string } | null}
+ * @returns {Identity | null}
  */
 export function carIdentity({ env = process.env, facts, repo = () => deployment().repo } = {}) {
-  const value = (facts ?? loadFacts({ env })).get('carTokenFile');
-  if (value == null) return null;
+  const settings = loadSettings({ env });
+  const value = (facts ?? loadFacts({ env, settings })).get('carTokenFile');
+  const host = chosenHost(settings);
+  const account = value == null ? factoryAccount(host, { env, settings }) : null;
+  if (value == null && !account) return null;
   const name = repo();
-  const r = repoOf(name);
-  if (!r) throw new ConfigError(`the car identity is on (RT_CAR_TOKEN_FILE), and the repository the train delivers, ${JSON.stringify(String(name).slice(0, 80))}, is not owner/name`);
-  return { file: expand(value, env), repo: r };
+  const r = repoOf(name, host.host);
+  if (!r) throw new ConfigError(`the car identity is on (${account ? account.login : 'RT_CAR_TOKEN_FILE'}), and the repository the train delivers, ${JSON.stringify(String(name).slice(0, 80))}, is not owner/name`);
+  return { repo: r, host, ...(account ? { account } : { file: expand(String(value), env) }) };
 }
 
 /** The error names the file and what is wrong, never a byte of what it holds. @param {string} file */
@@ -137,7 +98,7 @@ export function readToken(file) {
   if (!stat.isFile()) throw new ConfigError(`the car identity's file ${file} (RT_CAR_TOKEN_FILE) is not a file`);
   if ((stat.mode & 0o077) !== 0) throw new ConfigError(`the car identity's file ${file} (RT_CAR_TOKEN_FILE) is readable by others (mode ${(stat.mode & 0o777).toString(8)}): it is used only at mode 600`);
   const token = fs.readFileSync(file, 'utf8').trim();
-  if (!TOKEN_SHAPE.test(token)) throw new ConfigError(`the car identity's file ${file} (RT_CAR_TOKEN_FILE) does not hold one GitHub token on one line`);
+  if (!TOKEN_SHAPE.test(token)) throw new ConfigError(`the car identity's file ${file} (RT_CAR_TOKEN_FILE) does not hold one token on one line`);
   return token;
 }
 
@@ -147,27 +108,69 @@ const shellWord = (text) => {
   return `'${text}'`;
 };
 
+/** With no RT_PRODUCT_ROOT: a tool in the lane may name a checkout that does not hold this code, which its modules refuse as they load (#2967). @param {...string} args */
+const selfLine = (...args) => `env -u RT_PRODUCT_ROOT ${[process.execPath, SELF].map(shellWord).concat(args).join(' ')}`;
+
+/** Whether the car's next push may change a workflow file on its branch: one no branch of origin's has, committed or not, or one a merge brings from there. @param {string} worktree @param {string} branch @param {string[]} folders */
+const changesWorkflow = (worktree, branch, folders) => [
+  ['status', '--porcelain'],
+  ['rev-list', '-n', '1', 'HEAD', '--not', '--remotes=origin'],
+  ['diff', '--name-only', `refs/remotes/origin/${branch}`, 'HEAD'],
+].some((args) => gitOut(worktree, ...args, '--', ...folders.map((f) => `:(top)${f}`)));
+
+/** The car's rights, and what is said of them: its plan is read only where it changes a workflow. @param {string} worktree @returns {Promise<{ rights: Rights, said: string[] }>} */
+async function rightsOf(worktree) {
+  const branch = gitOut(worktree, 'branch', '--show-current') ?? '';
+  const car = issueOfBranch(branch);
+  if (!car) return { rights: CAR_RIGHTS, said: [] };
+  const { ci, tracker } = productPorts({ waits: [] });
+  const folders = valueOf(ci.workflowFolders());
+  if (!changesWorkflow(worktree, branch, folders)) return { rights: CAR_RIGHTS, said: [] };
+  const without = (/** @type {string} */ why) => ({ rights: CAR_RIGHTS, said: [`#${car} changes a workflow file or merges one in, and ${why}: its token has no right to push one`] });
+  try {
+    const train = valueOf(tracker.trainOf(car));
+    if (train == null) return without('it is in no train');
+    const [{ carPlanned }, { predictTrips }] = await Promise.all([import('./release-queue.mjs'), import('./tripwire-scope.mjs')]);
+    const planned = predictTrips({ touches: carPlanned(tracker, train, car), folders }).some((t) => t.kind === 'workflow');
+    return planned ? { rights: { ...CAR_RIGHTS, workflows: 'write' }, said: [] } : without(`its touches in the plan of #${train} name none`);
+  } catch (error) {
+    return without(`its plan could not be read (${String(/** @type {Error} */ (error).message).split('\n')[0].slice(0, 160)})`);
+  }
+}
+
+/** A token for one command, asked for anew each time: its host's part keeps those that still last. @param {Identity} identity @param {string} worktree @returns {Promise<Pass>} */
+async function passOf({ repo, host, file, account }, worktree) {
+  if (!account) return { token: readToken(String(file)), words: `--token-file ${shellWord(String(file))}`, said: [] };
+  const { rights, said } = await rightsOf(worktree);
+  const { token, narrowed } = account.token({ repo, rights });
+  const all = `${host.host} cannot hold a token to one repository and a car's rights: this car runs under ${account.login} with all that account may do, and this guard's refusals are what holds it`;
+  return { token, words: `--rights ${shellWord(JSON.stringify(rights))} --found ${shellWord(JSON.stringify(account.found ?? {}))}`, said: narrowed ? said : [all, ...said] };
+}
+
 /**
- * The repository and the token's file go on the helper's command line, never through the environment.
- * @param {{ base: Record<string, string | undefined>, identity: { file: string, repo: string }, token: string, home: string, user?: { name?: string | null, email?: string | null } }} options
+ * The repository, its host and where the token is found go on the helper's command line, never through the environment; `rules`
+ * are more of git's url rewrites.
+ * @param {{ base: Record<string, string | undefined>, identity: { file?: string, repo: string, host?: Adapter }, token: string, words?: string, home: string, user?: { name?: string | null, email?: string | null }, rules?: [string, string][] }} options
  * @returns {Record<string, string>}
  */
-export function laneEnv({ base, identity, token, home, user = {} }) {
+export function laneEnv({ base, identity, token, words = `--token-file ${shellWord(String(identity.file))}`, home, user = {}, rules = [] }) {
+  const { repo, host = chosenHost() } = identity;
   /** @type {Record<string, string>} */
   const env = {};
   for (const [name, value] of Object.entries(base)) {
     if (value != null && (KEPT.includes(name) || KEPT_SHAPE.test(name))) env[name] = value;
   }
-  const node = shellWord(process.execPath);
-  const self = shellWord(SELF);
   /** @type {[string, string][]} */
   const git = [
     ['credential.helper', ''],
-    ['credential.helper', `!${node} ${self} credential --repo ${shellWord(identity.repo)} --token-file ${shellWord(identity.file)}`],
+    ['credential.helper', `!${selfLine('credential', '--repo', shellWord(repo), '--host', shellWord(host.host), words)}`],
     ['credential.useHttpPath', 'true'],
+    // Without it git sends the login a person keeps in ~/.netrc before it asks a helper (#2961).
+    ['http.emptyAuth', 'true'],
     // git itself stops at a URL with a password in it, for one this file never read: a URL on a command line.
     ['transfer.credentialsInUrl', 'die'],
-    ...SSH.map((form) => /** @type {[string, string]} */ ([`url.${ORIGIN}.insteadOf`, form])),
+    ...rules,
+    ...host.ssh.map((form) => /** @type {[string, string]} */ ([`url.${host.origin}.insteadOf`, form])),
     ['core.hooksPath', path.join(home, 'hooks')],
   ];
   if (user.name) git.push(['user.name', user.name]);
@@ -180,41 +183,10 @@ export function laneEnv({ base, identity, token, home, user = {} }) {
     GIT_CONFIG_COUNT: String(git.length),
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_TERMINAL_PROMPT: '0',
-    GIT_SSH_COMMAND: `${node} ${self} refuse-ssh`,
-    GH_TOKEN: token,
-    GH_REPO: identity.repo,
-    GH_HOST: HOST,
-    GH_CONFIG_DIR: path.join(home, 'gh'),
-    GH_PROMPT_DISABLED: '1',
+    GIT_SSH_COMMAND: selfLine('refuse-ssh'),
+    ...host.car.env({ repo, token, home: path.join(home, 'host') }),
   });
   return env;
-}
-
-/** The short options of gh that take a value, beside those of every command: what follows one in its token is that value. */
-const GH_VALUED = new Map(Object.entries({
-  ...{ 'issue list': 'aAlLmSs', 'issue create': 'almpT', 'issue edit': 'm', 'issue close': 'cr', 'issue reopen': 'c' },
-  ...{ 'pr list': 'aABHlLSs', 'pr diff': 'e', 'pr checks': 'i', 'pr create': 'aBHlmprT', 'pr edit': 'Bm', 'pr close': 'c', 'pr reopen': 'c', 'pr merge': 'A' },
-}));
-
-/** What follows the R of a bunch of short options (`-cR`), less the one `=` gh drops, null where it names no repository. An option not known to take a value is taken for a switch, so a doubt is refused. @param {string} token @param {string[]} args */
-function bunchedRepo(token, [group, verb]) {
-  const [, before, after] = /^-([a-zA-Z]*?)R(.*)$/s.exec(token) ?? [];
-  const valued = group === 'api' ? GH_API_VALUED.short : `bFqt${GH_VALUED.get(`${group} ${verb}`) ?? ''}`;
-  return before === undefined || [...before].some((o) => valued.includes(o)) ? null : after.replace(/^=(?=.)/s, '');
-}
-
-/** @param {string[]} args */
-export function ghRepos(args) {
-  const out = [];
-  for (let i = 0; i < args.length; i += 1) {
-    const a = args[i];
-    if (a === '--') break;
-    const bunched = bunchedRepo(a, args);
-    if (a === '--repo') out.push(args[i + 1] ?? '');
-    else if (a.startsWith('--repo=')) out.push(a.slice('--repo='.length));
-    else if (bunched !== null) out.push(bunched || (args[i + 1] ?? ''));
-  }
-  return out;
 }
 
 /** `--no-verify` skips the push hook; `-c`/`--config-env` would set git's configuration over the identity's. @param {string[]} command @returns {string[]} */
@@ -226,150 +198,6 @@ function gitBypasses(command) {
     return name.length >= min && full.startsWith(name);
   };
   return command.slice(1).filter((a) => a === '-c' || /^-c./.test(a) || prefixOf(a, '--no-verify', 5) || prefixOf(a, '--config-env', 3));
-}
-
-const GH_NOT_A_CARS = Object.freeze(['release', 'repo', 'secret', 'variable', 'workflow', 'ruleset', 'run', 'cache', 'label', 'project']);
-
-const GH_API_VALUED = Object.freeze({ short: 'XHfFqtp', long: Object.freeze(['method', 'header', 'field', 'raw-field', 'input', 'jq', 'template', 'preview', 'cache', 'hostname']) });
-const GH_API_BODY = Object.freeze(['f', 'F', 'field', 'raw-field', 'input']);
-
-/**
- * As gh reads it: every option takes its value first, and the endpoint is the first argument left over.
- * @param {string[]} args
- * @returns {{ method: string | null, body: boolean, endpoint: string | null, hostname: string | null, fields: { typed: boolean, key: string, value: string }[], input: boolean }}
- */
-function ghApiCall(args) {
-  /** @type {string | null} */
-  let method = null;
-  let body = false;
-  let input = false;
-  /** @type {string | null} */
-  let endpoint = null;
-  /** @type {string | null} */
-  let hostname = null;
-  /** @type {{ typed: boolean, key: string, value: string }[]} */
-  const fields = [];
-  /** @param {string} name @param {string} value */
-  const take = (name, value) => {
-    if (name === 'X' || name === 'method') method = value;
-    if (GH_API_BODY.includes(name)) body = true;
-    if (name === 'hostname') hostname = value;
-    if (name === 'input') input = true;
-    else if (GH_API_BODY.includes(name)) {
-      const eq = value.indexOf('=');
-      fields.push({ typed: name === 'F' || name === 'field', key: eq < 0 ? value : value.slice(0, eq), value: eq < 0 ? '' : value.slice(eq + 1) });
-    }
-  };
-  for (let i = 0; i < args.length; i += 1) {
-    const a = args[i];
-    if (a === '--') {
-      endpoint ??= args[i + 1] ?? null;
-      break;
-    }
-    if (a.startsWith('--')) {
-      const eq = a.indexOf('=');
-      const name = eq < 0 ? a.slice(2) : a.slice(2, eq);
-      if (!GH_API_VALUED.long.includes(name)) continue; // a switch (--paginate, --silent, ...)
-      if (eq < 0) i += 1;
-      take(name, eq < 0 ? (args[i] ?? '') : a.slice(eq + 1));
-    } else if (a.startsWith('-') && a.length > 1) {
-      // Short ones may be bunched (`-iXPATCH`, `-iX PATCH`): switches, then at most one that takes the rest as its value.
-      for (let c = 1; c < a.length; c += 1) {
-        if (!GH_API_VALUED.short.includes(a[c])) continue;
-        // pflag takes `-X=DELETE` as `-X DELETE`: one `=` right after a short option is not part of its value.
-        const equals = a[c + 1] === '=';
-        const glued = a.slice(c + (equals ? 2 : 1));
-        if (!glued && !equals) i += 1;
-        take(a[c], glued || equals ? glued : (args[i] ?? ''));
-        break;
-      }
-    } else endpoint ??= a;
-  }
-  return { method, body, endpoint, hostname, fields, input };
-}
-
-/**
- * Every mutation is refused: a GraphQL mutation walks round the REST route check, and a car needs none.
- * @param {ReturnType<typeof ghApiCall>} call
- * @returns {string | null}
- */
-function graphqlRefusal(call) {
-  if (!/^(?:https?:\/\/[^/]+)?\/?(?:api\/)?graphql\/?$/i.test(call.endpoint ?? '')) return null;
-  if (call.input) return "gh api graphql --input: a body this guard cannot read, and a car's GraphQL is queries only";
-  for (const f of call.fields) {
-    if (f.key !== 'query') continue;
-    if (f.typed && f.value.startsWith('@')) return "gh api graphql -F query=@file: a query this guard cannot read, and a car's GraphQL is queries only";
-    if (/\bmutation\b/i.test(f.value)) return "gh api graphql with a mutation: a car's GraphQL is queries only (its writes go through git and gh pr)";
-  }
-  return null;
-}
-
-/** A guard on this machine, not the boundary: the branch rule and the token's scope are that. @param {string[]} args @returns {string | null} */
-export function ghRefusal(args) {
-  const word = (/** @type {string} */ a, /** @type {number} */ i) => !a.startsWith('-') && args[i - 1] !== '-R' && args[i - 1] !== '--repo';
-  const words = args.filter(word);
-  const [group, verb] = words;
-  if (group === 'pr' && verb === 'merge') return "gh pr merge: the merge is the conductor's, through the queue";
-  if (GH_NOT_A_CARS.includes(group)) return `gh ${group}: not a car's (the conductor's, or the repository owner's)`;
-  if (group !== 'api') return null;
-  const call = ghApiCall(args.slice(args.findIndex(word) + 1));
-  const m = call.method == null ? null : call.method.toUpperCase();
-  if (m === 'DELETE') return 'gh api -X DELETE: a car deletes nothing';
-  const graphql = graphqlRefusal(call);
-  if (graphql) return graphql;
-  // gh api writes when a method says so, or when it is given fields or an input (it then POSTs).
-  const writes = m != null ? m !== 'GET' : call.body;
-  const route = call.endpoint ?? '';
-  if (writes && /(?:^|\/)git\/refs(?:[/?#]|$)|\/merges?(?:[/?#]|$)/i.test(route)) return `gh api ${addressShown(route)}: a ref or a merge is not a car's to write`;
-  return null;
-}
-
-/** `repo` is owner/name, null for the deployment's own, '' for none. @typedef {{ text: string, host: string, repo: string | null }} Target */
-
-/** @param {string} text @returns {Target} */
-function routeTarget(text) {
-  const url = /^https?:/i.test(text) && URL.canParse(text) ? new URL(text) : null;
-  const host = !url || url.host === `api.${HOST}` ? HOST : url.host;
-  const route = (url?.pathname ?? text).replace(/^\//, '');
-  const [, owner, name] = /^repos\/([^/]+)\/([^/?#]+)/.exec(route) ?? [];
-  // A client may fold `..` away, and then the route is another repository's.
-  if (!owner || /(?:^|\/)(?:\.|%2e){2}(?:\/|$)/i.test(route)) return { text, host, repo: route === 'rate_limit' ? null : '' };
-  return { text, host, repo: /^(?:\{owner\}|:owner)$/.test(owner) && /^(?:\{repo\}|:repo)$/.test(name) ? null : repoOf(`${owner}/${name}`) ?? '' };
-}
-
-/** The options whose value is a person's text or a filter, where an address names nothing the call goes to. */
-const TEXT_OPTIONS = Object.freeze(['--body', '-b', '--title', '-t', '--comment', '--search', '-S', '--jq', '-q', '--template', '--subject']);
-
-/** A web address given in place of a number. @param {string[]} args @returns {Target[]} */
-function addressTargets(args) {
-  return args.flatMap((a, i) => {
-    const text = a.replace(/^--[a-z-]+=/, '');
-    const option = text === a ? args[i - 1] : a.slice(0, a.length - text.length - 1);
-    const closing = option === '-c' && ['close', 'reopen'].includes(args[1]);
-    if (!/^https?:\/\/\S+$/i.test(text) || !URL.canParse(text) || TEXT_OPTIONS.includes(option) || closing) return [];
-    const { host, pathname } = new URL(text);
-    return [{ text, host, repo: repoOf(pathname.split('/').slice(1, 3).join('/')) ?? '' }];
-  });
-}
-
-/** Every repository and host the arguments of train/host.mjs name. @param {string[]} args @returns {Target[]} */
-export function targetsOf(args) {
-  const rest = args.slice(1);
-  const named = ghRepos(args).map((text) => ({ text, host: remoteOf(text)?.host ?? (text.split('/').length === 3 ? text.split('/')[0].toLowerCase() : HOST), repo: repoOf(text) ?? '' }));
-  if (args[0] !== 'api') return [...named, ...addressTargets(args)];
-  const { endpoint, hostname } = ghApiCall(rest);
-  return [...named, ...(hostname == null ? [] : [{ text: hostname, host: hostname.toLowerCase(), repo: null }]), routeTarget(endpoint ?? '')];
-}
-
-/** The same for train/host.mjs (#2921), and every other repository and host. @param {string[]} args @param {string} repo @returns {string | null} */
-export function hostRefusal(args, repo) {
-  // gh finds its verb past an option before it, so one there could hide a merge from the check.
-  if (args.slice(0, args[0] === 'api' ? 1 : 2).some((a) => a.startsWith('-'))) return 'an option before the command: the command comes first';
-  const refused = ghRefusal(args);
-  if (refused) return refused.replace(/^gh /, 'host.mjs ');
-  if (args[0] === 'api' && /^(?:https?:\/\/[^/]+)?\/?(?:api\/)?graphql\/?$/i.test(ghApiCall(args.slice(1)).endpoint ?? '')) return 'host.mjs api graphql: a query can name any repository, which this guard cannot read: read over REST, or with issue view and pr view';
-  const other = targetsOf(args).filter((t) => t.host !== HOST || (t.repo !== null && t.repo !== repo));
-  return other.length ? `host.mjs names ${other.map((t) => JSON.stringify(addressShown(t.text))).join(', ')}, not ${repo}, the one repository this car's identity serves` : null;
 }
 
 /** The arguments of train/host.mjs in a command that runs it, from whatever folder; null for any other. @param {string[]} command @param {string} worktree @returns {string[] | null} */
@@ -385,25 +213,24 @@ export function hostArgs(command, worktree) {
   return command.slice(at + 1);
 }
 
-/** Why the car's identity does not run a command, or null. @param {string[]} command @param {string} worktree @param {string} repo @returns {string | null} */
-function commandRefusal(command, worktree, repo) {
-  const host = hostArgs(command, worktree);
-  if (host) return hostRefusal(host, repo);
-  if (path.basename(command[0]) !== 'gh') return null;
-  const notOurs = ghRefusal(command.slice(1));
-  if (notOurs) return notOurs;
-  const other = ghRepos(command.slice(1)).filter((r) => repoOf(r) !== repo);
-  return other.length ? `gh names ${other.map((r) => JSON.stringify(addressShown(r))).join(', ')}, not ${repo}, the one repository this car's identity serves` : null;
+/** Why the car's identity does not run a command, or null. @param {string[]} command @param {string} worktree @param {Identity} identity @returns {string | null} */
+function commandRefusal(command, worktree, { repo, host }) {
+  const args = hostArgs(command, worktree);
+  if (args) return host.car.hostRefusal(args, repo);
+  const tool = path.basename(command[0]);
+  if (host.needs.tools.includes(tool)) return host.car.refusal(command.slice(1), repo);
+  const other = Object.values(HOSTS).find((h) => h.host !== host.host && h.needs.tools.includes(tool));
+  return other ? `${tool} is ${other.needs.name}'s own command, and this car's identity serves ${repo} on ${host.host} alone` : null;
 }
 
 /**
  * The checkout's push guard rules a car's own branch too, with no rt.pushRewrite: a car merges, never rewrites (#1503).
- * @param {{ url: string, lines: string[], repo: string, facts?: { isAncestor: (older: string, newer: string) => boolean, known: (sha: string) => boolean } }} push
+ * @param {{ url: string, lines: string[], repo: string, host?: string, facts?: { isAncestor: (older: string, newer: string) => boolean, known: (sha: string) => boolean } }} push
  * @returns {string[]}
  */
-export function pushRefusals({ url, lines, repo, facts = gitFacts() }) {
+export function pushRefusals({ url, lines, repo, host = HOSTS.github.host, facts = gitFacts() }) {
   const out = [];
-  const target = repoOf(url);
+  const target = repoOf(url, host);
   if (target !== repo) out.push(`${redacted(url)} is not ${repo}, the one repository this car's identity pushes to`);
   if (carriesPassword(url)) out.push(`${redacted(url)} carries a password, which git pushes with instead of the car's token (#1587)`);
   const branches = [];
@@ -418,10 +245,10 @@ export function pushRefusals({ url, lines, repo, facts = gitFacts() }) {
   return [...out, ...refusals({ lines: branches, own: false, ...facts })];
 }
 
-/** @param {{ repo: string, chain: string | null }} options */
-export const hookScript = ({ repo, chain }) => `#!/bin/sh\nexec ${shellWord(process.execPath)} ${shellWord(SELF)} pre-push --repo ${shellWord(repo)}${chain ? ` --chain ${shellWord(chain)}` : ''} "$@"\n`;
+/** @param {{ repo: string, host?: string, chain: string | null }} options */
+export const hookScript = ({ repo, host = HOSTS.github.host, chain }) => `#!/bin/sh\nexec ${selfLine('pre-push', '--repo', shellWord(repo), '--host', shellWord(host), ...(chain ? ['--chain', shellWord(chain)] : []))} "$@"\n`;
 
-/** @param {string[]} args @param {string[]} names @returns {{ rest: string[], repo?: string, chain?: string, 'token-file'?: string }} */
+/** @param {string[]} args @param {string[]} names @returns {{ rest: string[], repo?: string, host?: string, chain?: string, 'token-file'?: string, rights?: string, found?: string }} */
 function flags(args, names) {
   /** @type {Record<string, string>} */
   const out = {};
@@ -438,17 +265,17 @@ const attributes = (text) => Object.fromEntries(text.split('\n').filter((l) => l
 
 /**
  * `quit` for anything else: git stops asking any other helper, and any person.
- * @param {{ input: string, repo: string, token: () => string }} ask
+ * @param {{ input: string, repo: string, host?: Pick<Adapter, 'host' | 'origin' | 'car'>, token: () => string }} ask
  * @returns {{ stdout: string, stderr: string }}
  */
-export function credentialAnswer({ input, repo, token }) {
+export function credentialAnswer({ input, repo, host = chosenHost(), token }) {
   const a = attributes(input);
-  const asked = a.protocol === 'https' && a.host === HOST ? repoOf(a.path ?? '') : null;
+  const asked = a.protocol === 'https' && a.host === host.host ? repoOf(a.path ?? '', host.host) : null;
   if (asked !== repo) {
     const what = a.host ? `${a.protocol ?? '?'}://${a.host}/${a.path ?? '(no path)'}` : 'a request with no host';
-    return { stdout: 'quit=1\n', stderr: `car identity: refused: ${what} is not ${ORIGIN}${repo}, the one repository this car's identity serves\n` };
+    return { stdout: 'quit=1\n', stderr: `car identity: refused: ${what} is not ${host.origin}${repo}, the one repository this car's identity serves\n` };
   }
-  return { stdout: `username=x-access-token\npassword=${token()}\n`, stderr: '' };
+  return { stdout: `username=${host.car.user}\npassword=${token()}\n`, stderr: '' };
 }
 
 /** @param {string[]} argv @returns {{ worktree: string, command: string[] }} */
@@ -474,20 +301,58 @@ const gitOut = (worktree, ...args) => {
   return r.status === 0 ? r.stdout.trim() : null;
 };
 
-/** @param {{ identity: { file: string, repo: string }, worktree: string, base?: Record<string, string | undefined> }} options */
-function prepare({ identity, worktree, base = process.env }) {
+/** The rewrites by which the factory's own git reaches the repository over https, from an alias of ssh's too; its helper, whose rights are more, stays behind. @param {Identity} identity @param {string} cwd */
+function rulesOf({ account, repo, host }, cwd) {
+  const env = account?.gitEnv?.({ repo, cwd }) ?? {};
+  return Array.from({ length: Number(env.GIT_CONFIG_COUNT) || 0 }, (_, i) => /** @type {[string, string]} */ ([env[`GIT_CONFIG_KEY_${i}`] ?? '', env[`GIT_CONFIG_VALUE_${i}`] ?? ''])).filter(([key]) => key.startsWith(`url.${host.origin}`));
+}
+
+/** What one command runs in; `leaks` is why it must not. `chained`: the repository's own pre-push hook runs after the guard's. @param {{ identity: Identity, worktree: string, command?: string[], base?: Record<string, string | undefined>, chained?: boolean }} options */
+async function prepare({ identity, worktree, command = [], base = process.env, chained = true }) {
   if (gitOut(worktree, 'rev-parse', '--show-toplevel') == null) throw new ConfigError(`${worktree} is not a git worktree: the car identity runs a command in its car's worktree`);
-  const token = readToken(identity.file);
-  const hooks = gitOut(worktree, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks');
+  const { token, words, said } = await passOf(identity, worktree);
+  const hooks = chained ? gitOut(worktree, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks') : null;
   const user = { name: gitOut(worktree, 'config', 'user.name'), email: gitOut(worktree, 'config', 'user.email') };
   const home = fs.mkdtempSync(path.join(base.TMPDIR || os.tmpdir(), 'car-identity-'));
-  fs.chmodSync(home, 0o700);
-  fs.mkdirSync(path.join(home, 'gh'), { mode: 0o700 });
-  fs.mkdirSync(path.join(home, 'hooks'));
-  fs.writeFileSync(path.join(home, 'hooks', 'pre-push'), hookScript({ repo: identity.repo, chain: hooks }), { mode: 0o755 });
-  const env = laneEnv({ base, identity, token, home, user });
-  return { env, home, done: () => fs.rmSync(home, { recursive: true, force: true }) };
+  const done = () => fs.rmSync(home, { recursive: true, force: true });
+  try {
+    fs.chmodSync(home, 0o700);
+    fs.mkdirSync(path.join(home, 'host'), { mode: 0o700 });
+    fs.mkdirSync(path.join(home, 'hooks'));
+    fs.writeFileSync(path.join(home, 'hooks', 'pre-push'), hookScript({ repo: identity.repo, host: identity.host.host, chain: hooks }), { mode: 0o755 });
+    const lane = { base, identity, token, words, home, user };
+    const env = laneEnv(lane);
+    const leaks = credentialLeaks({ worktree, env, command });
+    return { env: leaks.length ? env : laneEnv({ ...lane, rules: rulesOf(identity, worktree) }), leaks, said, done };
+  } catch (error) {
+    done();
+    throw error;
+  }
 }
+
+/** @param {string[]} leaks */
+const leaking = (leaks) => new ConfigError(`refused: ${leaks.join('; ')}. A car pushes with its own token alone: take the password out of the URL`);
+
+/**
+ * What the executor's driver fetches and pushes with in `dir` (#2964), null where the factory has no account of its own: the
+ * driver's own git, as it was. The repository's own hook does not run: it is the executor's code (#1747).
+ * @param {{ dir: string, env?: Record<string, string | undefined> }} options
+ */
+export async function carGit({ dir, env = process.env }) {
+  const settings = loadSettings({ env });
+  const identity = factoryAccount(chosenHost(settings), { env, settings }) && carIdentity({ env });
+  if (!identity) return null;
+  const lane = await prepare({ identity, worktree: dir, base: env, chained: false });
+  if (lane.leaks.length) {
+    lane.done();
+    throw leaking(lane.leaks);
+  }
+  sayAll(lane.said);
+  return lane;
+}
+
+/** @param {string[]} said */
+const sayAll = (said) => said.forEach((line) => console.error(`car identity: ${line}`));
 
 /**
  * A configuration that cannot be read is a refusal too: nothing could be ruled out.
@@ -495,9 +360,8 @@ function prepare({ identity, worktree, base = process.env }) {
  * @returns {string[]}
  */
 export function credentialLeaks({ worktree, env, command = [] }) {
-  const r = spawnSync('git', ['-C', worktree, 'config', '--list', '-z'], { encoding: 'utf8', env });
-  const why = String(r.stderr || r.error?.message || '').trim().split('\n')[0].slice(0, 160);
-  const out = r.status === 0 ? passwordUrls(r.stdout) : [`git's configuration in ${worktree} could not be read (${why}), so a URL with a password in it cannot be ruled out`];
+  const read = configuredIn(worktree, env);
+  const out = 'why' in read ? [read.why] : passwordUrls(read.listing);
   if (command.slice(1).some(carriesPassword)) out.push("an argument carries a password, which git would use instead of the car's token");
   return out;
 }
@@ -509,112 +373,150 @@ function seenNames(env, cwd) {
   return r.stdout.split('\n').filter(Boolean);
 }
 
-/** @param {string[]} names @param {string[]} [leaks] */
-export function checkReport(names, leaks = []) {
-  const secrets = secretNames(names);
+/** @param {string[]} names @param {string[]} [leaks] @param {readonly string[]} [own] */
+export function checkReport(names, leaks = [], own = chosenHost().car.secrets) {
+  const secrets = secretNames(names, own);
   const lines = [`car identity: a command run through it sees ${names.length} names: ${names.join(' ')}`];
   if (secrets.length) lines.push(`car identity: FAILED: secret names a car must not see: ${secrets.join(', ')}`);
-  else lines.push('car identity: no secret name but the car identity\'s own (GH_TOKEN)');
+  else lines.push('car identity: no secret name but the car identity\'s own (' + own.join(', ') + ')');
   for (const leak of leaks) lines.push(`car identity: FAILED: ${leak}: git would push with it, not with the car's token`);
   return { lines, code: secrets.length || leaks.length ? 1 : 0 };
 }
 
-const OFF = 'car identity: off (RT_CAR_TOKEN_FILE unset, or RT_PRODUCT_FACTS=off): a lane runs gh and git as this developer, as before';
+const OFF = "car identity: off (RT_CAR_TOKEN_FILE unset, or RT_PRODUCT_FACTS=off, and the factory has no account of its own): a lane runs the code host's command and git as this developer, as before";
+
+/** git's helper, inside a command `run` started: its facts come on its command line. A given token that the host did not take is given to nobody again. @param {string[]} argv @param {() => string} stdin */
+function credential(argv, stdin) {
+  const { repo, host: at, 'token-file': file, rights: asked, found, rest: [action] } = flags(argv, ['--repo', '--host', '--token-file', '--rights', '--found']);
+  // A token in a file stays there: nothing to keep or forget.
+  if (action !== 'get' && !(action === 'erase' && asked)) return 0;
+  const input = stdin();
+  if (!repo || !(file || asked)) {
+    process.stdout.write('quit=1\n');
+    console.error('car identity: refused: this helper answers only inside car-identity.mjs run');
+    return 0;
+  }
+  const [owner, name] = repo.split('/');
+  const host = at ? productHost({ host: at, owner, name }) : chosenHost();
+  if (!asked) return answered(credentialAnswer({ input, repo, host, token: () => readToken(String(file)) }));
+  try {
+    const env = { ...process.env, ...JSON.parse(found ?? '{}') };
+    const account = factoryAccount(host, { env, settings: loadSettings({ env }) });
+    if (!account) throw new ConfigError(`the factory has no account of its own on ${host.host}`);
+    const ask = { repo, rights: /** @type {Rights} */ (JSON.parse(asked)) };
+    if (action === 'get') return answered(credentialAnswer({ input, repo, host, token: () => account.token(ask).token }));
+    account.refused(ask, attributes(input).password ?? '');
+    return 0;
+  } catch (error) {
+    // `quit`, so that git asks no other helper and no person in the car's place.
+    return answered({ stdout: action === 'get' ? 'quit=1\n' : '', stderr: `car identity: ${/** @type {Error} */ (error).message.split('\n')[0]}\n` });
+  }
+}
+
+/** @param {{ stdout: string, stderr: string }} answer */
+function answered({ stdout, stderr }) {
+  process.stdout.write(stdout);
+  process.stderr.write(stderr);
+  return 0;
+}
+
+/** The pre-push hook, inside a command `run` started, then the repository's own. @param {string[]} argv @param {() => string} stdin */
+function prePush(argv, stdin) {
+  const { repo, host, chain, rest: args } = flags(argv, ['--repo', '--host', '--chain']);
+  const [remote, url] = args;
+  const input = stdin();
+  const refused = repo ? pushRefusals({ url: url ?? remote ?? '', lines: input.split('\n'), repo, host }) : ['this hook pushes only inside car-identity.mjs run'];
+  if (refused.length) {
+    for (const r of refused) console.error(`car identity: push refused: ${r}`);
+    return 1;
+  }
+  const chained = chain ? path.join(chain, 'pre-push') : null;
+  if (!chained || !fs.existsSync(chained)) return 0;
+  try {
+    fs.accessSync(chained, fs.constants.X_OK);
+  } catch {
+    return 0; // git skips a hook that is not executable; so does this
+  }
+  return spawnSync(chained, args, { input, stdio: ['pipe', 'inherit', 'inherit'] }).status ?? 1;
+}
+
+/** @param {string[]} command @param {string} cwd @param {Record<string, string>} [env] */
+function ran(command, cwd, env) {
+  const r = spawnSync(command[0], command.slice(1), { cwd, env, stdio: 'inherit' });
+  if (r.error) throw new ConfigError(`${command[0]} did not start: ${r.error.message}`);
+  return r.status ?? 1;
+}
+
+/** @param {Identity | null} identity */
+async function status(identity) {
+  if (!identity) return [OFF];
+  const { repo, host, file, account } = identity;
+  const { said } = await passOf(identity, process.cwd());
+  return [`car identity: on, for ${repo}, ${account ? `on ${host.host} as ${account.login}, the factory's own account` : `from ${file} (RT_CAR_TOKEN_FILE)`}`, ...said.map((line) => `car identity: ${line}`)];
+}
+
+/** @param {Identity | null} identity @param {string[]} argv */
+async function check(identity, argv) {
+  const { worktree } = runArgs([...argv, '--']);
+  if (!identity) return { lines: [OFF], code: 0 };
+  const lane = await prepare({ identity, worktree });
+  try {
+    const { lines, code } = checkReport(seenNames(lane.env, worktree), lane.leaks, identity.host.car.secrets);
+    return { lines: [...lines, ...lane.said.map((line) => `car identity: ${line}`)], code };
+  } finally {
+    lane.done();
+  }
+}
+
+/** @param {Identity | null} identity @param {string[]} argv */
+async function run(identity, argv) {
+  const { worktree, command } = runArgs(argv);
+  if (!command.length) throw new ConfigError('usage: car-identity.mjs run [--worktree <wt>] -- <command> [args...]');
+  // Off: the command as it would have run, this process's environment untouched.
+  if (!identity) return ran(command, worktree);
+  const refused = gitBypasses(command);
+  if (refused.length) throw new ConfigError(`refused: ${refused.join(', ')} would step round the car identity's checks`);
+  const lane = await prepare({ identity, worktree, command });
+  try {
+    // Any command, not only git's: gh and a script push through git too.
+    if (lane.leaks.length) throw leaking(lane.leaks);
+    const notOurs = commandRefusal(command, worktree, identity);
+    if (notOurs) throw new ConfigError(`refused: ${notOurs}`);
+    sayAll(lane.said);
+    return ran(command, worktree, lane.env);
+  } finally {
+    lane.done();
+  }
+}
 
 /** @param {string[]} argv @param {{ stdin?: () => string }} [io] */
-function main(argv, { stdin = () => fs.readFileSync(0, 'utf8') } = {}) {
+async function main(argv, { stdin = () => fs.readFileSync(0, 'utf8') } = {}) {
   const [verb, ...rest] = argv;
   try {
-    // The three git runs itself, inside a command `run` started: their facts come on their command line.
-    if (verb === 'credential') {
-      const { repo, 'token-file': file, rest: action } = flags(rest, ['--repo', '--token-file']);
-      if (action[0] !== 'get') return 0; // store and erase: the token lives in its file, nothing to keep or forget
-      const input = stdin();
-      if (!repo || !file) {
-        process.stdout.write('quit=1\n');
-        console.error('car identity: refused: this helper answers only inside car-identity.mjs run');
-        return 0;
-      }
-      const answer = credentialAnswer({ input, repo: repoOf(repo) ?? repo, token: () => readToken(file) });
-      process.stdout.write(answer.stdout);
-      process.stderr.write(answer.stderr);
-      return 0;
-    }
-    if (verb === 'pre-push') {
-      const { repo, chain, rest: args } = flags(rest, ['--repo', '--chain']);
-      const [remote, url] = args;
-      const input = stdin();
-      const refused = repo ? pushRefusals({ url: url ?? remote ?? '', lines: input.split('\n'), repo: repoOf(repo) ?? repo }) : ['this hook pushes only inside car-identity.mjs run'];
-      if (refused.length) {
-        for (const r of refused) console.error(`car identity: push refused: ${r}`);
-        return 1;
-      }
-      const chained = chain ? path.join(chain, 'pre-push') : null;
-      if (chained && fs.existsSync(chained)) {
-        try {
-          fs.accessSync(chained, fs.constants.X_OK);
-        } catch {
-          return 0; // git skips a hook that is not executable; so does this
-        }
-        const r = spawnSync(chained, args, { input, stdio: ['pipe', 'inherit', 'inherit'] });
-        return r.status ?? 1;
-      }
-      return 0;
-    }
+    if (verb === 'credential') return credential(rest, stdin);
+    if (verb === 'pre-push') return prePush(rest, stdin);
     if (verb === 'refuse-ssh') {
       console.error('car identity: SSH is refused: the car pushes over https with its own token');
       return 1;
     }
-
-    const identity = carIdentity();
-    if (verb === 'status') {
-      if (identity) readToken(identity.file);
-      console.log(identity ? `car identity: on, for ${identity.repo}, from ${identity.file} (RT_CAR_TOKEN_FILE)` : OFF);
-      return 0;
-    }
-    if (verb === 'check' || verb === 'run') {
-      const { worktree, command } = verb === 'run' ? runArgs(rest) : runArgs([...rest, '--']);
-      if (verb === 'run' && !command.length) throw new ConfigError('usage: car-identity.mjs run [--worktree <wt>] -- <command> [args...]');
-      if (!identity) {
-        if (verb === 'check') {
-          console.log(OFF);
-          return 0;
-        }
-        // Off: the command as it would have run, this process's environment untouched.
-        const r = spawnSync(command[0], command.slice(1), { cwd: worktree, stdio: 'inherit' });
-        if (r.error) throw new ConfigError(`${command[0]} did not start: ${r.error.message}`);
-        return r.status ?? 1;
-      }
-      const lane = prepare({ identity, worktree });
-      try {
-        if (verb === 'check') {
-          const { lines, code } = checkReport(seenNames(lane.env, worktree), credentialLeaks({ worktree, env: lane.env }));
-          for (const line of lines) console.log(line);
-          return code;
-        }
-        const refused = gitBypasses(command);
-        if (refused.length) throw new ConfigError(`refused: ${refused.join(', ')} would step round the car identity's checks`);
-        // Any command, not only git's: gh and a script push through git too.
-        const leaks = credentialLeaks({ worktree, env: lane.env, command });
-        if (leaks.length) throw new ConfigError(`refused: ${leaks.join('; ')}. A car pushes with its own token alone: take the password out of the URL`);
-        const notOurs = commandRefusal(command, worktree, identity.repo);
-        if (notOurs) throw new ConfigError(`refused: ${notOurs}`);
-        const r = spawnSync(command[0], command.slice(1), { cwd: worktree, env: lane.env, stdio: 'inherit' });
-        if (r.error) throw new ConfigError(`${command[0]} did not start: ${r.error.message}`);
-        return r.status ?? 1;
-      } finally {
-        lane.done();
-      }
+    if (verb === 'run') return await run(carIdentity(), rest);
+    if (verb === 'status' || verb === 'check') {
+      const { lines, code } = verb === 'check' ? await check(carIdentity(), rest) : { lines: await status(carIdentity()), code: 0 };
+      for (const line of lines) console.log(line);
+      return code;
     }
     console.error('usage: node rational-trains/train/car-identity.mjs status | check [--worktree <wt>] | run [--worktree <wt>] -- <command> [args...]');
     return 64;
   } catch (error) {
-    if (error instanceof ConfigError) {
-      console.error(`car identity: ${error.message}`);
-      return 1;
-    }
-    throw error;
+    // No token is a refusal too: nobody else's login is taken in its place.
+    if (!(error instanceof ConfigError) && !(/** @type {any} */ (error).noToken)) throw error;
+    console.error(`car identity: ${/** @type {Error} */ (error).message}`);
+    return 1;
   }
 }
 
-if (isMainModule(import.meta.url)) process.exitCode = main(process.argv.slice(2));
+if (isMainModule(import.meta.url)) {
+  main(process.argv.slice(2)).then((code) => {
+    process.exitCode = code;
+  });
+}

@@ -56,7 +56,7 @@ export function failedItems({ lines, verdicts, status }, host = chosenHost()) {
   }
   const failed = verdicts.flatMap((v, i) => {
     if (v.ok !== false) return [];
-    const make = makers[v.label];
+    const make = makers[v.label] ?? (v.fix ? { does: v.fix } : undefined);
     if (items[i].text.includes(`${v.label}: needs `) || !make) return [{ label: v.label, owner: ownerOf(v.label, items[i].group, host) }];
     return [{ label: v.label, owner: null, make }];
   });

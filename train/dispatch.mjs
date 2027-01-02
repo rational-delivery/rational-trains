@@ -16,6 +16,7 @@ import { hostHere, hostRunner } from './gh-bounded.mjs';
 import { boardId } from './board-id.mjs';
 import { planOrder } from '../quality/train-board.mjs';
 // `config` is this file's own name for the tick's settings.
+import { ownGitWords, takeOwnGit, WORDS_TAKEN } from '../lib/code-host/own-git.mjs';
 import { config as deployment, repoOf } from '../lib/config.mjs';
 import { carLines, configuredRoles, EFFORTS, overriddenSaid, refusalText, ROLE_ENV, ROLES, systemDefault, trainLines } from './settings.mjs';
 import { accountOf, choiceOf, configDirOf, envWords, executorPrompt, executorSaid, keyFlags, lastSeen, newSession, onKey, onRelease, prepared, recoveryOf, remoteAccess, remoteSaid, resumeHint, resumeLost, resumeTrain, shellLine, startAfterLock, startByHand, startHeld, trainRoles } from './conductor-start.mjs';
@@ -143,7 +144,8 @@ export function conductorCommand(c, n, light, r = c.roles, base = null, account 
   const values = { n: String(n), rt: systemPrefix(), light: String(light), on, conductorModel: r.conductorModel, conductorEffort: r.conductorEffort, subagentModel: r.subagentModel, developerEffort: r.developerEffort, reads: reads.join(', '), rulesFrom: rulesFrom(c, reads), doorbell: doorbellCommand(c, n), plan, carIdentity, executor: executorPrompt(n, r), autopilot: c.autopilot ?? autopilotNow(), push: channelSaid(c.env, systemPrefix()) };
   const start = prompt('conductor/start', values);
   const e = envWords(c, account);
-  return ['-L', c.socket, 'new-session', '-d', '-s', sessionOf(n), '-x', '200', '-y', '50', '-c', place?.dir ?? c.checkout, 'bash', '-lc', shellLine(c), 'env', ...e.unset, `CLAUDE_CODE_SUBAGENT_MODEL=${r.subagentModel}`, ...e.set, `GH_REPO=${repoOf(c.env)}`, c.claude, ...keyFlags(c), ...(place?.flags ?? []), '--model', r.conductorModel, '--effort', r.conductorEffort, ...(onKey(c) ? [] : ['--remote-control', remoteName(n, c.deployment, c.systemName)]), '-n', `${remoteName(n, c.deployment, c.systemName)} conductor`, '--permission-mode', 'auto', ...(session ? ['--session-id', session] : []), start];
+  const git = ownGitWords({ env: c.env });
+  return ['-L', c.socket, 'new-session', '-d', '-s', sessionOf(n), '-x', '200', '-y', '50', '-c', place?.dir ?? c.checkout, 'bash', '-lc', `${git.length ? WORDS_TAKEN : ''}${shellLine(c)}`, 'env', ...git, ...e.unset, `CLAUDE_CODE_SUBAGENT_MODEL=${r.subagentModel}`, ...e.set, `GH_REPO=${repoOf(c.env)}`, c.claude, ...keyFlags(c), ...(place?.flags ?? []), '--model', r.conductorModel, '--effort', r.conductorEffort, ...(onKey(c) ? [] : ['--remote-control', remoteName(n, c.deployment, c.systemName)]), '-n', `${remoteName(n, c.deployment, c.systemName)} conductor`, '--permission-mode', 'auto', ...(session ? ['--session-id', session] : []), start];
 }
 
 const lineOf = (r, role, name) => (r.from?.[role] ? ` (#${r.from[role]}'s **${name}:** line)` : '');
@@ -685,7 +687,10 @@ export function runTick(options = {}) {
   const rows = [];
   const journal = options.journal ?? ((row) => rows.push(row));
   try {
-    if (options.env) options.env.GH_REPO = repoOf(c.env);
+    if (options.env) {
+      options.env.GH_REPO = repoOf(c.env);
+      takeOwnGit({ env: options.env });
+    }
     return { ok: true, line: tick({ ...options, c, now, journal }), error: null, rows };
   } catch (error) {
     const why = String(error?.message ?? error).split('\n')[0].slice(0, 160);
@@ -797,6 +802,7 @@ if (isMain(import.meta.url)) {
       console.log(r.text);
       process.exit(r.ok ? 0 : 1);
     } else if (a.kick || a.start || a['resume-train']) {
+      if (!a.kick) takeOwnGit();
       const train = positionals.length ? Number(positionals[0]) : null;
       const r = a.kick ? kickGo(train, () => kick(c, { train, wait: a.wait }), { env: c.env }) : a.start ? startByHand(c, Number(train), HAND) : await resumeTrain(c, Number(train), HAND, { notify: reportsNotTo((m, about) => notifyCmd(m, { ...about, env: c.env }), Number(train)) });
       console.log(r.text);
@@ -807,8 +813,10 @@ if (isMain(import.meta.url)) {
       console.log(doorbell(c, n, { lock: filesOf(c).lock, onOwner: (rings) => (read = rings) }));
       for (const put of await putReceipts(c, n, read, { lock: filesOf(c).lock })) if ('error' in put) console.error(`the read receipt was not put (${put.error}): the message stays rung, not read, in the journal`);
     } else if (a.watch) console.log(`== self-wait watch #${positionals[0]} ended: ${watchSelfWaits(c, Number(positionals[0]), { ...watchDeps(c, runner), run: runner, notify: (m, about) => notifyCmd(m, { ...about, env: c.env }), sleep: sleepMs })}`);
-    else if (a.install) console.log(install(c, runner, { stateOf: (n) => trainState(c, runner, n), settings: true, activate: (await import('./activate.mjs')).activate }));
-    else if (a.uninstall) console.log(uninstall(c));
+    else if (a.install) {
+      takeOwnGit();
+      console.log(install(c, runner, { stateOf: (n) => trainState(c, runner, n), settings: true, activate: (await import('./activate.mjs')).activate }));
+    } else if (a.uninstall) console.log(uninstall(c));
     else console.log(chosen[0] === 'schedule' ? scheduleLines(c) : status(c));
   } catch (error) {
     console.log(`== ${error.message}`);

@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { ownGitEnv } from '../lib/code-host/own-git.mjs';
 import { firstLine, quote, runner } from '../lib/command-result.mjs';
 import { movedWords, obsoleteOf } from '../lib/deployment-obsolete.mjs';
 import { whatRuns } from '../lib/files.mjs';
@@ -49,8 +50,9 @@ const upgrade = ({ home, deployment }, release) => `${path.basename(launcherOf(h
  * `read` in a worktree of the fetched origin/main, never in the person's checkout. No hook of the product runs for it.
  * @template T @param {At} at @param {(main: string) => T} read @returns {T}
  */
-function inMain({ primary, env, run }, read) {
-  const git = (/** @type {string[]} */ ...args) => run('git', ['-C', primary, '-c', 'core.hooksPath=/dev/null', ...args], { env: /** @type {any} */ ({ ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined }) });
+function inMain({ primary, env, run, settings }, read) {
+  const own = ownGitEnv({ env, settings, cwd: primary });
+  const git = (/** @type {string[]} */ ...args) => run('git', ['-C', primary, '-c', 'core.hooksPath=/dev/null', ...args], { env: /** @type {any} */ ({ ...own, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined }) });
   const must = (/** @type {string} */ what, /** @type {string[]} */ ...args) => {
     const r = git(...args);
     if (r.status !== 0) throw new Error(`${what} (${firstLine(r)})`);

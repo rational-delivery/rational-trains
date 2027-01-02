@@ -1,6 +1,7 @@
 // @ts-check
 // #1981: the Authority box is a grant of its own. The other go boxes start the train; Authority, ticked or not, decides
 // its merges: unticked, the release queue takes each car and the release to its last check and parks it for the owner.
+import { ownLogin } from '../lib/code-host/words.mjs';
 import { NO_HISTORY } from './go-history.mjs';
 import { AUTHORITY_GRANT, ownersNow, refusedAuthor } from './plan-digest.mjs';
 
@@ -65,15 +66,19 @@ export function authorityValues(a) {
   return [[AUTHORITY_EDIT, a.edit.id], ...grant];
 }
 
+/** #2963: a box alone never hands over the merges where the factory has an account of its own, which may have ticked it. */
+export const BOX_ALONE = "Authority's box is ticked, and no edit read says by whom, where the factory has an account of its own";
+
 /**
  * Authority as the journal's rows say it now: `ok` lets the queue merge, RT_OWNERS validating who ticked it (#1979). A
  * station older than #1981 records no grant of its own: there the box's row decides, as the go it was part of did.
- * @param {Map<string, string>} inputs @param {{ owners?: string[] | null }} [o] @returns {{ ok: boolean, text: string }}
+ * @param {Map<string, string>} inputs @param {{ owners?: string[] | null, own?: string | null }} [o] @returns {{ ok: boolean, text: string }}
  */
-export function authorityOf(inputs, { owners = ownersNow() } = {}) {
+export function authorityOf(inputs, { owners = ownersNow(), own = ownLogin() } = {}) {
   const edit = inputs.get(AUTHORITY_EDIT);
   if (edit == null) {
     const box = [...inputs].find(([k]) => k.startsWith('go:') && isAuthority(k.slice(3)))?.[1];
+    if (box === 'ticked' && own != null) return { ok: false, text: BOX_ALONE };
     if (box === 'ticked') return { ok: true, text: 'its box is ticked (a station before #1981 records no grant of its own)' };
     return { ok: false, text: box == null || box === 'none' ? 'no Authority box is recorded under Before the start' : 'Authority is unticked' };
   }

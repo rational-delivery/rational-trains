@@ -26,12 +26,12 @@ import { loadConfig } from '../lib/config.mjs';
 import { obsoleteOf, skipLine } from '../lib/deployment-obsolete.mjs';
 import { isRelease } from '../lib/release.mjs';
 import { PIN_FILE, PIN_SINCE } from '../lib/pin.mjs';
-import { isNewer, ownVersion, primaryCheckout } from '../lib/settings.mjs';
+import { isNewer, loadSettings, ownVersion, primaryCheckout } from '../lib/settings.mjs';
 import { releaseAt } from '../lib/system-at.mjs';
 import { FACTORY_REPO } from '../lib/system-root.mjs';
 import { keepUpdate, ledgerFile, moveSources, readLedger, readsThreeParts, sourceMoves } from '../lib/update-migrations.mjs';
 import { activate as activateRelease } from './activate.mjs';
-import { valueOf } from '../lib/code-host/hosts.mjs';
+import { factoryAccount, valueOf } from '../lib/code-host/hosts.mjs';
 import { repoAt } from '../lib/code-host/source.mjs';
 import { quote } from '../lib/command-result.mjs';
 import { config } from './dispatch-kick.mjs';
@@ -260,15 +260,30 @@ async function updateHere(o, out) {
   return routeOf(u);
 }
 
+const GIT_PAIRS = /^GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+)$/;
+
+/**
+ * The runner, with every git of the update, and of what it starts, as the factory's own account where the deployment has one (#2967).
+ * @param {Run} run @param {{ repo: string | null, host: Here['host'], root: string, env: NodeJS.ProcessEnv }} of @returns {Run}
+ */
+function asFactory(run, { repo, host, root, env }) {
+  const own = repo && host ? factoryAccount(host, { env, settings: loadSettings({ env, root, repoRoot: root }) })?.gitEnv?.({ repo, cwd: root }) : null;
+  if (!own) return run;
+  const pairs = Object.fromEntries(Object.entries(own).filter(([name]) => GIT_PAIRS.test(name)));
+  return (cmd, args, o) => run(cmd, args, { ...o, env: { ...o?.env, ...pairs } });
+}
+
 /** The run's context, its defaults filled in. @param {Parameters<typeof update>[0]} o @param {Outcome} out @returns {Here} */
 function hereOf(o, out) {
-  const { root, gh, run = runCommand, env = process.env, log = console.log, ask = askTerminal, tests = cloudTests, queue = releaseQueue, activate = activateRelease, sync = jobSync, receiver = receiverDeploy } = o;
+  const { root, gh, run: bare = runCommand, env = process.env, log = console.log, ask = askTerminal, tests = cloudTests, queue = releaseQueue, activate = activateRelease, sync = jobSync, receiver = receiverDeploy } = o;
   const { home, ticks, claudeHome } = homesOf(o.home, env);
   const deployment = o.deployment === undefined ? deploymentOf(env, root) : o.deployment;
   // The pre-push hook's guard refuses a root that does not hold the pushing worktree: #2546
-  const git = (/** @type {string} */ dir, /** @type {string[]} */ args) => run('git', ['-C', dir, ...args], { env: { RT_PRODUCT_ROOT: dir } });
+  const gitBy = (/** @type {Run} */ by) => (/** @type {string} */ dir, /** @type {string[]} */ args) => by('git', ['-C', dir, ...args], { env: { RT_PRODUCT_ROOT: dir } });
   const base = primaryCheckout(root) ?? root;
-  const { repo, host } = productRepo(git, root, o.hosts);
+  const { repo, host } = productRepo(gitBy(bare), root, o.hosts);
+  const run = asFactory(bare, { repo, host, root, env });
+  const git = gitBy(run);
   // Asked again at each use: the machine step's state move leaves a link at the old name, which a rename would replace.
   const ledger = () => ledgerFile(home, deployment);
   const open = readLedger(ledger()).update ?? null;

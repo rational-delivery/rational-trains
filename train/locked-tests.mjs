@@ -30,6 +30,7 @@ import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { modelOfRun } from '../cloud-reviewer/verify-findings.mjs';
 import { linkModules } from '../ci/link-modules.mjs';
 import { productPorts, valueOf } from '../lib/code-host/hosts.mjs';
+import { takeOwnGit } from '../lib/code-host/own-git.mjs';
 import { wordsHere } from '../lib/code-host/words.mjs';
 import { config } from '../lib/config.mjs';
 import { authorsOf, executionOf, recordAuthor, testAuthors } from '../lib/execution-identity.mjs';
@@ -45,7 +46,7 @@ import { hostRunner } from './gh-bounded.mjs';
 import { codexArgs, executorEnv, issueOf, withoutSecrets } from './lane-exec.mjs';
 import { commitProblems, lockedRevisions, OWNER } from './locked-reports.mjs';
 import { armState, testOne } from './one-test-run.mjs';
-import { ownersNow } from './plan-digest.mjs';
+import { ownersNow, ownersSaid } from './plan-digest.mjs';
 import { lockedTestRefusal } from './queue-locked-tests.mjs';
 import { armOf, resolve } from './settings.mjs';
 
@@ -687,7 +688,7 @@ function ruler({ d, car, owner, env, settings }) {
   const owners = ownersNow((k) => settings.get(k));
   const login = wordsHere().identity(owner);
   if (!owners) return { why: 'RT_OWNERS is unset, so no login may rule a locked test: name the owners in the product file (#1979)' };
-  if (!login || !owners.includes(login)) return { why: `${owner} is not one of RT_OWNERS (${owners.join(', ')})` };
+  if (!login || !owners.includes(login)) return { why: `${owner} is not one of RT_OWNERS (${ownersSaid(owners)})` };
   const me = executionOf({ env });
   if (!me) return { why: `this session gives no identity, so it cannot be told from #${car}'s developer: set RT_EXECUTION=` + '<host>:<session>' };
   const own = d.developers(car).find((a) => a.role === 'developer' && couldBeSame(a, me));
@@ -881,6 +882,7 @@ export async function main(argv, { out = (s) => process.stdout.write(s), env = p
 
 if (isMain(import.meta.url)) {
   runMain('locked-test', async () => {
+    takeOwnGit();
     process.exitCode = await main(process.argv.slice(2));
   }, { what: 'no locked test written' });
 }

@@ -17,7 +17,8 @@ export const SECRET_SETTINGS = Object.freeze([
 
 // One list for this scrub and ci/lib.sh's upload scan, never a copy.
 export const SECRET_SHAPES = Object.freeze([
-  String.raw`\bgh[pousr]_[A-Za-z0-9]{30,}`,
+  // An App's token holds a JWT of some 500 characters, dots and all (#2959); a full stop after it is the sentence's.
+  String.raw`\bgh[pousr]_[A-Za-z0-9_.-]{29,}[A-Za-z0-9_-]`,
   String.raw`\bgithub_pat_[A-Za-z0-9_]{30,}`,
   String.raw`\bsk-[A-Za-z0-9_-]{30,}`,
   String.raw`\bnpm_[A-Za-z0-9]{30,}`,

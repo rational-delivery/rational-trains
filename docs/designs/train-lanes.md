@@ -1049,8 +1049,8 @@ other way, with the same exits. The prompt carries, in this order:
   at a time, never two runs at once; the full suite only in the cloud";
 - **the car identity, only when it is on** (#1463, §6): "run
   `car-identity.mjs check` in your worktree first, and every `git push` and
-  every command to the code host (`node train/host.mjs …`, #2921) through `car-identity.mjs run -- <command>`". Off (the first product), the
-  brief carries no such line;
+  every command to the code host (`node train/host.mjs …`, #2921) through `car-identity.mjs run -- <command>`". Off (no account of the
+  factory's own and no `RT_CAR_TOKEN_FILE`), the brief carries no such line;
 - **where to stop:** Ready for Deployment, never the merge: the merge is the
   conductor's, and so is the heartbeat right after it (§7, #1569);
 - **how to wait:** a lane that waits for a background run waits on its PID or
@@ -1257,22 +1257,53 @@ reason rings nothing
 
 ### A car's own identity (#1463)
 
+> **Built:** the guard with a token a person writes into a file (#1463), and a token of the car's own for each command where the factory has a GitHub App, with the executor's driver behind the same guard (#2964).
+
 A lane's worktree isolates its **files**, not its **credentials**. A car's
 developer pushes and opens its pull request with the developer's `gh` and git,
 which can push to `main`, delete branches, change settings and reach every
 repository the developer can. Inside the first product that is tolerated. On another
 repository (the pilot, #1429) it is not: there a car runs as **its own
-identity**, a fine-grained token (or a GitHub App installation's) scoped to
-**the one repository the train delivers**, with `contents: write` and
-`pull_requests: write` only: no `administration`, no `secrets`, no `actions`.
+identity**, a token scoped to **the one repository the train delivers**, with
+no `administration` and no `secrets`.
 
-**Off by default, and off for the first product.** The identity is the local-level key
-`RT_CAR_TOKEN_FILE` (`rational-trains.env`, never committed; registered by
-#1545, read as a product fact, so `RT_PRODUCT_FACTS=off` turns it off too).
-Unset, nothing changes: `car-identity.mjs run` hands its command the
-environment exactly as it was, and the conductor's start prompt is the one it
-was, byte for byte. The first product's trains switch to it in a later car, or on the owner's
-word, after one train has ridden on it.
+**Where the token comes from**, the first that applies:
+
+1. **`RT_CAR_TOKEN_FILE`**, a file with a fine-grained token a person wrote: a
+   local-level key (`rational-trains.env`, never committed; registered by
+   #1545, read as a product fact, so `RT_PRODUCT_FACTS=off` turns it off). It
+   wants `contents: write` and `pull_requests: write` only.
+2. **The factory's own account** (#2964): with
+   [a GitHub App](code-host/github-app.md) the identity is on by itself. The
+   account gives a token for the repository and a car's rights, and nothing
+   else: `code`, `prs` and `issues` to write, `checks` and `runs` to read.
+   `workflows` is added only where the car's next push may change a workflow
+   file on its branch (one not on the host yet, or one a merge of the train
+   branch brings) **and** its touches in the train's plan name one. Where the
+   plan names none, or cannot be read, a line says so and the host may refuse
+   the push, after a merge of another car's workflow too.
+3. **Neither: off.** `car-identity.mjs run` hands its command the environment
+   exactly as it was, and the conductor's start prompt carries no sentence of
+   the identity.
+
+**A token of the account's is asked for at each command**, from the cache the
+account keeps, so it has more than five minutes left when the command starts.
+git's helper asks again at each of git's asks, and one the host did not take is
+given to nobody again. With no token the command does not run: nobody else's
+login is taken in its place. A command that itself lasts longer than its token
+keeps the `GH_TOKEN` it began with; git in it does not.
+
+**On a host that cannot hold a token to less** (`narrowed: false`,
+[the host's part](code-host/github-app.md#the-hosts-part)) a car runs with all
+the account may do. `status`, `check` and every `run` say it, and the refusals
+below are then what holds the car.
+
+**The guard knows no host by name.** What signs in the host's command, git's name
+for the user of a token, and what of the command is not a car's are the `car` part
+of the host's adapter (`CarSide` in `lib/code-host/hosts.mjs`); GitHub's is
+`lib/code-host/github/car.mjs`. The host `RT_CODE_HOST` names is carried on the
+command line of git's helper and of the hook, so each answers for the one
+repository on that host alone, and another known host's own command is refused.
 
 **The split:**
 
@@ -1280,6 +1311,7 @@ word, after one train has ridden on it.
 |---|---|---|
 | the conductor | its own (the developer's) `gh` and git | the release queue, every merge into the train branch and into `main`, board writes, the heartbeat, the train's comments |
 | a car (identity on) | the car's token, through `rational-trains/train/car-identity.mjs run` | pushes its own branch, opens and comments on its pull request |
+| the executor's driver (`lane-exec.mjs`), with an account of the factory's own | the car's token for its fetch and its push (#2964), its other calls the factory's | the steps of [the contract](executor-contract.md) |
 | a car (identity off) | the developer's, as before | everything a lane did before #1463 |
 
 **What `run` gives a command** (`node rational-trains/train/car-identity.mjs
@@ -1324,7 +1356,10 @@ run [--worktree <wt>] -- <command>`, from the car's worktree):
   alone (`https://x-access-token@github.com/...`) is not refused: git still
   asks the helper for the password;
 - SSH remotes rewritten to https, and SSH itself refused, so no key of the
-  developer's is used;
+  developer's is used; with an App an alias of `~/.ssh/config` is rewritten
+  too, as [the factory's git](code-host/github-app.md#git-as-the-app) does it;
+- `http.emptyAuth`, so git does not send the login a person keeps in
+  `~/.netrc` before it asks the helper (#2964);
 - a **pre-push hook** that refuses `main`, `master`, `train/*`, tags,
   deletions and any remote that is not the repository, and a **force-push of
   the car's own branch** (#1503: a remote commit that is not an ancestor of
@@ -1347,16 +1382,20 @@ and fails on a known secret name (every key the settings registry marks
 `secret`, and the usual cloud and service keys); `status` says on or off.
 Neither ever prints the token, and the token file is used only at mode 600.
 
-**What it does not do yet.** A subagent shares its conductor's process
-environment and user: the lane's other commands, and files under the home
-folder, are still the developer's. The identity covers every command that
-talks to GitHub as the car; a lane whose whole process runs without the
+**What it is not.** A subagent shares its conductor's process
+environment and user, so the identity covers the commands that go through
+`run` and no other. With an App, a command a Claude developer does not wrap
+runs as the factory's App, with all the App may do, and no longer as the
+owner; without one it is the developer's, as are files under the home folder.
+A tool that takes the factory's own git (`lib/code-host/own-git.mjs`) keeps the
+car's where it is started through `run`; a lane whose whole process runs without the
 developer's credentials needs a lane started as a process of its own, which is
 for after the pilot. The car report's board move is the conductor's under the
 identity (a car's token has no Projects scope).
 
 **The proof.** This car proves the mechanism with tests and a fake token
-(`car-identity-1463.test.mjs`): off, the environment untouched; on, no secret
+(`car-identity-1463.test.mjs`, and `github-app-car-2964.test.mjs` with an App
+and on a second host): off, the environment untouched; on, no secret
 name, the token for the one repository only, a push to `main` or another
 repository refused with its line. **The proof with a real token is the
 pilot's first car (#1429)**, where the owner creates the fine-grained token for
@@ -1380,7 +1419,7 @@ pilot's first car (#1429)**, where the owner creates the fine-grained token for
 ### The checkout's push guard (#1503)
 
 The car identity's hook runs only inside `car-identity.mjs run`, which is off
-unless `RT_CAR_TOKEN_FILE` is set. Every other push on this machine (a lane
+unless `RT_CAR_TOKEN_FILE` is set or the factory has an account of its own. Every other push on this machine (a lane
 with the identity off, a polish session, the conductor, the owner) goes
 through the **checkout's** pre-push hook, which
 `node rational-trains/train/push-guard.mjs --install` writes once into the
@@ -2378,7 +2417,7 @@ the conductor's own transcript:
 | a permission prompt in a train pane | `rational-trains/train/dispatch.mjs` (`answerNo`), `conductor-pane.mjs` (`permissionIn`) | answered No, never Yes, after 5 minutes with nobody attached; its one key and nothing typed after it (#1561); a comment, a `train_events` row (`permission_refused`), a push only for a second No in a run (#1534) |
 | the worktree reaper | `rational-trains/train/worktree-reaper.mjs` (`reap`, `transcriptsOf`), `train/reap-step.mjs` (`reapStep`), `lib/platform.mjs` (`processCwds`), `train/disk.mjs` (`sizeOf`, `inventory`, `floorCheck`) | a finished lane's sandbox and car worktree, and a finished train's conductor worktree (#432), removed on positive evidence, from the dispatcher's tick, only with `RT_WORKTREE_REAP_HOURS` above 0 or the free space under `RT_DISK_FLOOR_GB`; its dry run otherwise, the worktrees' bytes and the free space in its summary, and the gate's WAIT while the disk stays under the floor (#325, #1842, §4) |
 | the sandbox rule | this page §4 and §5, `rational-trains/prompts/conductor/start.txt`, `rational-trains/instructions/trains.md`, both train templates | a lane's first act is `git worktree add` to an absolute path, from the sandbox with no `cd`; no other mutating git in the sandbox; a refusal reported to the conductor (#1534) |
-| a car's own identity | `rational-trains/train/car-identity.mjs` (`run`, `check`, `status`; git's helper and hook), `rational-trains/prompts/conductor/car-identity.txt`, `dispatch.mjs` (`carIdentity`) | off unless `RT_CAR_TOKEN_FILE` is set: then a lane's git and gh run as the car's one-repository token, with no secret name of the developer's, and a push to `main`, a train branch or another repository is refused (#1463, §6) |
+| a car's own identity | `rational-trains/train/car-identity.mjs` (`run`, `check`, `status`; git's helper and hook), `rational-trains/prompts/conductor/car-identity.txt`, `dispatch.mjs` (`carIdentity`) | off unless `RT_CAR_TOKEN_FILE` is set or the factory has an account of its own (#2964): then a lane's git and gh run as the car's one-repository token, with no secret name of the developer's, and a push to `main`, a train branch or another repository is refused (#1463, §6) |
 | the checkout's push guard | `rational-trains/train/push-guard.mjs` (`--install`, `--status`, the `pre-push` hook) | installed by the owner, once per primary checkout: refuses a force-push, a push over unfetched commits, and a push or deletion of `main`/`master` of the checkout's own repository; `rt.pushRewrite=<branch>` lets one branch be rewritten (#1503, §6) |
 | the hot files | `.rational/hot-files.json` (`RT_HOT_FILES`, #1550; the old copy `rational-trains/train/hot-files.json` under `RT_PRODUCT_FACTS=off`) | files any car of a kind changes, each with when and where cars met on it |
 | the hand-over check | `rational-trains/train/queue-hand-over.mjs` (`checkHandOver`, `builtFrom`, `storesOf`) | into a train branch, the first check: the car's newest hand-over at the PR's head, or at the commit the queue built it from, read from the inbox, then the journal; held at `start`, nothing merged, unless it is `ready` (#2620, §6) |

@@ -10,7 +10,7 @@ import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { systemFolderOf } from '../ci/system-smoke.mjs';
 import { clearPendingNames, readJson, stateDir, whatRuns, writePendingNames } from '../lib/files.mjs';
 import { ENV_FILE, isNewer, loadSettings, ownVersion, primaryCheckout } from '../lib/settings.mjs';
-import { followsMain } from '../lib/session-hook.mjs';
+import { followsMain } from '../lib/primary.mjs';
 import { reinstallLine } from '../lib/reinstall.mjs';
 import { inRange, outsideLine, supportedRange } from '../lib/version.mjs';
 import { keepMigrated, pinPlugin, rangeArgs, readLedger } from '../lib/update-migrations.mjs';

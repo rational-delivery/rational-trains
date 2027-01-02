@@ -14,6 +14,7 @@ import { waitingStatuses } from './queue-journal.mjs';
 import { queueExec, sleepSync } from './gh-bounded.mjs';
 import { productFacts, REPO_ROOT } from '../lib/product.mjs';
 import { valueOf } from '../lib/code-host/hosts.mjs';
+import { takeOwnGit } from '../lib/code-host/own-git.mjs';
 import { hostCall, hostCalls } from '../lib/code-host/remotes.mjs';
 import { productGiven, systemPrefix } from '../lib/system-root.mjs';
 import { copyAlone, mainStart, verifyCopyMerge } from './copy-update.mjs';
@@ -560,7 +561,7 @@ async function releaseSteps({ pr, target = 'main', train = null, dryRun = false,
   if (dirtyAtStart) throw Object.assign(new Error(`the worktree has uncommitted changes: commit or move them first\n${dirtyAtStart}`), { step: 'start' });
   const carHead = (run.carHead = sh('git', ['rev-parse', 'HEAD']).trim());
   const prHead = prAtHead({ pr, sh, carHead, host });
-  const releaseHold = releaseHoldOf({ today, branch: prHead.branch, train, pr, check: releaseReview, red: redChecks, body: () => trainBody(tracker, train), ci, clock: ciClock, log });
+  const releaseHold = releaseHoldOf({ today, branch: prHead.branch, train, pr, check: releaseReview, red: redChecks, body: () => trainBody(tracker, train), tracker, ci, clock: ciClock, log });
   const { copyUpdate = null, carVersion = null } = today ? mainStartImpl({ sh, target, head: carHead, release, readFile, log }) : {};
   const versioned = today && !copyUpdate;
   await goHold({ target, train, go, log });
@@ -876,6 +877,7 @@ if (isMain(import.meta.url)) {
   const tell = (/** @type {string} */ body) => valueOf(portsOver(realSh).tracker.comment(Number(a.train), body));
   let locks = null;
   try {
+    takeOwnGit();
     locks = await takeRelease({ repo: repoOf(), target: a.target, pr: Number(a.pr), waitS: Number(a.wait), branchOf: () => valueOf(portsOver(realSh).codeHost.field(Number(a.pr), 'branch')) });
     if (!locks) process.exit(75);
     const r = await releaseCar({ pr: Number(a.pr), target: a.target, train: a.train ? Number(a.train) : null, dryRun: a['dry-run'], allowOverlap: parseCars(a['allow-overlap']), handOver: checkHandOver, reviews: checkReviews, doneIds: checkDoneIds, lockedTests: checkLockedTests, tripwire: checkTripwire, permission: a.unattended === undefined ? null : permissionHold(a.unattended), releaseReview: checkReleaseReview, redChecks: checkRedChecks, go: (o) => checkGo({ ...o, refresh: () => realSh(...refreshCommand(o.train)) }), authority: a.train ? authorityHold({ train: Number(a.train) }) : null, publish: publishReleases, lanes: queueLanes(), sh: realSh, lastRun: carLastRun });

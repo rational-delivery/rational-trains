@@ -9,7 +9,7 @@ import { productRepo, webOf } from '../../../lib/code-host/hosts.mjs';
 
 export const [TRAIN, CAR] = [7, 9];
 export const [TRUNK, BRANCH] = ['train/0.9.1', `feat/${CAR}-a-car`];
-export const FLOW = '.forge/workflows/ci.yml';
+const FLOW = '.forge/workflows/ci.yml';
 export const VIEW = 'quality/views/v_smoke.sql';
 /** The machine's account, which writes for the owner and is not the owner. */
 const STATION = Object.freeze({ id: '9', login: 'station', email: 'station@tracker.example' });
@@ -20,22 +20,23 @@ const LACKS = Object.freeze({
   ci: ['annotations'],
 });
 
-const flow = (jobs) => `jobs:\n${jobs.map((j) => `  ${j}:\n    steps:\n      - run: npm run ${j}\n`).join('')}`;
-const MAIN = {
+const jobsOf = (jobs) => `on: pull_request\njobs:\n${jobs.map((j) => `  ${j}:\n    steps:\n      - run: npm run ${j}\n`).join('')}`;
+/** What main holds; `flow` is where its host keeps a workflow. @param {string} flow */
+export const mainOf = (flow) => ({
   VERSION: '0.9.0\n',
   '.claude-plugin/plugin.json': '{\n  "name": "ports",\n  "version": "0.9.0"\n}\n',
   'CHANGELOG.md': '# Changelog\n\n<!-- new entries go directly below this line -->\n\n## 0.9.0 — 2026-12-01\n\n- before\n',
   'changelog.d/README.md': 'fragments\n',
   'rational-trains.product.conf': 'RT_AUTOPILOT=full\n',
   'src/car.mjs': 'export const car = 0;\n',
-  [FLOW]: flow(['test', 'lint']),
-};
-/** The car's work; `jobs` are those its workflow keeps. @param {string[]} jobs */
-export const work = (jobs) => ({
+  [flow]: jobsOf(['test', 'lint']),
+});
+/** The car's work; `jobs` are those its workflow keeps. @param {string[]} jobs @param {string} flow */
+export const work = (jobs, flow) => ({
   'src/car.mjs': 'export const car = 1;\n',
   'test/car.test.mjs': `test('[${CAR}-a3f9c2] the car works', () => {});\n`,
   [VIEW]: 'SELECT 1 AS one\n',
-  [FLOW]: flow(jobs).replace('npm run test', 'npm run test -- --all'),
+  [flow]: jobsOf(jobs).replace('npm run test', 'npm run test -- --all'),
   [`changelog.d/${CAR}.md`]: `**Change:** feature\n\n- **A car.** It works (#${CAR}).\n`,
 });
 
@@ -55,7 +56,7 @@ export function world(dir) {
   at(dir)('init', '-q', '--bare', '-b', 'main', origin);
   at(dir)('init', '-q', '-b', 'main', repo);
   for (const [k, v] of [['user.name', 't'], ['user.email', 't@example.invalid'], ['commit.gpgsign', 'false']]) for (const g of [git, bare]) g('config', k, v);
-  put(MAIN, 'main');
+  put(mainOf(FLOW), 'main');
   git('remote', 'add', 'origin', origin);
   git('push', '-q', 'origin', 'main', `main:${TRUNK}`);
 
@@ -117,5 +118,10 @@ export function world(dir) {
   const say = (head, states) => {
     ci.world.checks[head] = Object.entries(states).map(([name, state]) => ({ name, state, workflow: 'ci' }));
   };
-  return { repo, git, put, tip, tracker, codeHost, ci, ports: { tracker, codeHost, ci }, prOf: rowOf, prs: () => inner.world.prs, issueOf, file, sh, ran, say };
+  /** For whatever a module would still ask past the ports. */
+  const gh = (args) => {
+    throw new Error(`the walk has no gh: ${args.join(' ')}`);
+  };
+  const push = () => sh('git', ['push', '-q', 'origin', BRANCH]);
+  return { stops: true, flow: FLOW, gh, push, later: () => {}, refuseNext: () => {}, repo, git, put, tip, tracker, codeHost, ci, ports: { tracker, codeHost, ci }, prOf: rowOf, prs: () => inner.world.prs, issueOf, file, sh, ran, say };
 }

@@ -5,7 +5,7 @@
 import crypto from 'node:crypto';
 import { parseArgs } from 'node:util';
 
-import { filingTracker, hostText, issueThere } from '../quality/host.mjs';
+import { filingTracker, goesOnFrom, goesOnIn, hostText, issueThere } from '../quality/host.mjs';
 import { boardOn, setStatusOf } from '../quality/board.mjs';
 import { byVersion, isRetrospective, label, readAll, readTrain, trainOf } from './signal.mjs';
 import { sleepSync } from './gh-bounded.mjs';
@@ -487,13 +487,45 @@ function sourceBody({ issue, comment }, tracker) {
   return found.body;
 }
 
-const me = (tracker) => valueOf(tracker.account()).login;
+/** This account's login, then those the factory wrote by before it had an account of its own. */
+function loginsOf(tracker) {
+  const { login, formerly = [] } = valueOf(tracker.account());
+  return [login, ...formerly];
+}
 
-function readList(train, tracker, login = me(tracker)) {
+/** `own` is written over. `former`, by a login of before, counts until the list's first part says it goes on from it; read after `own`, whose entries win. */
+function readList(train, tracker, [login, ...formerly] = loginsOf(tracker)) {
   const part = (body) => Number(String(body).match(/^<!-- ambulance-decisions(?::(\d+))? -->/)?.[1] ?? 1);
-  return readComments(train, tracker)
-    .filter((c) => c.login === login && isPart(c.body))
+  const parts = readComments(train, tracker)
+    .filter((c) => isPart(c.body))
     .sort((a, b) => part(a.body) - part(b.body));
+  const own = parts.filter((c) => c.login === login);
+  return { own, former: goesOnIn(own[0]?.body) ? [] : parts.filter((c) => c.login !== login && formerly.includes(String(c.login).toLowerCase())) };
+}
+
+const bodiesIn = ({ own, former }) => [...own, ...former].map((c) => c.body);
+
+/** Each part in its own comment, and what was done. The list goes on from the former one only once it stands whole: cut short, a decision would be lost. */
+function writeList(train, tracker, { own, former }, bodies) {
+  const said = bodies.map((body, i) => {
+    const was = own[i];
+    if (was && sameList(was.body, body)) return `part ${i + 1} unchanged`;
+    const text = `${body}${goesOnIn(was?.body)}`;
+    const made = valueOf(was ? tracker.editComment(was.id, text) : tracker.comment(Number(train), text));
+    own[i] = { id: was?.id ?? made.id, body: text };
+    return `part ${i + 1} ${was ? 'edited' : 'posted'}`;
+  });
+  // A part no longer needed goes: left, it would repeat its items' old entries.
+  for (const extra of own.splice(bodies.length)) {
+    valueOf(tracker.deleteComment(extra.id));
+    said.push('a part no longer needed deleted');
+  }
+  if (former.length) {
+    own[0].body += goesOnFrom(former.map((c) => c.url));
+    valueOf(tracker.editComment(own[0].id, own[0].body));
+    said.push(`goes on from ${former.splice(0).length} of an earlier login`);
+  }
+  return said;
 }
 
 /** A comment's place on its issue's page, the one part of its address that a renamed repository keeps. */
@@ -506,7 +538,7 @@ function gather(train, { gh, given, tracker, read }) {
   const { trains } = readAll({ gh, tracker: given, read, want: ambulanceWant(train) });
   const last = lastAmbulance(trains, train);
   const seen = new Set();
-  if (last) for (const c of readList(last.number, tracker)) for (const [anchor] of String(c.body).matchAll(/#[\w-]+/g)) seen.add(anchor);
+  if (last) for (const body of bodiesIn(readList(last.number, tracker))) for (const [anchor] of String(body).matchAll(/#[\w-]+/g)) seen.add(anchor);
   const retros = retroTrains(trains, train, last).map((t) => ({ train: t, comments: readComments(t.number, tracker).filter((c) => isRetrospective(c.body) && !seen.has(anchorOf(c.url))) }));
   return { target, last, blockers: readBlockers(tracker), known: readKnown({ tracker }), retros };
 }
@@ -515,20 +547,11 @@ export function collect(train, { post = false, gh = hostText, tracker: given = u
   const tracker = given ?? filingTracker(gh);
   const g = gather(train, { gh, given, tracker, read });
   const { sections, warnings } = itemsOf(g);
-  const existing = readList(train, tracker);
-  const bodies = renderList({ train, sections, entries: parseList(existing.map((c) => c.body)), refs: parseRefs(existing.map((c) => c.body)), last: g.last, warnings, density: densityOf(sections, density), now });
+  const list = readList(train, tracker);
+  const existing = bodiesIn(list);
+  const bodies = renderList({ train, sections, entries: parseList(existing), refs: parseRefs(existing), last: g.last, warnings, density: densityOf(sections, density), now });
   const result = { train: Number(train), sections, warnings, bodies, last: g.last?.number ?? null, written: [] };
-  if (!post) return result;
-  bodies.forEach((body, i) => {
-    const was = existing[i];
-    if (was && sameList(was.body, body)) return result.written.push(`part ${i + 1} unchanged`);
-    valueOf(was ? tracker.editComment(was.id, body) : tracker.comment(Number(train), body));
-    result.written.push(`part ${i + 1} ${was ? 'edited' : 'posted'}`);
-  });
-  for (const extra of existing.slice(bodies.length)) {
-    valueOf(tracker.deleteComment(extra.id));
-    result.written.push('a part no longer needed deleted');
-  }
+  if (post) result.written = writeList(train, tracker, list, bodies);
   return result;
 }
 
@@ -638,13 +661,14 @@ export function tickLines(text, ticks) {
 /** A new issue is added to the board by hand, its Status set. */
 const onBoard = (number, { gh }) => setStatusOf(number, 'Todo', { gh });
 
-/** A re-run finds what a failed list write left, rather than making a second; another repository's heads carry full references. */
-export function madeBefore(train, { gh = hostText, repo = config().repo, tracker = filingTracker(gh, repo === config().repo ? null : repo), login = me(tracker) } = {}) {
+/** A re-run finds what a failed list write left, rather than making a second; another repository's heads carry full references, and its issues are looked for by the login that writes there too (#2987). */
+export function madeBefore(train, { gh = hostText, repo = config().repo, tracker = filingTracker(gh, repo === config().repo ? null : repo), logins = loginsOf(tracker) } = {}) {
   const T = Number(train);
   const own = repo === config().repo;
   const heads = [`**A car of the Ambulance train #${T}**`, ...[LIST_NAME, OLD_LIST_NAME_496].map((list) => `**Back to the backlog**, from ${list} on the Ambulance train #${T} `)].map((h) => (own ? h : qualify(h, config().repo).text));
   const text = own ? `Ambulance train #${T}` : 'decision list on the Ambulance train';
-  return valueOf(tracker.issues({ state: 'all', author: login, text, limit: 200 }, ['number', 'body']))
+  return logins
+    .flatMap((author) => valueOf(tracker.issues({ state: 'all', author, text, limit: 200 }, ['number', 'body'])))
     .sort((a, b) => a.number - b.number)
     .filter((i) => heads.some((h) => String(i.body ?? '').startsWith(h)))
     .map((i) => ({ number: Number(i.number), car: String(i.body).startsWith(heads[0]), body: String(i.body), ...(own ? {} : { repo }) }));
@@ -712,11 +736,12 @@ export function apply(train, { dryRun = false, gh = hostText, tracker: given = u
   const tracker = given ?? filingTracker(gh);
   const g = gather(T, { gh, given, tracker, read });
   const { sections, warnings } = itemsOf(g);
-  const login = me(tracker);
-  const list = readList(T, tracker, login);
-  if (!list.length) throw new Error(`#${T} has no decision list: run \`collect --train ${T} --post\` first`);
-  const entries = parseList(list.map((c) => c.body));
-  const refs = parseRefs(list.map((c) => c.body));
+  const logins = loginsOf(tracker);
+  const list = readList(T, tracker, logins);
+  const listed = bodiesIn(list);
+  if (!listed.length) throw new Error(`#${T} has no decision list: run \`collect --train ${T} --post\` first`);
+  const entries = parseList(listed);
+  const refs = parseRefs(listed);
   const plan = planApply({ train: T, sections, entries });
   placeSteps(plan.steps, { files, systemRepo });
   const report = { train: T, dryRun, refused: plan.refusals, left: plan.left.map((l) => `${l.item.key}: ${l.why}`), done: [], closed: [], failed: [] };
@@ -728,17 +753,7 @@ export function apply(train, { dryRun = false, gh = hostText, tracker: given = u
   }
   const milestone = issueThere(T, tracker.issue(T, ['milestone'])).milestone;
   // Written again whenever an item is marked: what was done is on it before the next step.
-  const write = () => {
-    const bodies = renderList({ train: T, sections, entries, refs, last: g.last, warnings, density: densityOf(sections), now });
-    bodies.forEach((body, i) => {
-      const was = list[i];
-      if (was && sameList(was.body, body)) return;
-      const said = valueOf(was ? tracker.editComment(was.id, body) : tracker.comment(T, body));
-      list[i] = { id: was?.id ?? said.id, body };
-    });
-    // A part no longer needed goes: left, it would repeat its items' old entries.
-    for (const extra of list.splice(bodies.length)) valueOf(tracker.deleteComment(extra.id));
-  };
+  const write = () => writeList(T, tracker, list, renderList({ train: T, sections, entries, refs, last: g.last, warnings, density: densityOf(sections), now }));
   const ticks = [];
   // No backtick: APPLIED reads it back.
   const record = (items, applied) => {
@@ -774,10 +789,10 @@ export function apply(train, { dryRun = false, gh = hostText, tracker: given = u
       if (step.action === 'car' || step.action === 'backlog') {
         const car = step.action === 'car';
         const repo = step.place?.repo ?? null;
-        made ??= madeBefore(T, { tracker, login });
+        made ??= madeBefore(T, { tracker, logins });
         if (repo && !away.has(repo)) {
           const there = systemTracker ?? filingTracker(gh, repo);
-          made.push(...madeBefore(T, { tracker: there, login, repo }));
+          made.push(...madeBefore(T, { tracker: there, logins: [...new Set([...loginsOf(there), ...logins])], repo }));
           away.set(repo, there);
         }
         const number = madeFor(step, made) ?? createIssue({ title: car ? `${titleOf(step)} (Ambulance #${T})` : step.name ? `Backlog from Ambulance #${T}: ${titleOf(step, 80)}` : titleOf(step, 100), body: car ? carBody(T, step) : backlogBody(T, step), milestone, tracker: repo ? away.get(repo) : tracker, place: step.place });

@@ -54,6 +54,7 @@ Two halves, each counted or not on its own.
 | the half | what happened | its reason starts |
 |---|---|---|
 | Dependabot | no token: `RT_GITHUB_ALERTS_TOKEN` empty, and `gh auth token` not there or not signed in | `not applicable` |
+| Dependabot | with a GitHub App (#2960): the App has not the permission, or its token cannot be made | `not read`, with what mends it |
 | Dependabot | GitHub answers 401, 403 or 404 (the token cannot read the alerts, or they are off) | `not applicable` |
 | Dependabot | another status, GitHub not reached (the network error's code only), no list, more than 50 pages | `did not run` |
 | Dependabot | the read before the tests (#1420): GitHub silent for 60 s, the read failed, or `report/dependabot.json` is not JSON or holds no half | `did not run` |
@@ -64,9 +65,10 @@ Two halves, each counted or not on its own.
 
 ## The token
 
-- **Where it comes from:** the environment's `RT_GITHUB_ALERTS_TOKEN`, or, on a
-  developer's machine, `gh auth token`. In a cloud run, only the read before
-  the tests (below) has it.
+- **Where it comes from:** the environment's `RT_GITHUB_ALERTS_TOKEN`; else, where
+  the deployment has a GitHub App, a token of the App's for this repository's
+  alerts alone (#2960), and `gh` is not asked; else, on a developer's machine,
+  `gh auth token`. In a cloud run, only the read before the tests (below) has it.
 - **In the cloud:** the Secret Manager secret `ci-github-alerts-token`, a
   fine-grained token for this repository only with *Dependabot alerts: read*,
   readable by `ci-tester`. **A person creates it**: no agent creates a secret.

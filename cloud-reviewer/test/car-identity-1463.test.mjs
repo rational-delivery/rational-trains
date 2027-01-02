@@ -8,14 +8,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ENV_FILE, PRODUCT_FILE, REPO_ROOT, OLD_MACHINE_NAMES } from '../../lib/settings.mjs';
-import * as carIdentityModule from '../../train/car-identity.mjs';
-import { carIdentity, checkReport, credentialAnswer, credentialLeaks, ghRefusal, ghRepos, hookScript, KNOWN_SECRETS, laneEnv, pushRefusals, readToken, repoOf, secretNames, SELF } from '../../train/car-identity.mjs';
+import { repoOf } from '../../lib/code-host/remotes.mjs';
+import { passwordUrls } from '../../lib/git-credentials.mjs';
+import { carIdentity, checkReport, credentialAnswer, credentialLeaks, ghRefusal, ghRepos, hookScript, KNOWN_SECRETS, laneEnv, pushRefusals, readToken, secretNames, SELF } from '../../train/car-identity.mjs';
 
-// Read from the module, so the file still loads (and the other tests run) before it exists.
-const passwordUrls = (listing) => {
-  if (typeof carIdentityModule.passwordUrls !== 'function') assert.fail('car-identity.mjs exports no passwordUrls');
-  return carIdentityModule.passwordUrls(listing);
-};
 import { conductorCommand, config } from '../../train/dispatch.mjs';
 import { copySystem } from '../../ci/test/fixtures/product.mjs';
 
@@ -254,7 +250,7 @@ test('#1463 the token file is checked, and never quoted', () => {
     write(f, `${TOKEN}\n`, 0o644);
     assert.throws(() => readToken(f), (e) => /readable by others \(mode 644\)/.test(e.message) && !e.message.includes(TOKEN));
     write(f, `${TOKEN}\nsecond line\n`, 0o600);
-    assert.throws(() => readToken(f), (e) => /does not hold one GitHub token/.test(e.message) && !e.message.includes(TOKEN));
+    assert.throws(() => readToken(f), (e) => /does not hold one token/.test(e.message) && !e.message.includes(TOKEN));
     assert.throws(() => readToken(path.join(dir, 'none')), /cannot be read \(ENOENT\)/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -418,7 +414,7 @@ test("#1463 the conductor's start says the car identity only when it is on", () 
   assert.doesNotMatch(off, /car identity/i);
   const on = start({ RT_CAR_TOKEN_FILE: `~/.config/${OLD_MACHINE_NAMES.dir}/car-token` });
   assert.ok(on.startsWith(off), 'the sentence is added at the end, nothing else moves');
-  assert.match(on, / The car identity \(#1463\) is on, from RT_CAR_TOKEN_FILE: .*node (?:rational-trains\/)?train\/car-identity\.mjs check .*node (?:rational-trains\/)?train\/car-identity\.mjs run -- <command>.*the release queue, every merge and every board write stay yours/);
+  assert.match(on, / The car identity \(#1463\) is on, from RT_CAR_TOKEN_FILE, or .*node (?:rational-trains\/)?train\/car-identity\.mjs check .*node (?:rational-trains\/)?train\/car-identity\.mjs run -- <command>.*the release queue, every merge and every board write stay yours/);
   assert.doesNotMatch(on, /'/);
   assert.equal(start({ RT_CAR_TOKEN_FILE: `~/.config/${OLD_MACHINE_NAMES.dir}/car-token`, RT_PRODUCT_FACTS: 'off' }), off);
 });

@@ -6,6 +6,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { current, MINUTES } from '../ci/ci-status.mjs';
 import { isOf } from '../lib/code-host/port.mjs';
+import { ownLogin } from '../lib/code-host/words.mjs';
+import { ownersNow, refusedAuthor } from './plan-digest.mjs';
+import { goEdit } from './signal.mjs';
 
 const POLL_MS = 30_000;
 const GREEN = new Set(['skipped', 'neutral']);
@@ -15,7 +18,8 @@ const RULE = '`**Allowed red:** <check name>: <why>`';
 /** @typedef {import('../ci/ci-status.mjs').HostCheck} HostCheck */
 /** @typedef {import('../lib/code-host/port.mjs').Ci} Ci */
 /** @typedef {import('../lib/code-host/port.mjs').Registration} Registration */
-/** @typedef {{ name: string, why: string }} Allowance */
+/** `refused`: why the line is no owner's (#2963). @typedef {{ name: string, why: string, refused?: string }} Allowance */
+/** `own`: the factory's own account, null for none. @typedef {{ tracker?: import('../lib/code-host/port.mjs').IssueTracker, owners?: string[] | null, own?: string | null }} Writers */
 /** @typedef {{ now?: () => number, sleep?: (ms: number) => Promise<unknown>, pollMs?: number }} Clock */
 /** @typedef {'green' | 'red' | 'not run' | 'pending'} Outcome */
 /** @typedef {{ checks: HostCheck[] | null, checksWhy: string, registration: Registration | null, registrationWhy: string }} Reading */
@@ -35,6 +39,22 @@ export function allowancesOf(body) {
     const at = rest.indexOf(': ');
     return at > 0 ? { name: rest.slice(0, at).trim().replace(/^`(.+)`$/, '$1'), why: rest.slice(at + 2).trim() } : { name: '', why: rest.trim() };
   });
+}
+
+/**
+ * #2963: who wrote each line, from the body's revisions as the go's author is found: the edit before it was read and lacks the
+ * line. Only an owner's counts. With no account of the factory's own nobody is asked, since the record could not tell.
+ * @param {Allowance[]} lines @param {number} train @param {Writers} o @returns {Allowance[]}
+ */
+function writtenBy(lines, train, { tracker, owners = ownersNow(), own = ownLogin() }) {
+  if (own == null) return lines;
+  const refusal = (/** @type {Allowance} */ a) => {
+    const given = (/** @type {string} */ body) => allowancesOf(body).some((b) => b.name === a.name && b.why === a.why);
+    const { edit, before, unread: why } = goEdit(train, { tracker, given, named: () => null });
+    if (edit && before != null) return refusedAuthor(edit.by, owners, 'written');
+    return `the edit that wrote it was not found${why ? ` (${why})` : ''}`;
+  };
+  return lines.map((a) => ({ ...a, refused: (a.name && refusal(a)) || undefined }));
 }
 
 /** Skipped and neutral pass; a cancelled run was not run. @param {HostCheck} c @returns {Outcome} */
@@ -135,35 +155,37 @@ function judge(r, allowed, minutes) {
   return { holds, waits, through, ignored };
 }
 
-/** @param {{ v: ReturnType<typeof judge>, over: boolean, head: string, train: number }} o */
-function holdError({ v, over, head, train }) {
+/** @param {{ v: ReturnType<typeof judge>, over: boolean, head: string, train: number, refused: Allowance[] }} o */
+function holdError({ v, over, head, train, refused }) {
   const unsettled = over ? v.waits.map((w) => w.end) : v.waits.map((w) => w.now);
   const tail = !over && unsettled.length ? [`not settled yet: ${unsettled.join(', ')}`] : unsettled;
-  return new Error(`the checks on the merge candidate ${short(head)} hold its merge into main: ${[...v.holds, ...tail].join('; ')}. Only the owner's ${RULE} line on train #${train} lets one through (#2155)`);
+  return new Error(`the checks on the merge candidate ${short(head)} hold its merge into main: ${[...v.holds, ...tail].join('; ')}. ${refused.map((a) => `The line for ${a.name} is ignored, ${a.refused}. `).join('')}Only the owner's ${RULE} line on train #${train} lets one through (#2155)`);
 }
 
 /**
  * Reads the candidate's checks until one not allowed fails or was not run, every one has registered and settled, or
  * `minutes` pass; a dry run reads once. Throws the hold, naming each check, its URL and the commit; returns what the
  * owner's lines let through, for the release comment.
- * @param {{ pr: number, train: number, head: string, ci: Ci, readBody: (train: number) => string, log: (line: string) => void, dryRun?: boolean, minutes?: number, clock?: Clock }} o
+ * @param {{ pr: number, train: number, head: string, ci: Ci, readBody: (train: number) => string, log: (line: string) => void, dryRun?: boolean, minutes?: number, clock?: Clock } & Writers} o
  * @returns {Promise<string[]>}
  */
-export async function checkRedChecks({ pr, train, head, ci, readBody, log, dryRun = false, minutes = MINUTES, clock = {} }) {
+export async function checkRedChecks({ pr, train, head, ci, readBody, log, dryRun = false, minutes = MINUTES, clock = {}, ...writers }) {
   const { now = Date.now, sleep = delay, pollMs = POLL_MS } = clock;
   /** @type {Allowance[]} */
-  let allowed;
+  let lines;
   try {
-    allowed = allowancesOf(readBody(train));
+    lines = writtenBy(allowancesOf(readBody(train)), train, writers);
   } catch (error) {
     throw new Error(`the checks on the merge candidate ${short(head)}: train #${train}'s **Allowed red:** lines could not be read (${said(error)}); nothing was released`);
   }
+  const [allowed, refused] = [lines.filter((a) => !a.refused), lines.filter((a) => a.refused)];
+  for (const a of refused) log(`== Allowed red: the line for ${a.name} is ignored, ${a.refused}`);
   const until = now() + (dryRun ? 0 : minutes * 60_000);
   for (let told = false; ; told = true) {
     const v = judge(readAt(ci, pr, head), allowed, minutes);
     const over = now() >= until && !dryRun;
     const blocking = over ? v.waits.filter((w) => !w.allowedRun) : v.waits;
-    if (v.holds.length || (over && blocking.length)) throw holdError({ v: { ...v, waits: blocking }, over, head, train });
+    if (v.holds.length || (over && blocking.length)) throw holdError({ v: { ...v, waits: blocking }, over, head, train, refused });
     if (!v.waits.length || over || dryRun) return letThrough({ v, over, allowed, head, dryRun, minutes, log });
     if (!told) log(`== waiting up to ${minutes} min for the checks on ${short(head)} to register and settle: ${v.waits.map((w) => w.now).join('; ')}`);
     await sleep(Math.min(pollMs, until - now()));

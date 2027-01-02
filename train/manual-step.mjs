@@ -14,7 +14,7 @@ import { AUTOPILOT_SAID } from './autopilot.mjs';
 import { changedMeanwhile, ingestSteps, openSteps, placeOf, readCloseOuts, readJournal, trackerOf, writeCloseOut } from './render.mjs';
 import { closeIfDone } from './close-out-close.mjs';
 import { hostRunner } from './gh-bounded.mjs';
-import { autopilotNow, ownersNow } from './plan-digest.mjs';
+import { autopilotNow, ownersNow, ownersSaid } from './plan-digest.mjs';
 import { kindNote, kindOf, outsideKinds } from './step-kind.mjs';
 import { moveStatus } from '../quality/statuses.mjs';
 import { isMain } from '../lib/main.mjs';
@@ -89,7 +89,7 @@ function chatWhy(s, chat, owners) {
   const who = identity(chat.owner);
   if (!who) throw new Error(`--by: "${chat.owner}" is no login`);
   const refused = notOwner(who, owners);
-  if (refused) throw new Error(`${refused} is not one of RT_OWNERS (${owners?.join(', ')}): only an owner's word clears a tripwire`);
+  if (refused) throw new Error(`${refused} is not one of RT_OWNERS (${ownersSaid(owners)}): only an owner's word clears a tripwire`);
   const words = String(chat.words ?? '').replace(/\s+/g, ' ').trim();
   if (!words) throw new Error("--said: the owner's words, quoted, are the clearing");
   const when = new Date(chat.at);

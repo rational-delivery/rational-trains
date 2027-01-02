@@ -10,6 +10,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { portsAt, productHost, valueOf } from '../lib/code-host/hosts.mjs';
+import { ownLogin } from '../lib/code-host/words.mjs';
 import { config } from '../lib/config.mjs';
 import { isMain } from '../lib/main.mjs';
 import { readJson, stateDir } from '../lib/files.mjs';
@@ -32,9 +33,9 @@ import { predictTrips, scopeValue } from './tripwire-scope.mjs';
 import { normalTouches, plannedTouches } from './release-queue.mjs';
 import { doneValues } from './done-ids.mjs';
 import { authorityEdit, bodiesAt, byVersion, goEdit, readInputs, readLedger, readTails, stateFile } from './signal.mjs';
-import { CARS, digestOf, GO_EDIT, GO_FOLDED, GRANT, grantValue, immutable, ownersNow, PLAN as GO_PLAN, planNow, refusedAuthor, SUBS_CLOSED, unestablishedValue } from './plan-digest.mjs';
+import { AUTHORITY_CHAT, AUTHORITY_GRANT, CARS, digestOf, GO_CHAT, GO_EDIT, GO_FOLDED, GRANT, grantValue, immutable, ownersNow, PLAN as GO_PLAN, planNow, refusedAuthor, SUBS_CLOSED, unestablishedValue } from './plan-digest.mjs';
 import { AUTHORITY_EDIT, authorityRead, authorityValues, goComplete } from './authority.mjs';
-import { AUTHORITY_CHAT, chatEdit, chatValue, GO_CHAT } from './go-record.mjs';
+import { chatEdit, chatValue, typedEdit } from './go-record.mjs';
 import { stopOf, stopValues } from './status/go-wait.mjs';
 import { MARK as REVIEWS_READ, REVIEW, reviewValues } from './status/closeout-reviews.mjs';
 import { diffFromInputs, diffValues } from './status/diff-inputs.mjs';
@@ -186,9 +187,9 @@ export async function readRoad({ gh = onceEach(tickGh), ports = undefined, board
 /**
  * #1592: how the go is read: `since` the last whole read less a margin, `configFile` the configuration's run (none, and
  * no snapshot is established), `saveRun` false where the run is read and never written, the readers of the edits, and
- * RT_OWNERS, whose go alone is established (#1979).
+ * RT_OWNERS, whose go alone is established (#1979), and the factory's own account, which may record one given in chat (#2963).
  * @typedef {{ since?: number | null, configFile?: string | null, saveRun?: boolean, nowMs?: number, editsImpl?: typeof goEdit, bodiesImpl?: typeof bodiesAt,
- *   recorded?: (trains: number[]) => Promise<Record<string, any>[]>, owners?: string[] | null, authorityImpl?: typeof goEdit }} GoRead
+ *   recorded?: (trains: number[]) => Promise<Record<string, any>[]>, owners?: string[] | null, own?: string | null, authorityImpl?: typeof goEdit }} GoRead
  */
 
 /**
@@ -211,26 +212,26 @@ function mustHavePlan(inputs, train) {
 }
 
 /** @param {GoRead | undefined} o @param {{ tracker: Ports['tracker'], kept: Record<string, string> | null, inherited: Record<string, unknown> | null }} c */
-function goContext({ since = null, configFile = null, saveRun = true, nowMs = Date.now(), editsImpl, bodiesImpl, owners = ownersNow(), authorityImpl } = {}, { tracker, kept, inherited }) {
+function goContext({ since = null, configFile = null, saveRun = true, nowMs = Date.now(), editsImpl, bodiesImpl, owners = ownersNow(), own = ownLogin(), authorityImpl } = {}, { tracker, kept, inherited }) {
   const edits = editsImpl ?? ((/** @type {number} */ n, /** @type {any} */ o) => goEdit(n, { tracker, ...o }));
   const authority = authorityImpl ?? ((/** @type {number} */ n, /** @type {any} */ o) => authorityEdit(n, { tracker, ...o }));
-  return { kept, since, inherited, owners, steady: steadySince(configFile, inherited, nowMs, saveRun), editsImpl: edits, authorityImpl: authority, bodiesImpl: bodiesImpl ?? ((/** @type {number[]} */ cars, /** @type {string} */ at) => bodiesAt(cars, at, { tracker })) };
+  return { kept, since, inherited, owners, own, steady: steadySince(configFile, inherited, nowMs, saveRun), editsImpl: edits, authorityImpl: authority, bodiesImpl: bodiesImpl ?? ((/** @type {number[]} */ cars, /** @type {string} */ at) => bodiesAt(cars, at, { tracker })) };
 }
 
 /** @param {Inputs[number]} t @param {ReturnType<typeof readTrain> | null} issue @param {string | null | undefined} state @param {ReturnType<typeof goContext>} go */
 const grantFor = (t, issue, state, go) => ('go' in t ? grantRead(t.train, { ...go, boxes: t.go ?? null, state, subs: issue?.cars ?? null, closed: closedOf(issue) }) : undefined);
 
 /** #1981: Authority, read beside the go. @param {Inputs[number]} t @param {string | null | undefined} state @param {ReturnType<typeof goContext>} go */
-const authorityFor = (t, state, go) => ('go' in t ? authorityRead(t.train, { boxes: t.go ?? null, state, kept: go.kept, since: go.since, edits: (n, o) => withChat(go.authorityImpl(n, o)) }) : undefined);
+const authorityFor = (t, state, go) => ('go' in t ? authorityRead(t.train, { boxes: t.go ?? null, state, kept: go.kept, since: go.since, edits: (n, o) => withChat(typed(n, go.authorityImpl(n, o), { ...go, rows: [AUTHORITY_GRANT, AUTHORITY_CHAT], impl: go.authorityImpl, authority: true }), go) }) : undefined);
 
-/** #2302: Authority's approving edit, named for the owner whose word in chat handed over the merges. @param {any} e */
-const withChat = (e) => (e?.edit && !e.known && e.body != null ? { ...e, edit: chatEdit(e, { authority: true }) } : e);
+/** #2302: Authority's approving edit, named for the owner whose word in chat handed over the merges. @param {any} e @param {Pick<ReturnType<typeof goContext>, 'own' | 'owners'>} go */
+const withChat = (e, { own, owners }) => (e?.edit && !e.known && e.body != null ? { ...e, edit: chatEdit(e, { authority: true, own, owners }) } : e);
 
-/** #2302: a chat go's record, beside the grant it names, on the tick that first reads its edit. @param {string} prefix @param {import('./go-record.mjs').ChatEdit | null | undefined} edit @param {string | null} [digest] @returns {[string, string][]} */
-const chatRows = (prefix, edit, digest = null) => (edit?.chat ? [[`${prefix}${edit.id}`, chatValue(edit.chat, digest)]] : []);
+/** #2302: a chat go's record, beside the grant it names: on the tick that first reads its edit, and where the state file lost it (#2987). @param {string} prefix @param {import('./go-record.mjs').ChatEdit | null | undefined} edit @param {string | null} [digest] @returns {[string, string][]} */
+const chatRows = (prefix, edit, digest = edit?.digest ?? null) => (edit?.chat ? [[`${prefix}${edit.id}`, chatValue(edit.chat, digest)]] : []);
 
-/** Authority's rows, and its chat record beside a grant read for the first time. @param {import('./authority.mjs').Read | undefined} a */
-const authorityRows = (a) => [...authorityValues(a), ...(a?.known ? [] : chatRows(AUTHORITY_CHAT, a?.edit))];
+/** Authority's rows, and its chat record. @param {import('./authority.mjs').Read | undefined} a */
+const authorityRows = (a) => [...authorityValues(a), ...chatRows(AUTHORITY_CHAT, a?.edit)];
 
 /**
  * Since when (ms) the configuration has read as it reads now, the run kept in `file`; never, with no file. Only a tick saves the run (#1718 L5).
@@ -255,15 +256,25 @@ function steadySince(file, inherited, nowMs, save) {
 
 /** #1718 S1: the edit an unread tick read, kept in the state file alone (never a row) so the next tick still knows its grant. */
 const GO_SEEN = 'go_seen';
+/** #2963: kept as GO_SEEN is: a tick that asks each account for its type has read this train's grants. */
+const GO_TYPED = 'go_typed';
+/** What it says once both authors were read; the `yes` of before #2987 was written whether they were or not. */
+const BOTH_READ = 'both';
+
+/** A recorded grant's edit with its author's type, asked until it is read. @param {number} train @param {any} e @param {{ kept: Record<string, string> | null, rows: [string, string], impl: typeof goEdit, own: string | null, owners: string[] | null, authority?: boolean }} o */
+function typed(train, e, { kept, rows, impl, own, owners, authority }) {
+  const [row, chat] = rows.map((prefix) => kept?.[`${train}|${prefix}${e.edit?.id}`]);
+  return typedEdit(e, { row, chat, own, owners, authority, again: () => (kept?.[`${train}|${GO_TYPED}`] === BOTH_READ ? null : /** @type {any} */ (impl(train, {}))) });
+}
 
 /**
  * #1592: the go as this tick reads it; undefined for a train running since before the go was recorded, or off the road.
  * @param {number} train
  * @param {{ boxes: { name: string, ticked: boolean }[] | null, state: string | null | undefined, kept: Record<string, string> | null, since: number | null, steady: number,
- *   subs: number[] | null, closed: number[] | null, inherited: Record<string, unknown> | null, owners: string[] | null, editsImpl: typeof goEdit, bodiesImpl: typeof bodiesAt }} o
+ *   subs: number[] | null, closed: number[] | null, inherited: Record<string, unknown> | null, owners: string[] | null, own: string | null, editsImpl: typeof goEdit, bodiesImpl: typeof bodiesAt }} o
  * @returns {Grant | undefined}
  */
-function grantRead(train, { boxes, state, kept, since, steady, subs, closed, inherited, owners, editsImpl, bodiesImpl }) {
+function grantRead(train, { boxes, state, kept, since, steady, subs, closed, inherited, owners, own, editsImpl, bodiesImpl }) {
   const known = kept?.[`${train}|${GO_EDIT}`];
   if (!['draft', 'ready'].includes(String(state)) && !(state === 'running' && known)) return undefined;
   if (!goComplete(boxes)) return { edit: null };
@@ -271,7 +282,7 @@ function grantRead(train, { boxes, state, kept, since, steady, subs, closed, inh
   const id = [known, kept?.[`${train}|${GO_SEEN}`]].find(recorded) ?? null;
   let e;
   try {
-    e = editsImpl(train, { known: id, grant: id == null ? null : kept?.[`${train}|${GRANT}${id}`], since });
+    e = typed(train, editsImpl(train, { known: id, grant: id == null ? null : kept?.[`${train}|${GRANT}${id}`], since }), { kept, rows: [GRANT, GO_CHAT], impl: editsImpl, own, owners });
   } catch (error) {
     return { unread: messageOf(error) };
   }
@@ -279,7 +290,7 @@ function grantRead(train, { boxes, state, kept, since, steady, subs, closed, inh
   // #1718 C9/L6: a known grant passes G, and a digest go is checked, only on a tick that read the plan.
   if (!subs || inherited == null) return { unread: "the train's issue or configuration could not be read", seen: e.edit.id };
   if (e.known || recorded(e.edit.id)) return { edit: e.edit, known: true, folded: e.folded ?? foldedBefore(train, e.edit.id, kept) };
-  const edit = chatEdit(/** @type {any} */ (e));
+  const edit = chatEdit(/** @type {any} */ (e), { own, owners });
   const refused = refusedAuthor(edit.by, owners);
   if (refused) return { edit, why: refused };
   if (e.digest) return { edit, explicit: e.digest };
@@ -561,7 +572,7 @@ function grantValues(g, projected) {
   if (g.unread || !g.edit) return [[GO_EDIT, g.unread ? (g.row ?? 'unread') : 'none']];
   /** @type {[string, string]} */
   const head = [GO_EDIT, g.edit.id];
-  if (g.known) return [head, [GO_FOLDED, g.folded ?? 'none']];
+  if (g.known) return [head, [GO_FOLDED, g.folded ?? 'none'], ...chatRows(GO_CHAT, g.edit)];
   const edit = { at: String(g.edit.at), by: g.edit.by ?? null };
   const live = g.explicit ? planNow(projected()) : null;
   const plan = live ? (digestOf(live) === g.explicit ? live : null) : g.plan;
@@ -638,7 +649,7 @@ export async function ingestInputs({ saveRun, read = (kept) => readRoad({ kept, 
   const grants = Object.entries(had).filter(([key]) => immutable(key.slice(key.indexOf('|') + 1)));
   // #1718 C8: a tick that read no go (a State outside draft, ready and running) keeps the one in force, so its withdrawal is still said.
   const goEdits = Object.entries(had).filter(([key]) => key.endsWith(`|${GO_EDIT}`) || key.endsWith(`|${AUTHORITY_EDIT}`));
-  const next = JSON.stringify({ ...unreadOf(values, had), ...seenOf(inputs, had), ...Object.fromEntries(goEdits), ...Object.fromEntries(values.map((v) => [keyOf(v), v.value])), ...Object.fromEntries(grants) });
+  const next = JSON.stringify({ ...unreadOf(values, had), ...seenOf(inputs, had), ...typedOf(inputs, had), ...Object.fromEntries(goEdits), ...Object.fromEntries(values.map((v) => [keyOf(v), v.value])), ...Object.fromEntries(grants) });
   const stamped = stampRead(path.join(path.dirname(file), READ_STAMP), saidAt);
   if (next === JSON.stringify(seen)) return { written, unsaved: stamped };
   try {
@@ -647,6 +658,13 @@ export async function ingestInputs({ saveRun, read = (kept) => readRoad({ kept, 
   } catch (error) {
     return { written, unsaved: `${file} was not saved (${messageOf(error)}), so the next tick may write the same values again` };
   }
+}
+
+/** Each train's GO_TYPED, once its go and Authority were both read, and who gave each (#2987). @param {Inputs} inputs @param {Record<string, string>} had @returns {Record<string, string>} */
+function typedOf(inputs, had) {
+  const asked = (/** @type {{ unread?: string, edit?: import('./go-record.mjs').ChatEdit | null } | undefined} */ g) => !g?.unread && !g?.edit?.untyped;
+  const read = inputs.filter((t) => had[`${t.train}|${GO_TYPED}`] === BOTH_READ || (t.authority && asked(t.grant) && asked(t.authority)));
+  return Object.fromEntries(read.map((t) => [`${t.train}|${GO_TYPED}`, BOTH_READ]));
 }
 
 /** #1718 S1: each train's GO_SEEN, kept while its go reads unread or not at all. @param {Inputs} inputs @param {Record<string, string>} had */

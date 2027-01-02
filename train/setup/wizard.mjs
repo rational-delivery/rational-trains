@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
+import { Writable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -14,6 +15,7 @@ import { readJson } from '../../lib/files.mjs';
 import { checkoutRoot, ConfigError, ENV_FILE, homePath, isMainModule, loadSettings, nearest, parseRemote, REGISTRY, REPO_ROOT, stateFolder } from '../../lib/settings.mjs';
 import { SYSTEM_FOLDER, systemPrefix } from '../../lib/system-root.mjs';
 import { hostFor, portsAt, valueOf } from '../../lib/code-host/hosts.mjs';
+import { ownGitEnv } from '../../lib/code-host/own-git.mjs';
 import { FACTS_BRANCH } from '../wizard-changes.mjs';
 
 export const STEPS_DIR = fileURLToPath(new URL('steps', import.meta.url));
@@ -31,11 +33,12 @@ const USAGE = `usage: node ${systemPrefix()}train/setup/wizard.mjs [--plan] [--a
  * @typedef {{ status: number | null, stdout: string, stderr: string }} RunResult
  * @typedef {{ root: string | null, home: string, env: Record<string, string | undefined>, dryRun: boolean, tty: boolean,
  *   run: (file: string, args: string[], o?: { timeoutMs?: number, env?: Record<string, string | undefined> }) => RunResult, gh: import('../../lib/code-host/hosts.mjs').Runner, host?: import('../../lib/code-host/hosts.mjs').Adapter,
- *   say: (line: string) => void, ask: (question: string) => Promise<boolean>, prompt: (question: string) => Promise<string | null>,
- *   settings: (env?: Record<string, string | undefined>) => import('../../lib/settings.mjs').Settings }} Io  prompt: null once the input ends (Ctrl+D, Ctrl+C)
- * @typedef {{ id: string, text: string, default?: unknown, why?: string, valid?: RegExp | ((value: string) => boolean), consent?: boolean, lateDefault?: boolean, current?: string, essential?: boolean, fresh?: boolean, invalid?: string, was?: Readonly<Record<string, string>> }} Question  current: the value already set, which an unanswered question keeps (#687); essential: a quick start asks it too (#669); fresh: only an answer given to this run counts, never one kept from an earlier run (#2599); invalid: why `valid` refuses an answer; was: the words an answer had before, each with today's, read from a file (#2869)
+ *   say: (line: string) => void, note?: (line: string) => void, ask: (question: string) => Promise<boolean>, prompt: (question: string, o?: Prompting) => Promise<string | null>,
+ *   settings: (env?: Record<string, string | undefined>) => import('../../lib/settings.mjs').Settings }} Io  note: said at once, beside the report, while a step waits for the person; prompt: null once the input ends (Ctrl+D, Ctrl+C)
+ * @typedef {{ hidden?: boolean, signal?: AbortSignal }} Prompting  hidden: what is typed is not shown; signal: gives the question up
+ * @typedef {{ id: string, text: string, default?: unknown, why?: string, valid?: RegExp | ((value: string) => boolean), consent?: boolean, lateDefault?: boolean, current?: string, essential?: boolean, fresh?: boolean, invalid?: string, was?: Readonly<Record<string, string>>, when?: { question: string, is: readonly string[] } }} Question  current: the value already set, which an unanswered question keeps (#687); essential: a quick start asks it too (#669); fresh: only an answer given to this run counts, never one kept from an earlier run (#2599); invalid: why `valid` refuses an answer; was: the words an answer had before, each with today's, read from a file (#2869); when: asked only where that question of the same step has one of these answers (#2966)
  * @typedef {{ id: string, kind: string, argv: string[], why?: string, timeoutMs?: number, chained?: boolean }} Command  kind: whose consent, never whose identity; every command runs as the operator's gcloud account, never RT_GCP_ACCOUNT (#523); chained: runs only once the command before it ran (#1870)
- * @typedef {{ lines: { mark: string, text: string }[], status: number, commands?: Command[], planned?: Record<string, string>, next?: { what: string, step: string | null, tool?: string[], argv?: string[], unless?: string }[], detail?: string[], stage?: string }} Applied  planned: what the step would write, read by the steps after it in a dry run (#591); next: items another step repairs, null the system's own code (#688), or the command that makes them (#723), dropped once the step's command `unless` ran (#2305); detail: a tool's own lines, kept for --json alone (#685); stage: a round done, said in place of "not finished" (#1105)
+ * @typedef {{ lines: { mark: string, text: string }[], status: number, commands?: Command[], planned?: Record<string, string>, next?: { what: string, step: string | null, tool?: string[], argv?: string[], unless?: string }[], detail?: string[], stage?: string, reread?: string[] }} Applied  planned: what the step would write, read by the steps after it in a dry run (#591); next: items another step repairs, null the system's own code (#688), or the command that makes them (#723), dropped once the step's command `unless` ran (#2305); detail: a tool's own lines, kept for --json alone (#685); stage: a round done, said in place of "not finished" (#1105); reread: steps whose reading this one changed (#2966), one already run to run again, so it may only read
  * @typedef {{ step: string | null, what: string, whose: keyof typeof WHOSE, command: string }} Next
  * @typedef {{ facts: Record<string, unknown>, steps: string[], done?: Record<string, { status: number, bad: string[] }> }} Ctx
  * @typedef {{ id: string, title: string, detect: (io: Io, ctx: Ctx) => unknown, questions: (facts: any, ctx: Ctx) => Question[],
@@ -58,18 +61,23 @@ export async function loadSteps(dir = STEPS_DIR) {
   return steps;
 }
 
-/** @param {string} question @returns {Promise<string | null>} */
-async function prompt(question) {
-  const rl = createInterface({ input: process.stdin, output: process.stderr });
+const UNSEEN = () => new Writable({ write: (_chunk, _encoding, done) => done() });
+
+/** @param {string} question @param {Prompting} [o] @returns {Promise<string | null>} */
+async function prompt(question, { hidden = false, signal } = {}) {
+  // A terminal's own echo is off only while readline reads it as one, so a hidden question is asked after that.
+  const rl = createInterface({ input: process.stdin, output: hidden ? UNSEEN() : process.stderr, ...(hidden && { terminal: Boolean(process.stdin.isTTY) }) });
+  if (hidden) process.stderr.write(question);
   try {
     return await /** @type {Promise<string | null>} */ (
       new Promise((resolve) => {
         rl.once('close', () => resolve(null));
-        rl.question(question).then(resolve, () => resolve(null));
+        rl.question(question, { signal }).then(resolve, () => resolve(null));
       })
     );
   } finally {
     rl.close();
+    if (hidden) process.stderr.write('\n');
   }
 }
 
@@ -86,11 +94,20 @@ export function wizardIo({ root, host }) {
     dryRun: false,
     tty: Boolean(process.stdin.isTTY && process.stdout.isTTY),
     run: (file, args, { timeoutMs = 30_000, env: own } = {}) => {
-      const r = spawnSync(file, args, { encoding: 'utf8', timeout: timeoutMs, ...(own ? { env: { ...env, ...own } } : {}), stdio: ['ignore', 'pipe', 'pipe'] });
+      let given = own ? { ...env, ...own } : env;
+      try {
+        // Read at each command: a step may have connected the account since the last.
+        given = ownGitEnv({ env: given, settings: () => settings(given), cwd: root ?? REPO_ROOT, unread: true });
+      } catch (error) {
+        if (!(error instanceof ConfigError)) throw error;
+        if (file === 'git') return { status: 1, stdout: '', stderr: error.message };
+      }
+      const r = spawnSync(file, args, { encoding: 'utf8', timeout: timeoutMs, env: given, stdio: ['ignore', 'pipe', 'pipe'] });
       return { status: r.error ? null : r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
     },
     gh: (args, input, opts) => hostFor({ host, settings }).runner(args, input, opts),
     say: (line) => console.log(line),
+    note: (line) => console.error(line),
     ask: async (question) => /^y(es)?$/i.test((await prompt(question))?.trim() ?? ''),
     prompt,
     settings,
@@ -189,15 +206,30 @@ export function choicesOf(q) {
   return !words ? null : words.includes('yes') && words.includes('no') ? ['yes', 'no'] : words;
 }
 
+/** @param {{ step: Step, questions: Question[] }[]} asked @returns {Map<string, Question>} by `<step>.<question>` */
+const knownOf = (asked) => new Map(asked.flatMap(({ step, questions }) => questions.map((q) => /** @type {[string, Question]} */ ([`${step.id}.${q.id}`, q]))));
+
 /** A quick start keeps a set value and a safe default; consent and a question with no default are never defaulted. @param {Question} q */
 export const quickAsks = (q) => q.current == null && Boolean(q.essential || q.consent || (q.default == null && !q.lateDefault));
 
+/** #2966: whether a question's `when` holds, by the answer its step's other question has or keeps. @param {string} name @param {Question} q @param {Map<string, Question>} known @param {Record<string, unknown>} answers */
+function meant(name, q, known, answers) {
+  if (!q.when) return true;
+  const on = `${name.split('.')[0]}.${q.when.question}`;
+  const other = known.get(on);
+  return q.when.is.includes(String(answers[on] ?? other?.current ?? other?.default));
+}
+
 /**
+ * A question that waits for another one still open is open too, and settled by it as the person answers.
  * @param {{ step: Step, questions: Question[] }[]} asked @param {Record<string, unknown>} answers @param {boolean} [quick]
  * @returns {{ name: string, q: Question, progress: { step: number, steps: number, question: number, questions: number } }[]}
  */
 function openQuestions(asked, answers, quick = false) {
-  const open = asked.flatMap(({ step, questions }, n) => questions.filter((q) => !(`${step.id}.${q.id}` in answers) && (!quick || quickAsks(q))).map((q) => ({ name: `${step.id}.${q.id}`, q, step: n + 1 })));
+  const known = knownOf(asked);
+  const asks = (/** @type {string} */ name, /** @type {Question} */ q) => !(name in answers) && (!quick || quickAsks(q));
+  const waits = (/** @type {string} */ name) => known.has(name) && asks(name, /** @type {Question} */ (known.get(name)));
+  const open = asked.flatMap(({ step, questions }, n) => questions.map((q) => ({ name: `${step.id}.${q.id}`, q, step: n + 1 }))).filter(({ name, q }) => asks(name, q) && (meant(name, q, known, answers) || waits(`${name.split('.')[0]}.${q.when?.question}`)));
   return open.map(({ step, ...o }, k) => ({ ...o, progress: { step, steps: asked.length, question: k + 1, questions: open.length } }));
 }
 
@@ -370,6 +402,16 @@ function keepAnswers(io, was, mine, answers, finished) {
   }
 }
 
+/** The questions in their turn, each once what stands before it is answered: one that waits for another answer is left out. @param {ReturnType<typeof openQuestions>} open @param {(o: { name: string, q: Question }) => boolean} stands */
+function* inTurn(open, stands) {
+  let question = 0;
+  for (const [i, o] of open.entries()) {
+    if (!stands(o)) continue;
+    question += 1;
+    yield { ...o, question, questions: question + open.slice(i + 1).filter(stands).length };
+  }
+}
+
 /**
  * Nothing is applied before every question is answered, nor for real before the person's yes to the dry run.
  * @param {Io} io @param {string[]} argv @param {{ io?: Io, steps?: Step[] }} o @param {ReturnType<typeof openQuestions>} open
@@ -379,20 +421,22 @@ function keepAnswers(io, was, mine, answers, finished) {
 async function converse(io, argv, o, open, known, kept, say, quick, last) {
   const keys = keyRefusals(Object.fromEntries(open.map(({ name }) => [name, ''])));
   if (keys.length) return refuse(io, keys, KEYS_FIX);
-  const keep = open.filter(({ name, q }) => q.current != null || Object.hasOwn(last, name)).length;
-  const ask = open.length - keep;
+  /** @type {Record<string, string>} */
+  const answers = {};
+  const stands = (/** @type {{ name: string, q: Question }} */ { name, q }) => meant(name, q, known, { ...last, ...answers });
+  const first = open.filter(stands);
+  const keep = first.filter(({ name, q }) => q.current != null || Object.hasOwn(last, name)).length;
+  const ask = first.length - keep;
   const rest = quick ? ` The other ${quick} keep their defaults or the values already set, each shown in the dry run.` : '';
   say(`${quick == null ? '' : 'Quick start: '}${ask || 'No'} question${ask === 1 ? '' : 's'} to answer${keep ? ` and ${keep} set value${keep === 1 ? '' : 's'} to keep or change` : ''}, then a dry run: nothing is written${io.dryRun ? '' : ' before your yes'}.${rest}`);
   for (const { name, by } of kept) say(`${keepLine(name, by)}, not asked`);
-  /** @type {Record<string, string>} */
-  const answers = {};
-  for (const { name, q, progress } of open) {
+  for (const { name, q, progress, question, questions } of inTurn(open, stands)) {
     const choices = choicesOf(q);
     const words = choices && `${choices.slice(0, -1).join(', ')} or ${choices.at(-1)}`;
     const was = Object.hasOwn(last, name) ? String(last[name]) : null;
     const enter = was != null ? `Enter keeps your last answer (${was})` : q.current != null ? `Enter: Keep current (${q.current})` : q.default == null ? 'Enter leaves it unanswered' : `Enter keeps ${q.default}`;
     say('');
-    say(`Step ${progress.step} of ${progress.steps} · question ${progress.question} of ${progress.questions}`);
+    say(`Step ${progress.step} of ${progress.steps} · question ${question} of ${questions}`);
     say(q.text);
     if (q.why) say(`  (${q.why})`);
     say(`  ${q.consent && q.current == null && was == null ? `${words ?? 'your answer'}: this one needs your own answer` : [words, enter].filter(Boolean).join('; ')}`);
@@ -427,7 +471,9 @@ async function converse(io, argv, o, open, known, kept, say, quick, last) {
  * @typedef {{ step: Step, facts: unknown, questions: Question[], settles: Record<string, string> }} Asked
  * @typedef {{ steps: Step[], ctx: Ctx, asked: Asked[], known: Map<string, Question>, last: Record<string, unknown>, open: ReturnType<typeof openQuestions>,
  *   defaulted: { name: string, q: Question }[], kept: { name: string, by: string }[] }} Read
- * @typedef {{ io: Io, offered: Set<string>, stages: string[], unfinished: string[], next: Next[], report: object[] }} Tally
+ * @typedef {{ status: number, bad: string[], left: string[], stage: string | null, next: (Next & { joins?: boolean })[], report: object }} Told  one step's part; joins: put with an earlier entry of its command
+ * @typedef {{ io: Io, offered: Set<string>, told: Map<string, Told> }} Tally  told: by step, so that one read again takes its own place (#2966)
+ * @typedef {{ stages: string[], unfinished: string[], next: Next[], report: object[] }} Summed
  */
 
 /** @param {string[]} argv @returns {Values | null} null: usage */
@@ -554,7 +600,7 @@ function questionsOf(w, asked, known) {
   // #1248: a conversation under --only asks its step again, Enter keeping the last run's answer
   const last = values.only && io.tty && keeps && !values.answers && !o.answers && !values.json ? Object.fromEntries(Object.entries(earlier).filter(([name]) => known.has(name) && !known.get(name)?.fresh)) : {};
   const open = openQuestions(asked, Object.fromEntries(Object.entries(answers).filter(([name]) => !Object.hasOwn(last, name))), Boolean(values.quick));
-  const defaulted = values.quick ? asked.flatMap(({ step, questions }) => questions.filter((q) => !(`${step.id}.${q.id}` in answers) && !quickAsks(q)).map((q) => ({ name: `${step.id}.${q.id}`, q }))) : [];
+  const defaulted = values.quick ? asked.flatMap(({ step, questions }) => questions.filter((q) => !(`${step.id}.${q.id}` in answers) && !quickAsks(q) && meant(`${step.id}.${q.id}`, q, known, answers)).map((q) => ({ name: `${step.id}.${q.id}`, q }))) : [];
   const kept = asked.flatMap(({ step, questions, settles }) => Object.entries(settles).filter(([id]) => !questions.some((q) => q.id === id)).map(([id, by]) => ({ name: `${step.id}.${id}`, by })));
   return { last, open, defaulted, kept };
 }
@@ -569,7 +615,7 @@ async function readSteps(w) {
   const steps = values.only ? all.filter((s) => s.id === values.only) : all;
   if (!steps.length) return refuse(io, [`--only ${values.only}: no such step${nearestOf(String(values.only), all.map((s) => s.id))}`], listed);
   const { ctx, asked, bySteps } = await detectAll(io, steps);
-  const known = new Map(asked.flatMap(({ step, questions }) => questions.map((q) => /** @type {[string, Question]} */ ([`${step.id}.${q.id}`, q]))));
+  const known = knownOf(asked);
   const ran = new Set(steps.map((s) => s.id));
   // An answer given now to a question nobody asks is still refused, below.
   for (const name of keeps ? Object.keys(earlier) : []) if (!Object.hasOwn(fresh, name) && ran.has(name.split('.')[0]) && outdated(name, known, bySteps)) delete answers[name];
@@ -600,7 +646,7 @@ function showPlan(w, read, moved) {
       id: step.id,
       title: step.title,
       facts: scrub(facts, secrets) ?? {},
-      questions: questions.filter((q) => at.has(`${step.id}.${q.id}`)).map((q) => ({ ...(/** @type {object} */ (scrub({ name: `${step.id}.${q.id}`, text: q.text, default: q.current ?? q.default ?? null, ...(q.current != null ? { current: q.current } : {}), why: q.why ?? null, choices: choicesOf(q) }, secrets))), progress: at.get(`${step.id}.${q.id}`) })),
+      questions: questions.filter((q) => at.has(`${step.id}.${q.id}`)).map((q) => ({ ...(/** @type {object} */ (scrub({ name: `${step.id}.${q.id}`, text: q.text, default: q.current ?? q.default ?? null, ...(q.current != null ? { current: q.current } : {}), why: q.why ?? null, choices: choicesOf(q), ...(q.when ? { when: q.when } : {}) }, secrets))), progress: at.get(`${step.id}.${q.id}`) })),
       ...(notAsked.length ? { settled: notAsked } : {}),
       ...(values.quick ? { defaults: read.defaulted.filter((d) => d.name.startsWith(`${step.id}.`)).map(({ name, q }) => scrub({ name, text: q.text, default: q.current ?? q.default ?? null }, secrets)) } : {}),
     };
@@ -635,41 +681,41 @@ const nextCommand = (w, n) => {
   return n.step ? w.rerun(['--only', n.step]) : w.tool('train/deployment.mjs', ['--check', ...w.atRoot]);
 };
 
-/** @param {Run} w @param {string} id @param {Applied} last @param {Next[]} next */
-function addNext(w, id, last, next) {
-  for (const n of last.next ?? []) {
-    const by = n.step ?? id;
-    const command = nextCommand(w, n);
-    const same = next.find((e) => e.step === by && e.command === command);
+/** Every step's part, in the steps' order. @param {Tally} tally @returns {Summed} */
+function summed({ told }) {
+  const parts = [...told.values()];
+  /** @type {Next[]} */
+  const next = [];
+  for (const { joins, ...n } of parts.flatMap((p) => p.next)) {
+    const same = joins ? next.find((e) => e.step === n.step && e.command === n.command) : null;
     if (same) same.what = `${same.what}\n${n.what}`;
-    else next.push({ step: by, what: n.what, whose: 'yours', command });
+    else next.push(n);
   }
+  return { stages: parts.flatMap((p) => p.stage ?? []), unfinished: parts.flatMap((p) => p.left), next, report: parts.map((p) => p.report) };
 }
 
 /** @param {{ mark: string, text: string }} l */
 const markLine = (l) => `${l.mark ? `${l.mark} ` : ''}${l.text}`;
 
 /**
- * @param {Run} w @param {string} id @param {{ out: Applied, again: Applied | null, commands: Moved['commands'], failed: string[] }} done @param {Tally} tally
- * @returns {{ status: number, bad: string[] }}
+ * @param {Run} w @param {string} id @param {{ out: Applied, again: Applied | null, commands: Moved['commands'], failed: string[] }} done @returns {Told}
  */
-function tallyStep(w, id, { out, again, commands, failed }, tally) {
+function toldBy(w, id, { out, again, commands, failed }) {
   const { secrets } = w;
   const ran = new Set(commands.filter((c) => c.result.startsWith('ran')).map((c) => c.name));
   // #2305: a reading again keeps the step's own next steps, but one whose command has run
   const last = { ...(again ?? out), next: [...(out.next ?? []), ...(again?.next ?? [])].filter((n) => !n.unless || !ran.has(`${id}.${n.unless}`)) };
   const bad = last.lines.filter((l) => l.mark === BAD).map((l) => hide(l.text, secrets));
   const left = [...(bad.length || !last.status ? bad : [last.stage ?? `the step ${id}`]), ...failed];
-  if (last.stage && left.includes(last.stage)) tally.stages.push(last.stage);
-  tally.unfinished.push(...left);
-  addNext(w, id, last, tally.next);
-  if (left.length && !last.next?.length) tally.next.push(nextOf(id, left.join('\n'), commands, w.rerun));
+  /** @type {Told['next']} */
+  const next = last.next.map((n) => ({ step: n.step ?? id, what: n.what, whose: 'yours', command: nextCommand(w, n), joins: true }));
+  if (left.length && !next.length) next.push(nextOf(id, left.join('\n'), commands, w.rerun));
   const detail = [...(out.detail ?? []), ...(again?.detail ?? [])].map((l) => hide(l, secrets));
-  tally.report.push({ id, status: last.status, lines: [...out.lines, ...(again?.lines ?? [])].map((l) => ({ mark: l.mark, text: hide(l.text, secrets) })), ...(detail.length ? { detail } : {}), commands });
-  return { status: last.status, bad };
+  const report = { id, status: last.status, lines: [...out.lines, ...(again?.lines ?? [])].map((l) => ({ mark: l.mark, text: hide(l.text, secrets) })), ...(detail.length ? { detail } : {}), commands };
+  return { status: last.status, bad, left, stage: last.stage && left.includes(last.stage) ? last.stage : null, next, report };
 }
 
-/** @param {Run} w @param {Asked} asked @param {Ctx} ctx @param {Tally} tally */
+/** @param {Run} w @param {Asked} asked @param {Ctx} ctx @param {Tally} tally @returns {Promise<string[]>} the steps to read again */
 async function applyStep(w, { step, facts, questions }, ctx, tally) {
   const { answers, say } = w;
   // a consent question takes only an explicit answer, never its default: rt#362; a lateDefault one is handed null, its step resolving the default from the target it reads again: #582
@@ -682,11 +728,26 @@ async function applyStep(w, { step, facts, questions }, ctx, tally) {
   // A step whose commands ran reads again, and that reading is its verdict: rt#201
   const again = step.after && commands.some((c) => c.result.startsWith('ran') || c.result.startsWith(`${BAD} failed`)) ? await step.after(facts, tally.io, ctx) : null;
   for (const l of again?.lines ?? []) say(markLine(l));
-  /** @type {NonNullable<Ctx['done']>} */ (ctx.done)[step.id] = tallyStep(w, step.id, { out, again, commands, failed }, tally);
+  const told = toldBy(w, step.id, { out, again, commands, failed });
+  tally.told.set(step.id, told);
+  /** @type {NonNullable<Ctx['done']>} */ (ctx.done)[step.id] = { status: told.status, bad: told.bad };
+  return out.reread ?? [];
 }
 
-/** @param {Run} w @param {Tally} tally */
-function closingNext(w, { offered, unfinished, next, io }) {
+/** #2966: a step that changed what others read, so each of them reads again: one still to run its facts, one that ran its whole part of the report. @param {Run} w @param {Read} read @param {Tally} tally @param {string[]} ids */
+async function readAgain(w, read, tally, ids) {
+  for (const asked of read.asked.filter(({ step }) => ids.includes(step.id))) {
+    const { step } = asked;
+    asked.facts = (await step.detect(tally.io, read.ctx)) ?? {};
+    read.ctx.facts[step.id] = asked.facts;
+    if (!tally.told.has(step.id)) continue;
+    w.say(`${step.id} is read again, in place of what it said above:`);
+    await applyStep(w, asked, read.ctx, tally);
+  }
+}
+
+/** @param {Run} w @param {Tally} tally @param {Summed} sum */
+function closingNext(w, { offered, io }, { unfinished, next }) {
   const { values, argv, tool, rerun, atRoot } = w;
   for (const name of w.yes) {
     if (offered.has(name)) continue;
@@ -699,8 +760,8 @@ function closingNext(w, { offered, unfinished, next, io }) {
   else if (!next.length) next.push({ step: null, what: 'nothing is left: read the installation again any time', whose: 'yours', command: tool('train/deployment.mjs', ['--check', ...atRoot]) });
 }
 
-/** @param {Run} w @param {Tally} tally @returns {string | null} why the answers could not be kept */
-function keepFor(w, { io, unfinished, next }) {
+/** @param {Run} w @param {Tally} tally @param {Summed} sum @returns {string | null} why the answers could not be kept */
+function keepFor(w, { io }, { unfinished, next }) {
   const { values, answers } = w;
   if (io.dryRun) return null;
   // #822 C15: a finished --only run drops its own step's answers, so the next --only of it asks again
@@ -716,16 +777,18 @@ function keepFor(w, { io, unfinished, next }) {
 async function applyAll(w, read, moved) {
   const { values, secrets, o } = w;
   /** @type {Tally} */
-  const tally = { io: w.io, offered: new Set(PREFLIGHT), stages: [], unfinished: [], next: [], report: [] };
-  for (const asked of read.asked) await applyStep(w, asked, read.ctx, tally);
-  closingNext(w, tally);
-  const lost = keepFor(w, tally);
-  const { io, unfinished, stages, next } = tally;
+  const tally = { io: w.io, offered: new Set(PREFLIGHT), told: new Map() };
+  for (const asked of read.asked) await readAgain(w, read, tally, await applyStep(w, asked, read.ctx, tally));
+  const sum = summed(tally);
+  closingNext(w, tally, sum);
+  const lost = keepFor(w, tally, sum);
+  const { io } = tally;
+  const { unfinished, stages, next, report } = sum;
   const dry = io.dryRun ? 'a dry run: no command ran and nothing was written; ' : '';
   const clean = `no ${BAD} in ${read.steps.map((s) => s.id).join(', ')}`;
   if (!values.json) io.say(hide(`${dry}${verdictOf({ unfinished, stages, asking: Boolean(o.asking), left: next.length, finished: io.dryRun ? clean : `finished: ${clean}` })}`, secrets));
   const shown = w.end(next);
-  if (values.json) io.say(JSON.stringify({ ...(moved ? { preflight: moved } : {}), steps: tally.report, dryRun: io.dryRun, finished: !io.dryRun && !unfinished.length, unfinished, ...(lost ? { answersNotKept: lost } : {}), next: shown }, null, 2));
+  if (values.json) io.say(JSON.stringify({ ...(moved ? { preflight: moved } : {}), steps: report, dryRun: io.dryRun, finished: !io.dryRun && !unfinished.length, unfinished, ...(lost ? { answersNotKept: lost } : {}), next: shown }, null, 2));
   return unfinished.length ? 1 : 0;
 }
 

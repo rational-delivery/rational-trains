@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { takeOwnGit } from '../lib/code-host/own-git.mjs';
 import { HOSTS, remoteOf } from '../lib/code-host/remotes.mjs';
 import { directionPlaces, readDirection } from '../lib/instructions.mjs';
 import { stateDir } from '../lib/files.mjs';
@@ -65,11 +66,12 @@ const out = (repo, args, o = {}) => git(repo, args, o).stdout.trim();
 
 const blobAt = (repo, head, file) => (out(repo, ['ls-tree', head, '--', file]) ? git(repo, ['cat-file', 'blob', `${head}:${file}`]).stdout.replace(/\r\n?/g, '\n') : null);
 
-/** The branch at its remote, fetched now: its commit, the list's text and its archive's, null (the archive '') where not there yet. */
-export function readList(repo, place) {
-  if (git(repo, ['ls-remote', '--exit-code', place.remote, `refs/heads/${place.branch}`], { ok: [0, 2], ...NET }).status === 2) return { head: null, body: null, archive: '' };
+/** The branch at its remote, fetched now: its commit, the list's text and its archive's, null (the archive '') where not there yet. `env`: git's, where the process's own is not (#2961). */
+export function readList(repo, place, env = {}) {
+  const net = { ...NET, env: { ...env, ...NET.env } };
+  if (git(repo, ['ls-remote', '--exit-code', place.remote, `refs/heads/${place.branch}`], { ok: [0, 2], ...net }).status === 2) return { head: null, body: null, archive: '' };
   const ref = `refs/rt-todo/${createHash('sha1').update(place.remote).digest('hex').slice(0, 8)}/${place.branch}`;
-  git(repo, ['fetch', '--quiet', '--no-tags', place.remote, `+refs/heads/${place.branch}:${ref}`], NET);
+  git(repo, ['fetch', '--quiet', '--no-tags', place.remote, `+refs/heads/${place.branch}:${ref}`], net);
   const head = out(repo, ['rev-parse', '--verify', `${ref}^{commit}`]);
   return { head, body: blobAt(repo, head, place.file), archive: blobAt(repo, head, archiveOf(place.file)) ?? '' };
 }
@@ -472,15 +474,21 @@ function usageCheck(v, positionals) {
   if (positionals.some((p) => /\n/.test(p) || !p.trim()) || /\n/.test(v.evidence ?? '')) throw Object.assign(new Error('an item is one line of text'), { usage: true });
 }
 
+/** @param {string | undefined} asked --place @param {string | null} value it, else the deployment's own */
+function placeGiven(asked, value) {
+  const entry = REGISTRY.find((e) => e.key === 'todoList');
+  if (asked != null && typeof entry?.valid === 'function' && !entry.valid(asked)) throw refusal(`--place ${entry.invalid}`);
+  return placeOf(value);
+}
+
 async function main(argv = process.argv.slice(2)) {
   const { values: v, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { show: { type: 'boolean' }, init: { type: 'boolean' }, json: { type: 'boolean' }, add: { type: 'string' }, tick: { type: 'string' }, edit: { type: 'string' }, expect: { type: 'string' }, evidence: { type: 'string' }, item: { type: 'string', multiple: true }, place: { type: 'string' }, repo: { type: 'string' } } });
   usageCheck(v, positionals);
   const repo = path.resolve(v.repo ?? REPO_ROOT);
   const settings = loadSettings({ root: repo, repoRoot: repo });
   const value = v.place ?? settings.get('todoList') ?? null;
-  const entry = REGISTRY.find((e) => e.key === 'todoList');
-  if (v.place != null && typeof entry?.valid === 'function' && !entry.valid(v.place)) throw refusal(`--place ${entry.invalid}`);
-  const place = placeOf(value);
+  const place = placeGiven(v.place, value);
+  if (place.kind === 'git') takeOwnGit({ settings, cwd: repo });
   const docs = v.show ? readDirection(repo, directionPlaces(settings)) : [];
   if (place.kind === 'none') return [`RT_TODO_LIST is ${value ?? 'unset'}: no list, nothing written.${v.show ? '' : ` The change: ${said(changeOf(v, positionals))}`}`, ...(v.show ? directionLines(docs, v.item ?? []) : [])].join('\n');
   if (v.show) return show(repo, place, { items: v.item ?? [], json: v.json, docs });

@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+import { ownGitEnv, ownGitWords, WORDS_TAKEN } from '../lib/code-host/own-git.mjs';
 import { isMain } from '../lib/main.mjs';
 import { scrub } from '../cloud-reviewer/lib/scrub.mjs';
 import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
@@ -22,6 +23,7 @@ import { inHand } from './ops/core/upgrade.mjs';
 import { FIRST } from './ops/hub-address.mjs';
 import { startOf } from './status/mcp-sessions.mjs';
 import { leaveRepair, openRepair, ownersPaths, unfit, workspaceAt } from './update-repair.mjs';
+import { runCommand } from './update-trial.mjs';
 import { readUpgrade, SESSION_MARK, setSession } from './upgrade-record.mjs';
 import { commandOf, outliving } from './upgrade-start.mjs';
 
@@ -91,7 +93,9 @@ function handed(c, run, id) {
   const at = e.trial && workspaceAt({ root: c.repo, version: e.to, deployment: c.deployment });
   if (!e.trial || !at || real(at.path) !== real(e.trial.path)) return { why: `the update left no trial to repair at ${e.stage ?? 'its start'}` };
   const bad = unfit(at) ?? [at.path, e.log].filter((p) => !PLAIN.test(p)).map((p) => `${p} holds a character that a permission rule would read`)[0];
-  return bad ? { why: bad } : { e, at, owners: ownersPaths(at.primary) };
+  if (bad) return { why: bad };
+  const env = ownGitEnv({ env: c.env, cwd: at.primary });
+  return { e, at, owners: ownersPaths(at.primary, (cmd, args, o) => runCommand(cmd, args, { ...o, env })) };
 }
 
 /** The Claude accounts that could take it: signed in, with this checkout trusted; or why none can. @param {any} c @param {any} run @param {Workspace} at @returns {Promise<{ accounts: { name: string, dir: string }[] } | Refused>} */
@@ -121,8 +125,9 @@ async function commandFor(c, id, { e, at, owners, uuid, account }) {
   };
   const task = prompt('upgrade/finish', { deployment: id, release: e.to, stage: String(e.stage), branch: at.branch, log: e.log, ...own, push: `git push origin ${at.branch}`, resume, owners: owners.join(', ') });
   const words = envWords(c, account);
-  return ['-L', socketOf(id), 'new-session', '-d', '-P', '-F', '#{pane_pid}', '-s', sessionOf(id), '-x', '200', '-y', '50', '-c', at.path, 'bash', '-lc', shellLine(c),
-    'env', ...words.unset, ...words.set, `RT_PRODUCT_ROOT=${at.path}`, `${SESSION_MARK}=${uuid}`, c.claude, '--settings', JSON.stringify(settings), '--restricted', '--strict-mcp-config', '--tools', 'Read,Edit,Write,Glob,Grep,Bash',
+  const git = ownGitWords({ env: c.env, cwd: at.path });
+  return ['-L', socketOf(id), 'new-session', '-d', '-P', '-F', '#{pane_pid}', '-s', sessionOf(id), '-x', '200', '-y', '50', '-c', at.path, 'bash', '-lc', `${git.length ? WORDS_TAKEN : ''}${shellLine(c)}`,
+    'env', ...git, ...words.unset, ...words.set, `RT_PRODUCT_ROOT=${at.path}`, `${SESSION_MARK}=${uuid}`, c.claude, '--settings', JSON.stringify(settings), '--restricted', '--strict-mcp-config', '--tools', 'Read,Edit,Write,Glob,Grep,Bash',
     '--permission-mode', 'dontAsk', '--model', c.roles.conductorModel, '--effort', c.roles.conductorEffort, '-n', `update of ${id} to ${e.to}`, '--session-id', uuid, task];
 }
 

@@ -192,11 +192,11 @@ test('a complete first deployment: every item ✅ but the SQLite journal, exit 0
   assert.match(lines.join('\n'), /✅ the billing export's views \(v_costs, v_gemini_reconcile\): the cost views read RT_BILLING_EXPORT's table$/m);
   assert.deepEqual(
     verdicts.filter((v) => v.ok !== true).map((v) => v.label),
-    [JOURNAL_OPENS, "this machine's analysers", `the session hook (the primary checkout follows main, ${SYSTEM_ISSUES}#428)`],
+    ["the factory's own account", JOURNAL_OPENS, "this machine's analysers", `the session hook (the primary checkout follows main, ${SYSTEM_ISSUES}#428)`],
     lines.join('\n'),
   );
   assert.match(lines[0], /the first deployment \(RT_DEPLOYMENT unset\)/);
-  assert.match(lines.at(-1) ?? '', new RegExp(`^${verdicts.length - 3} ${MARK.ok}, 0 ${MARK.bad}, 3 ${MARK.notMine}`));
+  assert.match(lines.at(-1) ?? '', new RegExp(`^${verdicts.length - 4} ${MARK.ok}, 0 ${MARK.bad}, 4 ${MARK.notMine}`));
   for (const v of VALUES) assert.ok(!lines.join('\n').includes(v), `printed ${v}`);
 });
 

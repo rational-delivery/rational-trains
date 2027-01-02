@@ -520,7 +520,7 @@ export const ghVia =
       ...opts,
       waits,
       run: (tool, argv, o) => {
-        const r = run(cmd, argv, { timeout: 60_000, ...(o.input == null ? {} : { input: o.input }) });
+        const r = run(cmd, argv, { timeout: 60_000, ...(o.input == null ? {} : { input: o.input }), ...(o.env && { env: o.env }) });
         if (r.status !== 0) throw Object.assign(new Error(`${tool} ${argv.slice(0, 2).join(' ')}: ${String(r.error || r.stderr || r.stdout || `exit ${r.status}`).trim().split('\n')[0].slice(0, 160)}`), { stdout: r.stdout, stderr: r.stderr });
         return String(r.stdout ?? '');
       },

@@ -64,11 +64,11 @@ function profileId(home) {
 /** The product's tracker, each call under `limits`. @param {NodeJS.ProcessEnv} env @param {object} limits */
 const trackerIn = (env, limits) => portsAt(hostHere(), repoOf(env), { gh: (args, input, opts) => hostRunner(args, input, { env, ...limits, ...opts }) }).tracker;
 
-/** The signed-in login as provenance, null where the host's tool is not there or not signed in. @param {NodeJS.ProcessEnv} env */
+/** The person's signed-in login as provenance, whatever account the factory has (#2960); null where the host's tool is not there or not signed in. @param {NodeJS.ProcessEnv} env */
 export function githubLogin(env) {
   let login = '';
   try {
-    login = valueOf(trackerIn(env, { timeout: 10_000, waits: [] }).account()).login;
+    login = valueOf(trackerIn(env, { timeout: 10_000, waits: [], as: 'person' }).account()).login;
   } catch {
     return null;
   }

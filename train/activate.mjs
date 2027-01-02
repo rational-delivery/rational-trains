@@ -13,6 +13,7 @@ import path from 'node:path';
 import { SYSTEM_DIR } from '../ci/copy-integrity.mjs';
 import { compareVersions, TAG } from '../ci/copy-refresh.mjs';
 import { systemFolderOf } from '../ci/system-smoke.mjs';
+import { takeOwnGit } from '../lib/code-host/own-git.mjs';
 import { isMain } from '../lib/main.mjs';
 import { activationFile, activationHolder, activationLock, clearPendingNames, deploymentOf, heldBy, holdLock, markActivation, readJson, stateDir, tickLock, trainLock, writePendingNames } from '../lib/files.mjs';
 import { layWorktree, moveLaid } from '../lib/lay-worktree.mjs';
@@ -848,6 +849,7 @@ if (isMain(import.meta.url)) {
   /** @type {Activation} */
   let r;
   try {
+    takeOwnGit({ unread: true });
     r = activate({ caller, inTick: caller === 'tick', ...named, ...tagged });
   } catch (error) {
     r = { code: 1, state: 'failed', caller, why: messageOf(error), did: [], left: [], lines: [`activation: FAILED (${messageOf(error)}); nothing was changed`] };

@@ -40,6 +40,7 @@ import { gcloudToken } from '../quality/journal.mjs';
 import { record } from '../quality/record.mjs';
 import { worktreePrefix } from '../quality/sessions.mjs';
 import { findSecrets } from './brief-check.mjs';
+import { carGit } from './car-identity.mjs';
 import { evidenceLine, evidenceOf } from '../lib/command-result.mjs';
 import { carVerdict } from './done-ids.mjs';
 import { hostHere, hostRunner } from './gh-bounded.mjs';
@@ -316,20 +317,32 @@ function turnOf(a, { said, execution, billing, branch, env }) {
   };
 }
 
-/** @param {string} dir @returns {(args: string[]) => string} */
-const gitIn = (dir) => (args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
+/** @param {string} dir @param {NodeJS.ProcessEnv} [env] @returns {(args: string[]) => string} */
+const gitIn = (dir, env) => (args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20, env });
+
+/** A step of git that reaches the code host, as the car where the factory has an account of its own there (#2964); `own` the driver's words before it where it has none. @param {string} dir @param {string[]} args @param {{ env: NodeJS.ProcessEnv, own?: string[] }} o */
+async function gitOut(dir, args, { env, own = [] }) {
+  const car = await carGit({ dir, env });
+  if (!car) return void gitIn(dir)([...own, ...args]);
+  try {
+    gitIn(dir, car.env)(args);
+  } finally {
+    car.done();
+  }
+}
+
 const firstLine = (/** @type {unknown} */ e) => String(/** @type {Error} */ (e)?.message ?? e).split('\n')[0].slice(0, 300);
 
 /** @param {number} car @param {string} title */
 export const branchName = (car, title) => `feat/${car}-${String(title).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).slice(0, 5).join('-') || 'car'}`;
 
-/** Step 1: the worktree from the train branch, with the release it pins; one already on the car's branch is the car's own, kept. @param {{ repo: string, worktree: string, branch: string, base: string }} o */
-function makeWorktree({ repo, worktree, branch, base }) {
+/** Step 1: the worktree from the train branch, with the release it pins; one already on the car's branch is the car's own, kept. @param {{ repo: string, worktree: string, branch: string, base: string, env: NodeJS.ProcessEnv }} o */
+async function makeWorktree({ repo, worktree, branch, base, env }) {
   if (fs.existsSync(worktree)) {
     const at = branchOf(worktree);
     if (at !== branch) throw new Error(`${worktree} is there on ${at ?? 'no branch'}, not on ${branch}`);
   } else {
-    gitIn(repo)(['fetch', '-q', 'origin']);
+    await gitOut(repo, ['fetch', '-q', 'origin'], { env });
     gitIn(repo)(['worktree', 'add', '-q', '-b', branch, worktree, base]);
   }
   layWorktree(worktree);
@@ -502,7 +515,7 @@ export const bounded = (car, cmd, args) => [process.execPath, [LANE_RUN, '--car'
 /** @param {string} rel @param {string[]} args @param {{ car: number, cwd: string, log: string }} o */
 const node = (rel, args, o) => runLogged(...bounded(o.car, process.execPath, [tool(rel), ...args]), o);
 /** @param {NodeJS.ProcessEnv} env */
-export const withoutSecrets = (env) => Object.fromEntries(Object.entries(env).filter(([k]) => !SECRET_NAME.test(k)));
+export const withoutSecrets = (env) => Object.fromEntries(Object.entries(env).filter(([k]) => !SECRET_NAME.test(k) && !/^GIT_CONFIG_(?:COUNT|VALUE_\d+)$/.test(k)));
 
 /**
  * @typedef {{ worktree: typeof makeWorktree, install: (worktree: string, env: NodeJS.ProcessEnv) => void, author: (car: number, execution: string, model: string | null) => void,
@@ -617,7 +630,7 @@ async function committed(c, ride, answer) {
   delete ride.failed.suite;
   delete ride.failed.tests;
   ride.outside.head = `${c.t.branch} ${ride.head}`;
-  git([...NO_HOOKS, 'push', '-q', '-u', 'origin', String(c.t.branch)]);
+  await gitOut(c.t.worktree, ['push', '-q', '-u', 'origin', String(c.t.branch)], { env: c.env, own: NO_HOOKS });
   return c.steps.doneIds({ car: c.t.car, train: c.train, worktree: c.t.worktree });
 }
 
@@ -697,7 +710,7 @@ export async function boarded(a, { said, execution, billing, env, repo, steps, i
   if (!model) return "no verifier's model: give --verifier-model, the model of a session that did not write the car";
   const worktree = path.resolve(a.worktree ?? path.join(path.dirname(repo), `${worktreePrefix()}${car}`));
   try {
-    steps.worktree({ repo, worktree, branch: a.branch ?? branchName(car, said.title), base: a.base });
+    await steps.worktree({ repo, worktree, branch: a.branch ?? branchName(car, said.title), base: a.base, env });
     steps.install(worktree, env);
   } catch (error) {
     return `the worktree was not made: ${firstLine(error)}`;

@@ -33,7 +33,8 @@ For `update.mjs` by hand. `rt upgrade` waits for a running train by itself and b
 
 - No train runs and no release runs on this machine. `node rational-trains/lib/files.mjs --what-runs` says
   `nothing runs here: no tick, no train, no release` when you may go.
-- `gh` is signed in: `gh auth status`.
+- `gh` is signed in: `gh auth status`. With a [GitHub App](code-host/github-app.md) too: the system's releases are read
+  with your login, and the rest is [the App's](#with-a-github-app-2967).
 - Your product's `rational-trains.env` is in place, as it is for a train.
 - This machine runs **Node 24 or later**: `node --version`. On Node 22, read [Node 24 first](#node-24-first)
   before you update to 0.7.14 or later.
@@ -574,6 +575,14 @@ An update that finished also says how far your trains run on their own (`RT_AUTO
 the owner's choice is recorded, else under what is left for you, with the command that asks for it. While `RT_TEST_ONE` is
 unset, what is left for you says that the [locked tests' A/B](locked-tests.md#an-empty-arm-speaks-2598) has an empty arm.
 The commands to run later start with `cd <your checkout> &&`, so each runs as printed from any folder.
+
+### With a GitHub App (#2967)
+
+Where `RT_GITHUB_APP_FILE` names the factory's [App](code-host/github-app.md), the update fetches, pushes its branch, opens its
+pull request and merges it as the App, by hand or with nobody at the terminal, and so does the session that repairs a
+failed one. A move by `rt upgrade --pin` or `--unpin` reads `origin/main` as the App too. The pull request then has the App's name, and its commits keep the name and address of your git. Where the App
+can give no token, the update stops with the reason; your login is not used in its place. A rollback to a release from before
+the App runs that release's own queue, which knows no App and merges as you. With the setting unset nothing changes.
 
 ### A pinned product (#2825)
 

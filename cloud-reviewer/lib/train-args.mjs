@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { claudeToRun } from '../../lib/config.mjs';
-import { checkTrainArgs, git, NET, resolveTrain, trainIssueOf } from './train-run.mjs';
+import { fetchOrigin } from './pr-checkout.mjs';
+import { checkTrainArgs, git, resolveTrain, trainIssueOf } from './train-run.mjs';
 
 /**
  * The close-out reviewers' flags, each reviewer's own defaults beside the shared ones.
@@ -48,7 +49,7 @@ export async function trainStart(a, named, why = '') {
     throw new Error(`claude (Claude Code) at ${claude} does not run${why}`);
   }
   const repo = git(process.cwd(), 'rev-parse', '--show-toplevel');
-  execFileSync('git', ['fetch', '--quiet', 'origin'], { cwd: repo, ...NET });
+  fetchOrigin(repo);
   const { train, to } = resolveTrain(a, repo);
   const dry = Boolean(a['dry-run']);
   return { repo, train, to, dry, trainIssue: dry ? named : await trainIssueOf(named, train) };

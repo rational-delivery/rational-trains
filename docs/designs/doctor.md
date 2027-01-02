@@ -237,12 +237,14 @@ gives. Settings that do not read give the default host's, so the doctor still
 says the rest. GitHub's are in `lib/code-host/github/doctor.mjs`, with the
 machine step's lines for `gh` and git's credentials and `ghLogin`, the reader of
 `gh auth status`. A person's sign-in with `gh auth login` is GitHub's own.
+With a GitHub App the rows are [other ones](#with-a-github-app-2965).
 
 | check | ok | otherwise |
 |---|---|---|
 | **gh installed** | its version | `FAIL`, `brew install gh` or `sudo apt install gh`; on WSL a `gh` under `/mnt/` (Windows' `gh.exe`) is a `FAIL` too, and on macOS one the scheduled jobs' `PATH` cannot find |
 | **gh signed in to github.com**, with the scopes the enabled operations need | `with repo`, or `with repo and project`; `GH_TOKEN` set counts as signed in, its scopes not read | `FAIL`, `gh auth login`; a missing scope, `gh auth refresh -s <scopes>` |
 | **the repository can be read on GitHub** (`gh api repos/<owner>/<name>`, as the deployment check reads it) | `read` | `FAIL` naming what GitHub answered; a `warn` while the settings name no repository yet (before the wizard) |
+| **the factory's own account** | `none`, and that a GitHub App can be connected | with an App, the lines below |
 
 **The scopes come from the operations, never a fixed list** (the grill's
 G6): reading the repository needs `repo`, and a board needs `project` only
@@ -252,6 +254,46 @@ boardless installation whose token lacks `project` passes, here and at the
 wizard's last step. A token that lists no scopes (a fine-grained one) is
 `ok`, its scopes unread. The repository's name is a setting's value, so it
 is never printed.
+
+### With a GitHub App (#2965)
+
+Where `RT_GITHUB_APP_FILE` names [the factory's App](code-host/github-app.md), the two rows of the person's login give way to
+the App's lines, in the doctor and in the deployment check alike. The settings' check counts the App as the sign-in, and the
+machine step says that no login is asked for.
+
+| line | ok | otherwise |
+|---|---|---|
+| **the App's key file** | mode 600, outside every checkout | `FAIL`: what is wrong with the file |
+| **the App, by its key and this clock** | GitHub takes its signature | `FAIL`: the clock and by how much it is off, the key, another slug than the file's, or no answer |
+| **the App is installed on the repository** | `read` | `FAIL`: the page that adds the repository, or who lifts a suspension |
+| **the App's permissions** | all the trains need | a line for each of [the table](code-host/github-app.md#the-permissions) that is missing, `FAIL`, or `warn` for an optional one with what goes without it; the fix is the page where a person accepts it, and first the App's own page where the App does not ask for it yet |
+| **the board, by the App's reach** | no line | `warn` where a person owns the board: no App reaches it, so that person's login is used |
+| **the rules of main**, **of a train's branch** | none that stops the App | `warn`, below |
+| **what still uses a person's login** | the list for this deployment | |
+| **who gives a go beside the App** | `RT_OWNERS` names somebody | `FAIL`: an App never gives a go |
+
+**The rules** are those of `main` and of a name such as `train/1.0.0`, which stands for every train's branch. A required
+approval, a restriction on who may push, merge or make the branch, signed commits and a linear history, which the trains'
+merge commits are not, are each a warning with its ruleset; on a train's branch so are a rule that every change come by a pull
+request and required checks, since the trains push there, the release commit too (#2988). On `main` alone required checks are
+none: a release waits for them. A rule against
+deletion or a forced push is none. A ruleset whose bypass list lets the App pass is left out, as GitHub answers for the one
+that asks (`current_user_can_bypass`); where GitHub does not say, the warning stands.
+
+The older branch protection is read where the App has the optional `administration: read`. Of `main` it is the branch's own.
+Of the trains it is each one whose pattern takes the name above, whether a branch of it is there or not, and the one on each
+train's branch there is; a rule that several hold is said once (#2988). Without that permission one that is there on `main` is
+said as not read, and so are the trains', as no branch tells of a pattern.
+
+In the deployment check the App's lines are printed whole: a deployment is often called as its repository is, and so is the
+App, so a name put in its place would break each link (#2988). Every other line puts `RT_DEPLOYMENT` for the name.
+
+**For a candidate.** `setup.account({ env, settings, repo, file, owners })` of the host gives the same lines. `file` and
+`owners` stand in for `RT_GITHUB_APP_FILE` and `RT_OWNERS`, so the setup reads an App before it switches it on (#2966): it
+works where no line has the level `fail`. `connected` is `false` where there is no App at all.
+
+GitHub is asked by `lib/code-host/github/app/check.mjs`, a process that only reads. No line holds a key or a token, and the
+repository's name is left out.
 
 ## The product's checks: the doctor seam (#1506)
 

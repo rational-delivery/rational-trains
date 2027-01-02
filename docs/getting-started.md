@@ -23,6 +23,9 @@ own project. In the local mode the journal is a SQLite file on your machine
 and the tests run there: no Google Cloud at all. The wizard asks which only
 where `gcloud` on your machine is set to a project; otherwise it is local.
 
+Your trains can have [an account of their own on GitHub](github-app.md) instead
+of your login: the setup offers it.
+
 Nothing has to be perfect before you start: the wizard's first step checks
 each of these, and a doctor reads the machine before any question, each
 problem with the command that fixes it.
@@ -139,26 +142,30 @@ Its steps, in order:
    local, asked where `gcloud` is set to a project), a GitHub Projects board to
    show your trains on (or none), a to-do list (or none), and the reviewers
    your keys allow.
-5. **Your product**: how it is versioned, tested, installed and released,
+5. **The trains' own account on GitHub, a GitHub App (optional)**: with one,
+   the trains write under a name of their own and use a limit of their own.
+   Skip it and they use your login. [The GitHub App](github-app.md) says what it
+   may do, who can make one and how to undo it.
+6. **Your product**: how it is versioned, tested, installed and released,
    written to `rational-trains.product.conf`, your product's own file of
    settings.
-6. **The plugin**: the plugin registered in your repository, so your team
+7. **The plugin**: the plugin registered in your repository, so your team
    gets the trains' skills. Each teammate then runs two commands of their own,
    once, in their checkout; the setup's last list prints them.
-7. **Google Cloud (cloud only)**: the project, billing, its services, where
+8. **Google Cloud (cloud only)**: the project, billing, its services, where
    the records and test reports are kept, and the accounts the trains and the
    tests run as, with their roles. What only you may do there (billing, a
    project, an identity, a key, a role) comes as one script for you to run.
-8. **This machine's install**: the system's files on `main`, the schedule
+9. **This machine's install**: the system's files on `main`, the schedule
    that starts your trains and the watchdog that guards it, notices to your
    phone if you want them, and, last, Claude Code's trust of the folders the
    trains work in.
-9. **Telemetry**: anonymous run data, sent only on your yes; off otherwise.
-10. **The check**: the doctor reads this machine, then the deployment check
+10. **Telemetry**: anonymous run data, sent only on your yes; off otherwise.
+11. **The check**: the doctor reads this machine, then the deployment check
     reads every item of the installation, each one ✅ or ➖. While something is
     left, the setup ends with **Next steps**: what is left, whose it is, and
     its one command.
-11. **The proof**: one small real change in your repository, built, tested,
+12. **The proof**: one small real change in your repository, built, tested,
     reviewed and merged by the trains (below).
 
 **The manual path.** Whoever wants every step in their own hands runs the

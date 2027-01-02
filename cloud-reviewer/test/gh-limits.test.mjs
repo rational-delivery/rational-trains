@@ -297,7 +297,7 @@ test('a limit clears by the resource and host the refusal named, and never over 
     assert.throws(() => ghRun(away, { ...ghe.opts, run, limitDir: dir, waits: [] }));
     assert.deepEqual([hosts, limitRecords(dir).map((r) => r.host)], [[['--hostname', 'ghe.example.com']], ['ghe.example.com']]);
     assert.equal(limitOf(['api', 'https://api.github.com/user'], { stderr: LIMIT }, null).host, 'github.com');
-    clearLimit(dir, away, 'core', ghe.t + 1);
+    clearLimit(dir, away, 'core', { began: ghe.t + 1 });
     assert.deepEqual(limitRecords(dir), []);
 
     const limit = limitOf(GRAPHQL, { stderr: LIMIT }, null);
@@ -310,9 +310,9 @@ test('a limit clears by the resource and host the refusal named, and never over 
       }
       rename(from, to);
     };
-    clearLimit(dir, GRAPHQL, 'graphql', 5000);
+    clearLimit(dir, GRAPHQL, 'graphql', { began: 5000 });
     assert.deepEqual([raced, limitRecords(dir).map((r) => Date.parse(r.seen))], [true, [9000]], 'the newer refusal stands');
-    clearLimit(dir, GRAPHQL, 'graphql', 9001);
+    clearLimit(dir, GRAPHQL, 'graphql', { began: 9001 });
     assert.deepEqual(fs.readdirSync(path.join(dir, 'gh-limit')), []);
   } finally {
     fs.renameSync = rename;

@@ -2,10 +2,11 @@
 // #1981: the release queue's last check before a merge, the train's Authority (train/authority.mjs). Given, the queue
 // merges; else it publishes the tested candidate on the PR, journals it in one step per PR with the target it was tested
 // on, frees the car's lane, and returns held: nothing merged, nothing failed.
+import { ownLogin } from '../lib/code-host/words.mjs';
 import { systemPrefix } from '../lib/system-root.mjs';
 import { gcloudToken, manualStepRow } from '../quality/journal.mjs';
 import { qualityOff } from '../quality/record.mjs';
-import { authorityOf, MERGE_STEP, mergeTitle } from './authority.mjs';
+import { authorityOf, BOX_ALONE, MERGE_STEP, mergeTitle } from './authority.mjs';
 import { firstLine, runner } from '../lib/command-result.mjs';
 import { carEndLeases, trainInputs } from './lease.mjs';
 import { nextAddedId } from './manual-step.mjs';
@@ -22,7 +23,7 @@ import { journalSteps, writeSteps } from './tripwire.mjs';
 /** @typedef {(rows: Record<string, any>[]) => Promise<{ ok: boolean, error?: string }>} Write */
 /** @typedef {{ ok: boolean, text: string }} Verdict */
 /**
- * @typedef {{ train: number, env?: NodeJS.ProcessEnv, owners?: string[] | null, inputs?: (train: number) => Promise<Map<string, string>>, refresh?: (train: number) => string | null,
+ * @typedef {{ train: number, env?: NodeJS.ProcessEnv, owners?: string[] | null, own?: string | null, inputs?: (train: number) => Promise<Map<string, string>>, refresh?: (train: number) => string | null,
  *   steps?: (train: number) => Promise<Step[]>, write?: Write, leases?: (o: { train: number, car: number, reason: string }) => Promise<string[]>,
  *   go?: (o: { train: number, log: (line: string) => void }) => Promise<void>, now?: () => string, onIssue?: (train: number) => boolean }} HoldOptions
  */
@@ -62,8 +63,8 @@ function goAgain({ train, log }) {
   return checkGo({ train, refresh, log });
 }
 
-/** With the journal off, the box on the train's issue alone; unread, nothing merges. @param {number} train @param {(train: number) => boolean} onIssue @returns {Verdict} */
-function boxVerdict(train, onIssue) {
+/** With the journal off, the box on the train's issue alone, where no account of the factory's own may have ticked it (#2963); unread, nothing merges. @param {Pick<Hold, 'train' | 'onIssue' | 'own'>} h @returns {Verdict} */
+function boxVerdict({ train, onIssue, own }) {
   let ticked;
   try {
     ticked = onIssue(train);
@@ -71,12 +72,13 @@ function boxVerdict(train, onIssue) {
     throw stop(`train #${train}'s issue could not be read (${why(error)}): nothing was merged; run the queue again`);
   }
   const off = 'the journal is off here, RT_QUALITY_OFF=1';
+  if (ticked && own != null) return { ok: false, text: `${BOX_ALONE} (${off}: the owner merges it by hand)` };
   return ticked ? { ok: true, text: `its box is ticked (${off}: the box alone decides)` } : { ok: false, text: `Authority is unticked (${off}: no step records the wait, and the owner merges it by hand)` };
 }
 
 /** @param {HoldOptions} o @returns {Hold} */
-function holdOf({ train, env = process.env, owners = ownersNow(), inputs = trainInputs, refresh = refreshed, steps = journalSteps, write = writeSteps, leases = carEndLeases, go = goAgain, now = () => new Date().toISOString(), onIssue = authorityOnIssue }) {
-  return { train, off: qualityOff(env), owners, inputs, refresh, steps, write, leases, go, now, onIssue, read: null, resumed: null };
+function holdOf({ train, env = process.env, owners = ownersNow(), own = ownLogin(), inputs = trainInputs, refresh = refreshed, steps = journalSteps, write = writeSteps, leases = carEndLeases, go = goAgain, now = () => new Date().toISOString(), onIssue = authorityOnIssue }) {
+  return { train, off: qualityOff(env), owners, own, inputs, refresh, steps, write, leases, go, now, onIssue, read: null, resumed: null };
 }
 
 /** The train's steps, read once until the next park. @param {Hold} h */
@@ -88,11 +90,11 @@ const allOf = (h) => (h.read ??= h.off ? Promise.resolve([]) : h.steps(h.train))
  * @param {Hold} h @param {(line: string) => void} log @returns {Promise<Verdict>}
  */
 async function verdictOf(h, log) {
-  if (h.off) return boxVerdict(h.train, h.onIssue);
+  if (h.off) return boxVerdict(h);
   const failed = h.refresh(h.train);
   if (failed) log(`== Authority: train #${h.train} was not read from GitHub again (${failed}): the journal's rows decide`);
   try {
-    return authorityOf(await h.inputs(h.train), { owners: h.owners });
+    return authorityOf(await h.inputs(h.train), { owners: h.owners, own: h.own });
   } catch (error) {
     throw stop(`train #${h.train}'s inputs could not be read from the journal (${why(error)}): nothing was merged; run the queue again`);
   }
@@ -122,7 +124,7 @@ async function openedOn(h, { mine, pr, car, shas, log }) {
   const { id, ordinal } = mine ? { id: mine.stepId, ordinal: mine.ordinal } : nextAddedId(await allOf(h), h.train);
   const at = h.now();
   const since = mine?.status === 'open' ? (mine.ts ?? at) : at;
-  const row = manualStepRow({ train: h.train, step: id, status: 'open', issue: h.train, ordinal, title: mergeTitle(pr, car, h.train), why: shas, owner: h.owners ? h.owners.join(',') : 'owner', ts: since, kind: 'decision', source: 'authority', recordedAt: at });
+  const row = manualStepRow({ train: h.train, step: id, status: 'open', issue: h.train, ordinal, title: mergeTitle(pr, car, h.train), why: shas, owner: h.owners?.length ? h.owners.join(',') : 'owner', ts: since, kind: 'decision', source: 'authority', recordedAt: at });
   const wrote = await h.write([row]).catch((error) => ({ ok: false, error: why(error) }));
   if (!wrote.ok) throw stop(`its step ${id} could not be written (${wrote.error}): nothing was merged; run the queue again`);
   return id;

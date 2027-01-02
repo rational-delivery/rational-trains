@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { wordsHere } from '../lib/code-host/words.mjs';
+import { ownLogin, wordsHere } from '../lib/code-host/words.mjs';
 import { deploymentOf, dispatcherWorktree, stateDir } from '../lib/files.mjs';
 import { lockCommand } from '../lib/lock.mjs';
 import { loadSettings, primaryCheckout, PRODUCT_FILE, REPO_ROOT, SYSTEM_FILE, TEST_REAL_HOME } from '../lib/settings.mjs';
@@ -27,9 +27,13 @@ export const CARS = 'plan:cars';
 export const GO_FOLDED = 'go_folded';
 /** #1981: Authority's own grant, beside the go's. */
 export const AUTHORITY_GRANT = 'authority_grant:';
+/** #2302: the record of a go given in chat, beside the grant of the same edit. */
+export const GO_CHAT = 'go_chat:';
+export const AUTHORITY_CHAT = 'authority_chat:';
+const ONCE = Object.freeze([GRANT, PLAN, AUTHORITY_GRANT, GO_CHAT, AUTHORITY_CHAT]);
 
-/** A grant's rows are written once, on the tick that first read its approving edit, and never again. @param {string} input */
-export const immutable = (input) => input.startsWith(GRANT) || input.startsWith(PLAN) || input.startsWith(AUTHORITY_GRANT);
+/** A grant's rows, its chat record's too (#2987), are written once, on the tick that first read its approving edit, and never again. @param {string} input */
+export const immutable = (input) => ONCE.some((prefix) => input.startsWith(prefix));
 
 const byName = (/** @type {[string, string]} */ [a], /** @type {[string, string]} */ [b]) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -91,16 +95,29 @@ const fresh = (digest, folded = null) =>
     ? `a fresh go is needed: the go approves a plan, not a train, and the train's edits since the go cannot show a box ticked again (${folded}): tick \`Plan digest: ${digest}\` under "Before the start", one line`
     : `a fresh go is needed: the go approves a plan, not a train: tick \`Plan digest: ${digest}\` under "Before the start", one line; or untick one box and tick it again`;
 
-/** #1979: RT_OWNERS, read anew at each call; null where it is unset. @param {(key: string) => string | null} [get] */
-export const ownersNow = (get = (key) => loadSettings().get(key)) => wordsHere().ownersOf(get('owners'));
+/**
+ * #1979: RT_OWNERS, read anew at each call; null where it is unset, and any go passes. #2963: with an account of the factory's
+ * own (`own`) it is required and never holds that account, so there it is `[]` while it names nobody, and no go passes.
+ * @param {(key: string) => string | null} [get] @param {string | null} [own]
+ */
+export function ownersNow(get = (key) => loadSettings().get(key), own = ownLogin()) {
+  const listed = wordsHere().ownersOf(get('owners'));
+  return own == null ? listed : (listed ?? []).filter((o) => o !== own);
+}
+
+/** RT_OWNERS as a refusal names it. @param {string[] | null | undefined} owners */
+export function ownersSaid(owners) {
+  if (owners?.length) return owners.join(', ');
+  return owners ? `nobody yet, and with an account of the factory's own it has to: set it in ${PRODUCT_FILE}` : 'unset, and only a person is an owner';
+}
 
 /** #1979, #923: said once per tick, and by the queue, while RT_OWNERS is unset, for one release. */
 export const OWNERS_UNSET = `RT_OWNERS is unset, so a go passes whoever ticked it, as before, for this release only (#1979): name the GitHub logins whose go a train accepts in ${PRODUCT_FILE}`;
 
-/** #1979: why RT_OWNERS refuses the go's author, the login its grant names; null where it may give the go. @param {string | null | undefined} by @param {string[] | null} owners */
-export function refusedAuthor(by, owners) {
+/** #1979: why RT_OWNERS refuses the go's author, the login its grant names; null where it may give the go. @param {string | null | undefined} by @param {string[] | null} owners @param {string} [did] */
+export function refusedAuthor(by, owners, did = 'ticked') {
   const who = wordsHere().notOwner(by, owners);
-  return who && `ticked by ${who}${who === 'unknown' ? ' (its author was not read)' : ''}, not one of RT_OWNERS (${owners?.join(', ')})`;
+  return who && `${did} by ${who}${who === 'unknown' ? ' (its author was not read)' : ''}, not one of RT_OWNERS (${ownersSaid(owners)})`;
 }
 
 /**
@@ -144,7 +161,7 @@ export function wholesaleOf(approved, now) {
 /** What a go's row says where it names no edit, and why that holds. */
 const NO_EDIT = new Map([
   ['none', 'is withdrawn (a go box is unticked): ticking it again gives a fresh go'],
-  ['unread', "could not be read at the last ingestion (its edits, the train's issue or the configuration): run it again once GitHub answers"],
+  ['unread', "could not be read at the last ingestion (its edits, the train's issue or the configuration): run it again once GitHub answers; where it stays so, a go box unticked and ticked again gives a fresh go"],
   [NO_HISTORY.row, `cannot be checked: ${NO_HISTORY.unread}`],
 ]);
 
@@ -190,7 +207,7 @@ function planOf(json) {
 }
 
 /** @param {number} train @param {string[]} owners @param {string} why */
-const noAuthor = (train, owners, why) => `train #${train}'s go has no author to check: ${why}, and RT_OWNERS names who may give it (${owners.join(', ')})`;
+const noAuthor = (train, owners, why) => `train #${train}'s go has no author to check: ${why}, and RT_OWNERS names who may give it (${ownersSaid(owners)})`;
 
 /**
  * #1592: the signal's G past its ticked boxes, on the grant the journal recorded, as the words that follow them. No reader,

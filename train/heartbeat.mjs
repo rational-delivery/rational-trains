@@ -5,9 +5,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { portsAt, productHost, valueOf } from '../lib/code-host/hosts.mjs';
+import { factoryAccount, portsAt, productHost, valueOf } from '../lib/code-host/hosts.mjs';
 import { hostRunner, restTracker } from './gh-bounded.mjs';
 import { settled } from './push-verdict.mjs';
 import { chainReading, hostGap, readClock, sleptText, slewOf } from './host-clock.mjs';
@@ -22,7 +23,7 @@ import { heartbeatLeases } from './lease.mjs';
 import { parkedCars } from './queue-authority.mjs';
 import { heldPast } from './queue-held.mjs';
 import { config } from '../lib/config.mjs';
-import { loadSettings, namesOf } from '../lib/settings.mjs';
+import { HANDED_ON, loadSettings, namesOf } from '../lib/settings.mjs';
 import { productRoot } from '../lib/system-root.mjs';
 import { readJson } from '../lib/files.mjs';
 import { accountsOf, pickAccount } from './usage.mjs';
@@ -182,8 +183,25 @@ export function loadText(load) {
 }
 
 const BILLING_STREAK = 3;
+const HOST_COMMAND = fileURLToPath(new URL('host.mjs', import.meta.url));
+
+/** Whether the factory has an account of its own there; one that cannot be read is one too, and its own call then says why. @param {ReturnType<typeof productHost>} host */
+function actsAsItself(host) {
+  try {
+    return factoryAccount(host) !== null;
+  } catch {
+    return true;
+  }
+}
+
+/** The one command, which gets its token when it runs (#2960), under what named the product, the deployment and its account here. @param {string[]} args */
+const ownCommand = (args) => ['env', ...HANDED_ON.flatMap((name) => (process.env[name] ? [`${name}=${process.env[name]}`] : [])), process.execPath, HOST_COMMAND, ...args];
+
 /** What the installed watchdog, which holds no port, says of a train on the host: an issue's address, and the command that comments (#2914). @param {string} repo owner/name @param {number | string} train */
-export const hostWords = (repo, train, host = productHost()) => ({ issue: host.templates(repo).issue, comment: host.argv(repo).comment(train) });
+export function hostWords(repo, train, host = productHost()) {
+  const comment = host.argv(repo).comment(train);
+  return { issue: host.templates(repo).issue, comment: actsAsItself(host) ? ownCommand(comment.slice(1)) : comment };
+}
 
 export const pushedFile = (train, dir) => path.join(dir, `reviewer-push-${Number(train)}.json`);
 

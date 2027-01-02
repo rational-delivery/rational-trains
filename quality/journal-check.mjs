@@ -9,12 +9,12 @@ import { parseArgs } from 'node:util';
 
 import { gcloudToken, ofRepo, query, REPO_COLUMN, TRAIN_STATES } from './journal.mjs';
 import { portsOn } from './host.mjs';
-import { stateOf } from './project-fields.mjs';
 import { namedIssue } from './sync.mjs';
 import { valueOf } from '../lib/code-host/hosts.mjs';
 import { config } from '../lib/config.mjs';
 import { openInbox } from '../lib/inbox.mjs';
 import { isMain } from '../lib/main.mjs';
+import { stateOf } from '../train/head-lines.mjs';
 
 /** @typedef {import('./journal.mjs').Sql} Sql */
 

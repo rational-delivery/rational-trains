@@ -71,8 +71,10 @@ lib/code-host/ci-hosts.mjs import 1eb6e3fb1ed1
 ci/check-decisions.json address 8cdfcfb8de50
 
 # The registry of hosts and the chooser: where the adapters are named, so that no other file names one.
+lib/code-host/hosts.mjs import 1099a387e402
 lib/code-host/hosts.mjs import 613f6530e050
 lib/code-host/hosts.mjs import facb9a623cba
+lib/code-host/own-git.mjs import f857f9bceeab
 lib/code-host/remotes.mjs import d3c18aaa9efd
 lib/code-host/remotes.mjs import f7078fe533bb
 lib/code-host/words.mjs import c36a176bc9d0
@@ -83,6 +85,7 @@ lib/config.mjs command 8ca3a7ea761e
 # The registry of the settings names the file that reads each of them.
 lib/settings.mjs import 48d3ded1128a
 lib/settings.mjs import a95b1f60a059
+lib/settings.mjs import ccb69a6bf0bd
 
 # A setting that is GitHub's own: its token, and a to-do list in a Discussion, which no other of the four hosts has.
 lib/settings.mjs address 6258c284a154
@@ -120,14 +123,6 @@ skills/rt-setup/SKILL.md command 2eb4e4304b36
 # GitHub's own rate limits.
 skills/train-depot/SKILL.md command caecd2756b29
 
-# The guard of a car's identity, which reads gh's own arguments and refuses them by name.
-train/car-identity.mjs command 65647febf5b0
-train/car-identity.mjs command 7c853c0fd243
-train/car-identity.mjs command c939dd2e61bf
-train/car-identity.mjs command 96c45f208590
-train/car-identity.mjs command 1e974db799ac
-train/car-identity.mjs command bc0b64e32b15
-train/car-identity.mjs command f01b017b64a5
-train/car-identity.mjs command 313d92705360
-train/car-identity.mjs command 54c0f0d90ebf
-train/car-identity.mjs command e25db0d730d3
+# It makes a GitHub App, or connects one: an account only GitHub has, offered only where the repository is there.
+train/setup/github-app/ * *
+train/setup/steps/35-github-app.mjs * *

@@ -43,6 +43,7 @@ const SIDES = {
   'train/update.mjs': 'factory',
   'train/setup/templates.mjs': 'factory',
   'train/ops/node/glossary.mjs': 'factory',
+  'lib/code-host/github/doctor.mjs': 'factory',
   'lib/lay.mjs': 'public',
   'train/update-pin.mjs': 'public',
   'train/rt-skill.mjs': 'public',

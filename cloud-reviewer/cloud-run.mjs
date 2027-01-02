@@ -14,7 +14,7 @@ import { provenanceOf } from '../lib/provenance.mjs';
 import { carIssueOf } from '../lib/car-issue.mjs';
 import { repoStamp } from '../quality/journal.mjs';
 import { isMain, refusedLine } from '../lib/main.mjs';
-import { refuseBeyondLadder, viewOf } from './lib/pr-checkout.mjs';
+import { fetchOrigin, refuseBeyondLadder, viewOf } from './lib/pr-checkout.mjs';
 import { lastRoundOf } from '../train/settings.mjs';
 import { config } from '../lib/config.mjs';
 import { productPorts, productRepo, webOf } from '../lib/code-host/hosts.mjs';
@@ -75,7 +75,7 @@ async function start(a) {
   }
   await refuseBeyondLadder(pr, view.headRefOid, reviewsDir(), lastRoundOf(pr));
   // An explicit refspec: in a single-branch clone a bare `fetch origin <b>` leaves origin/<b> stale.
-  run('git', ['fetch', '--quiet', 'origin', `+refs/heads/${view.baseRefName}:refs/remotes/origin/${view.baseRefName}`]);
+  fetchOrigin(process.cwd(), `+refs/heads/${view.baseRefName}:refs/remotes/origin/${view.baseRefName}`);
   const base = run('git', ['merge-base', `origin/${view.baseRefName}`, view.headRefOid]);
   const brief = buildBrief({ pr, title: view.title, head: view.headRefOid, base, focus: a.focus, car, web: webOf(productRepo()) });
   const encoded = Buffer.from(JSON.stringify(brief)).toString('base64');

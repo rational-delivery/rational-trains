@@ -25,6 +25,7 @@ import { SKILLS_HOST } from '../../lib/skills.mjs';
 import { copyPrefix, systemRoot } from '../../lib/system-root.mjs';
 import { ledgerFile, readLedger } from '../../lib/update-migrations.mjs';
 import { ghText } from '../../lib/code-host/github/gh/run.mjs';
+import { noLogin, withoutApp } from '../../lib/code-host/github/person.mjs';
 import { outboxDir, tokenFile } from '../../quality/telemetry.mjs';
 import { MARK, notesFileOf, watchdogTimer } from '../deployment.mjs';
 import { manualStep } from '../manual-step.mjs';
@@ -83,13 +84,13 @@ const NODE = /^node(?:\.exe)?$/;
  * @typedef {Plan & { walk: string[], source: string | null, moved: Moved | null, left: Owed[] }} Started
  */
 
-/** @returns {Io} */
+/** Every call here, and every tool it starts, is the person's: the repositories are theirs, where no App is installed (#2967). @returns {Io} */
 export const rehearsalIo = () => ({
   run: (file, args, { cwd, input, timeoutMs = 10 * 60_000, env } = {}) => {
-    const r = spawnSync(file, args, { cwd, input, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
+    const r = spawnSync(file, args, { cwd, input, env: withoutApp(env ?? process.env), encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
     return { status: r.error ? null : r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
   },
-  gh: (args, input) => ghText(args, input),
+  gh: (args, input) => ghText(args, input, { as: 'person' }),
   say: (line) => console.log(line),
   ask: async (question) => {
     const rl = createInterface({ input: process.stdin, output: process.stderr });
@@ -899,10 +900,13 @@ function planOf(io, a, kept) {
   return { initial, target, made, anew, moved };
 }
 
+/** Who may not rehearse at all. #1100: a product's copy would make repositories on the account of its owner. @param {Io} io @param {Args} a @returns {string | null} */
+const barred = (io, a) => (a['release-check'] && io.copy() ? `--release-check rehearses the system's own release, and this is a product's copy of the system (${COPY_FILE}): a product release has no 2c, so tick it not needed; the system's releases are rehearsed in its own repository` : noLogin('rehearsal', io));
+
 /** Every refusal before the scratch folder is made, in this order. @param {Io} io @param {Args} a @param {State | null} kept @param {string} scratch @returns {number | Started} */
 function startOf(io, a, kept, scratch) {
-  // #1100: it would make repositories on the account of a product's owner.
-  if (a['release-check'] && io.copy()) return refused(io, `--release-check rehearses the system's own release, and this is a product's copy of the system (${COPY_FILE}): a product release has no 2c, so tick it not needed; the system's releases are rehearsed in its own repository`);
+  const bar = barred(io, a);
+  if (bar) return refused(io, bar);
   const plan = planOf(io, a, kept);
   const walk = walkOf(a);
   const why = stateRefusal(a, kept, scratch, plan) ?? versionRefusal(a, plan) ?? walkRefusal(a, kept, walk);

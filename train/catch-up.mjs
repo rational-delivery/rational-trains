@@ -18,7 +18,8 @@ import { laidCheck } from '../lib/laid.mjs';
 import { guiDomain } from '../lib/launchd.mjs';
 import { platformOf } from '../lib/platform.mjs';
 import { isRelease } from '../lib/release.mjs';
-import { AFTER_LOG, busyRunner, gitRunner, isDeploymentRepo, layPinned, moveCheckout, moveSettings, primaryOf, servedCopy, startAfterMove, startRefresh } from '../lib/session-hook.mjs';
+import { primaryOf } from '../lib/primary.mjs';
+import { AFTER_LOG, busyRunner, gitRunner, isDeploymentRepo, layPinned, moveCheckout, moveSettings, runners, servedCopy, startAfterMove, startRefresh } from '../lib/session-hook.mjs';
 import { ConfigError, isMainModule, isNewer, stateFolder, stateRoot } from '../lib/settings.mjs';
 import { releaseAt } from '../lib/system-at.mjs';
 import { commandRoot, installedRelease, noProduct, productGiven, productRoot, systemRoot } from '../lib/system-root.mjs';
@@ -309,9 +310,9 @@ function pluginStep({ primary, copy, dryRun, pending, refresh }) {
 /** Main's release against the one asked for: a line and exit 3 while main holds an older one. @param {string | null} copy @param {string | null} to */
 const shortOf = (copy, to) => (to && (!copy || isNewer(to, copy)) ? [`origin/main holds ${copy ?? 'no release read'}, not ${to}: its update is not merged yet, so this machine is on main's; run this again once main holds ${to}`] : []);
 
-/** The move, with the release its pin names laid where nothing moved too; `stop`: why the steps after it wait. @param {Parameters<typeof moveCheckout>[0]} o @param {string} log @returns {{ state: import('../lib/session-hook.mjs').Moved['state'], said: string, stop: string | null }} */
+/** The move, with the release its pin names laid where nothing moved too; `stop`: why the steps after it wait. @param {Parameters<typeof moveCheckout>[0] & { by: Run | string, run: Run }} o @param {string} log @returns {{ state: import('../lib/session-hook.mjs').Moved['state'], said: string, stop: string | null }} */
 function broughtUp(o, log) {
-  const moved = moveCheckout(o);
+  const moved = moveCheckout({ ...o, run: o.by });
   if (moved.state === 'refused') return { state: moved.state, said: `not moved to origin/main: ${moved.why}`, stop: "nothing else ran: this project's Factory Center, the plugin and the sessions are left as they are" };
   const { laid, text } = moved.state === 'current' ? layPinned({ dir: o.primary, env: o.env, log, run: o.run, follow: o.follow, dryRun: o.dryRun, isLaid: o.isLaid }) : moved;
   const said = [...(moved.state === 'current' ? ['holds origin/main already'] : []), ...(text ? [text] : []), ...(o.dryRun && !laid ? ['the run itself would stop here until that release is laid'] : [])].join('; ');
@@ -327,7 +328,8 @@ const hubTurn = async (o) => (readUpgrade(o.home)?.live ? { ok: true, line: 'lef
  * @returns {Promise<{ code: number, lines: string[] }>}
  */
 export async function catchUp({ env, cwd, dryRun = false, inPage = false, to = null, ...seams }) {
-  const { run, start, refresh, hub, post, alive, where } = { run: gitRunner(env), start: startAfterMove, refresh: startRefresh, hub: hubAddress, post: fetch, alive: startOf, where: cwdOf, ...seams };
+  const { run, mover } = runners(env, seams.run);
+  const { start, refresh, hub, post, alive, where } = { start: startAfterMove, refresh: startRefresh, hub: hubAddress, post: fetch, alive: startOf, where: cwdOf, ...seams };
   const home = env.HOME || os.homedir();
   const primary = primaryOf(cwd, run);
   if (!primary || !isDeploymentRepo(primary)) return { code: 1, lines: [`${cwd} is in no deployment's repository: nothing to bring up`] };
@@ -346,7 +348,7 @@ export async function catchUp({ env, cwd, dryRun = false, inPage = false, to = n
   const deployment = settings.deployment || null;
   /** @type {import('../lib/session-hook.mjs').IsLaid} */
   const isLaid = (dir, pin) => laidCheck(dir, /** @type {import('../lib/pin.mjs').Pin} */ (pin)).state === 'ok';
-  const moved = broughtUp({ primary, env: there, state: stateRoot(home), settings, run, busy, start: ownStart, refresh, follow: seams.follow, dryRun, isLaid }, path.join(stateFolder(home, deployment), AFTER_LOG));
+  const moved = broughtUp({ primary, env: there, state: stateRoot(home), settings, run, by: mover(primary), busy, start: ownStart, refresh, follow: seams.follow, dryRun, isLaid }, path.join(stateFolder(home, deployment), AFTER_LOG));
   const said = `the primary checkout ${primary}: ${moved.said}`;
   if (moved.stop) return { code: 1, lines: [said, moved.stop] };
   const id = deployment ?? FIRST;

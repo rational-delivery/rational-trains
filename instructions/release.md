@@ -265,6 +265,12 @@ The reasons are the product's Release Process page
   settled, and says once, then ignores, a line whose check is green or not
   there. A session never writes that line: it is the owner's
   ([The code-host port](/docs/designs/code-host-port.md#the-red-check-hold-2155)).
+  Where the factory has an account of its own (a GitHub App), that is checked
+  (#2963): a line counts while the edit that wrote it was made by one of
+  `RT_OWNERS`, whoever edits the issue later. One the factory's account wrote is
+  said in the queue's output and in its hold, and lets nothing through; an owner
+  makes it theirs by writing it again with a reason of their own
+  ([Whose word counts](/docs/designs/code-host/go.md#whose-word-counts)).
 - After the merge: `node rational-trains/train/host.mjs pr merge` without
   `--delete-branch` (it fails from a worktree), confirm `MERGED`, `git worktree remove ../<prefix><n> &&
   git worktree prune` (`<prefix>` the deployment's worktree prefix,

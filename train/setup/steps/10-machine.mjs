@@ -114,6 +114,8 @@ export function machineStep({ host, loginsOf = defaultLogins, wsl = () => isWsl(
         git,
         say: (right, text) => (right === null ? none : right ? ok : bad)(text),
         again: AGAIN,
+        env: io.env,
+        settings: () => io.settings(),
       });
       if (git) {
         const identity = IDENTITY.every((args) => io.run('git', [...(io.root ? ['-C', io.root] : []), ...args]).status === 0);

@@ -14,6 +14,7 @@ import { checkReport } from './lib/check-quotes.mjs';
 import { requestsOf, totalOf, usageOf } from './lib/codex-requests.mjs';
 import { knownIssuesOf, NO_PLAN_LOGIN, PLAN_LIMIT } from './lib/ladder.mjs';
 import { scrub } from './lib/scrub.mjs';
+import { fetchOrigin } from './lib/pr-checkout.mjs';
 import { checkTrainArgs, closeoutOff, finishTrain, git, NET, RELEASE_SOURCE, resolveTrain, runTrain, trainFocus, trainFromLog, trainIssueOf } from './lib/train-run.mjs';
 import { isMain } from '../lib/main.mjs';
 import { CODEX_MODEL } from './lib/served-models.mjs';
@@ -495,7 +496,7 @@ export function resolveRelease({ pr, host, repo }) {
   if (state !== 'OPEN') throw new Error(`PR #${pr} is ${state || 'of no state'}, not open: the release review reads a train's open release PR`);
   if (!/^train\/./.test(view.branch)) throw new Error(`PR #${pr}'s head branch is ${view.branch || '(none)'}, not a train branch (train/…): the release review reads a train's release PR`);
   const target = hostValue(host.field(pr, 'base'));
-  git(repo, 'fetch', '--quiet', 'origin', target, view.branch);
+  fetchOrigin(repo, target, view.branch);
   const head = git(repo, 'rev-parse', '--verify', `${view.head}^{commit}`);
   const last = trainFromLog(git(repo, 'log', '--first-parent', '--merges', '--format=%H%x00%s%x00%b%x1e', `origin/${target}..${head}`)).at(-1);
   if (!last) throw new Error(`PR #${pr} holds no car merge (Merge pull request #N) since origin/${target}: there is no train's last merge to review from`);
@@ -553,7 +554,7 @@ async function main() {
   const named = release ? release.train : checkTrainArgs(a);
   const login = requireCodexLogin();
   const repo = git(process.cwd(), 'rev-parse', '--show-toplevel');
-  execFileSync('git', ['fetch', '--quiet', 'origin'], { cwd: repo, ...NET });
+  fetchOrigin(repo);
 
   const out = a.out ?? fs.mkdtempSync(path.join(os.tmpdir(), 'codex-train-'));
   fs.mkdirSync(out, { recursive: true });

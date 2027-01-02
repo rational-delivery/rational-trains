@@ -16,7 +16,7 @@ import { gcloudToken, manualStepRow } from '../quality/journal.mjs';
 import { qualityOff, record } from '../quality/record.mjs';
 import { trainInputs } from './lease.mjs';
 import { nextAddedId } from './manual-step.mjs';
-import { GO_EDIT, GRANT, ownersNow, PLAN, refusedAuthor } from './plan-digest.mjs';
+import { GO_EDIT, GRANT, ownersNow, ownersSaid, PLAN, refusedAuthor } from './plan-digest.mjs';
 import { TOKEN } from './queue-done-ids.mjs';
 import { readJournal } from './render.mjs';
 import { decisionRecord, DEFAULTS, KINDS, pathTrips, SECURITY_KEYS, SKIP, uncovered } from './tripwire-scope.mjs';
@@ -300,7 +300,7 @@ function modeOf({ trips, base, head, sh, autopilot, ci, prefix }) {
 }
 
 /** @param {string[] | null} owners */
-const whoOf = (owners) => (owners ? `RT_OWNERS: ${owners.join(', ')}` : 'RT_OWNERS is unset: whoever clears its step stands for the owner');
+const whoOf = (owners) => (owners ? `RT_OWNERS: ${ownersSaid(owners)}` : 'RT_OWNERS is unset: whoever clears its step stands for the owner');
 
 /** #2193: a full mode's pass, its journal line naming the trip, the car and its touches. @param {number} car @param {string} reasons @param {Map<string, string>} inputs */
 const fullPass = (car, reasons, inputs) => ({ ok: true, said: 'RT_AUTOPILOT=full (no security change)', why: `RT_AUTOPILOT=full: ${reasons}; #${car}, its touches ${String(inputs.get(`plan:${car}:touches`) ?? 'unread').slice(0, 160)}` });
@@ -363,7 +363,7 @@ function newStep({ train, car, pr, key, trips, all, expected, owners, now }) {
   const kinds = [...new Set(trips.map((t) => KINDS[t.kind]))].join(', ');
   const why = expected.why ?? (expected.ok ? `passed on ${expected.said}` : null);
   const what = expected.why ? `changes ${kinds}, passed on ${expected.said}` : `waits for the owner's decision on ${kinds}`;
-  return manualStepRow({ train, step: id, status: expected.ok ? 'done' : 'open', issue: train, ordinal, title: `${STEP}${key}: PR #${pr} of #${car} ${what}`, why, owner: owners ? owners.join(',') : 'owner', ts: now, kind: 'decision', source: 'tripwire', recordedAt: now });
+  return manualStepRow({ train, step: id, status: expected.ok ? 'done' : 'open', issue: train, ordinal, title: `${STEP}${key}: PR #${pr} of #${car} ${what}`, why, owner: owners?.length ? owners.join(',') : 'owner', ts: now, kind: 'decision', source: 'tripwire', recordedAt: now });
 }
 
 /** Each path's kind, by the folders the CI says its workflows are in; a list that cannot be read holds the car (#2911). @param {Ci} ci */

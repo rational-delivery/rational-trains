@@ -84,6 +84,14 @@ both hold under full autopilot, and neither is an empty list of risks
 (`workflowRisks` in `train/tripwire.mjs`, #2911). So a file in GitHub's folder that is
 no workflow, a README there, holds too: nobody judged it.
 
+**On GitHub** (#2954) a workflow with no `permissions:` block names no scope, so
+each scope a block added to it writes is a risk, `contents: write` too: it asks the
+owner once. Its triggers are read by `triggersOf`, the registration's own reader. A
+risk is a `pull_request` or `push` that is gone or that its filters narrow (an entry
+taken out or excluded, a filter put where there was none), a `pull_request_target`
+or `workflow_run` added, and an `on:` it cannot read on one of the sides, unless only
+the jobs changed and no alias outside them may read one. An entry added to a filter is none.
+
 ## Forgejo's form, written down from the trial
 
 Nothing of it is built here: it is #1968's. What the second trial ran is marked;

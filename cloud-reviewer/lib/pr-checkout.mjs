@@ -9,12 +9,24 @@ import { listFiles } from './diff.mjs';
 import { MAX_ROUNDS, startRefusal } from './ladder.mjs';
 import { decideSavedFile } from './read-gate.mjs';
 import { roundsFile, roundsOrRefuse } from './round-loader.mjs';
-import { productPorts, valueOf } from '../../lib/code-host/hosts.mjs';
+import { factoryAccount, hostFor, productPorts, productRepo, valueOf } from '../../lib/code-host/hosts.mjs';
+import { loadSettings } from '../../lib/settings.mjs';
 import { reviewedSystemFolder } from './prompt.mjs';
 
 export const NET = { timeout: 120_000 };
 export const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 300_000 }).trim();
 export { reviewsDir };
+
+/** A reviewer's environment for git: the factory's own account's where it has one, else the process's own (#2967). @param {string} repo the checkout @returns {NodeJS.ProcessEnv} */
+export function fetchEnv(repo) {
+  const own = factoryAccount(hostFor({ settings: () => loadSettings() }));
+  if (!own?.gitEnv) return process.env;
+  const { owner, name } = productRepo();
+  return own.gitEnv({ repo: `${owner}/${name}`, cwd: repo });
+}
+
+/** @param {string} repo the checkout @param {string[]} refs none: every branch of origin's */
+export const fetchOrigin = (repo, ...refs) => void execFileSync('git', ['fetch', '--quiet', 'origin', ...refs], { cwd: repo, ...NET, env: fetchEnv(repo) });
 
 /** The names these tools read a pull request's fields by. @type {Readonly<Record<string, keyof import('../../lib/code-host/port.mjs').Pr>>} */
 const VIEW = Object.freeze({ number: 'number', title: 'title', headRefOid: 'head', headRefName: 'branch', baseRefName: 'base', state: 'state', mergeCommit: 'mergeCommit' });
@@ -215,7 +227,7 @@ function mergedView(repo, view) {
       return false;
     }
   };
-  if (!has()) execFileSync('git', ['fetch', '--quiet', 'origin'], { cwd: repo, ...NET });
+  if (!has()) fetchOrigin(repo);
   if (!has()) throw new Error(`PR #${view.number}'s merge commit ${merge.slice(0, 7)} is not in this repository, even after a fetch`);
   const parents = git(repo, 'rev-list', '--parents', '-n', '1', merge).split(' ').slice(1);
   if (parents.length !== 2) throw new Error(`PR #${view.number} was not merged with a merge commit (squash or rebase): its change is not merge^1..merge`);
@@ -238,7 +250,7 @@ export async function withPrCheckout({ pr, name, out: outArg, allowOtherHead = f
     const settings = await import('../../train/settings.mjs');
     const lastRoundOf = (n) => settings.lastRoundOf(n, { ports });
     await refuseBeyondLadder(pr, view.headRefOid, reviewsDir(), lastRoundOf(pr));
-    execFileSync('git', ['fetch', '--quiet', 'origin', `+refs/heads/${view.baseRefName}:refs/remotes/origin/${view.baseRefName}`], { cwd: repo, ...NET });
+    fetchOrigin(repo, `+refs/heads/${view.baseRefName}:refs/remotes/origin/${view.baseRefName}`);
     base = git(repo, 'merge-base', `origin/${view.baseRefName}`, view.headRefOid);
   }
 

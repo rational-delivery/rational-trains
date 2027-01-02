@@ -10,6 +10,8 @@ import { parseArgs } from 'node:util';
 
 import { loadFacts, productLabel } from '../../../lib/product.mjs';
 import { chosenHost, hostFor, portsAt, sourceHost, valueOf } from '../../../lib/code-host/hosts.mjs';
+import { ownLogin } from '../../../lib/code-host/words.mjs';
+import { takeOwnGit } from '../../../lib/code-host/own-git.mjs';
 import { minutesOf } from '../../../lib/launchd.mjs';
 import { CAR_GATING_REVIEWER, ENV_FILE, googleCloudOff, isMainModule, loadSettings, localFilesOf, MACHINE_DIR, PRODUCT_FILE, REGISTRY, REPO_ROOT } from '../../../lib/settings.mjs';
 import { PIN_FILE } from '../../../lib/pin.mjs';
@@ -157,6 +159,9 @@ const nodeRun = (file, args) => spawnSync(process.execPath, [path.join(systemRoo
  * @typedef {{ shape: Shape, bodies: string[], cars: (c: CarsContext) => Row[] }} Spec
  */
 
+/** The Authority's name where the factory files as an account of its own, which gives none (#2966): the first of those who do; null: whoever files it. @param {{ host: import('../../../lib/code-host/hosts.mjs').Adapter, settings: any, env: Record<string, string | undefined> }} o */
+const whoGives = ({ host, settings, env }) => (ownLogin(host, { env, settings }) == null ? null : settings.get('owners')?.split(',')[0].trim() || null);
+
 /**
  * A train of `spec`'s cars, filed and linked, every go box unticked; throws, with what it filed so far in `got`.
  * @param {FileOptions} o @param {Record<string, any>} got @param {(settings: any) => Spec} specOf
@@ -171,7 +176,7 @@ export function fileTrain({ settings = loadSettings(), host = chosenHost(setting
   const open = valueOf(tracker.issues({ state: 'open', limit: 500 }, ['number', 'title']));
   const filed = open.find((i) => i.title.startsWith(`Autopilot train: ${spec.shape.short} `));
   if (filed) throw new Error(`the proof train is filed already, issue ${filed.number}: once its car is its sub-issue, \`node ${systemPrefix()}train/signal.mjs --set-state ${filed.number} draft\` records it; or close both, ${AGAIN}`);
-  const { login } = valueOf(tracker.account());
+  const login = whoGives({ host, settings, env }) ?? valueOf(tracker.account()).login;
   const milestone = valueOf(tracker.milestones())[0]?.title;
   if (!milestone) throw new Error(`${repo} has no open milestone, and a car and its train are filed in one: \`${commands.createMilestone(repo)}\` opens one, ${AGAIN}`);
   const said = (/** @type {string[]} */ args) => {
@@ -508,6 +513,7 @@ if (isMainModule(import.meta.url)) {
     /** @type {Record<string, any>} */
     const got = {};
     try {
+      takeOwnGit();
       fileProof({}, got);
     } catch (error) {
       got.error = String(/** @type {Error} */ (error).message).split('\n')[0];

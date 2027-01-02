@@ -102,19 +102,22 @@ in the terminal. Go on at step 4 below.
       by, where the trains keep their records and run their tests (on this
       machine, or in Google Cloud where `gcloud` is set to a project), a board
       for your trains, a to-do list, and the reviewers your keys allow.
-   5. **Your product**: how it is versioned, tested, installed and released.
-   6. **The plugin**: the plugin registered in your repository, so your team
+   5. **The trains' own account on GitHub, a GitHub App (optional)**: a name
+      and a limit of their own; skip it and they use your login
+      ([the page](docs/github-app.md)).
+   6. **Your product**: how it is versioned, tested, installed and released.
+   7. **The plugin**: the plugin registered in your repository, so your team
       gets the trains' skills, each teammate with two commands of their own.
-   7. **Google Cloud (cloud only)**: the project, billing, its services, where
+   8. **Google Cloud (cloud only)**: the project, billing, its services, where
       the records and test reports are kept, and the accounts the trains and
       the tests run as.
-   8. **This machine's install**: the system's files on `main`, the schedule
+   9. **This machine's install**: the system's files on `main`, the schedule
       that starts your trains and the watchdog that guards it, notices to your
       phone if you want them, and Claude Code's trust of the folders.
-   9. **Telemetry**: anonymous run data, sent only on your yes.
-   10. **The check**: the doctor reads this machine, then the deployment check
+   10. **Telemetry**: anonymous run data, sent only on your yes.
+   11. **The check**: the doctor reads this machine, then the deployment check
        reads every item of the installation.
-   11. **The proof**: one small real change in your repository, built, tested,
+   12. **The proof**: one small real change in your repository, built, tested,
        reviewed and merged by the trains.
 5. **Run your first train, the proof.** Once the check is green, the wizard
    files one small car (a page that describes your installation) and its

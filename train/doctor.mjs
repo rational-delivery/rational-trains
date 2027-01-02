@@ -158,7 +158,7 @@ export function runChecks(io, checks = CHECKS) {
     return (Array.isArray(r) ? r : r ? [r] : []).map((x) => {
       const required = (x.required ?? c.required) && !(io.beforeSetup && c.setup);
       const level = x.level === 'fail' && !required ? 'warn' : x.level;
-      return { id: c.id, label: c.label, level, required, found: scrub(x.found), fix: level === 'ok' ? null : scrub(x.fix ?? '') || null, source: c.source ?? 'core' };
+      return { id: c.id, label: x.label ?? c.label, level, required, found: scrub(x.found), fix: level === 'ok' ? null : scrub(x.fix ?? '') || null, source: c.source ?? 'core' };
     });
   });
   return { checks: rows, status: rows.some((r) => r.level === 'fail') ? 1 : 0 };

@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
 
-const gitHere = (args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
+/** @param {NodeJS.ProcessEnv} [env] what git runs in, the process's own by default */
+export const gitIn = (env) => (args) => execFileSync('git', args, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
 
 // The report of reportHead still holds when prHead is reached only through merges that each bring in a commit of the
 // PR's base (else main) and are git's own merge, tree for tree: then the PR's change is the reviewed one.
-export function freshThroughMerges({ reportHead, prHead, base = null, pr = null, git = gitHere, maxMerges = 5 }) {
+export function freshThroughMerges({ reportHead, prHead, base = null, pr = null, git = gitIn(), maxMerges = 5 }) {
   if (!reportHead || !prHead) return false;
   if (reportHead === prHead) return true;
   try {

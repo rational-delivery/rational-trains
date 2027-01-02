@@ -1,4 +1,4 @@
-import '../../lib/test-names.mjs';
+import { NAMES_ENV, REPO } from '../../lib/test-names.mjs';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -16,6 +16,7 @@ import { childEnv } from '../../train/ops/hub.mjs';
 import { upgradeRuns } from '../../train/ops/node/posts.mjs';
 import { beginUpgrade, endUpgrade, readUpgrade, setEntry } from '../../train/upgrade-record.mjs';
 import { keepRun, keptRun } from '../../train/update-trial.mjs';
+import { githubApp } from './fixtures/github-app.mjs';
 import { copySystem } from './fixtures/product.mjs';
 import { endTmux, layTmux } from './fixtures/session-tmux.mjs';
 
@@ -198,6 +199,22 @@ test('[2678-ba0bd3] an id the record does not hold starts nothing, at the page a
   }
   assert.deepEqual([m.started(), m.entry().session, keptRun(m.at).repair], [[], null, undefined]);
   assert.equal(fs.existsSync(upgradeLock(m.home)), false, 'no lock was taken for any of them');
+});
+
+// protects: the repair of an update the App opened pushed under the person's name, or refused where they have no login (process)
+test('#2967 the session pushes as the GitHub App where there is one, and its line is as it was where there is none', async (t) => {
+  const github = await githubApp(t);
+  const helpers = (env) => {
+    const m = machine();
+    const began = m.tool(['--deployment', 'shop'], { env: { ...NAMES_ENV, ...env } });
+    assert.equal(began.code, 0, `${began.why}${began.err}`);
+    const [words] = m.started();
+    const line = words.slice(words.indexOf('bash') + 1, words.findIndex((w) => w.endsWith('/claude')));
+    const r = spawnSync('bash', [...line, 'git', 'config', '--get-all', `credential.https://github.com/${REPO}.git.helper`], { cwd: m.at, env: m.env, encoding: 'utf8' });
+    return { said: r.stdout.trim(), ours: line.some((w) => w.startsWith('git-config=') || w.includes('GIT_CONFIG_')) };
+  };
+  assert.match(helpers({ RT_GITHUB_APP_FILE: github.file }).said, /\/app\/credential\.mjs' --repo /);
+  assert.deepEqual(helpers({}), { said: '', ours: false });
 });
 
 // protects: [2678-612f72] a session that starts in another folder or does not know how the update goes on, or two sessions on one worktree (process)

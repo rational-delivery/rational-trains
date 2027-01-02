@@ -48,6 +48,9 @@ export function saidLine(body, name) {
   return null;
 }
 
+/** The State line's word. Must read as signal.mjs `headOf().stateWord` does: never a line quoted in code (saidLine). */
+export const stateOf = (body) => saidLine(body, 'State')?.match(/^[a-z][\w-]*/i)?.[0].toLowerCase() ?? null;
+
 /** A table quoted as an example is never rewritten, nor its rows' issues written to. */
 export function ownLines(body) {
   const out = [];

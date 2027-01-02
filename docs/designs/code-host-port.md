@@ -2,7 +2,7 @@
 
 > **Status:** approved · **Issue:** #1582
 >
-> **Built so far:** part 1, the release queue on the port (#1997, #1998, #1999); the contract of all three ports, their fakes and the list of the places still outside them (#2905); the setting `RT_CODE_HOST` and the chooser (#2906); the issue tracker on GitHub (#2907), the go's evidence with it (#2910); CI on GitHub, as a port of its own (#2909); the setup, the doctor and the machine's checks (#2920); the updates, the copies and the pins (#2912); the lanes, the conductor's start and the messages (#2914); one train taken end to end with no `gh` (#2922). The cars of train #2542 move the rest.
+> **Built so far:** part 1, the release queue on the port (#1997, #1998, #1999); the contract of all three ports, their fakes and the list of the places still outside them (#2905); the setting `RT_CODE_HOST` and the chooser (#2906); the issue tracker on GitHub (#2907), the go's evidence with it (#2910); CI on GitHub, as a port of its own (#2909); the setup, the doctor and the machine's checks (#2920); the updates, the copies and the pins (#2912); the lanes, the conductor's start and the messages (#2914); one train taken end to end with no `gh` (#2922), and once more on GitHub as its App (#2968). The cars of train #2542 move the rest.
 
 What the system asks of the host its code is on, behind interfaces, so a GitHub
 App (#1966), GitLab (#1967) and Forgejo (#1968) plug in later without a tool
@@ -99,10 +99,11 @@ the settings name, `chosenHost(settings)`.
 
 | of the host | what it holds | who reads it |
 |---|---|---|
-| `needs` | its name, the tools a scheduled job runs, its sign-in (the check's label, the variables that stand for it, the command that asks) | the settings' check (`lib/config.mjs`), the scheduled jobs' commands (`jobCommands`), the deployment check |
+| `needs` | its name, the tools a scheduled job runs, its sign-in (the check's label, the variables that stand for it, the command that asks, the setting that gives the factory an account of its own instead) | the settings' check (`lib/config.mjs`), the scheduled jobs' commands (`jobCommands`), the deployment check |
 | `setup.checks` | the doctor's rows | `train/doctor.mjs` |
 | `setup.machine` | the machine step's lines and facts: the tool, who is signed in, git's credentials | `10-machine.mjs` |
 | `setup.signIn` | whether a person is signed in, and a board in reach | `30-deployment.mjs` |
+| `setup.account`, optional | the state of the factory's own account there, in effect or a candidate ([the App's](doctor.md#with-a-github-app-2965)) | the doctor's rows, the deployment check |
 | `setup.commands` | what a person types, or the setup runs on their yes: an argv, or words to print | the steps, the bootstrap, `--labels` |
 | `boards` | the project boards' functions, or null where the host has none | the board's steps and checks |
 | `runner` | runs a call whose caller has no runner of its own | the wizard, the deployment check, the bootstrap |
@@ -470,3 +471,6 @@ refuses `gh` altogether.
 `ci/test/port-smoke.test.mjs` takes one train from its forming to its arrival
 over the three fakes, set as a host poorer than GitHub, with the network and
 `gh` refused (#2922). It cannot prove a real second host (#1968).
+`ci/test/github-app-smoke-2968.test.mjs` takes the same walk (`port-smoke/walk.mjs`) over GitHub's own
+adapter, as its App and with no login of a person
+([One train end to end](code-host/github-app.md#one-train-end-to-end-2968)).

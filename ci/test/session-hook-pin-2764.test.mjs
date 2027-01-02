@@ -259,6 +259,19 @@ test('[2764-b81777] the installed copy, alone in its folder, handles a pin commi
   assert.equal(hook(), null);
 });
 
+// protects: a session left with no release in its folder because the App's file cannot be used, which a lay never needs (integration)
+test("a move refused for the factory's own account still lays the pinned release, here and in the session's worktree", () => {
+  const w = world(pinOf);
+  const wt = path.join(w.at, 'wt');
+  git(w.primary, 'worktree', 'add', '-q', '-b', 'feat/8', wt);
+  const file = path.join(w.home, 'app.json');
+  fs.writeFileSync(file, '{}', { mode: 0o644 });
+  const said = session(w, wt, { env: { ...w.env, CLAUDE_PROJECT_DIR: wt, RT_GITHUB_APP_FILE: file } }).said?.split('\n') ?? [];
+  assert.match(said[0], /was not moved to origin\/main: .*app\.json/);
+  assert.deepEqual(said.slice(1).map((line) => /release 0\.9\.1 was laid in its rational-trains\//.test(line)), [true, true]);
+  assert.deepEqual([releaseIn(w.primary), releaseIn(wt)], ['0.9.1', '0.9.1']);
+});
+
 // protects: a product with a committed copy given a lay, a line or a wait it never had (integration)
 test("[2764-285a55] with a committed copy the hook's output is what it was, and the launcher is never started", () => {
   const w = world(() => COPY);

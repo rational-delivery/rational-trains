@@ -107,12 +107,12 @@ test('#194 the plan of a blank product lists the steps found and the check, with
     const r = spawnSync(process.execPath, [path.join(system, 'train/setup/wizard.mjs'), '--plan', '--json', '--root', dir], { encoding: 'utf8', env: { ...process.env, ANTHROPIC_API_KEY: KEY } });
     assert.equal(r.status, 0, r.stderr);
     const plan = JSON.parse(r.stdout);
-    assert.deepEqual(plan.steps.map((s) => s.id), ['keys', 'claude-access', 'deployment', 'product', 'plugin', 'leaky', 'telemetry', 'check', 'proof']);
-    assert.deepEqual(plan.steps[5].facts, { plain: 'kept', list: ['kept'] });
-    const [{ progress, ...leaky }] = plan.steps[5].questions;
+    assert.deepEqual(plan.steps.map((s) => s.id), ['keys', 'claude-access', 'deployment', 'github-app', 'product', 'plugin', 'leaky', 'telemetry', 'check', 'proof']);
+    assert.deepEqual(plan.steps[6].facts, { plain: 'kept', list: ['kept'] });
+    const [{ progress, ...leaky }] = plan.steps[6].questions;
     assert.deepEqual(leaky, { name: 'leaky.token', text: 'a default it read', why: 'read', choices: null });
     const open = plan.steps.flatMap((s) => s.questions.map((q) => q.name));
-    assert.deepEqual(progress, { step: 6, steps: 9, question: open.indexOf('leaky.token') + 1, questions: open.length });
+    assert.deepEqual(progress, { step: 7, steps: 10, question: open.indexOf('leaky.token') + 1, questions: open.length });
     for (const secret of [KEY, FILE_KEY]) assert.ok(!r.stdout.includes(secret) && !r.stderr.includes(secret), 'no secret is printed');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -610,7 +610,7 @@ test('#723 each GitHub item goes to a step that writes what it reads, or to what
     const labels = items.map((l) => Object.keys(MAKERS).find((k) => l.startsWith(`${k}: `) || l === k) ?? l);
     assert.deepEqual(Object.keys(MAKERS).filter((k) => !labels.includes(k)), [], 'every maker is an item of the check');
     assert.equal(OWNERS.GitHub, 'deployment');
-    const read = items.filter((l, i) => !(labels[i] in MAKERS)).map((l) => l.match(/\bRT_[A-Z_]+/)?.[0] ?? `nothing: ${l}`);
+    const read = items.filter((l, i) => !(labels[i] in MAKERS) && !l.startsWith("the factory's own account: none")).map((l) => l.match(/\bRT_[A-Z_]+/)?.[0] ?? `nothing: ${l}`);
     assert.deepEqual([...new Set(read)].sort(), ['RT_BOARD_NUMBER', 'RT_REPO_OWNER'], 'each item the deployment step gets hangs on a setting it writes');
 
     const facts = { origin: { owner: 'acme', name: 'shop' }, unnamed: false, kept: {}, cloud: { possible: false, machineKept: null }, reviewers: { closeout: { line: null, base: 'claude', offers: [] }, car: { line: null, base: 'sonnet', offers: [] } }, known: { machine: true, keys: true }, envStore: null, systemStore: null, localStore: null, machineDir: null, exportedBoard: null, ghProject: true };
@@ -831,15 +831,15 @@ test('#669 a quick start asks only what is costly, public, the machine\'s or a c
   assert.deepEqual(quick, ['deployment.start', 'deployment.journal', 'deployment.RT_TODO_LIST', 'product.RT_VERSION_LINE', 'product.RT_INSTALL_COMMAND', 'product.RT_AUTOPILOT', 'machine-install.push', 'machine-install.follows', 'telemetry.sync']);
 });
 
-// protects: Ctrl+C or Ctrl+D at a real terminal crashing the wizard with a stack trace instead of reading as the input's end
+// protects: Ctrl+C or Ctrl+D at a real terminal crashing the wizard with a stack trace instead of reading as the input's end, and a pasted address, with GitHub's code in it, shown there (#2966)
 test('#686 at a real terminal a typed line is read, Ctrl+C at a y/N is a no, and Ctrl+D ends the input', { skip: spawnSync('script', ['--version']).status !== 0 && 'no script(1) for a terminal' }, async () => {
   const dir = tmp('setup-terminal-');
   const probe = path.join(dir, 'probe.mjs');
-  fs.writeFileSync(probe, `const { wizardIo } = await import(${JSON.stringify(pathToFileURL(path.join(systemRoot(), 'train/setup/wizard.mjs')).href)});\nconst io = wizardIo({ root: null });\nconsole.log(JSON.stringify([await io.prompt('> '), await io.ask('[y/N] '), await io.prompt('> ')]));\n`);
+  fs.writeFileSync(probe, `const { wizardIo } = await import(${JSON.stringify(pathToFileURL(path.join(systemRoot(), 'train/setup/wizard.mjs')).href)});\nconst io = wizardIo({ root: null });\nconst pasted = await io.prompt('> ', { hidden: true });\nconst given = new AbortController();\nsetImmediate(() => given.abort());\nconst gone = await io.prompt('', { hidden: true, signal: given.signal });\nconsole.log(JSON.stringify([pasted?.length, gone, await io.prompt('> '), await io.ask('[y/N] '), await io.prompt('> ')]));\n`);
   try {
     const said = await new Promise((resolve, reject) => {
       const child = spawn('script', ['-qec', `'${process.execPath}' '${probe}'`, '/dev/null'], { env: { ...process.env, TERM: 'dumb' } });
-      const replies = ['typed\n', '\u0003', '\u0004'];
+      const replies = ['the-pasted-code\n', 'typed\n', '\u0003', '\u0004'];
       let out = '';
       let sent = 0;
       const timer = setTimeout(() => (child.kill(), reject(new Error(`no end: ${out}`))), 20_000);
@@ -849,7 +849,8 @@ test('#686 at a real terminal a typed line is read, Ctrl+C at a y/N is a no, and
       });
       child.on('close', () => (clearTimeout(timer), resolve(out.replace(/\r/g, ''))));
     });
-    assert.equal(said.trim().match(/\[[^[\]]*\]$/)?.[0], '["typed",false,null]', said);
+    assert.equal(said.trim().match(/\[[^[\]]*\]$/)?.[0], '[15,null,"typed",false,null]', said);
+    assert.ok(!said.includes('the-pasted-code'), said);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

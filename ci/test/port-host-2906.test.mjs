@@ -9,12 +9,12 @@ import path from 'node:path';
 import { fakeCi, fakeHost, fakeTracker } from '../../lib/code-host/fake.mjs';
 import { ghRun } from '../../lib/code-host/github/gh/run.mjs';
 import { githubPorts } from '../../lib/code-host/github/ports.mjs';
-import { portsOf, productRepo, sourceRepo, webOf } from '../../lib/code-host/hosts.mjs';
-import { HOSTS, remoteOf } from '../../lib/code-host/remotes.mjs';
+import { chosenHost, portsOf, productRepo, sourceRepo, webOf } from '../../lib/code-host/hosts.mjs';
+import { HOSTS, remoteOf, repoOf } from '../../lib/code-host/remotes.mjs';
 import { config, loadConfig } from '../../lib/config.mjs';
 import { CODE_HOSTS, ConfigError, loadSettings, parseRemote } from '../../lib/settings.mjs';
 import { limitStop, standingStops } from '../../lib/stops.mjs';
-import { credentialAnswer, laneEnv, pushRefusals, repoOf } from '../../train/car-identity.mjs';
+import { credentialAnswer, laneEnv, pushRefusals } from '../../train/car-identity.mjs';
 import { ownRepository } from '../../train/push-guard.mjs';
 
 /** @typedef {import('../../lib/code-host/hosts.mjs').Adapter} Adapter */
@@ -220,11 +220,19 @@ test("[2906-b2e26f] the car's identity serves its repository on its host alone",
   for (const [host, at, protocol] of [['code.example', 'o/r.git'], ['github.com', 'o/other.git'], ['github.com', 'o/r.git', 'http'], ['github.com:8443', 'o/r.git'], ['github.com', 'code.example/o/r']]) assert.equal(ask(host, at, protocol), 'quit=1\n', `${host}/${at}`);
   for (const url of ['https://code.example/o/r.git', 'git@code.example:o/r.git', 'https://github.com/o/other.git']) assert.match(pushRefusals({ url, lines: [], repo: 'o/r' })[0], /is not o\/r, the one repository/, url);
   assert.deepEqual(pushRefusals({ url: 'git@github.com:O/r.git', lines: [], repo: 'o/r' }), []);
-  assert.deepEqual(['github.com/O/R', 'o/r.git', 'code.example/o/r', 'github.com/o'].map(repoOf), ['o/r', 'o/r', null, null]);
+  assert.deepEqual(['github.com/O/R', 'o/r.git', 'code.example/o/r', 'github.com/o'].map((text) => repoOf(text)), ['o/r', 'o/r', null, null]);
   const env = laneEnv({ base: {}, identity: { file: '/t', repo: 'o/r' }, token: 'TOKEN', home: '/h' });
   const pairs = Object.keys(env).filter((k) => k.startsWith('GIT_CONFIG_KEY_')).map((k) => [env[k], env[k.replace('KEY', 'VALUE')]]);
   assert.deepEqual(pairs.filter(([k]) => k.startsWith('url.')), [['url.https://github.com/.insteadOf', 'git@github.com:'], ['url.https://github.com/.insteadOf', 'ssh://git@github.com/']]);
   assert.equal(env.GH_HOST, 'github.com');
+
+  const theirs = /** @type {Adapter} */ ({ ...chosenHost(), host: 'code.example', origin: 'https://code.example/', ssh: ['git@code.example:'], car: { ...chosenHost().car, user: 'their-user', env: ({ token }) => ({ CE_TOKEN: token }) } });
+  const askThem = (/** @type {string} */ host, /** @type {string} */ at) => credentialAnswer({ input: `protocol=https\nhost=${host}\npath=${at}\n`, repo: 'o/r', host: theirs, token: () => 'TOKEN' }).stdout;
+  assert.equal(askThem('code.example', 'o/r.git'), 'username=their-user\npassword=TOKEN\n');
+  for (const [host, at] of [['github.com', 'o/r.git'], ['code.example', 'o/other.git']]) assert.equal(askThem(host, at), 'quit=1\n', `${host}/${at}`);
+  assert.deepEqual(['https://code.example/o/r.git', 'https://github.com/o/r.git'].map((url) => pushRefusals({ url, lines: [], repo: 'o/r', host: 'code.example' }).length), [0, 1]);
+  const lane = laneEnv({ base: {}, identity: { file: '/t', repo: 'o/r', host: theirs }, token: 'TOKEN', home: '/h' });
+  assert.deepEqual([lane.CE_TOKEN, lane.GH_TOKEN, Object.values(lane).includes('url.https://code.example/.insteadOf')], ['TOKEN', undefined, true]);
 });
 
 // protects: the trial's wrong host, chosen by a text a comment only quotes (unit)

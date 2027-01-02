@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { hostFor } from '../lib/code-host/hosts.mjs';
+import { factoryAccount, hostFor } from '../lib/code-host/hosts.mjs';
 import { runner } from '../lib/command-result.mjs';
 import { installedSettings, noSchedule, placesOf, staleLine, taggedLines } from './dispatch-cron.mjs';
 import { linesOf, readSchedule } from '../lib/schedule.mjs';
@@ -63,7 +63,8 @@ export function config(env = process.env) {
       return (roles ??= configuredRoles({ settings: s() }));
     },
     get carIdentity() {
-      return loadFacts({ env, settings: s() }).get('carTokenFile') != null;
+      const settings = s();
+      return loadFacts({ env, settings }).get('carTokenFile') != null || factoryAccount(hostFor({ settings: s }), { env, settings }) != null;
     },
     crontab: env.DISPATCH_CRONTAB || 'crontab',
     /** The code host's tool, by name or path. */

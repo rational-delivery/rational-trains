@@ -190,7 +190,7 @@ function approvingEdit(train, tracker, { known = null, grant = null, since = nul
     if (!issue.next) return step.newer ? approvedBy(step.newer, issue, firstBefore(step.newer, issue)) : { edit: null };
     after = issue.next;
   }
-  return { unread: `the go's approving edit is older than #${train}'s last ${GO_PAGES * GO_PAGE} revisions` };
+  return { unread: `the edit that wrote it is older than #${train}'s last ${GO_PAGES * GO_PAGE} revisions` };
 }
 
 /** @typedef {import('../lib/code-host/hosts.mjs').Runner} Runner */

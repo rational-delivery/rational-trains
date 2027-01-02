@@ -1,6 +1,7 @@
 // @ts-check
 import { portsAt } from '../lib/code-host/hosts.mjs';
 import { HOSTS } from '../lib/code-host/remotes.mjs';
+import { ownLogin } from '../lib/code-host/words.mjs';
 import { findSecrets } from './brief-check.mjs';
 import { hostHere } from './gh-bounded.mjs';
 
@@ -25,7 +26,7 @@ const PROHIBITION = /\b(?:never|do not|don't|must not|may not)\s+(?:\w+\s+){0,2}
 const ORIGINS = Object.values(HOSTS).map((h) => h.origin.replaceAll('.', '\\.')).join('|');
 // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp -- built from HOSTS, the hosts this release knows
 const CLOSING = new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\b:?\\s+(?:[\\w.-]+/[\\w.-]+#\\d+|#\\d+|(?:${ORIGINS})[\\w.-]+/[\\w.-]+/issues/\\d+)`, 'gi');
-const MENTION = /(?<![\w`@/.+-])@([A-Za-z\d](?:[A-Za-z\d]|-(?=[A-Za-z\d])){0,38})(?![\w@])/g;
+const MENTION = /(?<![\w`@/.+-])@([A-Za-z\d](?:[A-Za-z\d]|-(?=[A-Za-z\d])){0,38}(?:\[bot\])?)(?![\w@])/g;
 // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp -- built from TRAIN_LINES, literals above
 const TRAIN_LINE = new RegExp(`^\\s*\\*\\*(${TRAIN_LINES.join('|')})(?::\\*\\*|\\*\\*\\s*:)`, 'i');
 const BOX = /^\s*[-*+]\s+\[[ xX]\]\s+/;
@@ -96,12 +97,12 @@ export function withoutCode(text) {
 }
 
 /**
- * Null when they cannot be read.
- * @param {import('../lib/code-host/hosts.mjs').Runner | undefined} gh @param {string} repo owner/name @param {Pick<import('../lib/code-host/port.mjs').CodeHost, 'collaborators'>} [codeHost]
+ * The factory's own account among them, which the host lists with no repository (#2963). Null when they cannot be read.
+ * @param {import('../lib/code-host/hosts.mjs').Runner | undefined} gh @param {string} repo owner/name @param {Pick<import('../lib/code-host/port.mjs').CodeHost, 'collaborators'>} [codeHost] @param {string | null} [own]
  */
-export function collaboratorsOf(gh, repo, codeHost = portsAt(hostHere(), repo, { gh }).codeHost) {
+export function collaboratorsOf(gh, repo, codeHost = portsAt(hostHere(), repo, { gh }).codeHost, own = ownLogin()) {
   const read = codeHost.collaborators();
-  return read.ok && read.value.length ? read.value : null;
+  return read.ok && read.value.length ? [...read.value, ...(own ? [own] : [])] : null;
 }
 
 const lineOf = (text, index) => text.slice(0, index).split('\n').length;

@@ -2,13 +2,13 @@
 // @ts-check
 // node rational-trains/train/host.mjs issue|pr|project <verb> [args...] | api <route> [args...]
 // The one command an agent reaches the code host by (#2921): gh's arguments, for the deployment's repository on the host
-// RT_CODE_HOST names. 64: a form this command does not have, or another host; nothing was sent.
+// RT_CODE_HOST names, as the factory's own account where it has one (#2960). 64: a form this command does not have, or another
+// host; nothing was sent.
 import { spawnSync } from 'node:child_process';
 
-import { productHost, productRepo } from '../lib/code-host/hosts.mjs';
-import { slugOf } from '../lib/code-host/remotes.mjs';
+import { productHost, productRepo, targetsOf } from '../lib/code-host/hosts.mjs';
+import { addressShown, slugOf } from '../lib/code-host/remotes.mjs';
 import { ConfigError, isMainModule } from '../lib/settings.mjs';
-import { addressShown, targetsOf } from './car-identity.mjs';
 
 /** A route may be any of the host's. */
 const FORMS = new Map(Object.entries({
@@ -27,7 +27,7 @@ export function formRefusal(args, host) {
   const verbs = FORMS.get(noun);
   if (!verbs) return `${JSON.stringify(addressShown(noun))} is no form of this command: ${USAGE}`;
   if (verbs.length ? !verbs.includes(verb) : !verb) return `${JSON.stringify(`${noun} ${addressShown(verb)}`.trim())} is no form of this command: ${USAGE}`;
-  const other = targetsOf(args).find((t) => t.host !== host);
+  const other = targetsOf(args, host).find((t) => t.host !== host);
   return other ? `${JSON.stringify(addressShown(other.text))} is on another host than ${host}, the deployment's` : null;
 }
 
@@ -59,9 +59,9 @@ export function main(args, { host = productHost(), repo = slugOf(productRepo()),
     out(text === String(printed).trim() ? printed : `${text}\n`);
     return 0;
   } catch (error) {
-    const e = /** @type {{ status?: number | null, stdout?: string, stderr?: string, message: string }} */ (error);
+    const e = /** @type {{ status?: number | null, stdout?: string, stderr?: string, noToken?: boolean, message: string }} */ (error);
     out(e.stdout ?? '');
-    err(e.stderr || (e.status ? '' : `host: ${e.message}\n`));
+    err((!e.noToken && e.stderr) || (e.status ? '' : `host: ${e.message}\n`));
     return e.status || 1;
   }
 }

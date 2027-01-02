@@ -13,6 +13,69 @@ entry here in the same commit.
 
 <!-- new entries go directly below this line -->
 
+## 0.8.16 — 2027-01-02
+
+- **The factory can hold the key of a GitHub App of its own** (#2959): `RT_GITHUB_APP_FILE` names a file with the App's client ID, slug and private key, used only at mode 600 and outside every checkout. From it the system makes tokens for one repository and the permissions asked, each kept until five minutes before its end and shared by every process of the machine. Unset, nothing changes.
+- A token the App cannot give is refused by the name of what is missing (a permission, the repository, a clock that is off), and the person's login is never taken in its place (#2959).
+- The scrubber and the upload scan know GitHub's longer installation tokens, dots and all (#2959).
+- **With a GitHub App, every `gh` call of the factory for its product is the App's** (#2960): the tick, the queue, the ports, `train/host.mjs`, the watchdog's comment and the to-do list. A `GH_TOKEN` or `GITHUB_TOKEN` left in the shell no longer decides whose call it is; a call for another repository or for a board that a person owns keeps the person's login, and a car's own identity stays the car's. With `RT_GITHUB_APP_FILE` unset nothing changes.
+- A token that cannot be made fails the call with its reason and what mends it, and the person's login is not used in its place. A 401 renews the token once, and a write that may have been made is not made again (#2960).
+- GitHub's limits are kept by account: what the person's login spent is no longer said of the App's calls, nor the other way round (#2960).
+- Dependabot's alerts are read with a token of the App's for them alone. Without that permission they are said as not read, with what mends it (#2960).
+- **The factory fetches and pushes as its GitHub App** (#2961), where `RT_GITHUB_APP_FILE` names one: the tick, the conductor, the queue, the release, the to-do list, the locked tests, the setup, the session hook and the nightly tests. git asks for a token each time; none is in a remote, the checkout's configuration or a process's arguments, and an `ssh` remote of the product is read over https. Commits keep their author, and unset, nothing changes.
+- A `git push` a person types in the same checkout stays theirs (#2961).
+- A push asks for the `workflows` permission only where it changes `.github/workflows/` (#2961).
+- A remote or a rewrite with a password in it, or an `Authorization` header, that git would use for the product's repository stops the factory's process before the network, named by its key and never its value (#2961).
+- A command a lane runs with the secrets taken out of its environment loses git's `GIT_CONFIG_*` variables together: a count without their names would stop every git command there (#2961).
+- **With a GitHub App, the factory goes on from the comments it wrote by an owner's login** (#2962): the train's status, the signal, the make-up, the grill, the car's summary and report and the Ambulance's list each get one new comment, which links the old one and is then edited in place. The logins are those of `RT_OWNERS`. Ticks made on the Ambulance's old list are carried over.
+- The Ambulance finds an issue it filed under either account, so a car is not filed twice (#2962).
+- An App has one login everywhere, `name[bot]`: as the author of an issue, a comment and a Discussion's comment. Its account is asked of GitHub once and kept beside its tokens (#2962).
+- With `RT_GITHUB_APP_FILE` unset nothing changes.
+- **With a GitHub App, a car works under a token of its own** (#2964): for the product's repository alone, to push its branch and write its pull request and comments, asked for at each command and worth an hour. It is on by itself where `RT_GITHUB_APP_FILE` names an App; `RT_CAR_TOKEN_FILE`, where set, still wins. Without either, nothing changes.
+- A car's token may change a workflow file only where the car's touches in the train's plan name one (#2964).
+- With an App, the Codex executor's driver fetches and pushes with the car's token too, and its child is given none (#2964).
+- The identity takes a token of any length on one line, GitHub's new long form included, and git no longer sends the login of `~/.netrc` in its place (#2964).
+- On a code host that cannot hold a token to one repository, the car runs under the factory's account, `car-identity.mjs status`, `check` and `run` say so, and each refusal of the guard stands (#2964).
+- **The doctor and the deployment check read the factory's GitHub App** (#2965): the key file, the clock, the installation on the repository, each permission, and who gives a go in `RT_OWNERS`. Each thing wrong is a line with its fix, such as the page where a person accepts a permission. With a healthy App no login of a person is asked for, in the settings' check and the setup's machine step too, and a line says what still uses one.
+- A rule of `main` or of the trains' branches that an App may not pass by itself, such as a required approval, is a warning that names its ruleset (#2965). Rules that cannot be read are said as not read.
+- Without an App the rows are the ones they were, and one more line says that an App can be connected (#2965).
+- **With a GitHub App, an owner's word is an owner's** (#2963): a go or Authority box the App ticked counts for nothing, whatever its name and whatever `RT_OWNERS` says. `RT_OWNERS` is required there: while it names nobody, no go and no Authority passes, and the reason says to set it in `rational-trains.product.conf`.
+- A go given in chat still counts when the factory's App or an owner recorded it, and the journal names the recorder. Any other account's record of one gives nothing (#2963).
+- An `**Allowed red:**` line counts when an owner wrote it, whoever edits the train later. One the App wrote is said by the queue and lets nothing through (#2963).
+- An issue or a comment the factory's own App wrote reaches a car's developer and a finding's verifier as the factory's; another App's stays untrusted (#2963).
+- An App that is not the factory's gives no go either, with or without `RT_GITHUB_APP_FILE`. A go recorded before the update is checked for that once. What people tick and write reads as before where that setting is unset (#2963).
+- **With a GitHub App, an update's pull request is the App's** (#2967): the update fetches, pushes, opens and merges it as the App, and so does the session that repairs a failed update. With `RT_GITHUB_APP_FILE` unset nothing changes.
+- The reviewers that run on this machine fetch as the App before they read a pull request or a train (#2967).
+- **What stays a person's is one list** (#2967): the system's public release, the star, a rehearsal, and an update's reading of the system's releases. Each uses the person's `gh` login and never the App's token. With no login the public release goes on the train's manual tail, the star is not offered, and a rehearsal refuses before it makes anything.
+- git's helper for the App answers where `RT_PRODUCT_ROOT` names another checkout than the one that holds the system, as an update's push from its trial does (#2967).
+- `RT_GITHUB_APP_FILE=none` in the environment means no App, whatever a settings file names (#2967). `rt upgrade --pin` and `--unpin`, and the check of whether a product is ready for a pin, read `origin/main` as the App.
+- **The setup offers your trains a GitHub App, an account of their own** (#2966): `rt setup` has a new optional step, and `rt setup --only github-app` runs it alone. It makes a new App, which you confirm in your browser, connects one you have by its client ID and a key you downloaded, or adds one more repository to the App this machine already uses. The key is kept in a file only you can read.
+- The App is switched on only once every check of it passes, together with who gives a go: where `RT_OWNERS` names nobody, the step asks (#2966). Skipping it changes nothing, and `train/setup/github-app/undo.mjs` takes it out again.
+- A full setup that connects an App on a machine with no GitHub login reads its sign-in checks again and ends finished (#2966).
+- The setup's line on who gives a go is now right with an App too: with nobody named, nobody does (#2966). The proof train names an owner, not the App, for its Authority.
+- A new page, `docs/github-app.md`, says what the App may do and why, what changes for you, and how to undo it (#2966).
+- **The tripwire holds a workflow that gains a write permission where it had no `permissions:` block**: under `RT_AUTOPILOT=full` each scope the new block writes, on the workflow or on a job, asks the owner. Pinning a workflow down to `contents: write` asks once too (#2954).
+- **It holds a workflow that loses its trigger**: `pull_request` or `push` taken out or narrowed by its filters, `pull_request_target` or `workflow_run` added, and an `on:` it cannot read. A branch or a path added to a filter is routine (#2954).
+- A change to the reader of a workflow's triggers, `lib/code-host/*/workflows.mjs`, is a change of the merge policy and trips the tripwire itself (#2954).
+- **One test takes a train from its forming to its arrival as the GitHub App** (#2968), with no login of a person on the machine: GitHub's own adapter, git and a car's identity against a stand-in of GitHub, over two hours and one token refused before its time. It fails by name on a permission that a call needs and the App is not asked to have.
+- The App's page lists what only a real App can show, for the owner's first run (#2968).
+- **With a GitHub App, seven calls that could go out without it no longer do** (#2986). With none set, nothing changes.
+- A comment, a title or a search that begins with `--hostname=`, or holds an address, is sent as the App: it was read as a call to another host and went out with the person's login (#2986).
+- A push to the product's `ssh` address without `.git` goes over https with the App's token. Another repository whose name goes on with `-`, `_` or `.` keeps its own way (#2986).
+- A push asks for the `workflows` permission by what git really sends, a configured refspec and one with `*` included, and a commit only another remote has no longer counts as there, for a car too (#2986).
+- A conductor or a repair session started on a tmux server whose environment holds a person's login for the product's repository does not sign in with it: that pair is left out and named in the pane, and the rest stay (#2986).
+- A failed update is offered to a repair session where only the App can read the repository (#2986).
+- A car's git has the App's token where the home folder's path holds a space, a `+` or a letter outside ASCII (#2986).
+- A limit that a car meets is kept by the App's name and no longer as the person's, and a token GitHub answered 401 to is not given to the next command (#2986).
+- **A go or Authority recorded before accounts were asked for their type is held until its author is read** (#2987): with a GitHub App, a reading that did not find the edit left the old grant in force for good, an App's under an owner's name included. It now reads `unread`, and each tick asks again.
+- **An owner's go in chat that the App recorded stays the owner's** (#2987): one failed reading of the train's edits could turn it into the App's, which is no go, and held every later car. A record the state file lost is written again from the edit itself.
+- **The tripwire reads `permissions:` behind a YAML anchor** (#2987), and holds a workflow whose token is an alias once its text changes. A write scope gained there was journalled as no security change.
+- The train's status is not posted a second time, as `Not refreshed`, where GitHub made the first and its answer was lost (#2987).
+- An Ambulance run again finds the issue it filed in the system's repository under the person's login, and files no second one (#2987).
+- **The setup connects a GitHub App only to the repository it was offered for** (#2988): where a copied `rational-trains.env` named another repository, the App is now checked on the corrected one, and an answer that takes an App this machine holds is asked again. A yes to put a new key over an App's other key counts for one run, and the next one asks again.
+- The doctor names two more rules that stop an App (#2988): a required linear history, which the trains' merge commits break, and required checks on the trains' branches, which refuse the release's own push. The older branch protection of the trains' branches is read too, by its pattern, and said as not read where the App may not see it.
+- The deployment check prints the App's name and the links to its pages whole, where they held `RT_DEPLOYMENT` in place of a word (#2988).
+
 ## 0.8.15 — 2027-01-01
 
 - **What talks to GitHub is in one folder**, `lib/code-host/github/`: the `gh` wrapper with its limits and REST twins (`gh/`), the checks at a commit (`ci.mjs`) and Dependabot's alerts (`advisories.mjs`). No call, wait, limit or word changes (#2923).

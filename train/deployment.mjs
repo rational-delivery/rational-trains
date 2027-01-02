@@ -228,7 +228,7 @@ export function defaultIo({ env = process.env, root = checkoutRoot() } = {}) {
 /**
  * @param {ReturnType<typeof contextOf>} c
  * @param {Io} io
- * @returns {{ group: string, label: string, needs?: Need[], notMine?: string | null, check: () => Verdict | Promise<Verdict> }[]}
+ * @returns {{ group: string, label: string, needs?: Need[], notMine?: string | null, fix?: string | null, whole?: boolean, check: () => Verdict | Promise<Verdict> }[]}
  */
 function itemsOf(c, io) {
   const { settings, deployment, host } = c;
@@ -378,7 +378,7 @@ function itemsOf(c, io) {
       },
     },
 
-    { group: needs.name, label: needs.login.label, check: () => (signedIn?.() ? ok() : bad(setup.commands.signIn.join(' '))) },
+    ...signInItems(c, io, { group: needs.name, label: needs.login.label, check: () => (signedIn?.() ? ok() : bad(setup.commands.signIn.join(' '))) }),
     {
       group: needs.name,
       label: 'the repository can be read',
@@ -587,6 +587,21 @@ function itemsOf(c, io) {
     },
   ];
 }
+
+/**
+ * The person's sign-in, and the lines of the factory's own account on the host, which takes its place (#2965).
+ * @param {ReturnType<typeof contextOf>} c @param {Io} io @param {{ group: string, label: string, check: () => Verdict }} persons
+ */
+function signInItems({ host, settings, owner, name, repo }, io, persons) {
+  const account = host.setup.account?.({ env: io.env, settings, repo: owner && name ? repo : null });
+  if (!account) return [persons];
+  const said = new Map([['ok', ok], ['warn', warn], ['fail', bad]]);
+  const verdictOf = (/** @type {import('../lib/code-host/hosts.mjs').AccountLine} */ { level, found, fix }) => (account.connected ? (said.get(level) ?? bad)(fix ? `${found}: ${fix}` : found) : notMine(found));
+  return [...(account.connected ? [] : [persons]), ...account.lines.map((line) => ({ group: persons.group, label: line.label, fix: line.fix, whole: account.connected, check: () => verdictOf(line) }))];
+}
+
+/** `fix` where the item's own words name what mends it, which no step does. @param {{ label: string, fix?: string | null }} item @param {Verdict} v @returns {{ label: string, ok: boolean | null, fix?: string }} */
+const judged = ({ label, fix }, { ok }) => ({ label, ok, ...(fix && { fix }) });
 
 /** #747 @param {Io} io @param {string | null} platform @param {string} executor the test executor's choice (#2221) */
 export async function localAnalysers(io, platform, executor) {
@@ -854,7 +869,7 @@ function contextOf(io) {
 /**
  * A settings file the loader refuses stops it at once, with the loader's line.
  * @param {Io} [io]
- * @returns {Promise<{ lines: string[], status: number, verdicts: { label: string, ok: boolean | null }[] }>}
+ * @returns {Promise<{ lines: string[], status: number, verdicts: ReturnType<typeof judged>[] }>}
  */
 export async function checkDeployment(io = defaultIo()) {
   let c;
@@ -896,10 +911,10 @@ export async function checkDeployment(io = defaultIo()) {
     } catch (error) {
       v = bad(`could not be read (${firstLine(error)})`);
     }
-    verdicts.push({ label: item.label, ok: v.ok });
+    verdicts.push(judged(item, v));
     const mark = v.warn ? MARK.warn : v.ok === true ? MARK.ok : v.ok === false ? MARK.bad : MARK.notMine;
     if (v.warn) warned++;
-    lines.push(`  ${mark} ${item.label}${v.note ? `: ${scrub(v.note)}` : ''}`);
+    lines.push(`  ${mark} ${item.label}${v.note ? `: ${item.whole ? v.note : scrub(v.note)}` : ''}`);
   }
   const count = (/** @type {boolean | null} */ k) => verdicts.filter((v) => v.ok === k).length;
   lines.push(`${count(true) - warned} ${MARK.ok}, ${warned ? `${warned} ${MARK.warn}, ` : ''}${count(false)} ${MARK.bad}, ${count(null)} ${MARK.notMine} (not this deployment's)`);

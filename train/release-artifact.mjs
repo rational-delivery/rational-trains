@@ -57,6 +57,9 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 /** The host a repository's releases are on: the system's own source, each call naming it, over the caller's runner where it hands one. @param {string} repo owner/name @param {Gh} [gh] */
 export const releasesOn = (repo, gh) => portsAt(sourceHost, repo, gh ? { gh: answered(gh) } : {}).codeHost;
 
+/** Who a release there is made by: a person, as every call for another repository than the product's (#2960). @param {string} repo owner/name @param {Gh} [gh] */
+export const publisherOn = (repo, gh) => valueOf(portsAt(sourceHost, repo, { gh: gh ? answered(gh) : (args, input, opts) => sourceHost.runner(args, input, { ...opts, as: 'person' }) }).codeHost.account());
+
 /** No person's or machine's git or gzip config, so every machine packs a tag alike. */
 const packEnv = () => ({ ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_ATTR_NOSYSTEM: '1', GZIP: undefined });
 

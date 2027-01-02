@@ -1,4 +1,5 @@
-import { portsOf, productRepo, valueOf } from '../lib/code-host/hosts.mjs';
+import { portsOf, productRepo } from '../lib/code-host/hosts.mjs';
+import { ownComment, putOwnComment, withoutGoesOn } from '../quality/host.mjs';
 import { trainBoard } from '../quality/train-board.mjs';
 import { hostRunner } from './gh-bounded.mjs';
 import { compare } from './versions.mjs';
@@ -107,15 +108,10 @@ export function nextSaved(saved, result, { notice = null, delivered = false, now
 
 /** @param {number} issue @param {string} mark @param {string} body @param {{ gh?: import('../lib/code-host/hosts.mjs').Runner, tracker?: Pick<import('../lib/code-host/port.mjs').IssueTracker, 'account' | 'comments' | 'comment' | 'editComment'> }} [o] */
 export function upsertComment(issue, mark, body, { gh, tracker = portsOf(productRepo(), { gh }).tracker } = {}) {
-  const me = valueOf(tracker.account()).login;
-  const mine = valueOf(tracker.comments(Number(issue))).find((c) => c.author === me && c.body.startsWith(mark));
-  if (mine && sameComment(mine.body, body)) return 'unchanged';
-  if (mine) {
-    valueOf(tracker.editComment(mine.id, body));
-    return 'edited';
-  }
-  valueOf(tracker.comment(Number(issue), body));
-  return 'posted';
+  const mine = ownComment(tracker, issue, mark);
+  if (mine && sameComment(withoutGoesOn(mine.body), body)) return 'unchanged';
+  putOwnComment(tracker, issue, body, mine);
+  return mine && !mine.former ? 'edited' : 'posted';
 }
 
 /** Remembered only when a channel took it; never throws. */

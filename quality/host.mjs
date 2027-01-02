@@ -22,12 +22,13 @@ export const portsOn = (gh = hostText, repo = config().repo) =>
 
 /**
  * The product's tracker, or the one of `repo`, the system's own, for a tool that files in numbers: a rate limit is waited out,
- * a new issue's too, since a list half filed is worse than one filed late (#2916).
+ * a new issue's too, since a list half filed is worse than one filed late (#2916). Every call for the system's is a person's,
+ * the one that asks for the account too, which names no repository (#2987).
  * @param {Gh} [gh] @param {string | null} [repo] owner/name
  */
 export function filingTracker(gh = hostText, repo = null) {
   /** @type {Gh} */
-  const patient = (args, input, opts) => gh(args, input, { ...opts, waits: undefined });
+  const patient = (args, input, opts) => gh(args, input, { ...opts, waits: undefined, ...(repo ? { as: 'person' } : {}) });
   return (repo ? portsAt(sourceHost, repo, { gh: patient }) : portsOn(patient)).tracker;
 }
 
@@ -44,14 +45,33 @@ export const whyOf = (error) => String(error?.stderr || error?.message || error)
 /** @typedef {import('../lib/code-host/port.mjs').IssueTracker} Tracker */
 /** @typedef {import('../lib/code-host/port.mjs').Comment} Comment */
 
-/** The one comment a tool keeps on an issue: this account's, opening with the tool's mark. @param {Pick<Tracker, 'account' | 'comments'>} tracker @param {number | string} issue @param {string} mark @returns {Comment | null} */
+/** `former`: written before the factory had an account of its own, so a new comment goes on from it. @typedef {Comment & { former?: true }} OwnComment */
+
+const GOES_ON_LINE = /(?:\r?\n){2}<sub>Goes on from [^\r\n]*<\/sub>\s*$/;
+/** The last line of a comment that takes the place of older ones, which no account but their own may be able to edit (#2962). @param {readonly string[]} urls */
+export const goesOnFrom = (urls) => ['\n\n<sub>Goes on from ', urls.map((u) => `[an earlier comment](${u})`).join(', '), ', written before the factory had an account of its own.</sub>'].join('');
+/** @param {string | null | undefined} body */
+export const goesOnIn = (body) => GOES_ON_LINE.exec(body ?? '')?.[0] ?? '';
+/** @param {string} body */
+export const withoutGoesOn = (body) => body.replace(GOES_ON_LINE, '');
+
+/**
+ * The one comment a tool keeps, opening with its mark: this account's, else one of a login the factory wrote by before it had
+ * an account of its own. @param {Pick<Tracker, 'account' | 'comments'>} tracker @param {number | string} issue @param {string} mark @returns {OwnComment | null}
+ */
 export function ownComment(tracker, issue, mark) {
-  const { login } = valueOf(tracker.account());
-  return valueOf(tracker.comments(Number(issue))).find((c) => c.author === login && c.body.startsWith(mark)) ?? null;
+  const { login, formerly = [] } = valueOf(tracker.account());
+  const marked = valueOf(tracker.comments(Number(issue))).filter((c) => c.body.startsWith(mark));
+  const own = marked.find((c) => c.author === login);
+  if (own) return own;
+  const former = marked.find((c) => formerly.includes(String(c.author).toLowerCase()));
+  return former ? { ...former, former: true } : null;
 }
 
-/** That comment edited in place, or made; a refusal throws with its reason. @param {Pick<Tracker, 'comment' | 'editComment'>} tracker @param {number | string} issue @param {string} body @param {Pick<Comment, 'id'> | null} existing */
+/** That comment edited in place, or made, and made once more where it is a former login's; a refusal throws with its reason. @param {Pick<Tracker, 'comment' | 'editComment'>} tracker @param {number | string} issue @param {string} body @param {OwnComment | null} existing */
 export function putOwnComment(tracker, issue, body, existing) {
-  const r = existing ? tracker.editComment(existing.id, body) : tracker.comment(Number(issue), body);
-  if (r.ok === false) throw new Error(`the comment on #${issue} was not ${existing ? 'edited' : 'made'}: ${whyOf(r.cause)}`, { cause: r.cause });
+  const edited = existing && !existing.former;
+  const text = withoutGoesOn(body) + (existing?.former ? goesOnFrom([existing.url]) : goesOnIn(existing?.body));
+  const r = edited ? tracker.editComment(existing.id, text) : tracker.comment(Number(issue), text);
+  if (r.ok === false) throw new Error(`the comment on #${issue} was not ${edited ? 'edited' : 'made'}: ${whyOf(r.cause)}`, { cause: r.cause });
 }

@@ -24,6 +24,8 @@ meaning, in [the glossary](glossary.md).
 
 ## Run: you keep an installation going
 
+- [The GitHub App](github-app.md): an account of their own for your trains,
+  optional: what it may do, what changes for you, and how to undo it.
 - [Updating Rational Trains](designs/updating.md): the one command that
   updates a copy, what it does and what to do when it stops, and
   [which releases an update reaches](designs/updating.md#which-releases-an-update-reaches-1982).
@@ -75,8 +77,9 @@ meaning, in [the glossary](glossary.md).
   [the issue tracker](designs/code-host/tracker.md) and its optional
   [board](designs/code-host/board.md); what [shows who approved a
   train](designs/code-host/go.md); [the one command an agent
-  runs](designs/code-host/command.md); and [how the calls meet GitHub's rate
-  limits](designs/code-host/transport.md).
+  runs](designs/code-host/command.md); [how the calls meet GitHub's rate
+  limits](designs/code-host/transport.md); and [the factory's own account
+  there](designs/code-host/github-app.md), a GitHub App.
 - [The train dispatcher](designs/train-dispatcher.md): the signal, and the
   start on green.
 - [Train lanes](designs/train-lanes.md): one conductor, independent cars in

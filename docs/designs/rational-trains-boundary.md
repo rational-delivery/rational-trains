@@ -125,7 +125,7 @@ which answers `null` for an unset key.
 | `RT_PRODUCTION_URL` (#1640) | where a release is served and what proves it is: an https origin ending in `/` (no path: the deploy smoke asks the origin), a space, and `bundle` (the page's main bundle carries the version as the build stamps it) or `page` (the page itself carries it, a meta tag's content for one), read by `quality/prod-verify.mjs`, which waits there and runs the deploy smoke there; or `none`: the release ends at its merge, its `production_verified` says `<version>: no production`, and the car's end runs as ever (Done, the board, the summary, the train's cars filled with no live of the release's) | The first product: its site's origin and `bundle`, `OLD_PRODUCTION` (#1646) |
 | `RT_PREVIEW_PROJECT` (#1640) | the Cloudflare Pages project: `train/preview-verify.mjs` lists its branch previews, `prod-verify.mjs` reads its builds while it waits, and its `live` is the product's own for the readers (`ride`, `statuses`, `summary`, `train-status`, `project-fields`); or `none`: a car ends at its merge into the train branch (`NO PREVIEW`, its `preview_verified` saying `<merge>: no preview`) | The first product: its Pages project, `OLD_PRODUCTION.project` (#1646) |
 | `RT_APP_ENV_SECRET` (#1694) | the Secret Manager secret the cloud builds (tests, sweep, end-to-end flows) write into the app's `.env`, or `none` (no `.env`, and no secret fetched); unset: `ci-app-env` for the first deployment, `none` for a named one ([Cloud reviewer](cloud-reviewer.md#what-a-product-must-provide-and-what-it-may-leave-out-1694)) | The first product: `ci-app-env` (#1694) |
-| `RT_CAR_TOKEN_FILE` (**local**: `rational-trains.env`) | the file holding a car's own limited GitHub identity (#1463, read by `rational-trains/train/car-identity.mjs`: [Train lanes](train-lanes.md#a-cars-own-identity-1463)); unset: off | unset |
+| `RT_CAR_TOKEN_FILE` (**local**: `rational-trains.env`) | the file holding a car's own limited identity on the code host (#1463, read by `rational-trains/train/car-identity.mjs`: [Train lanes](train-lanes.md#a-cars-own-identity-1463)); unset: a token from the factory's own account where it has one (#2964), else off | unset |
 
 **The one switch back: `RT_PRODUCT_FACTS=off`** (local: `rational-trains.env`,
 `~/.config/rt-train/`, or the environment; unset is `on`). Off, every
@@ -657,6 +657,7 @@ place, `lib/system-root.mjs`:
 | The rules' decisions, cited in a product's instructions | `lib/instructions.mjs` (#1294, #1578), `train/setup/templates.mjs` (#1100) | factory |
 | The glossary, linked from the Factory Center's page | `train/ops/node/glossary.mjs` (#2924) | factory |
 | The system's own deployment, whose update releases itself | `train/update.mjs` `receiverDeploy` | factory |
+| The system's own repository, whose releases and rehearsals still use a person's login beside a GitHub App | `lib/code-host/github/doctor.mjs` (#2965) | factory |
 | The 0.8.0 move of an installed copy and its marketplace | `lib/update-migrations.mjs` `SOURCE_0_8_0` | both |
 | A marketplace either repository holds, refreshed as one owner's | `lib/plugin-refresh.mjs` | both |
 | The blank smoke, which reads either name as no leak | `ci/system-smoke.mjs` | both |

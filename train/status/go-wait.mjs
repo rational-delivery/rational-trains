@@ -58,7 +58,7 @@ const OWNER = /** @type {[RegExp, string][]} */ ([
 ]);
 
 /** #1979: plan-digest.mjs's words for a go RT_OWNERS refuses: who ticked it, and the owners. */
-const NOT_OWNER = /go was ticked by (@[^\s,]+|unknown)\b.*?, not one of RT_OWNERS \(([^)]*)\)/;
+const NOT_OWNER = /go was ticked by (@[^\s,]+|unknown).*?, not one of RT_OWNERS \(([^)]*)\)/;
 const FORMING = ['draft', 'ready'];
 
 /**

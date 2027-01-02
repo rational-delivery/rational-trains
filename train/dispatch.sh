@@ -140,7 +140,7 @@ main() {
       return 1
     fi
     # Fetched here too: a busy activation fetches nothing, and a train started by this tick plans against main.
-    if ! err=$(git -C "$wt" fetch -q origin main 2>&1); then
+    if ! err=$(node "$here/../lib/code-host/own-git.mjs" git -C "$wt" fetch -q origin main 2>&1); then
       note="git fetch failed (${err%%$'\n'*}): ran the code at $(git -C "$wt" rev-parse --short HEAD 2>/dev/null)"
     else
       said=$(DISPATCH_WORKTREE="$wt" node "$here/activate.mjs" --tick --deployment "$deployment" 2>&1) || activated=$?

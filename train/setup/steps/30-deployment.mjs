@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { planLogin } from '../../../cloud-reviewer/codex-train.mjs';
 import { ignoredFiles } from '../../../ci/copy-integrity.mjs';
 import { chosenHost, hostFor, portsAt, valueOf } from '../../../lib/code-host/hosts.mjs';
+import { ownLogin } from '../../../lib/code-host/words.mjs';
+import { ownGitEnv } from '../../../lib/code-host/own-git.mjs';
 import { checkSettings } from '../../../lib/config.mjs';
 import { installOf, otherInstall, recordInstall } from '../../../lib/files.mjs';
 import { DIRECTION_DOCS, directionFilesAt } from '../../../lib/instructions.mjs';
@@ -46,10 +48,10 @@ const ownersValid = /** @type {(value: string) => boolean} */ (REGISTRY.find((e)
 const HOST_OF = new WeakMap();
 /** RT_OWNERS as the facts' host compares its logins. @param {any} f @param {unknown} raw */
 const ownersLine = (f, raw) => (HOST_OF.get(f) ?? chosenHost()).setup.ownersLine(raw);
-/** #1979: the person running the wizard, as the code host's own tool is signed in; null where it does not say. @param {Io} io @param {{ owner: string, name: string } | null} origin */
+/** #1979: the person running the wizard, as the code host's own tool is signed in, never the factory's own account (#2960); null where it does not say. @param {Io} io @param {{ owner: string, name: string } | null} origin */
 const whoAmI = (io, origin) => {
   if (!origin) return null;
-  const gh = (/** @type {string[]} */ args, /** @type {string | undefined} */ input, /** @type {object | undefined} */ opts) => io.gh(args, input, { ...opts, timeout: 30_000, waits: [] });
+  const gh = (/** @type {string[]} */ args, /** @type {string | undefined} */ input, /** @type {object | undefined} */ opts) => io.gh(args, input, { ...opts, timeout: 30_000, waits: [], as: 'person' });
   const { tracker } = portsAt(hostFor(io), `${origin.owner}/${origin.name}`, { gh, env: io.env });
   try {
     return valueOf(tracker.identity(valueOf(tracker.account()).login));
@@ -57,17 +59,21 @@ const whoAmI = (io, origin) => {
     return null;
   }
 };
-/** #1979: whose go a train accepts, kept, else the person running the wizard; not asked where neither is read. @param {any} f @returns {import('../wizard.mjs').Question[]} */
+/** #1979: whose go a train accepts, kept, else the person running the wizard; not asked where neither is read, unless the factory has an account of its own, with which nobody named is nobody's go. @param {any} f @returns {import('../wizard.mjs').Question[]} */
 function ownersQuestion(f) {
-  const { kept = null, you = null } = f.owners ?? {};
-  if (!kept && !you) return [];
+  const { kept = null, you = null, app = false } = f.owners ?? {};
+  if (!kept && !you && !app) return [];
+  const why = kept ? `kept from ${PRODUCT_FILE}` : you ? 'you: the login gh is signed in with' : "nobody is named yet, and the trains' own account on GitHub never gives a go";
   const text = 'Whose go a train accepts: GitHub logins separated by commas. A go anyone else ticks holds the train';
-  return [{ id: 'RT_OWNERS', text, default: kept ?? you, ...(kept ? { current: kept } : {}), why: kept ? `kept from ${PRODUCT_FILE}` : 'you: the login gh is signed in with', valid: (/** @type {string} */ v) => ownersValid(ownersLine(f, v)) }];
+  return [{ id: 'RT_OWNERS', text, default: kept ?? you, ...(kept ? { current: kept } : {}), why, valid: (/** @type {string} */ v) => ownersValid(ownersLine(f, v)) }];
 }
 /** @param {any} f @param {Record<string, unknown>} answers @returns {string | null} */
 const ownersOfAnswer = (f, answers) => (answers.RT_OWNERS != null ? ownersLine(f, answers.RT_OWNERS) : (f.owners?.kept ?? f.owners?.you ?? null));
-/** @param {string | null} owners */
-const ownersSaid = (owners) => `whose go a train accepts: ${owners ? owners.split(',').join(', ') : 'anyone, as before, until you name them here: each check says so, for this release only'}`;
+/** @param {string | null} owners @param {{ app?: boolean }} [f] the facts' */
+const ownersSaid = (owners, f) => {
+  const nobody = f?.app ? "nobody, until you name them here: the trains' own account on GitHub never gives a go" : "anyone, as before, until you name them here: each check says so, for this release only; with an account of the trains' own on GitHub, nobody until then";
+  return `whose go a train accepts: ${owners ? owners.split(',').join(', ') : nobody}`;
+};
 /** @param {Record<string, string>} env @param {Record<string, string>} shared */
 const keptTodo = (env, shared) => env.RT_TODO_LIST ?? shared.RT_TODO_LIST ?? null;
 /** @param {string} todo */
@@ -76,12 +82,13 @@ const todoSaid = (todo) => {
   return `the to-do list: ${todo}${todo.startsWith('git ') ? `; \`node ${systemPrefix()}train/todo-list.mjs --init\` makes it where it is not there yet` : ''}`;
 };
 const TODO_CLI = fileURLToPath(new URL('../../todo-list.mjs', import.meta.url));
-/** #2305: the list at the effective place, read now; only a git place can be missing. @param {string} root @param {string | null | undefined} value */
-function todoState(root, value) {
+/** #2305: the list at the effective place, read now; only a git place can be missing. @param {Io} io @param {string | null | undefined} value */
+function todoState(io, value) {
+  const root = /** @type {string} */ (io.root);
   const place = placeOf(value ?? NONE);
   if (place.kind !== 'git') return { place, state: 'not git' };
   try {
-    return { place, state: readList(root, place).body == null ? 'missing' : 'there' };
+    return { place, state: readList(root, place, ownGitEnv({ env: io.env, settings: () => io.settings(), cwd: root, unread: true })).body == null ? 'missing' : 'there' };
   } catch (error) {
     return { place, state: 'unread', why: /** @type {Error} */ (error).message.split('\n')[0] };
   }
@@ -89,7 +96,7 @@ function todoState(root, value) {
 /** #2305: the list's init, on a yes, where the effective RT_TODO_LIST is a git place that holds no list yet. @param {Io} io @param {string | null | undefined} value @param {(text: string, mark?: string) => void} say @returns {import('../wizard.mjs').Command[]} */
 function todoOffer(io, value, say) {
   const root = /** @type {string} */ (io.root);
-  const { place, state, why } = todoState(root, value);
+  const { place, state, why } = todoState(io, value);
   if (state === 'unread') say(`the to-do list at ${place.value} was not read (${why}), so its init is not offered: \`node ${systemPrefix()}train/todo-list.mjs --init\` once it can be`, MARK.notMine);
   if (state !== 'missing') return [];
   return [{ id: 'todo-init', kind: 'yes', argv: [process.execPath, TODO_CLI, '--init', '--repo', root, '--place', String(place.value)], why: `${place.value} holds no list yet: this starts it there`, timeoutMs: 120_000 }];
@@ -99,7 +106,7 @@ const todoLeft = (offered) =>
   offered.map((c) => ({ what: `the to-do list: ${c.argv.at(-1)} holds no list yet, and its init waits for your yes`, step: 'deployment', tool: ['train/setup/wizard.mjs', '--only', 'deployment', '--yes', `deployment.${c.id}`], unless: c.id }));
 /** #2305: the step read again once the init ran; green only where the place holds the list. @param {Io} io @returns {import('../wizard.mjs').Applied} */
 function todoAfter(io) {
-  const { place, state } = todoState(/** @type {string} */ (io.root), io.settings().get('todoList'));
+  const { place, state } = todoState(io, io.settings().get('todoList'));
   if (state === 'there') return { lines: [{ mark: MARK.ok, text: `the to-do list: ${place.value} holds it now` }], status: 0 };
   return { lines: [{ mark: BAD, text: `the to-do list: ${place.value ?? 'none'} holds no list (${state}): \`node ${systemPrefix()}train/todo-list.mjs --init\`, ${AGAIN}` }], status: 1 };
 }
@@ -297,7 +304,7 @@ function detect(io, ctx) {
     todo: keptTodo(env, shared),
     docs: Object.fromEntries(DIRECTION_DOCS.map((d) => [d.name, { kept: product[d.variable] ?? null, base: String(settings.atLevel(d.key, 'system') ?? NONE) }])),
     productName: product.RT_SYSTEM_NAME,
-    owners: { kept: product.RT_OWNERS ?? null, you: machine && !signedIn.signedIn ? null : whoAmI(io, origin) },
+    owners: { kept: product.RT_OWNERS ?? null, you: machine && !signedIn.signedIn ? null : whoAmI(io, origin), app: ownLogin(hostFor(io), { env: io.env, settings }) != null },
   };
   HOST_OF.set(facts, host);
   return facts;
@@ -627,7 +634,7 @@ export function apply(f, answers, io, check) {
   reviewersSaid(f, lists, io, say);
   say(todoSaid(todo));
   say(docsSaid(docs.places));
-  say(ownersSaid(owners));
+  say(ownersSaid(owners, f.owners));
 
   /** @type {ReturnType<typeof planFile>[]} */
   let plans;

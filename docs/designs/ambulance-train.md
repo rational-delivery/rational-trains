@@ -33,7 +33,9 @@ Without `--post` it writes nothing and prints the list. With `--post` the list
 is **one comment on the Ambulance's issue**, `<!-- ambulance-decisions -->`,
 edited in place; past GitHub's 65,536-character limit, a second part
 (`<!-- ambulance-decisions:2 -->`) and so on, a section split between two
-parts named again as "(continued)". It refuses a train whose `**Kind:**` line
+parts named again as "(continued)". A list that an owner's login wrote before the
+factory had an App is [gone on from](code-host/tracker.md#the-factorys-own-comments)
+in a new comment, with its ticks (#2962). It refuses a train whose `**Kind:**` line
 is not `ambulance` or `cart` (a [cart](../glossary.md#cart) may pick its cars
 the same way).
 

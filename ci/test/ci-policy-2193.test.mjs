@@ -29,7 +29,7 @@ jobs:
 `;
 const risks = (/** @type {string} */ after, before = BASE) => githubActions.risks({ path: PATH, before, after }).map((r) => `${r.kind} ${r.detail}`);
 
-// protects: a workflow widened, cut or weakened under RT_AUTOPILOT=full read as a routine change
+// protects: [2954-b3d8b6] a workflow widened, cut or weakened under RT_AUTOPILOT=full read as a routine change
 test('[2193-1abacb] the GitHub Actions adapter names a widened token, a removed job or step, and a weakened check', () => {
   assert.deepEqual(risks(BASE), [], 'the same workflow risks nothing');
   assert.deepEqual(risks(BASE.replace('  contents: read\n', '  contents: read\n  pull-requests: read\n').replace('- run: npm run lint', '- run: npm run lint --max-warnings 0')), [], 'a read scope added, a run line edited: routine');
@@ -65,6 +65,38 @@ test('[2193-1abacb] a new workflow is read against nothing, a deleted one loses 
   assert.deepEqual(risks(/** @type {any} */ (null)), ['job job test', 'job job smoke']);
   assert.equal(githubActions.owns('.github/workflows/a.yaml'), true);
   assert.equal(githubActions.owns('.github/actions/a/action.yml'), false);
+});
+
+const on = (/** @type {string} */ trigger) => BASE.replace('on: [pull_request]', `on:\n  ${trigger}`);
+const retriggered = (/** @type {string} */ before, /** @type {string} */ after) => risks(on(after), on(before));
+
+// protects: a check switched off, or a token gained, by a form of the trigger or the block that the plain cases of #2954 leave out (unit)
+test('[2954-822e49] a trigger narrowed by its types, an exclusion, a new filter or a filter of tags, and a block that is an alias, are each a risk', () => {
+  assert.deepEqual(retriggered('pull_request:', 'pull_request: { }'), ['check on: cannot be read on both sides (pull_request: { } is not read here)']);
+  assert.deepEqual(retriggered('pull_request:', 'pull_request:\n    types: [closed]'), ["check on: pull_request's types narrowed"]);
+  assert.deepEqual(retriggered('pull_request:', 'pull_request:\n    paths: [docs/**]'), ["check on: pull_request's paths narrowed"]);
+  assert.deepEqual(retriggered("push:\n    paths: ['**']", "push:\n    paths: ['**', '!lib/**']"), ["check on: push's paths narrowed"]);
+  assert.deepEqual(retriggered("push:\n    paths: ['!lib/**', '**']", "push:\n    paths: ['**', '!lib/**']"), ["check on: push's paths narrowed"], 'the last pattern that matches decides');
+  assert.deepEqual(retriggered('push:', 'push:\n    tags: [v1]'), ["check on: push's branches narrowed", "check on: push's tags narrowed"], 'a push filtered by tags runs for no branch');
+  assert.deepEqual(risks(BASE.replace('[pull_request]', '[pull_request, pull_request_target]'), /** @type {any} */ (null)).at(-1), "permissions on: pull_request_target added, which runs with the base's secrets and token", 'a new workflow too');
+  const anchored = 'jobs:\n  test:\n    strategy:\n      matrix:\n        branch: &branches [main, release]\n    steps:\n      - run: x\non:\n  pull_request:\n    branches: *branches\npermissions: read-all\n';
+  assert.deepEqual(risks(anchored.replace(', release', ''), anchored), ["check on: cannot be read on both sides (*branches is not read here)"], "a job holds the trigger's anchor");
+  const bare = BASE.replace('permissions:\n  contents: read\n', '');
+  assert.deepEqual(risks(bare.replace('jobs:', 'permissions: *token\njobs:'), bare), ['permissions job test: every scope (write-all, or no permissions: block) to write']);
+});
+
+// protects: a trigger that only grows, or an unchanged one, held for the owner (unit)
+test('[2954-4e4946] a trigger widened is no risk, whatever filter it widens', () => {
+  const unread = on('pull_request: { branches: [main] }');
+  assert.deepEqual(risks(unread.replace('npm run lint', 'npm run lint --fix'), unread), [], 'a job edited under a trigger that is not read, and did not change');
+  for (const [before, after] of [
+    ['pull_request:\n    paths: [lib/**]', 'pull_request:'],
+    ['pull_request:', 'pull_request:\n    types: [opened, synchronize, reopened, labeled]'],
+    ["push:\n    paths: ['**', '!lib/**']", "push:\n    paths: ['**']"],
+    ["push:\n    paths: ['**', '!lib/**']", "push:\n    paths: ['**', '!lib/**', lib/a.mjs]"],
+    ['push:\n    branches: [main]', 'push:\n    branches: [main]\n    tags: [v1]'],
+    ['push:\n    branches: [main]', 'push:\n    branches: [main]\n  workflow_dispatch:\n    inputs:\n      a:\n        type: string'],
+  ]) assert.deepEqual(retriggered(before, after), [], `${before} → ${after}`);
 });
 
 // protects: the tripwire reading a host's syntax instead of the port's host-neutral risks

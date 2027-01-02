@@ -8,7 +8,7 @@ import { BY_HAND } from '../lib/code-host/remotes.mjs';
 import { repoOf } from '../lib/config.mjs';
 import { FACTORY_REPO, PUBLIC_SOURCE, systemPrefix } from '../lib/system-root.mjs';
 import { ownersNow } from './plan-digest.mjs';
-import { publishArtifact, releasesOn, verifyArtifact } from './release-artifact.mjs';
+import { publishArtifact, publisherOn, releasesOn, verifyArtifact } from './release-artifact.mjs';
 
 /** The last release before the bridge (#922 row 14): every release from it on carries its artifact. */
 const FIRST = '0.7.23';
@@ -19,6 +19,9 @@ const FIRST = '0.7.23';
 
 /** @param {unknown} error */
 const why = (error) => String(/** @type {any} */ (error)?.message ?? error).split('\n')[0].slice(0, 200);
+
+/** The host's tool says on its stderr that nobody is signed in; the message's first line is its command. @param {unknown} error */
+const hostWhy = (error) => why(String(/** @type {any} */ (error)?.stderr ?? '').trim() || error);
 
 /** @param {string} tag */
 const versionOf = (tag) => /** @type {string} */ (TAG.exec(tag)?.[1]);
@@ -145,10 +148,10 @@ export function publishPublic({ tag, sh, gh, log, train = null, from = releaseRe
   let account;
   let listed;
   try {
-    account = valueOf(host.account());
+    account = publisherOn(PUBLIC_SOURCE, gh);
     listed = owners();
   } catch (error) {
-    return tail(`the account the release runs as, or RT_OWNERS, was not read: ${why(error)}`);
+    return tail(`the account the release runs as, or RT_OWNERS, was not read: ${hostWhy(error)}`);
   }
   if (!listed?.includes(account.login.toLowerCase())) return tail(`the release runs as @${account.login}, ${listed ? `not one of RT_OWNERS (${listed.join(', ')})` : 'and RT_OWNERS is unset'}: only an owner's account publishes there`);
   let due;

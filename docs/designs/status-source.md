@@ -528,7 +528,7 @@ null and its reason when the source could not be read: a signal not read is neve
   clearance, and a failed activation stays the `version` finding's. The Factory Center's upgrade screen (#2209) is
   not linked yet: the finding's `link` is null until a screen has an address to name.
 - `github_limit` (#2288): each GitHub limit standing on a host's resource (GraphQL, REST, search), amber, with its kind,
-  its `since` and the tool that met it, from the state folder's `gh-limit/`, which `lib/code-host/github/gh/run.mjs` writes at a refusal,
+  its `since`, the GitHub App where it is the App's and not the person's (#2960), and the tool that met it, from the state folder's `gh-limit/`, which `lib/code-host/github/gh/run.mjs` writes at a refusal,
   a call answered over REST included. A GraphQL limit leaves once a GraphQL call begun after it is answered, or a spent
   hourly budget's reset passes; a REST answer or a read of `rate_limit` never clears it, so a secondary limit nobody
   asked again about still stands. It is the limit itself: a tool waiting on one is the `limit` stop's.

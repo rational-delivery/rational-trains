@@ -7,7 +7,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { gcloudToken, ofRepo, query, writeStore } from './journal.mjs';
-import { ownComment, portsOn, putOwnComment, whyOf } from './host.mjs';
+import { ownComment, portsOn, putOwnComment, whyOf, withoutGoesOn } from './host.mjs';
 import { productRepo, valueOf, webOf } from '../lib/code-host/hosts.mjs';
 import { historyOn, insertBefore, readScorecard, scorecardBlock, scorecardRows } from './history.mjs';
 import { stampFile } from './refresh.mjs';
@@ -385,6 +385,8 @@ async function buildStatus(train, { post = false, gh, ghRaw, tracker: given, tok
     return false;
   };
   let existing = null;
+  /** @type {string | null} */
+  let sent = null;
   let tracker = given;
   try {
     tracker ??= portsOn(ghRaw).tracker;
@@ -402,10 +404,13 @@ async function buildStatus(train, { post = false, gh, ghRaw, tracker: given, tok
     const body = insertBefore(status, [laneWatchBlock(heard), journal.trimEnd(), scorecard].filter(Boolean).join('\n\n'), ['**The ride**', '_No ride yet']);
     const failing = failingReviewers(cars);
     if (post && !stillLatest()) return { ok: true, body, failing, superseded: true };
-    if (post) putOwnComment(tracker, train, body, existing);
+    if (post) {
+      sent = body;
+      putOwnComment(tracker, train, body, existing);
+    }
     return { ok: true, body, failing };
   } catch (error) {
-    return notRefreshed(train, error, { keep: post && existing, existing, stillLatest, tracker, now });
+    return notRefreshed(train, error, { keep: post && existing, existing, sent, stillLatest, tracker, now });
   }
 }
 
@@ -425,12 +430,24 @@ export function laneWatchBlock(beat) {
 
 const nowTextOf = (state, heard) => `${state.text}${heard?.account ? ` Claude account: \`${heard.account}\` (#1778).` : ''}${sinceMarker(state.since)}`;
 
-function notRefreshed(train, error, { keep, existing, stillLatest, tracker, now }) {
+/**
+ * The comment to call stale. #2987: once `sent` may have been written, an account of the factory's own reads its comment again:
+ * none, which the host may still be making, and the one sent are both left alone. @param {number | string} train @param {{ existing: any, sent: string | null, tracker: Tracker }} o
+ */
+function lastGood(train, { existing, sent, tracker }) {
+  if (sent == null || !valueOf(tracker.account()).formerly) return existing;
+  const mine = myStatus(train, { tracker });
+  return mine && !mine.former && withoutGoesOn(mine.body).trim() !== sent.trim() ? mine : null;
+}
+
+/** @param {number | string} train @param {unknown} error @param {{ keep: any, existing: any, sent: string | null, stillLatest: () => boolean, tracker: any, now?: string }} o @returns {StatusResult} */
+function notRefreshed(train, error, { keep, existing, sent, stillLatest, tracker, now }) {
   const reason = whyOf(error);
   process.stderr.write(`== train status: not refreshed (${reason}); nothing else is affected\n`);
   try {
     // The last good body stays, saying it is stale; with none, nothing is posted.
-    if (keep && stillLatest()) putOwnComment(tracker, train, staleStatus(existing.body, 'the data could not be read', now), existing);
+    const last = keep && lastGood(train, { existing, sent, tracker });
+    if (last && stillLatest()) putOwnComment(tracker, train, staleStatus(last.body, 'the data could not be read', now), last);
   } catch (again) {
     process.stderr.write(`== train status: #${train}: the last status stands with no word that it is stale (${whyOf(again)})\n`);
   }

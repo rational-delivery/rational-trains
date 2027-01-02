@@ -60,11 +60,11 @@ const READ = { 'gh --version': 'gh version 2.63.0 (2024-11-27)\n', 'gh api repos
 const NAMED = { repoOwner: 'acme', repoName: 'shop' };
 const rows = (/** @type {ReturnType<typeof machine>} */ m) => Object.fromEntries(runChecks(m.io, CHECKS.filter((c) => c.source === 'code-host')).checks.map((r) => [r.id, r]));
 
-test("the code host's checks: gh installed, signed in with the scopes the enabled operations need, the repository read; each FAIL with its fix", () => {
+test("the code host's checks: gh installed, signed in with the scopes the enabled operations need, the repository read, no account of the factory's own; each FAIL with its fix", () => {
   // protects: the Done-when's first line, the three GitHub checks ok and each FAIL with its fix: line
   assert.deepEqual(CHECKS.filter((c) => c.source === 'code-host').map((c) => c.id), GITHUB.map((c) => c.id));
   const good = rows(machine({ said: { ...READ, 'gh auth status': LOGGED("'repo', 'project'") }, settings: { ...NAMED, boardNumber: '2' } }));
-  assert.deepEqual(Object.values(good).map((r) => [r.id, r.level, r.found, r.source]), [['github.gh', 'ok', '2.63.0', 'code-host'], ['github.login', 'ok', 'with repo and project', 'code-host'], ['github.repository', 'ok', 'read', 'code-host']]);
+  assert.deepEqual(Object.values(good).map((r) => [r.id, r.level, r.found, r.source]), [['github.gh', 'ok', '2.63.0', 'code-host'], ['github.login', 'ok', 'with repo and project', 'code-host'], ['github.repository', 'ok', 'read', 'code-host'], ['github.account', 'ok', good['github.account'].found, 'code-host']]);
   const none = rows(machine({ shell: {}, settings: NAMED }))['github.gh'];
   assert.deepEqual([none.level, none.found, none.fix], ['fail', 'not on the PATH', 'sudo apt install gh']);
   assert.equal(rows(machine({ shell: {}, platform: 'darwin', settings: NAMED }))['github.gh'].fix, 'brew install gh');

@@ -21,7 +21,7 @@ import { isTrainReview } from './train-reviews.mjs';
 import { parse, versionToken } from '../train/versions.mjs';
 import { closeOutSteps, readCloseOuts, readJournal } from '../train/render.mjs';
 import { boxesFrom } from '../train/holds.mjs';
-import { saidLine } from '../train/head-lines.mjs';
+import { stateOf } from '../train/head-lines.mjs';
 import { stepStates } from '../train/watch/train-closeout.mjs';
 import { timeZone } from '../lib/config.mjs';
 import { ownIssueRefs, planRow, thisRepo } from '../lib/issue-refs.mjs';
@@ -31,6 +31,7 @@ import { bqIso, bqMs } from '../lib/time.mjs';
 import { boardFields, boardOn, fieldOf, itemState, same } from './board.mjs';
 import { cutName, ensureTrainOptionNamed, isTrain, KIND_MARKS, recordedFacts, renameTrainOptions, trainLabel, versionRange, withMark } from './train-options.mjs';
 export { BOARD, boardFields, boardOn, fieldOf, itemOf, itemState, same, valuesOf } from './board.mjs';
+export { stateOf } from '../train/head-lines.mjs';
 export { carFields, combineCars, flakyRuns, manualCarValues, share, testsPassedPct } from './board-values.mjs';
 // A train, car issue or PR number is its repository's: without it another deployment's PR would be read as this one's.
 const MINE = ofRepo();
@@ -70,9 +71,6 @@ function headWordOf(body, name) {
     .find((l) => head.test(l));
   return line?.replace(head, '').match(/^[a-z][\w-]*/i)?.[0].toLowerCase() ?? null;
 }
-
-// Must read as signal.mjs `headOf().stateWord` does: never a line quoted in code (saidLine).
-export const stateOf = (body) => saidLine(body, 'State')?.match(/^[a-z][\w-]*/i)?.[0].toLowerCase() ?? null;
 
 const UNFINISHED = ['draft', 'ready', 'running'];
 

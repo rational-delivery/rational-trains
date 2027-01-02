@@ -97,7 +97,40 @@ may be invited to read alone. The list itself, `collaborators`, is the code
 host's operation, not the tracker's.
 
 An App is never a person of its name (#2955): an issue's `author` has the login
-its comments have, `name[bot]`, which no account can take.
+its comments have, `name[bot]`, which no account can take. GitHub writes that login
+three ways, `name[bot]` over REST, `name` of the type Bot over GraphQL and
+`app/name` in `gh`'s `--json`. The tracker gives the first for an issue, a comment
+and a Discussion's comment, by the account's type (#2962), and asks a search by
+author for `app/name`, the form GitHub's search documents. The REST twins of `gh`'s
+own commands still write what `gh` writes: a twin is `gh`'s answer, and it is the
+tracker that reads one form out of it.
+
+## The factory's own comments
+
+A tool that keeps one comment in place (the train's status, the signal, the
+make-up, the grill, the car's summary and its report, the Ambulance's list) finds it
+by its mark and its author. `account` says who that is, and where the factory has an
+account of its own it says `formerly` too (#2962): the logins it may have written by
+before. On GitHub they are `RT_OWNERS`, since without an App the factory writes by an
+owner's login. A person's account has no `formerly`, and nothing changes for it.
+
+- **This account's own comment is edited**, as ever, and wins over any other.
+- **A former login's is never edited.** The next change of its text is a new comment,
+  whose last line says that it goes on from the old one and links it. The line stays
+  through every later edit, and the old comment is left as it was.
+- **The Ambulance's list** may be several comments. Its parts are posted first, with
+  every tick read from the old ones, and the line is added to the first part last: a
+  run cut short loses no decision. From then on the old parts are not read.
+- **A search for what the factory filed** asks once for each of these logins.
+- With `RT_OWNERS` unset there is no former login, so each old comment is followed by
+  a new one with no link.
+
+`quality/host.mjs` holds this for every tool but the Ambulance's list (`ownComment`,
+`putOwnComment`). GitHub's pages let who has write access edit another's comment and do
+not say whether an App may. Nothing here needs it.
+
+An App's account is asked of GitHub once and kept beside [its
+tokens](github-app.md#the-cache), since its id never changes.
 
 ## The go's evidence
 
@@ -133,7 +166,7 @@ replace. `--repo` is always named.
 | `editIssue`, `closeIssue`, `pinIssue` | `gh issue edit`, `close`, `pin` | a body goes in on stdin |
 | `labels`, `createLabel` | `gh label list --limit 1000`, `gh label create` | 1,000 labels are a refusal |
 | `milestones` | `gh api --paginate …/milestones?state=open&sort=due_on` | GitHub's own order |
-| `account`, `identity` | `gh api user`; nothing is asked | the address its commits carry is GitHub's noreply one |
+| `account`, `identity` | `gh api user`, an App's `users/<its login>`; nothing is asked | the address its commits carry is GitHub's noreply one; an App's has [`formerly`](#the-factorys-own-comments) |
 | `revisions`, `bodiesAt` | `userContentEdits` over GraphQL, `lib/code-host/github/revisions.mjs` | [the go's evidence](go.md#on-github) |
 | `discussion` and the five after it | GraphQL, `lib/code-host/github/discussions.mjs` | a new Discussion's category is found by name first; a reply under a comment is not read |
 

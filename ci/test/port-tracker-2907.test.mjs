@@ -197,7 +197,7 @@ test('[2907-68d1b6] one contract holds on GitHub and on the fake: issues, commen
 });
 
 const DISCUSSION = 'query { repository(owner: "owner", name: "name") { discussion(number: 50) { id number title body } } }';
-const COMMENTS = 'query($endCursor:String){repository(owner:"owner",name:"name"){discussion(number:50){title url body comments(first:100,after:$endCursor){nodes{id url body createdAt authorAssociation includesCreatedEdit author{login}} pageInfo{hasNextPage endCursor}}}}}';
+const COMMENTS = 'query($endCursor:String){repository(owner:"owner",name:"name"){discussion(number:50){title url body comments(first:100,after:$endCursor){nodes{id url body createdAt authorAssociation includesCreatedEdit author{__typename login}} pageInfo{hasNextPage endCursor}}}}}';
 const CAR = `query($owner: String!, $name: String!, $issue: Int!) {
   repository(owner: $owner, name: $name) { issue(number: $issue) { number url createdAt body parent { number body } } }
 }`;

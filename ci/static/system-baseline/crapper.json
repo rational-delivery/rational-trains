@@ -3,12 +3,12 @@
   "mode": "enforce",
   "note": "The factory's own first baseline (#883), from its car's coverage build, approved by the owner's go on #889 (D3), in enforce by D4: CRAP per function over the system's own code from the coverage build's LCOV, functions above CRAP 30 held. crapper runs only in a coverage build, so the release queue takes one of the tree being merged (train/queue-crap.mjs). Its functions list, the base the close-out's 0b and the release name new functions against (#1430), is written by the first lowering from a coverage run that records one: until then the names read unavailable and the count alone decides. docs/designs/static-analysis/crapper.md has the rule and the metrics.",
   "rules": {
-    "crap-over-30": 170
+    "crap-over-30": 168
   },
   "reportOnly": {},
   "functions": {
-    "run": "2027-01-01T03-37-27Z_train-0.8.15_a969ee4d_ec3fe6",
-    "commit": "a969ee4d",
+    "run": "2027-01-02T14-52-17Z_train-0.8.16_204634d7_f732b4",
+    "commit": "204634d7",
     "uncovered": 1,
     "list": [
       "ci.copy-refresh/refresh",
@@ -133,8 +133,6 @@
       "report.build/markdown",
       "train.ambulance/apply",
       "train.ambulance/renderList",
-      "train.car-identity/gitBypasses",
-      "train.car-identity/main",
       "train.car-result/run",
       "train.deployment/itemsOf",
       "train.dispatch/answerNo",

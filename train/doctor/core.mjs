@@ -38,7 +38,7 @@ export const INSTALL = Object.freeze({
 
 /**
  * @typedef {'ok' | 'warn' | 'fail'} Level
- * @typedef {{ level: Level, found: string, fix?: string | null, required?: boolean }} Result  required: in place of its check's, for this result alone
+ * @typedef {{ level: Level, found: string, fix?: string | null, required?: boolean, label?: string }} Result  required, label: in place of its check's, for this result alone
  * @typedef {{ status: number | null, stdout: string, stderr: string, error?: NodeJS.ErrnoException }} Ran
  * @typedef {object} Io
  * @property {Record<string, string | undefined>} env

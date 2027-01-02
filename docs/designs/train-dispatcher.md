@@ -801,6 +801,9 @@ journal off, and the queue with the journal off or no go recorded (a go given
 before #1592), hold and say why. Where `RT_OWNERS` is unset a go passes
 whoever ticked it, as before, for one release (#923), and each tick that
 checks a go, like the queue's check, says once that the setting is missing.
+With an account of the factory's own (a GitHub App) it is required: no go passes
+while it names nobody, and an App is never an owner
+([Whose word counts](code-host/go.md#whose-word-counts), #2963).
 The deployment step of the wizard proposes the login `gh` is signed in with.
 
 **The owner's word in chat** (#2302). A session that ticks the boxes on the
@@ -825,7 +828,8 @@ before the approving one must be read and lack that same line (an older line
 replaced counts as written). A later re-tick under a line an earlier edit left,
 or a renewal that rewrites the grant's own revision (whose earlier body no
 revision shows), names its own editor, and is refused when that login is not in
-`RT_OWNERS`.
+`RT_OWNERS`. With an account of the factory's own, the recorder has to be that
+account or an owner (#2963).
 
 ### A go just given is read into the journal first (#1855)
 
@@ -878,7 +882,7 @@ the car for the owner when it:
   ports' part in both (#2911): the choice of a host and its assembly
   (`lib/code-host/hosts.mjs`, `lib/code-host/*/adapter.mjs`,
   `lib/code-host/*/ports.mjs`), where a CI's workflows are and what one risks
-  (`lib/code-host/*/ci*.mjs`, `lib/code-host/port.mjs`) and which call the queue
+  (`lib/code-host/*/ci*.mjs`, `lib/code-host/*/workflows.mjs`, `lib/code-host/port.mjs`) and which call the queue
   may repeat (`lib/code-host/*/gh/calls.mjs`), the tripwire's matcher
   (`lib/glob.mjs`) and the comparison that clears a cosmetic change
   (`ci/static/comment-only.mjs`, `lib/strip-types.mjs`), the go's grant (`train/plan-digest.mjs`,
@@ -943,7 +947,7 @@ system's default since #2373, journals a trip with no security change as
 done and holds only a security change: a gate dropped from `RT_GATES`,
 `RT_OWNERS`, `RT_AUTOPILOT`, `RT_AUTOPILOT_DECIDED`, `RT_TRIPWIRE_PATHS` or
 `RT_CHECK_DECISIONS` changed, the file that last one names at the car's base
-changed (#2602), a workflow that widens its permissions or loses a job, a step or a
+changed (#2602), a workflow that widens its permissions or loses a trigger, a job, a step or a
 check by the CI port's `policy`, or one that policy cannot judge ([the CI](code-host/ci.md#the-cis-own-files-2909),
 #2911). `soft` is for a team that wants every trip held unless the go expected
 it: `RT_AUTOPILOT=soft` in `rational-trains.product.conf` keeps it, and no update
@@ -1089,7 +1093,8 @@ digest unchanged.
 
 `authorityOf` judges the rows: given, with its author one of `RT_OWNERS`
 (`refusedAuthor`, #1979); **with `RT_OWNERS` unset, whoever ticked it
-passes**, and the queue's line says so. A station older than #1981 records no
+passes**, and the queue's line says so, but where the factory has an account of
+its own nobody does (#2963). A station older than #1981 records no
 `authority_edit`: there the box's own row (`go:Authority`) decides, as the go
 it was part of did.
 
@@ -2417,6 +2422,13 @@ the template says.
 - **By role** (#832, next section): `--model` and `--effort` for the conductor,
   `CLAUDE_CODE_SUBAGENT_MODEL` for its subagents, set through `env` after the
   login shell's profile, so a profile cannot change it.
+- **git as the factory's own account** (#2961), where the deployment has one: the
+  tick takes git's environment at its start and the conductor's line carries it
+  after the login shell's profile, so each fetch and push of theirs asks for a
+  token of the App and no helper of the person's. `dispatch.sh` has its fetch
+  before the tick run the same way, by `lib/code-host/own-git.mjs`. A remote, a
+  rewrite or a header that signs in by itself stops the tick or the start with
+  its key in the line ([git as the App](code-host/github-app.md#git-as-the-app)).
 - **The deployment's repository in `GH_REPO`** (#1669), set beside it the same
   way: `config().repo` from `rational-trains.env` (`repoOf` in
   `lib/config.mjs`), so every `gh` call the conductor and its tools make names
